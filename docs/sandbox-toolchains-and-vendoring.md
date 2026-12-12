@@ -130,11 +130,13 @@ The authoring broker exposes declared Cargo path dependencies, not every workspa
 member, at `/workspace/dependencies/cargo-local`. This includes inherited
 paths and transitive normal/build dependencies, but not a dependency's own
 test-only dependencies. Registry replacements without a declared dependency
-path do not grant local source access. Public-contract authors
-instead get the selected package's generated public Rustdoc HTML at
-`/workspace/dependencies/public-api`; no source pages or build files are readable
-through this view. Use `CONTRACT.md` for guarantees and the generated pages for
-public API signatures.
+path do not grant local source access. Protected Rust task authors and
+reviewers can inspect the offline workspace and dependency Rustdoc HTML at
+`/workspace/dependencies/public-api`. This view excludes source pages and
+build files. Public-contract authors and compliance comparators do not get
+the source aliases. The clean-slate observer continues to use source and test
+evidence alone. Use `CONTRACT.md` for workflows and guarantees and the
+generated pages for signatures and item-level usage.
 
 Kvist mounts toolchains into the sandbox in two different ways depending on
 the toolchain:

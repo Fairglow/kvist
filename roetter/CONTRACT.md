@@ -71,27 +71,31 @@ Storage of cache metadata, receipts, and locks routes based on project bounds:
 
 ### Rust API (`roetter::rust`)
 
+See the [Roetter Rust API](../target/doc/roetter/index.html) for cache selectors,
+readiness reports and acquisition or export operations. Embedders should
+select operator-authorized locations first, use observation or admission to
+assess readiness, and request provisioning separately when locked material is
+missing. A catalogue result does not itself grant sandbox access.
+
 #### Native Offline Cache (Default Mode)
 
-`roetter::state_root(project: Option<&Path>) -> Result<StateScope>` selects
+`roetter::state_root` selects
 the Kvist-owned `cache` and `state` directories without creating them.
 `Some(project)` selects `<project>/.kvist/` for both. `None` resolves separate
 XDG cache and state roots, with absolute `HOME/.cache` and `HOME/.local/state`
 defaults when the corresponding variable is unset or empty. An invalid
 configured root fails rather than falling back to the working directory.
-`roetter::cache_receipt(project)` and `roetter::cache_operation_lock(project)`
+`roetter::cache_receipt` and `roetter::cache_operation_lock`
 return the corresponding file paths. These selectors do not select native Cargo
 material or grant filesystem access.
 
-`rust::cache::home() -> Result<PathBuf>` selects explicit absolute `CARGO_HOME`,
+`rust::cache::home` selects explicit absolute `CARGO_HOME`,
 otherwise absolute `HOME/.cargo`. Invalid explicit selection fails rather than
 falling back. These paths are operator authority, never receipt-derived grants.
 
-`rust::cache::view(project, home, cancellation) -> Result<CacheView>` performs
+`rust::cache::view` performs
 bounded, process-free, write-free, and network-free native catalogue inspection.
-`CacheView` exposes `cargo_home: PathBuf`, `registry: Option<PathBuf>`,
-`git: Option<PathBuf>`, `locked_sources: LockedSources`, and
-`report: VendoringReport`. `LockedSources` returns only observed locked crate
+Its `LockedSources` returns only observed locked crate
 directories (relative to `registry/src`) and Git revisions (relative to
 `git/checkouts`), not a per-file inventory or independent filesystem authority.
 Registry and Git paths are
@@ -103,7 +107,7 @@ targets. Inspection beneath a selected data root rejects links. Absent data root
 or an absent home below a safe parent are valid catalogue observations: external
 entries are missing and local-only graphs require no external cache.
 
-`rust::cache::admit(project, home, &ProvisionOptions, cancellation) -> Result<CacheView>`
+`rust::cache::admit`
 is an explicitly process-authorized current readiness check: canonical catalogues
 remain process-free, while otherwise unsupported source mapping uses bounded
 native `metadata --offline --locked --format-version 1 --all-features`. Exact
@@ -111,17 +115,16 @@ locked source identities and manifest locations in selected native roots are
 validated. It does not acquire missing sources or mint receipts; a returned
 missing report is not readiness.
 
-`rust::cache::sources(project, home, cancellation) -> Result<SourceView>` returns
+`rust::cache::sources` returns
 safe runtime data selection without processes or writes, even with no lock.
-`SourceView` contains `cargo_home`, optional `registry`/`git`, optional
-`lockfile_digest`, catalogue `locked_sources`, and `admission: SourceAdmission`:
+Use the returned admission state to decide what action, if any, is needed:
 
-- `Catalogue(VendoringReport)`: Current canonical catalogue observation.
-- `CargoOfflineRequired { recorded_lock_admission: bool }`: Requires actual
+- `Catalogue`: Current canonical catalogue observation.
+- `CargoOfflineRequired`: Requires actual
   offline Cargo resolution and never claims current presence.
 - `NoLock`: Delegates runtime locking to Cargo.
 
-`rust::cache::admit_with(project, home, cancellation, validate) -> Result<CacheView>`
+`rust::cache::admit_with`
 provides configured admission without host fallback. The once-only callback
 receives the selected home and returns actual bounded native Cargo metadata
 stdout from an independently authorized private-admin invocation in Galla.
@@ -130,9 +133,9 @@ Metadata paths must use fixed `/workspace/cargo-registry/src` or
 corresponding native data roots. The callback executes literal offline locked
 metadata argv with project policy budgets.
 
-`rust::cache::provision_with_validation(project, home, cancellation, force, acquire, validate) -> Result<CacheView>`
+`rust::cache::provision_with_validation`
 supplies the configured validator to preparation. Both callback roots exist
-before validation or acquisition. `validate: FnMut(&Path) -> Result<Vec<u8>>`
+before validation or acquisition. The validation callback
 returns native sandbox metadata; an explicitly classified `VendoringIncomplete`
 offline lookup failure permits the once-only acquire callback, after which
 metadata is verified again. Warm reuse invokes neither callback. Absent required
@@ -140,32 +143,32 @@ native directories (`registry/index`, `registry/cache`, `registry/src`, `git/db`
 `git/checkouts`) establish missing external sources without a speculative failed
 metadata call.
 
-`rust::cache::classify_metadata_failure(project, failure: ProcessFailure, exit_code: Option<i32>, stderr: &[u8], cancellation) -> Error`
+`rust::cache::classify_metadata_failure`
 is the configured callback failure adapter. It applies exclusively to an
 independently observed native `metadata --offline --locked --format-version 1 --all-features`
 invocation. Only `ProcessFailure::Exit`, Cargo exit 101, and an anchored offline
 missing registry package or exact locked Git URL/revision chain yield
 `VendoringIncomplete`. Diagnostic inspection is bounded to 64 KiB.
 
-`rust::cache::normalize_metadata_paths(project, cargo_home, stdout, cancellation) -> Result<Vec<u8>>`
+`rust::cache::normalize_metadata_paths`
 normalizes only the exact private administrative Cargo home from the approved
 request, mapping its `registry/src` and `git/checkouts` manifest prefixes to fixed
 native sandbox endpoints. Unrelated aliases, traversal, and over-budget output fail.
 
-`rust::cache::provision_with(project, home, cancellation, force, acquire) -> Result<CacheView>`
-passes the live selected Cargo home to a once-only `FnOnce(&Path) -> Result<()>`
+`rust::cache::provision_with`
+passes the live selected Cargo home to a once-only
 callback only when material is missing or incomplete. Complete warm material
 bypasses it. `force` refreshes the native receipt, not otherwise complete cached
 packages.
 
-`rust::cache::populate(project, home, &ProvisionOptions, cancellation) -> Result<()>`
+`rust::cache::populate`
 runs bounded literal native `cargo fetch --locked`, adding `--offline` when
 selected and setting only operator-owned `CARGO_HOME`.
 
-`rust::cache::provision(project, ProvisionOptions, cancellation) -> Result<CacheView>`
+`rust::cache::provision`
 is the host-authorized native entry point for `vendored_dir: None`.
 
-`rust::cache::acquisition_lease(home, cancellation) -> Result<AcquisitionLease>`
+`rust::cache::acquisition_lease`
 is an optional Linux host guard holding Cargo's retained native `.package-cache-mutate`
 then `.package-cache` locks exclusively, in native order. It coordinates cooperating
 native writers/GC during that interval.
@@ -177,26 +180,26 @@ advisory ownership, not file existence, and never deletes the retained lock file
 
 ### Explicit Directory Export
 
-`rust::check(project, cancellation)` returns a lightweight coherent Rust
+`rust::check` returns a lightweight coherent Rust
 readiness report without reading application configuration or starting subprocesses.
-`rust::check_catalogue(project, vendor, cancellation)` checks package and
+`rust::check_catalogue` checks package and
 native-metadata presence against `Cargo.lock` in a supplied view.
 
-`rust::check_view(project, vendor, cancellation)` returns the lightweight readiness
+`rust::check_view` returns the lightweight readiness
 report and optional safe source resolver for a caller-owned immutable read-only
 vendor view.
 
-`rust::read_lease(vendor, cancellation)` opens a non-link directory and holds a
+`rust::read_lease` opens a non-link directory and holds a
 shared advisory lock until its returned owner drops. Readers retain the read
 owner through mount preparation and subprocess completion. Publication takes
 an exclusive lock before replacement.
 
-`rust::provision(project, options, cancellation)` performs directory host Cargo
-vendoring. `rust::provision_with(project, destination, cancellation, force, populate)`
+`rust::provision` performs directory host Cargo
+vendoring. `rust::provision_with`
 provides the same transaction to caller-owned acquisition backends; `populate`
 receives the private staged vendor path and returns Cargo's source-replacement TOML.
 
-`rust::populate(project, destination, options, cargo_home, cancellation)` exposes
+`rust::populate` exposes
 the bounded Cargo-vendor process for an explicit acquisition adapter.
 
 Common host paths are `<project>/.kvist/vendored/`, `<project>/.kvist/vendor.json`,

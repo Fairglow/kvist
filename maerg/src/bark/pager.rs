@@ -60,7 +60,7 @@ pub fn prepare_display(text: &str, width: usize) -> String {
 /// scrollbar pager; otherwise (and whenever the pager is unavailable or
 /// fails) it is printed directly, so output is never lost. For an interactive
 /// terminal of known width the text is soft-wrapped first (see
-/// [`prepare_display`]), so framed reports keep their borders; piped,
+/// `prepare_display`), so framed reports keep their borders; piped,
 /// captured, and width-unknown output is printed byte-identical.
 pub fn display_output(text: &str) {
     let trimmed = text.trim();

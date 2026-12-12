@@ -31,6 +31,67 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: public-api-reference-implementation
+    item: public-api-reference
+    title: Document Skott's public Rust API
+    description: "Start at src/lib.rs and follow the public workspace, headless, configuration, and session interfaces. Resolve missing-docs diagnostics and document ownership, event lifetimes, and applicable errors."
+    context: "Keep terminal and runtime behavior unchanged. Rustdoc describes the items and CONTRACT.md explains the integration guarantees."
+    purpose: Make workspace and headless integration usable without reading Skott source.
+    expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Skott's temporary CI allowance with the accepted delivery."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-contract-test
+    item: public-api-reference
+    title: Reconcile Skott's consumer contract with the reference
+    description: "After backfill, compare the crate index with CONTRACT.md. Request exact operator-approved edits for duplicate declarations or missing terminal/headless guidance. Independently verify the shared profile selection boundary."
+    context: "Start with list_models_rejects_local_ids_reusing_an_enabled_shared_copilot_id. Keep intent edits in the intent workflow and preserve existing assertions."
+    purpose: Verify a documented configuration and headless integration guarantee.
+    expected_outcome: "The linked contract explains integration without copying signatures; the external profile case passes."
+    kind: contract-test
+    status: pending
+    depends_on: [public-api-reference-implementation]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    regression_tests: [list_models_rejects_local_ids_reusing_an_enabled_shared_copilot_id]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-source-review
+    item: public-api-reference
+    title: Review Skott's Rustdoc coverage and accuracy
+    description: "Check descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
+    context: "Review source and published API only; do not certify intent."
+    purpose: Check documentation quality beyond the lint.
+    expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
+    kind: source-review
+    status: pending
+    depends_on: [public-api-reference-contract-test]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-security-audit
+    item: public-api-reference
+    title: Audit Skott API examples and authority claims
+    description: "Check that examples preserve terminal ownership and host confirmation, and distinguish sandboxed, host, and model-reported actions."
+    context: "Inspect documented usage against source and tests without changing either."
+    purpose: Prevent misleading use of session and effect boundaries.
+    expected_outcome: "Any unsupported authority claim is cited for remediation."
+    kind: security-audit
+    status: pending
+    depends_on: [public-api-reference-source-review]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-compliance-review
+    item: public-api-reference
+    title: Reassess Skott's updated consumer contract
+    description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
+    context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
+    purpose: Recheck compliance after documentation and contract reconciliation.
+    expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
+    kind: compliance-review
+    status: pending
+    depends_on: [public-api-reference-security-audit]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
   - id: "improve-host-external-prompt-runs-contract-test"
     item: "improve-host-external-prompt-runs"
     title: "Public contract: acknowledged host prompt sessions"

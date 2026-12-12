@@ -63,6 +63,37 @@ Machine-readable definitions describe syntax and data shape well, but usually
 do not capture all authorization, ordering, retry, partial-effect,
 compatibility, or operational semantics. Those remain in `CONTRACT.md`.
 
+### Writing Rust component contracts
+
+Link the crate index at `../target/doc/<crate>/index.html`, using the Rust
+crate name, not the Cargo package name. From the project root, build this
+reference with `cargo doc --offline --locked --workspace --all-features --lib
+--target-dir target`. In protected task context the same
+crate-relative paths are under `/workspace/dependencies/public-api`.
+
+Use the contract to help consumers choose an entry point and combine calls
+correctly. Describe workflows, cross-call guarantees, authority and ownership
+boundaries, failure recovery, feature requirements, and externally observable
+effects. Point to native schemas and CLI help for other interface shapes.
+Use Rustdoc for types, signatures, per-item descriptions, applicable `Errors`,
+`Panics` and `Safety` sections, and examples best understood at the call site.
+Short contract examples may illustrate composition; copied declarations and
+parallel API inventories drift. Rustdoc may point back to the contract for
+workflow guarantees rather than restating them.
+
+Document new and changed public APIs in the implementation phase. A missing
+docs lint detects absent prose, not stubs or misleading explanations; source
+review checks the accuracy and usefulness of the prose. Remove existing
+documentation debt before refreshing the corresponding contract and rerunning
+independent compliance review.
+
+CI checks every workspace library's reference link and rejects broken or
+private intra-doc links and increases to existing missing-docs counts. Each
+backfill removes its component's temporary allowance. New components start
+with no allowance. Cargo's documentation graph covers enabled library
+dependencies for the build target; it is not an inventory of unused lockfile
+entries or dependencies used exclusively by tests or build scripts.
+
 ## Information retained for future interoperability
 
 Kvist records only information needed by its workflow or reasonably required

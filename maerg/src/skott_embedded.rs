@@ -499,7 +499,7 @@ impl EmbeddedSkott {
     ///
     /// The pump never flushes buffered reasoning or answer text on its own: a
     /// pump that observes only streaming fragments must not fragment them into
-    /// word-by-word lines. Flushing happens per event in [`observe`], exactly
+    /// word-by-word lines. Flushing happens per event, exactly
     /// as the stand-alone Skott TUI does — completed blocks flush as they form,
     /// and the incomplete remainder flushes only on a non-streaming event (a
     /// real state change).

@@ -6015,27 +6015,6 @@ fn execute_task_under_lock(
             backend: &approved_backend,
             policy_identity: &policy_identity,
         };
-        let retain_cargo_diagnostics =
-            |label: &str, command: &str, result: &crate::sandbox::ExecutionResult| {
-                let redactions = evidence_redactions(&config);
-                let redact = |bytes: &[u8]| {
-                    crate::presentation::redact(&String::from_utf8_lossy(bytes), &redactions)
-                };
-                match verification_log::retain(
-                    &context,
-                    label,
-                    command,
-                    &redact(&result.output.stdout),
-                    &redact(&result.output.stderr),
-                ) {
-                    Ok(Some(path)) => format!(
-                        "; retained diagnostic: {}",
-                        context.component_dir.join(path).display()
-                    ),
-                    Ok(None) => String::new(),
-                    Err(error) => format!("; could not retain the diagnostic: {error}"),
-                }
-            };
         if matches!(
             readiness,
             crate::rust_readiness::Readiness::NeedsOfflineAdmission
@@ -6074,24 +6053,15 @@ fn execute_task_under_lock(
         } else {
             Default::default()
         };
-        if suite.is_some() && !reverification {
-            let policy = task_verification_policy(&config)?;
-            dependency_sources = crate::sandbox::public_rustdoc(
+        if rust_verification && !task.kind.is_review() && !reverification {
+            add_task_public_api(
+                &context,
+                &config,
                 sandbox_config,
-                project_dir,
                 cargo_admission,
                 source,
-                std::time::Duration::from_secs(policy.timeout_seconds),
-                policy.max_output_bytes,
-                |result| {
-                    retain_cargo_diagnostics(
-                        "rustdoc",
-                        "cargo doc --offline --locked --no-deps",
-                        result,
-                    )
-                },
+                &mut dependency_sources,
             )
-            .and_then(crate::authoring::dependencies::DependencySources::public_api)
             .map_err(classify_admission_error)
             .map_err(|error| match error {
                 KvistError::TaskRunCancelled { .. }
@@ -6256,7 +6226,9 @@ fn execute_task_under_lock(
                     policy.max_output_bytes,
                     baseline_cache,
                     |result| {
-                        retain_cargo_diagnostics(
+                        verification_log::retain_cargo_diagnostics(
+                            &context,
+                            &config,
                             "rust-test-baseline",
                             "cargo test --offline --locked",
                             result,
@@ -9615,6 +9587,33 @@ fn task_verification_policy(
         });
     }
     Ok(policy)
+}
+
+fn add_task_public_api(
+    context: &TaskContext,
+    config: &crate::config::ProjectConfig,
+    sandbox: &crate::config::SandboxConfig,
+    admission: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    dependencies: &mut crate::authoring::dependencies::DependencySources,
+) -> Result<()> {
+    let policy = task_verification_policy(config)?;
+    let command = format!("cargo {}", galla::protocol::CARGO_PUBLIC_DOC_ARGS.join(" "));
+    crate::sandbox::public_rustdoc(
+        sandbox,
+        &context.project_dir,
+        admission,
+        source,
+        std::time::Duration::from_secs(policy.timeout_seconds),
+        policy.max_output_bytes,
+        |result| {
+            verification_log::retain_cargo_diagnostics(context, config, "rustdoc", &command, result)
+        },
+    )
+    .and_then(|stage| match stage {
+        Some(stage) => dependencies.add_public_api(stage),
+        None => Ok(()),
+    })
 }
 
 fn verification_interrupted(result: &Result<VerificationResult>) -> bool {

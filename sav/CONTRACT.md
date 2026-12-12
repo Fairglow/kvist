@@ -14,6 +14,13 @@ Sav owns provider connections, streaming model inference, prompt template resolu
 ## Provided interfaces
 
 ### 1. Direct Model Transport (`sav.direct_transport/v1`)
+
+See the [Sav Rust API](../target/doc/sav/index.html) for provider configuration,
+streaming and supervised runtime types. Resolve an operator-selected profile
+before using `DirectModelTransport` for model turns. If the embedding host
+also executes tools, handle streamed observations separately from that host
+authorization; a reported tool call does not authorize an effect.
+
 - Streaming completions and tool call handling across llama-server, Ollama, and external API providers.
 - Provider concurrency tracking (`max_concurrent_requests`) and FIFO queueing.
 

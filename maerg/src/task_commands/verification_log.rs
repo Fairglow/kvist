@@ -4,6 +4,32 @@ use super::*;
 
 const LOG_DIRECTORY: &str = ".kvist/logs";
 
+pub(super) fn retain_cargo_diagnostics(
+    context: &TaskContext,
+    config: &crate::config::ProjectConfig,
+    label: &str,
+    command: &str,
+    result: &crate::sandbox::ExecutionResult,
+) -> String {
+    let redactions = evidence_redactions(config);
+    let redact =
+        |bytes: &[u8]| crate::presentation::redact(&String::from_utf8_lossy(bytes), &redactions);
+    match retain(
+        context,
+        label,
+        command,
+        &redact(&result.output.stdout),
+        &redact(&result.output.stderr),
+    ) {
+        Ok(Some(path)) => format!(
+            "; retained diagnostic: {}",
+            context.component_dir.join(path).display()
+        ),
+        Ok(None) => String::new(),
+        Err(error) => format!("; could not retain the diagnostic: {error}"),
+    }
+}
+
 pub(super) fn retain(
     context: &TaskContext,
     task_id: &str,

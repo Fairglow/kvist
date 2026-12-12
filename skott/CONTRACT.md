@@ -12,6 +12,13 @@ Skott provides the terminal user interface, prompt composer, multi-tab session m
 
 ## Provided interfaces
 
+See the [Skott Rust API](../target/doc/skott/index.html) for workspace,
+headless execution and integration entry points. An interactive embedder can
+start a session via `start_session` and consume events without taking over
+the provider connection directly. Choose the headless surface when the caller
+consumes deterministic batch output instead. Host confirmation remains
+separate from model output in either mode.
+
 ### 1. Krona Workspace Surface (`skott.krona/v1`)
 - Multi-tab layout supporting slots `F1` (Navigator conversation) through `F11` (Blad documents, observers, repro sessions) and `F12` (Tab manager).
 - Interactive Tab Strip replacing top transcript border.

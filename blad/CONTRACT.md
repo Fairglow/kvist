@@ -37,42 +37,12 @@ Piping data into `blad` via standard input when connected to a terminal automati
 
 ### 2. Library Embedding API (`blad.library/v1`)
 
-The `blad` crate exports the `blad.library/v1` API for embedding viewers directly into terminal host applications:
-
-```rust
-pub struct Viewport {
-    pub top: u16,
-    pub left: u16,
-    pub width: u16,
-    pub height: u16,
-}
-
-pub struct ViewerOptions {
-    pub syntax: Option<String>,
-    pub show_line_numbers: bool,
-    pub theme: String,
-    pub wrap: bool,
-}
-
-pub enum EventOutcome {
-    Handled,
-    Ignored,
-    ExitRequested,
-}
-
-pub struct DocumentViewer { /* private fields */ }
-
-impl DocumentViewer {
-    pub fn from_text(content: &str, options: ViewerOptions) -> Self;
-    pub fn from_file(path: &std::path::Path, options: ViewerOptions) -> std::io::Result<Self>;
-
-    pub fn render(&mut self, viewport: Viewport, buf: &mut ratatui::buffer::Buffer);
-    pub fn handle_event(&mut self, event: &crossterm::event::Event) -> EventOutcome;
-    pub fn location_summary(&self) -> String;
-}
-```
-
-The host application retains ownership of the primary terminal event loop and allocates sub-viewports to `DocumentViewer`. Global host shortcuts (such as `F1`–`F12`, `Ctrl+Tab`, or host command prefixes) MUST NOT be consumed by `handle_event`.
+See the [Blad Rust API](../target/doc/blad/index.html) for viewer constructors,
+configuration, rendering, and event types. Create a viewer from the input the
+host owns and render it into a host-allocated sub-viewport. The host retains
+the terminal event loop and routes global shortcuts before forwarding viewer
+events. Global host shortcuts (such as `F1`–`F12`, `Ctrl+Tab`, or host command
+prefixes) MUST NOT be consumed by `handle_event`.
 
 ## Required interfaces
 
@@ -80,9 +50,7 @@ None. Blad operates as an independent, self-contained terminal rendering library
 
 ## Data and schemas
 
-- **`Viewport`**: Defines terminal rectangular boundaries (`top`, `left`, `width`, `height`).
-- **`ViewerOptions`**: Defines viewer appearance and wrapping configuration.
-- **`EventOutcome`**: Tri-state event response for keyboard and mouse routing.
+See the Rust API reference for library data shapes.
 
 ## Behavioral guarantees
 

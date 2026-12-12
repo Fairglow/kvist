@@ -158,11 +158,18 @@ review` receipt or record a deliberate exception before recording revisions.
   has one public identity; its serial phases are not individually schedulable.
   Public-contract tests are authored outside the component from its contract
   and public interface, without access to its implementation. For Rust,
-  generated public Rustdoc HTML supplies API signatures and forms part of
-  the contract; `CONTRACT.md` states behavioral guarantees without repeating
-  signatures. Source pages are not supplied to black-box authors. A failing
-  contract test holds acceptance until separately scheduled development fixes
-  the behavior; do not make the test pass by weakening its assertions.
+  publish the public API reference alongside the contract. Use generated
+  Rustdoc for exported items, signatures, item-level usage, and
+  applicable errors, panics, and safety preconditions. `CONTRACT.md` links the
+  reference and explains how to compose the API, what consumers may rely on,
+  and which features, policies, and external boundaries matter. Do not copy
+  declarations or item inventories into the contract. Build and check API
+  docs during implementation, before independent contract tests; documenting
+  the API is not a separate lifecycle phase. Give protected Rust tasks a
+  read-only HTML view with no implementation source pages. The clean-slate
+  implementation observer still receives only source and test evidence. A
+  failing contract test holds acceptance until separately scheduled development
+  fixes the behavior; do not weaken the test's assertions to make it pass.
 - Paused tasks (`awaiting-decision`) are processed through Sovra. Sovra yields
   exact decision plans without unreviewed mutations; applying a choice unblocks
   dependent tasks for deterministic scheduling.

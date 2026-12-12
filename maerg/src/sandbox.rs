@@ -1777,6 +1777,7 @@ const FIXTURE_UTILITIES: &[&str] = &[
 /// executable beneath it, `sources` selects only the dependency data and
 /// optional export configuration, and `scratch_host_dir` is writable private
 /// administrative/build state inside the sandbox.
+#[derive(Clone)]
 pub struct OfflineCargoVerification<'a> {
     pub project_root: &'a Path,
     pub vcs_selection: VcsSelection,
@@ -2498,7 +2499,7 @@ pub(crate) fn public_rustdoc(
     timeout: Duration,
     output_limit: usize,
     retain: impl FnOnce(&ExecutionResult) -> String,
-) -> Result<tempfile::TempDir> {
+) -> Result<Option<tempfile::TempDir>> {
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
@@ -2531,6 +2532,7 @@ pub(crate) fn public_rustdoc(
             if result.cancelled || sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            let no_library = cargo_doc_has_no_library(&result);
             if let Some(reason) = cargo_storage_exhaustion(&result) {
                 return Err(storage_blocker(
                     config,
@@ -2538,10 +2540,11 @@ pub(crate) fn public_rustdoc(
                     &format!("{reason}{}", retain(&result)),
                 ));
             }
-            if !result.output.status.success()
-                || result.timed_out
-                || result.output_limit_exceeded
-                || result.process_limit_exceeded()
+            if !no_library
+                && (!result.output.status.success()
+                    || result.timed_out
+                    || result.output_limit_exceeded
+                    || result.process_limit_exceeded())
             {
                 return Err(sandbox_error(
                     config,
@@ -2565,15 +2568,32 @@ pub(crate) fn public_rustdoc(
                     ),
                 ));
             }
+            if no_library {
+                tracing::info!("workspace has no Rust library API; no public Rustdoc view created");
+                return Ok(None);
+            }
             let rendered = request.scratch_host_dir.join("target/doc");
             if !rust_environment::inspect(config, &rendered)?.is_dir() {
                 return Err(sandbox_error(
                     config,
                     "generate public API documentation",
                     io::Error::other(
-                        "expected an ordinary Rustdoc HTML directory for the selected package",
+                        "expected an ordinary Rustdoc HTML directory for the selected workspace",
                     ),
                 ));
+            }
+            let sources = rendered.join("src");
+            match fs::remove_dir_all(&sources) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(sandbox_path_error(
+                        config,
+                        "remove generated Rustdoc source pages",
+                        &sources,
+                        error,
+                    ));
+                }
             }
             let retained = cargo_scratch(config, Some(project))?;
             fs::rename(&rendered, retained.path().join("html")).map_err(|error| {
@@ -2584,9 +2604,32 @@ pub(crate) fn public_rustdoc(
                     error,
                 )
             })?;
-            Ok(retained)
+            Ok(Some(retained))
         },
     )
+}
+
+fn cargo_doc_has_no_library(result: &ExecutionResult) -> bool {
+    if result.output.status.code() != Some(101)
+        || result.timed_out
+        || result.output_limit_exceeded
+        || result.process_limit_exceeded()
+    {
+        return false;
+    }
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    let Some(line) = stderr.trim_end().lines().next_back() else {
+        return false;
+    };
+    let valid_name = |name: &str| {
+        !name.is_empty() && !name.contains(|ch: char| ch.is_whitespace() || ch == '`' || ch == ',')
+    };
+    line.strip_prefix("error: no library targets found in package `")
+        .and_then(|name| name.strip_suffix('`'))
+        .is_some_and(valid_name)
+        || line
+            .strip_prefix("error: no library targets found in packages: ")
+            .is_some_and(|names| names.split(", ").all(valid_name))
 }
 
 fn locate_system_binary(name: &str, runner: &str) -> Result<PathBuf> {
@@ -2716,7 +2759,7 @@ pub(crate) fn check_rust_test_baseline(
                     .map_or(Ok(()), |reason| Err(unavailable(reason)));
             }
             let started = Instant::now();
-            let run = |timeout, parallelism| {
+            let run = |request: &OfflineCargoVerification<'_>, timeout, parallelism| {
                 execute_offline_cargo_request(
                     config,
                     request,
@@ -2731,33 +2774,51 @@ pub(crate) fn check_rust_test_baseline(
                     Some(&cancellation),
                 )
             };
-            let mut result = run(timeout, CargoParallelism::Normal)?;
+            let mut parallelism = CargoParallelism::Normal;
+            let mut result = run(request, timeout, parallelism)?;
+            if result.cancelled || sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
             let remaining = timeout.saturating_sub(started.elapsed());
             if result.process_limit_exceeded() && !remaining.is_zero() {
                 reset_cargo_home_mountpoint(request.scratch_host_dir)?;
-                result = run(remaining, CargoParallelism::Serial)?;
+                parallelism = CargoParallelism::Serial;
+                result = run(request, remaining, parallelism)?;
             }
             if result.cancelled || sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            let mut retry_scratch = None;
             if let Some(cause) = compiler_crash_cause(&result)
-                && !remaining.is_zero()
+                && started.elapsed() < timeout
             {
-                // A compiler crash (rustc/LLVM killed by a signal) is a
-                // transient environment failure, not a project verdict: it
-                // frequently follows a corrupted incremental scratch. Retry
-                // once from a clean scratch before fencing the component.
-                tracing::warn!(
-                    "Rust verification baseline hit a compiler crash ({cause}); retrying once from a clean scratch"
-                );
-                reset_cargo_home_mountpoint(request.scratch_host_dir)?;
-                result = run(remaining, CargoParallelism::Normal)?;
+                let scratch = cargo_scratch(config, Some(project_root))?;
+                let remaining = timeout.saturating_sub(started.elapsed());
+                if !remaining.is_zero() {
+                    tracing::warn!(
+                        "Rust verification baseline hit a compiler crash ({cause}); retrying once from a clean scratch"
+                    );
+                    result = run(
+                        &OfflineCargoVerification {
+                            scratch_host_dir: scratch.path(),
+                            ..request.clone()
+                        },
+                        remaining,
+                        parallelism,
+                    )?;
+                    retry_scratch = Some(scratch);
+                }
+            }
+            if result.cancelled || sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
             }
             if let Some(reason) = cargo_storage_exhaustion(&result) {
                 let evidence = retain(&result);
                 return Err(storage_blocker(
                     config,
-                    request.scratch_host_dir,
+                    retry_scratch
+                        .as_ref()
+                        .map_or(request.scratch_host_dir, tempfile::TempDir::path),
                     &format!("{reason}{evidence}"),
                 ));
             }
@@ -2786,13 +2847,11 @@ fn rust_test_baseline_failure(result: &ExecutionResult) -> Option<String> {
         Some("the test command exceeded the sandbox output limit".into())
     } else if result.process_limit_exceeded() {
         Some("the test command exceeded the sandbox process/thread limit".into())
+    } else if let Some(cause) = compiler_crash_cause(result) {
+        Some(cause.into())
     } else if let Some(signal) = rust_test_baseline_signal(&result.output) {
         Some(if signal == nix::libc::SIGXFSZ {
             "a test process was killed by the file-size limit (SIGXFSZ)".into()
-        } else if signal == nix::libc::SIGSEGV {
-            format!(
-                "a verification process was terminated by a signal (signal: {signal}, SIGSEGV); this usually indicates a compiler crash - retry once, and if it recurs increase the compiler stack with RUST_MIN_STACK (e.g. 16777216)"
-            )
         } else {
             format!("a verification process was terminated by a signal (signal: {signal})")
         })
@@ -2895,38 +2954,51 @@ fn compiler_crash_cause(result: &ExecutionResult) -> Option<&'static str> {
     if result.timed_out || result.output_limit_exceeded || result.process_limit_exceeded() {
         return None;
     }
-    match rust_test_baseline_signal(&result.output) {
-        Some(nix::libc::SIGSEGV) => Some("rustc terminated by SIGSEGV (compiler crash)"),
-        Some(nix::libc::SIGABRT) => Some("rustc terminated by SIGABRT (compiler crash)"),
-        _ => None,
-    }
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    rust_test_baseline_child_signals(&result.output, &stderr).find_map(|(command, signal)| {
+        if command.split_ascii_whitespace().next() != Some("/rust/runtime/bin/rustc") {
+            return None;
+        }
+        match signal {
+            nix::libc::SIGSEGV => Some("rustc terminated by SIGSEGV (compiler crash)"),
+            nix::libc::SIGABRT => Some("rustc terminated by SIGABRT (compiler crash)"),
+            _ => None,
+        }
+    })
 }
 
 fn rust_test_baseline_signal(output: &std::process::Output) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
 
-    if let Some(signal) = output.status.signal() {
-        return Some(signal);
-    }
-    if output.status.code() != Some(101) {
-        return None;
-    }
+    output.status.signal().or_else(|| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        rust_test_baseline_child_signals(output, &stderr)
+            .next()
+            .map(|(_, signal)| signal)
+    })
+}
+
+fn rust_test_baseline_child_signals<'a>(
+    output: &std::process::Output,
+    stderr: &'a str,
+) -> impl Iterator<Item = (&'a str, i32)> {
     // Cargo uses the same exit code for a killed child and a failed assertion.
-    String::from_utf8_lossy(&output.stderr)
+    stderr
         .lines()
-        .find_map(|line| {
+        .filter(move |_| output.status.code() == Some(101))
+        .filter_map(|line| {
             let line = line.trim_start();
             let process = line
                 .strip_prefix("process didn't exit successfully: `")
                 .or_else(|| line.strip_prefix("process did not exit successfully: `"))?;
-            let (_, signal) = process.rsplit_once("` (signal: ")?;
+            let (command, signal) = process.rsplit_once("` (signal: ")?;
             let number = signal
                 .strip_suffix(')')?
                 .split([',', ' '])
                 .next()?
                 .parse()
                 .ok()?;
-            (number > 0).then_some(number)
+            (number > 0).then_some((command, number))
         })
 }
 
@@ -4338,6 +4410,33 @@ mod tests {
     }
 
     #[test]
+    fn public_rustdoc_recognizes_cli_only_workspaces_without_hiding_build_errors() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let failed = |stderr: &str, timed_out| ExecutionResult {
+            output: std::process::Output {
+                status: std::process::ExitStatus::from_raw(101 << 8),
+                stdout: Vec::new(),
+                stderr: stderr.as_bytes().to_vec(),
+            },
+            timed_out,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let single = "error: no library targets found in package `first`\n";
+        assert!(cargo_doc_has_no_library(&failed(single, false)));
+        assert!(cargo_doc_has_no_library(&failed(
+            "warning: workspace configuration\nerror: no library targets found in packages: first, second\n",
+            false,
+        )));
+        assert!(!cargo_doc_has_no_library(&failed(single, true)));
+        assert!(!cargo_doc_has_no_library(&failed(
+            &format!("{single}error: could not document `peer`\n"),
+            false,
+        )));
+    }
+
+    #[test]
     fn rust_test_baseline_distinguishes_cargo_child_signals_from_assertions() {
         use std::os::unix::process::ExitStatusExt;
 
@@ -4363,6 +4462,20 @@ mod tests {
             rust_test_baseline_failure(&result)
                 .is_some_and(|reason| reason.contains(&format!("signal: {}", nix::libc::SIGSEGV))),
         );
+        assert_eq!(compiler_crash_cause(&result), None);
+        result.output.stderr = String::from_utf8_lossy(&result.output.stderr)
+            .replace(
+                "/target/fixture",
+                "/rust/runtime/bin/rustc --crate-name fixture",
+            )
+            .into_bytes();
+        assert_eq!(
+            compiler_crash_cause(&result),
+            Some("rustc terminated by SIGSEGV (compiler crash)")
+        );
+        result.timed_out = true;
+        assert_eq!(compiler_crash_cause(&result), None);
+        result.timed_out = false;
 
         result.output.stderr = b"assertion failed: expected `(signal: 11, SIGSEGV)`\n".to_vec();
         result.output.stdout =

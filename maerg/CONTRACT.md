@@ -43,6 +43,13 @@ all capitals.
 
 ## Provided interfaces
 
+See the [Maerg Rust API](../target/doc/maerg/index.html) for exported types
+and signatures. Use `cli::execute` for command dispatch without spawning
+another Kvist process. Use project inspection to locate the component and
+the task entry points to advance it; parsing a queue or inspecting a dry run
+does not authorize effects or complete verification. The shell and MCP
+surfaces below describe the same authority boundaries for operators and tools.
+
 ### Primary User Interfaces
 
 1. **`kvist` (Krona Workspace TUI)**:
@@ -567,8 +574,9 @@ dispatch without treating an ordinary assertion failure as a lane outage.
 The protected Rust authoring broker exposes declared local dependencies under
 `/workspace/dependencies/cargo-local`. Public-contract authors get a separate
 read-only `/workspace/dependencies/public-api` HTML view from the selected
-component snapshot. Generated Rustdoc signatures complement behavioral
-clauses; links to source pages do not resolve in that view.
+workspace snapshot, including the dependency reference. Rust implementation,
+test and review tasks can also use this view. The clean-slate observation step
+is unchanged. Links to generated source pages do not resolve in this view.
 
 1. **Role Authority Separation**:
    - `navigator`: Read-only project exploration; no write access to code.

@@ -19,7 +19,7 @@ fn run_kvist(arguments: &[&str]) -> Output {
 
 fn valid_queue(requirements_revision: &str, tasks: &str) -> String {
     format!(
-        "schema_version: 1\ncomponent:\n  requirements_revision: {requirements_revision}\n  contract_revision: sha256:54b07fd8cbfb911f7e8546854b49944eb499429ea14cf302c2cba0f64238b98c\n  design_revision: sha256:6d6579ce1b018dce3b34e87afd72b494d27692ada8d54003b0a10ecd74abed17\n  parent_contract: null\n  revalidation:\n    state: current\n    checked_at: 2026-08-16T12:19:23Z\n    stale_since: null\n    causes: []\ntasks:{tasks}\n"
+        "schema_version: 1\ncomponent:\n  requirements_revision: {requirements_revision}\n  contract_revision: sha256:5b1ca85f5cf281a47758174810ce1feb11d2a399a7aab2c965f99ba00abb27de\n  design_revision: sha256:6d6579ce1b018dce3b34e87afd72b494d27692ada8d54003b0a10ecd74abed17\n  parent_contract: null\n  revalidation:\n    state: current\n    checked_at: 2026-08-16T12:19:23Z\n    stale_since: null\n    causes: []\ntasks:{tasks}\n"
     )
 }
 

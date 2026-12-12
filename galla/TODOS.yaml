@@ -2428,3 +2428,64 @@ tasks:
       completed_at: "2026-12-08T20:37:43Z"
     blocked_reason: null
     recovery_state: null
+  - id: public-api-reference-implementation
+    item: public-api-reference
+    title: Document Galla's public Rust API
+    description: "Start at src/lib.rs and follow the public protocol, validation, and runner interfaces. Resolve missing-docs diagnostics and document request fields, authority limits, failure cases, and what validation cannot attest."
+    context: "Keep wire behavior unchanged. Rustdoc describes the exported items; CONTRACT.md owns the request lifecycle and enforcement guarantees."
+    purpose: Make the protocol library usable without reading its source.
+    expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Galla's temporary CI allowance with the accepted delivery."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-contract-test
+    item: public-api-reference
+    title: Reconcile Galla's consumer contract with the reference
+    description: "After backfill, compare public Rustdoc with CONTRACT.md. Request exact operator-approved edits for duplicate declarations or missing validation-to-execution guidance, then independently verify deny-only request admission."
+    context: "Start with contract_deny_egress. Keep intent edits in the intent workflow and preserve existing assertions."
+    purpose: Verify the documented distinction between request validation and authorization.
+    expected_outcome: "The linked contract explains integration without copying signatures; the external admission case passes."
+    kind: contract-test
+    status: pending
+    depends_on: [public-api-reference-implementation]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    regression_tests: [contract_deny_egress]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-source-review
+    item: public-api-reference
+    title: Review Galla's Rustdoc coverage and accuracy
+    description: "Check protocol field descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
+    context: "Review source and published API only; do not certify intent."
+    purpose: Check documentation quality beyond the lint.
+    expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
+    kind: source-review
+    status: pending
+    depends_on: [public-api-reference-contract-test]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-security-audit
+    item: public-api-reference
+    title: Audit Galla API examples and authority claims
+    description: "Check that docs and examples do not confuse request validity, approved grants, and actual sandbox enforcement."
+    context: "Inspect documented usage against source and tests without changing either."
+    purpose: Prevent misleading use of the runner boundary.
+    expected_outcome: "Any unsupported authority claim is cited for remediation."
+    kind: security-audit
+    status: pending
+    depends_on: [public-api-reference-source-review]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-compliance-review
+    item: public-api-reference
+    title: Reassess Galla's updated consumer contract
+    description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
+    context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
+    purpose: Recheck compliance after documentation and contract reconciliation.
+    expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
+    kind: compliance-review
+    status: pending
+    depends_on: [public-api-reference-security-audit]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}

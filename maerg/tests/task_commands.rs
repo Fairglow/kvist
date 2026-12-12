@@ -13,7 +13,7 @@ mod phase4;
 const GENERATED_REQUIREMENTS_REVISION: &str =
     "sha256:bd53663c2dc76fdcbe58b111c0174a7550a3e3fe773a1c3e4a14196c1089dfa0";
 const GENERATED_CONTRACT_REVISION: &str =
-    "sha256:54b07fd8cbfb911f7e8546854b49944eb499429ea14cf302c2cba0f64238b98c";
+    "sha256:5b1ca85f5cf281a47758174810ce1feb11d2a399a7aab2c965f99ba00abb27de";
 const GENERATED_DESIGN_REVISION: &str =
     "sha256:6d6579ce1b018dce3b34e87afd72b494d27692ada8d54003b0a10ecd74abed17";
 
@@ -3284,25 +3284,46 @@ fn workspace_authoring_does_not_preload_large_task_prose_during_preflight() {
 #[cfg(target_os = "linux")]
 fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
     use maerg::task_queue::TaskStatus;
-    for uncertain in [false, true] {
+    for (name, uncertain) in [
+        ("unknown_tool", false),
+        ("read_file", false),
+        ("mixed", false),
+        ("write_file", true),
+    ] {
+        let read_only = name == "read_file";
         let gateway = MockGateway::serve(
             move |body| {
                 if !String::from_utf8_lossy(body).contains("`one-write-tests`") {
                     return gateway_text_body("Independent work complete.");
                 }
-                let name = if uncertain {
-                    "write_file"
-                } else {
-                    "unknown_tool"
+                let call = |id, name, args: serde_json::Value| {
+                    serde_json::json!({
+                        "id":id,"type":"function",
+                        "function":{"name":name,"arguments":args.to_string()}
+                    })
                 };
-                let args =
-                    serde_json::json!({"destination":"tests/fixture.rs","content":"fixture"});
+                let read = || {
+                    call(
+                        "refused-read",
+                        "read_file",
+                        serde_json::json!({"path":"../outside-component.rs"}),
+                    )
+                };
+                let write = |tool| {
+                    call(
+                        "proposed-write",
+                        tool,
+                        serde_json::json!({"destination":"tests/fixture.rs","content":"fixture"}),
+                    )
+                };
+                let calls = match name {
+                    "read_file" => vec![read()],
+                    "mixed" => vec![read(), write("write_file")],
+                    tool => vec![write(tool)],
+                };
                 serde_json::json!({"model":"fixture","choices":[{
                     "index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
-                    "content":"","tool_calls":[{
-                        "id":"refused-or-uncertain","type":"function",
-                        "function":{"name":name,"arguments":args.to_string()}
-                    }]}
+                    "content":"","tool_calls":calls}
                 }]})
                 .to_string()
             },
@@ -3317,9 +3338,17 @@ fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
         fs::write(&path, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
 
         let output = run_kvist(&project, &["task", "run"]);
-        assert_eq!(output.status.success(), !uncertain, "{output:?}");
+        assert_eq!(output.status.success(), !uncertain, "{name}: {output:?}");
         let tasks = read();
-        assert_eq!(tasks.tasks[0].status, TaskStatus::Blocked);
+        assert_eq!(
+            tasks.tasks[0].status,
+            if read_only {
+                TaskStatus::Pending
+            } else {
+                TaskStatus::Blocked
+            },
+            "{name}: {output:?}",
+        );
         assert_eq!(tasks.tasks[1].status, TaskStatus::Pending);
         assert_eq!(
             tasks.tasks[4].status,
@@ -3331,9 +3360,12 @@ fn workspace_authoring_continues_after_refusal_but_not_uncertain_effects() {
         );
         assert_eq!(
             project.path().join("agent-sandbox-request.json").exists(),
-            uncertain
+            uncertain,
+            "{name}: {output:?}"
         );
-        if !uncertain {
+        if read_only {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("Deferred until a later run"));
+        } else if !uncertain {
             let reason = tasks.tasks[0].blocked_reason.as_deref().unwrap();
             assert!(
                 reason.contains("proposal correction allowance exhausted"),

@@ -5,7 +5,7 @@
 //! with a deny-by-default, total policy, emitting only capability-bound
 //! `CheckedIntent`s while recording every dropped intent as durable evidence.
 //! Authorized effects are applied exclusively by the in-sandbox effect applier in
-//! [`apply`](self::apply), which re-validates each [`CheckedIntent`] and writes
+//! [`apply`], which re-validates each [`CheckedIntent`] and writes
 //! without following symbolic links. A dropped intent is recorded, never executed:
 //! it becomes no sandbox effect and no filesystem change.
 //!
@@ -16,8 +16,7 @@
 //! propose; anything outside it is dropped, so a change to the set of allowed agent
 //! actions is a change to *this* code and its tests, never to an untrusted agent.
 //! There is no external spec to sync with, and agents cannot extend the set
-//! themselves. [`classify_intent`](classify_intent) is the single funnel every
-//! proposed action passes through.
+//! themselves. A single classifier handles every proposed action.
 //!
 //! ## Tool semantics
 //!
@@ -464,16 +463,13 @@ pub(crate) fn authorize_turn_with_context(
     documents: &BTreeMap<&str, String>,
     dependencies: &DependencySources,
 ) -> AuthoringPlan {
-    let no_dependencies = DependencySources::default();
-    let dependencies = dependencies
-        .for_scope(policy.flat_contract_suite)
-        .unwrap_or(&no_dependencies);
+    let dependencies = dependencies.for_scope(policy.flat_contract_suite);
     let mut plan = authorize_with_context(
         component_root,
         &turn.tool_intents,
         policy,
         documents,
-        dependencies,
+        &dependencies,
     );
 
     let mut retained_drops = Vec::new();
@@ -529,10 +525,7 @@ pub(crate) fn check_required_read(
     documents: &BTreeMap<&str, String>,
     dependencies: &DependencySources,
 ) -> Result<(), String> {
-    let no_dependencies = DependencySources::default();
-    let dependencies = dependencies
-        .for_scope(policy.flat_contract_suite)
-        .unwrap_or(&no_dependencies);
+    let dependencies = dependencies.for_scope(policy.flat_contract_suite);
     let intent = ToolIntent {
         id: "required-input".into(),
         provider_id: None,
@@ -544,7 +537,7 @@ pub(crate) fn check_required_read(
         &intent,
         policy,
         documents,
-        dependencies,
+        &dependencies,
         &mut search::Budget::default(),
     ) {
         BrokerOutcome::Read(read) if read.outcome == ReadOutcome::Inspection => Ok(()),

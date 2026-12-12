@@ -3796,3 +3796,64 @@ tasks:
     blocked_reason: null
     recovery_state: null
     disposition: reset
+  - id: public-api-reference-implementation
+    item: public-api-reference
+    title: Document Sav's public Rust API
+    description: "Start at src/lib.rs and follow public runtime, provider, and supervision re-exports. Resolve missing-docs diagnostics and document session lifecycle, cancellation, failure semantics, and observation delivery."
+    context: "Do not change transport behavior. Put item-level usage in Rustdoc and cross-call host obligations in CONTRACT.md."
+    purpose: Make Sav embeddable without reading provider or runtime source.
+    expected_outcome: "The public library builds with missing_docs denied, and offline examples pass. The operator removes Sav's temporary CI allowance with the accepted delivery."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-contract-test
+    item: public-api-reference
+    title: Reconcile Sav's consumer contract with the reference
+    description: "After backfill, compare public Rustdoc with CONTRACT.md. Request exact operator-approved edits for duplicate declarations or missing profile/session workflow guidance. Independently verify local control endpoint privacy."
+    context: "Start with local_control_endpoint_is_private_and_outside_checkout. Keep intent edits in the intent workflow and preserve existing assertions."
+    purpose: Verify a documented Sav supervision guarantee.
+    expected_outcome: "The linked contract explains embedding without copying signatures; the external endpoint case passes."
+    kind: contract-test
+    status: pending
+    depends_on: [public-api-reference-implementation]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    regression_tests: [local_control_endpoint_is_private_and_outside_checkout]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-source-review
+    item: public-api-reference
+    title: Review Sav's Rustdoc coverage and accuracy
+    description: "Check descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
+    context: "Review source and published API only; do not certify intent."
+    purpose: Check documentation quality beyond the lint.
+    expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
+    kind: source-review
+    status: pending
+    depends_on: [public-api-reference-contract-test]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-security-audit
+    item: public-api-reference
+    title: Audit Sav API examples and authority claims
+    description: "Check that examples do not expose credentials or represent agent observations as authorization to run host tools."
+    context: "Inspect documented usage against source and tests without changing either."
+    purpose: Keep provider and host authority clearly separated.
+    expected_outcome: "Any unsupported authority or credential-handling claim is cited for remediation."
+    kind: security-audit
+    status: pending
+    depends_on: [public-api-reference-source-review]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-compliance-review
+    item: public-api-reference
+    title: Reassess Sav's updated consumer contract
+    description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
+    context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
+    purpose: Recheck compliance after documentation and contract reconciliation.
+    expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
+    kind: compliance-review
+    status: pending
+    depends_on: [public-api-reference-security-audit]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}

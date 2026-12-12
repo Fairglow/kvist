@@ -537,8 +537,13 @@ retain authored work for reverification without another model edit.
    Protected Rust implementation and white-box test authors MUST also see
    declared local path dependencies, including inherited and transitive paths,
    from the exact selected checkout. Workspace membership alone is not a grant.
-   Rust public-contract authors MUST receive the subject's generated public
-   Rustdoc HTML, not its source pages, dependency sources or build scratch.
+   Every protected Rust task MUST be able to inspect generated public Rustdoc
+   HTML for the selected workspace and the dependencies Cargo documents for
+   that build, offline from the approved lockfile. The HTML view MUST NOT
+   expose generated source pages, build scratch, or resolvable links into either.
+   Public-contract authors and compliance comparators MUST NOT receive source
+   through this view. The clean-slate observer MUST NOT receive the reference
+   as intent input. Verification-only retries need no documentation handoff.
 6. **Read argument recovery**: A successfully delivered broker inspection
    MUST restore the bounded allowance for successive malformed read batches.
    Missing files, failed reads, rejected batches and context restarts MUST NOT

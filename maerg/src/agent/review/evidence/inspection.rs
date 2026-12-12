@@ -12,6 +12,32 @@ pub(super) enum Inspection {
     SearchFiles,
 }
 
+pub(super) fn public_api(
+    sources: &DependencySources,
+    operation: Inspection,
+    request: &EvidenceRequest,
+    redactions: &[String],
+) -> Value {
+    let (tool, key, value) = match operation {
+        Inspection::ListFiles => ("list_files", "prefix", json!(request.prefix)),
+        Inspection::ReadFile => (
+            "read_file",
+            "start_byte",
+            json!(request.start_byte.unwrap_or(0)),
+        ),
+        Inspection::SearchFiles => ("search_files", "query", json!(request.query)),
+    };
+    let arguments = [(key.to_owned(), value)].into_iter().collect();
+    let path = super::super::redact(&request.path, redactions);
+    match sources.review_api_page(tool, &request.path, arguments, redactions) {
+        Ok(page) if page.outcome == crate::authoring::ReadOutcome::Inspection => {
+            json!({"path":path,"content":super::super::redact(&page.content, redactions)})
+        }
+        Ok(page) => json!({"path":path,"error":super::super::redact(&page.content, redactions)}),
+        Err(error) => json!({"path":path,"error":super::super::redact(&error, redactions)}),
+    }
+}
+
 pub(super) fn inspect(
     evidence: &ReviewEvidence,
     operation: Inspection,
@@ -126,6 +152,41 @@ fn page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparator_reads_public_api_without_source_or_observer_access() {
+        let stage = tempfile::tempdir().unwrap();
+        let html = stage.path().join("html");
+        std::fs::create_dir_all(html.join("peer")).unwrap();
+        std::fs::create_dir_all(html.join("src/peer")).unwrap();
+        std::fs::write(html.join("peer/index.html"), "public contract API").unwrap();
+        std::fs::write(html.join("src/peer/lib.rs.html"), "private implementation").unwrap();
+        let mut sources = DependencySources::default();
+        sources.add_public_api(stage).unwrap();
+        let comparator = ReviewEvidence::new(BTreeMap::new()).with_public_api(&sources);
+        let observer = ReviewEvidence::new(BTreeMap::new()).with_source_inspection();
+        let read = |evidence: &ReviewEvidence, path: String| {
+            evidence.excerpt(
+                &serde_json::from_value(json!({"operation":"read_file","path":path})).unwrap(),
+                &[],
+            )
+        };
+        let api = format!("{PUBLIC_API_ROOT}/peer/index.html");
+        assert!(
+            read(&comparator, api.clone())["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("public contract API"))
+        );
+        assert!(read(&observer, api)["error"].is_string());
+        assert!(
+            read(
+                &comparator,
+                format!("{PUBLIC_API_ROOT}/src/peer/lib.rs.html")
+            )["error"]
+                .is_string()
+        );
+        assert!(read(&comparator, "src/lib.rs".into())["error"].is_string());
+    }
 
     #[test]
     fn source_inspection_finds_unindexed_files_and_reads_to_end_without_granting_intent() {

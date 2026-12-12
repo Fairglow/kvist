@@ -81,7 +81,12 @@ provided boundary, explicit non-responsibilities, and owned state.]
 ## Provided interfaces
 
 [For each provided interface, record a stable ID and version, interface kind,
-operations or messages, callers, inputs, outputs, and observable side effects.]
+supported consumers, usage workflows, and observable effects. Link the
+generated public API reference, when applicable. For Rust, use the crate's
+Rustdoc index for signatures and item-level usage; this contract explains how
+to compose operations and which guarantees consumers may rely on. Do not copy
+declarations or API inventories. Use the interface's native definition for
+syntax and data shape when one exists.]
 
 ## Required interfaces
 

@@ -1960,6 +1960,7 @@ fn execute_agent_inner(
         } else if can_inspect_dependencies {
             task_context.add_dependency_sources(dependency_sources, execution_prompt)?;
         }
+        task_context.add_public_api(dependency_sources, execution_prompt)?;
         if let Some(repair) = &repair {
             task_context.add_verification_diagnostics(repair)?;
         } else if let Some(guidance) = refinement_guidance.as_deref() {
@@ -2857,9 +2858,9 @@ fn execute_agent_inner(
                     true,
                 )?;
                 if exhausted {
-                    let read_only = plan.dropped.iter().all(|dropped| {
+                    let read_only = turn.tool_intents.iter().all(|intent| {
                         matches!(
-                            dropped.tool.as_str(),
+                            intent.name.as_str(),
                             "read_file" | "list_files" | "search_files"
                         )
                     });
@@ -2870,7 +2871,7 @@ fn execute_agent_inner(
                         information_blocked = true;
                         stalled_authoring = true;
                         let deferred = format!(
-                            "Protected proposal correction allowance exhausted: {reason}\n\nAll refused intents were read-only lookups; the protected boundary already names an approved readable location. Defer for scoped architect guidance identifying that location rather than retrying the refused read."
+                            "Protected proposal correction allowance exhausted: {reason}\n\nThis batch contained only read-only lookups. Defer for scoped architect guidance on the approved path or missing input rather than retrying the refused read."
                         );
                         return Ok(Some(TurnFailure::blocked_information(deferred)));
                     }

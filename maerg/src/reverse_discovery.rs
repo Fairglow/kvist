@@ -380,8 +380,10 @@ review.
 
 ## Provided interfaces
 
-The following public symbols were observed. They are not yet an approved
-consumer contract:
+The following inventory is discovery evidence, not an approved consumer
+contract. Replace it with links to the generated public API reference and
+consumer workflows and guarantees before acceptance. For Rust libraries,
+keep declarations and item-level usage in Rustdoc:
 
 {exports}
 

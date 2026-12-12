@@ -133,6 +133,11 @@ jobs:
       - name: Test workspace documentation
         run: cargo test --offline --locked --workspace --all-features --doc
 
+      - name: Build and check public API documentation
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+        run: python3 tools/check_public_api_docs.py
+
       - name: Test the Maerg host lane
         if: ${{ !cancelled() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') }}
         run: |

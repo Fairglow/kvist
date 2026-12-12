@@ -179,7 +179,7 @@ constraint set injected into component work.
 const ROOT_TODOS: &str = r#"schema_version: 1
 component:
   requirements_revision: sha256:bd53663c2dc76fdcbe58b111c0174a7550a3e3fe773a1c3e4a14196c1089dfa0
-  contract_revision: sha256:54b07fd8cbfb911f7e8546854b49944eb499429ea14cf302c2cba0f64238b98c
+  contract_revision: sha256:5b1ca85f5cf281a47758174810ce1feb11d2a399a7aab2c965f99ba00abb27de
   design_revision: sha256:6d6579ce1b018dce3b34e87afd72b494d27692ada8d54003b0a10ecd74abed17
   parent_contract: null
   revalidation:
@@ -327,8 +327,17 @@ mod tests {
 
     #[test]
     fn todo_template_uses_the_current_schema_and_is_valid() {
+        use sha2::{Digest, Sha256};
+
         assert!(ROOT_TODOS.starts_with("schema_version: 1\n"));
-        crate::task_queue::parse(ROOT_TODOS).expect("valid TODO queue template");
+        let queue = crate::task_queue::parse(ROOT_TODOS).expect("valid TODO queue template");
+        assert_eq!(
+            queue.component.contract_revision,
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(COMPONENT_CONTRACT_TEMPLATE))
+            )
+        );
     }
 
     #[test]

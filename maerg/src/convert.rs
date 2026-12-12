@@ -445,7 +445,9 @@ supported consumers require human confirmation.
 ## Provided interfaces
 
 No consumer-visible interface is inferred from manifest metadata. Inspect
-public source behavior independently and define stable interface IDs.
+public behavior independently and define stable interface IDs. For a Rust
+library, link its generated public Rustdoc and explain how consumers use the
+API and which behaviors they may rely on; do not copy Rust declarations.
 
 ## Required interfaces
 

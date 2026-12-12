@@ -9,9 +9,13 @@ task, list `/workspace/dependencies` with `list_files`, then inspect the
 locally provisioned locked package with `read_file` or `search_files`. This
 view is read-only. Do not consult online registries or guess a dependency API.
 For Rust path dependencies, look under `/workspace/dependencies/cargo-local`.
-Public-contract authors instead use `/workspace/dependencies/public-api` for
-generated Rustdoc HTML and `CONTRACT_TEST_HARNESS.json` for executable and
-fixture wiring. Source links in this view are not available.
+Protected Rust tasks use `/workspace/dependencies/public-api` for generated
+workspace and dependency Rustdoc HTML. Published signatures and item-level
+usage live in Rustdoc; `CONTRACT.md` links the reference and explains consumer
+workflows and guarantees. Document new and changed public items during
+implementation, before independent contract tests. Public-contract authors
+also use `CONTRACT_TEST_HARNESS.json` for executable and fixture wiring. They
+cannot read source, and source links do not resolve in the API view.
 
 ## Rust Build Environment
 

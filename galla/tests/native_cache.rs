@@ -624,22 +624,27 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
     support::require_outer_host();
 
     let root = tempfile::tempdir().unwrap();
-    for dir in ["app/src", "peer/src", "runtime", "scratch"] {
+    for dir in ["app/src", "other/src", "peer/src", "runtime", "scratch"] {
         fs::create_dir_all(root.path().join(dir)).unwrap();
     }
     for (path, contents) in [
         (
             "Cargo.toml",
-            "[workspace]\nmembers=['app','peer']\nresolver='3'\n",
+            "[workspace]\nmembers=['app','other']\nexclude=['peer']\nresolver='3'\n",
         ),
         (
             "Cargo.lock",
-            "version = 4\n[[package]]\nname='app'\nversion='0.1.0'\ndependencies=['peer']\n[[package]]\nname='peer'\nversion='0.1.0'\n",
+            "version = 4\n[[package]]\nname='app'\nversion='0.1.0'\ndependencies=['peer']\n[[package]]\nname='other'\nversion='0.1.0'\n[[package]]\nname='peer'\nversion='0.1.0'\n",
         ),
         (
             "app/Cargo.toml",
             "[package]\nname='app'\nversion='0.1.0'\nedition='2024'\n[dependencies]\npeer={path='../peer'}\n",
         ),
+        (
+            "other/Cargo.toml",
+            "[package]\nname='other'\nversion='0.1.0'\nedition='2024'\n",
+        ),
+        ("other/src/lib.rs", "//! Another workspace library.\n"),
         (
             "peer/Cargo.toml",
             "[package]\nname='peer'\nversion='0.1.0'\nedition='2024'\n",
@@ -712,6 +717,8 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
         "Cargo.lock",
         "app/Cargo.toml",
         "app/src",
+        "other/Cargo.toml",
+        "other/src",
         "peer/Cargo.toml",
         "peer/src",
     ] {
@@ -771,7 +778,8 @@ fn native_quality_runs_rust_tools_on_a_read_only_workspace_member() {
     let doc = root.path().join("scratch/target/doc");
     let api = fs::read_to_string(doc.join("app/fn.documented.html")).unwrap();
     assert!(api.contains("Public result from the peer."));
-    assert!(!doc.join("peer/index.html").exists());
+    assert!(doc.join("other/index.html").is_file());
+    assert!(doc.join("peer/index.html").is_file());
     assert!(!root.path().join("target").exists());
 }
 

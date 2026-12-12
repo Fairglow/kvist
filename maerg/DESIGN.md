@@ -169,8 +169,9 @@ administrative homes or grant dependency writes. Verification mounts the
 installed Node tree read-only at the workspace root so Node resolves it from
 nested components. For Cargo, intersect the declared local dependency closure
 with the filtered build projection of the selected checkout. A separate public
-API view admits only public Rustdoc HTML, with no source pages or build files
-and no external or local package source grants for the contract author.
+API view admits only public Rustdoc HTML, with no source pages or build files.
+The flat suite view filters every dependency alias except `public-api`, even
+when the authoring view includes locked dependency sources.
 
 ## Contextual sandbox failures
 
@@ -253,11 +254,16 @@ lookup. The broker and trusted effect applier address only immediate files in
 the selected suite as `tests/<file>`. The Cargo verification projection selects
 suite files individually; source evidence and Git checkpoints exclude
 descendant suites from a parent's ownership.
-Run the fixed offline, locked `cargo doc --no-deps` command in the read-only
-verification projection. Expose eligible HTML only through the broker, never
-the target directory, generated source tree, or Cargo diagnostics. Keep the
-documentation attempt-local and reject changes to the admitted inputs during
-generation.
+Run the fixed `cargo doc --offline --locked --workspace --all-features --lib`
+command in the read-only verification projection before Rust task inference.
+Cargo documents public libraries, not binary internals, and their enabled
+documentable dependencies for the current platform. A CLI-only package
+without a library target uses its CLI contract rather than a Rust API view.
+Remove the generated source tree in private scratch
+before retaining the output. Expose only eligible HTML through bounded,
+no-follow broker reads, never the target directory or Cargo diagnostics.
+Reject changes to the admitted inputs during generation. Review evidence
+uses the same read-only API view; the clean-slate source observer does not.
 
 For an architect handoff after a reconciled stall, supply only the flat-suite
 files named by the task along with approved intent and retained observations.

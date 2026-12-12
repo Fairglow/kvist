@@ -425,3 +425,64 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
+  - id: public-api-reference-implementation
+    item: public-api-reference
+    title: Document Roetter's public Rust API
+    description: "Start at src/lib.rs and follow the public rust modules and re-exports. Resolve missing-docs diagnostics and explain selector, catalogue, admission, and acquisition responsibilities and errors at their call sites."
+    context: "No API or behavior change; CONTRACT.md owns cross-call authority and cache guarantees."
+    purpose: Make Roetter's public Rust functions usable without reading source.
+    expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Roetter's temporary CI allowance with the accepted delivery."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-contract-test
+    item: public-api-reference
+    title: Reconcile Roetter's consumer contract with the reference
+    description: "After backfill, compare Rustdoc with CONTRACT.md. Request exact operator-approved edits for remaining API inventories or missing guidance on choosing the native or explicit export workflow. Independently verify the cache root selection guarantees."
+    context: "Start with test_roetter_xdg_cache_root_resolution. Keep intent edits in the intent workflow and preserve existing assertions."
+    purpose: Verify a documented cache selection workflow.
+    expected_outcome: "The linked contract explains integration without copying signatures; the external root-selection case passes."
+    kind: contract-test
+    status: pending
+    depends_on: [public-api-reference-implementation]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    regression_tests: [test_roetter_xdg_cache_root_resolution]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-source-review
+    item: public-api-reference
+    title: Review Roetter's Rustdoc coverage and accuracy
+    description: "Check descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
+    context: "Review source and published API only; do not certify intent."
+    purpose: Check documentation quality beyond the lint.
+    expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
+    kind: source-review
+    status: pending
+    depends_on: [public-api-reference-contract-test]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-security-audit
+    item: public-api-reference
+    title: Audit Roetter API examples and authority claims
+    description: "Check that examples keep operator-selected paths and acquisition authority distinct from offline catalogue results."
+    context: "Inspect documented usage against source and tests without changing either."
+    purpose: Prevent misleading use of cache and acquisition boundaries.
+    expected_outcome: "Any unsupported authority claim is cited for remediation."
+    kind: security-audit
+    status: pending
+    depends_on: [public-api-reference-source-review]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-compliance-review
+    item: public-api-reference
+    title: Reassess Roetter's updated consumer contract
+    description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
+    context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
+    purpose: Recheck compliance after documentation and contract reconciliation.
+    expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
+    kind: compliance-review
+    status: pending
+    depends_on: [public-api-reference-security-audit]
+    requirements: ["CONTRACT.md#provided-interfaces"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}

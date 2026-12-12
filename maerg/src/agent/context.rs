@@ -13,7 +13,9 @@ use nix::{
 use super::AgentExecutionRequest;
 use crate::{
     KvistError, Result,
-    authoring::dependencies::{DependencySources, ROOT as DEPENDENCY_ROOT},
+    authoring::dependencies::{
+        DependencySources, PUBLIC_API, PUBLIC_API_ROOT, ROOT as DEPENDENCY_ROOT,
+    },
     component_documents::MAX_COMPONENT_DOCUMENT_BYTES,
     task_commands::MAX_ATTEMPT_JOURNAL_BYTES,
 };
@@ -52,7 +54,10 @@ impl TaskContext {
         dependencies: &DependencySources,
         prompt: &str,
     ) -> Result<()> {
-        let aliases = dependencies.aliases().collect::<Vec<_>>();
+        let aliases = dependencies
+            .aliases()
+            .filter(|alias| *alias != PUBLIC_API)
+            .collect::<Vec<_>>();
         if aliases.is_empty() {
             return Ok(());
         }
@@ -85,6 +90,25 @@ impl TaskContext {
                 .push_str(&format!("\n- `{DEPENDENCY_ROOT}/{alias}`: {layout}."));
         }
         self.message_bytes = check_message_size(&self.system, prompt)?;
+        Ok(())
+    }
+
+    pub(super) fn add_public_api(
+        &mut self,
+        dependencies: &DependencySources,
+        prompt: &str,
+    ) -> Result<()> {
+        if dependencies.aliases().any(|alias| alias == PUBLIC_API) {
+            self.system.push_str(&format!(
+                "\nUse `list_files` and `read_file` under `{PUBLIC_API_ROOT}` for generated \
+                 public Rustdoc HTML for the workspace and its dependencies. Start at \
+                 `<crate>/index.html`; use byte paging for large pages. Rustdoc provides \
+                 signatures and item-level usage; CONTRACT.md describes workflows and guarantees. \
+                 Source links do not resolve. When implementing Rust APIs, document new and \
+                 changed public items, including applicable errors, panics, and safety requirements."
+            ));
+            self.message_bytes = check_message_size(&self.system, prompt)?;
+        }
         Ok(())
     }
 
@@ -132,9 +156,7 @@ impl TaskContext {
              For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
              isolated temporary working directory and controlled inputs; assert exit status, output \
              and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \
-             commands and fixture inputs. List `/workspace/dependencies/public-api` and read the \
-             generated public Rustdoc HTML for Rust APIs. Read large HTML pages with `start_byte: 0` \
-             and continuations. Source links are intentionally unavailable. This view cannot read \
+             commands and fixture inputs. This view cannot read \
              component source, internal tests, or the manifest. If a fixture is not described, request that input \
              rather than guessing or searching implementation."
         ));

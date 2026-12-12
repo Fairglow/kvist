@@ -85,7 +85,7 @@ pub enum CapabilityState {
 impl CapabilityState {
     /// Whether this state permits the capability to be used by the runtime.
     ///
-    /// Only [`PolicyEnabled`] grants use; [`Advertised`] and [`Tested`] are
+    /// Only [`Self::PolicyEnabled`] grants use; [`Self::Advertised`] and [`Self::Tested`] are
     /// evidence tiers that the host may consult before enabling.
     pub const fn enabled(self) -> bool {
         matches!(self, Self::PolicyEnabled)

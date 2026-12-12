@@ -1556,6 +1556,36 @@ pub(super) fn execute_review(
     options: ReviewOptions<'_>,
 ) -> Result<crate::agent::AgentRunResult> {
     let redactions = evidence_redactions(config);
+    let mut public_api = crate::authoring::dependencies::DependencySources::default();
+    if is_rust_verification(source_tree.project_dir) {
+        let sandbox =
+            config
+                .sandbox
+                .as_ref()
+                .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
+                    reason: "sandbox configuration is absent".into(),
+                })?;
+        let runner = crate::sandbox::runner_identity(sandbox, &context.project_dir, config.vcs)?;
+        if runner.digest != options.probe.runner_digest {
+            return Err(KvistError::SandboxUnavailable {
+                runner: sandbox.runner.clone(),
+                reason: "the Rustdoc runner changed after the approved capability probe".into(),
+            });
+        }
+        add_task_public_api(
+            context,
+            config,
+            sandbox,
+            crate::vendor_command::ProtectedCargoAdmission {
+                vcs: config.vcs,
+                runner: &runner,
+                backend: &options.probe.backend,
+                policy_identity: options.policy_identity,
+            },
+            source_tree,
+            &mut public_api,
+        )?;
+    }
     let attempt_id = options.attempt_id;
     let artifact = review_artifact_key(
         &task.id,
@@ -1621,7 +1651,11 @@ pub(super) fn execute_review(
             source.add("component_path", serde_json::json!(context.component_path));
             (
                 None,
-                session.request_review(phase, &mut source, Some(task))?,
+                session.request_review(
+                    phase,
+                    &mut source.with_public_api(&public_api),
+                    Some(task),
+                )?,
             )
         } else {
             let mut observed =
@@ -1720,8 +1754,9 @@ pub(super) fn execute_review(
                     })?,
                 );
             }
-            let mut evidence =
-                scope.comparison(intent, public_tests, task, &observed.report, &redactions)?;
+            let mut evidence = scope
+                .comparison(intent, public_tests, task, &observed.report, &redactions)?
+                .with_public_api(&public_api);
             evidence.add("component_path", serde_json::json!(context.component_path));
             if let Some(scopes) = verification_scopes {
                 require_current_verification_scopes(source_tree, scopes).map_err(|error| {

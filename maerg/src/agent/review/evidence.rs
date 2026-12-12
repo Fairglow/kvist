@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::authoring::dependencies::{DependencySources, PUBLIC_API, PUBLIC_API_ROOT};
+
 mod inspection;
 use inspection::Inspection;
 
@@ -18,6 +20,7 @@ pub(crate) struct ReviewEvidence {
     files: BTreeMap<String, String>,
     omitted: bool,
     source_inspection: bool,
+    public_api: Option<DependencySources>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +43,7 @@ impl ReviewEvidence {
             files,
             omitted: false,
             source_inspection: false,
+            public_api: None,
         }
     }
 
@@ -84,12 +88,29 @@ impl ReviewEvidence {
         self.source_inspection
     }
 
-    pub(super) fn source_locations(&self) -> Option<String> {
-        self.source_inspection.then(|| {
-            "List `.` for the paged component source and test index. Use exact listed paths. \
-             Peer and dependency implementations are outside this review."
-                .to_owned()
-        })
+    pub(crate) fn with_public_api(mut self, sources: &DependencySources) -> Self {
+        if sources.aliases().any(|alias| alias == PUBLIC_API) {
+            self.public_api = Some(sources.clone());
+        }
+        self
+    }
+
+    pub(super) fn inspection_locations(&self) -> Option<String> {
+        let mut locations = String::new();
+        if self.source_inspection {
+            locations.push_str(
+                "List `.` for the paged component source and test index. Use exact listed paths. \
+                 Peer and dependency implementations are outside this review. ",
+            );
+        }
+        if self.public_api.is_some() {
+            locations.push_str(&format!(
+                "List `{PUBLIC_API_ROOT}` with a crate prefix, then read `<crate>/index.html` \
+                 or a specific Rustdoc page using byte paging. This view contains public \
+                 workspace and dependency API HTML, never source pages."
+            ));
+        }
+        (!locations.is_empty()).then_some(locations)
     }
 
     pub(super) fn initial_text(&self) -> String {
@@ -138,6 +159,11 @@ impl ReviewEvidence {
 
     pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
         if let Some(operation) = query.operation {
+            if let Some(sources) = &self.public_api
+                && std::path::Path::new(&query.path).starts_with(PUBLIC_API_ROOT)
+            {
+                return inspection::public_api(sources, operation, query, redactions);
+            }
             return if self.source_inspection {
                 inspection::inspect(self, operation, query, redactions)
             } else {

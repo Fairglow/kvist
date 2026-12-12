@@ -4127,3 +4127,52 @@ tasks:
       completed_at: "2026-12-05T13:18:04Z"
     blocked_reason: null
     recovery_state: null
+  - id: public-api-reference-contract-test
+    item: public-api-reference
+    title: Verify Blad's Rustdoc-linked embedding contract
+    description: "Compare the already documented Blad Rust API with CONTRACT.md and independently exercise viewer construction, host viewport ownership, and event routing."
+    context: "Start with test_document_viewer_library_embedding. If the consumer workflow needs a correction, request an approved intent edit rather than copying API declarations or weakening assertions."
+    purpose: Confirm the replacement for the copied Rust declarations retains meaningful guarantees.
+    expected_outcome: "The linked contract explains embedding without duplicating signatures and the public embedding case passes."
+    kind: contract-test
+    status: pending
+    depends_on: [blad-viewport-location-correction]
+    requirements: ["CONTRACT.md#2-library-embedding-api-bladlibraryv1"]
+    regression_tests: [test_document_viewer_library_embedding]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-source-review
+    item: public-api-reference
+    title: Review Blad's embedding reference against the implementation
+    description: "Review viewer usage, feature availability, failure descriptions, and the current external embedding case for errors or misleading public documentation."
+    context: "Blad has no missing-docs allowance; check semantic quality rather than mechanically rewriting existing docs."
+    purpose: Confirm the already documented interfaces remain usable.
+    expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
+    kind: source-review
+    status: pending
+    depends_on: [public-api-reference-contract-test]
+    requirements: ["CONTRACT.md#2-library-embedding-api-bladlibraryv1"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-security-audit
+    item: public-api-reference
+    title: Audit Blad's embedding examples and effect boundaries
+    description: "Check that the reference and examples distinguish pure rendering from host-controlled input, terminal, and external actions."
+    context: "Inspect documented usage against source and tests without changing either."
+    purpose: Prevent consumers from assuming pure rendering guarantees apply to interactive helpers."
+    expected_outcome: "Any unsupported effect claim is cited for remediation."
+    kind: security-audit
+    status: pending
+    depends_on: [public-api-reference-source-review]
+    requirements: ["CONTRACT.md#2-library-embedding-api-bladlibraryv1"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+  - id: public-api-reference-compliance-review
+    item: public-api-reference
+    title: Reassess Blad's updated consumer contract
+    description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
+    context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
+    purpose: Recheck compliance after replacing duplicated declarations with the reference.
+    expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
+    kind: compliance-review
+    status: pending
+    depends_on: [public-api-reference-security-audit]
+    requirements: ["CONTRACT.md#2-library-embedding-api-bladlibraryv1"]
+    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}

@@ -1,9 +1,11 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use nix::{
@@ -20,11 +22,12 @@ use super::{
 
 pub(crate) const ROOT: &str = "/workspace/dependencies";
 pub(crate) const PUBLIC_API: &str = "public-api";
+pub(crate) const PUBLIC_API_ROOT: &str = "/workspace/dependencies/public-api";
 const LOCAL: &str = "cargo-local";
 pub(super) const MAX_SOURCE_PAGE_BYTES: u64 = 4096;
 
-#[derive(Default)]
-pub(crate) struct DependencySources(BTreeMap<&'static str, SourceRoot>);
+#[derive(Clone, Default)]
+pub(crate) struct DependencySources(BTreeMap<&'static str, Arc<SourceRoot>>);
 
 struct SourceRoot {
     directory: File,
@@ -49,11 +52,11 @@ impl DependencySources {
                 Ok(directory) => {
                     roots.insert(
                         path.alias,
-                        SourceRoot {
+                        Arc::new(SourceRoot {
                             directory,
                             packages: path.packages,
                             _retained: None,
-                        },
+                        }),
                     );
                 }
                 Err(error) if path.optional && error.kind() == io::ErrorKind::NotFound => {}
@@ -82,15 +85,13 @@ impl DependencySources {
         Ok(())
     }
 
-    pub(crate) fn public_api(staging: tempfile::TempDir) -> crate::Result<Self> {
-        let mut sources = Self::default();
-        sources.insert(
+    pub(crate) fn add_public_api(&mut self, staging: tempfile::TempDir) -> crate::Result<()> {
+        self.insert(
             PUBLIC_API,
             &staging.path().join("html"),
             None,
             Some(staging),
-        )?;
-        Ok(sources)
+        )
     }
 
     fn insert(
@@ -107,20 +108,27 @@ impl DependencySources {
             })?;
         self.0.insert(
             alias,
-            SourceRoot {
+            Arc::new(SourceRoot {
                 directory,
                 packages,
                 _retained: retained,
-            },
+            }),
         );
         Ok(())
     }
 
-    pub(super) fn for_scope(&self, flat_contract_suite: bool) -> Option<&Self> {
-        self.0
-            .keys()
-            .all(|alias| (*alias == PUBLIC_API) == flat_contract_suite)
-            .then_some(self)
+    pub(super) fn for_scope(&self, flat_contract_suite: bool) -> Cow<'_, Self> {
+        if flat_contract_suite {
+            Cow::Owned(Self(
+                self.0
+                    .get(PUBLIC_API)
+                    .map(|root| (PUBLIC_API, Arc::clone(root)))
+                    .into_iter()
+                    .collect(),
+            ))
+        } else {
+            Cow::Borrowed(self)
+        }
     }
 
     pub(crate) fn aliases(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -139,6 +147,30 @@ impl DependencySources {
         budget: &mut search::Budget,
     ) -> Result<ReadRecord, String> {
         self.inspect_with_redactions(intent, args, raw, budget, &[])
+    }
+
+    pub(crate) fn review_api_page(
+        &self,
+        tool: &str,
+        path: &str,
+        arguments: Map<String, Value>,
+        redactions: &[String],
+    ) -> Result<ReadRecord, String> {
+        if !Path::new(path).starts_with(PUBLIC_API_ROOT) {
+            return Err("only public Rustdoc HTML is available through this lookup".into());
+        }
+        self.inspect_with_redactions(
+            &ToolIntent {
+                id: "review-api".into(),
+                provider_id: None,
+                name: tool.into(),
+                arguments: Value::Null,
+            },
+            &arguments,
+            path,
+            &mut search::Budget::default(),
+            redactions,
+        )
     }
 
     fn inspect_with_redactions(
@@ -320,7 +352,7 @@ fn permitted_entry(alias: &str, path: &str, meta: &fs::Metadata) -> bool {
     }
     match alias {
         PUBLIC_API => {
-            Path::new(ROOT).join(PUBLIC_API).join("src") != path
+            Path::new(PUBLIC_API_ROOT).join("src") != path
                 && !name.starts_with('.')
                 && (meta.is_dir()
                     || (meta.nlink() == 1
@@ -595,7 +627,13 @@ mod tests {
         )
         .unwrap();
         fs::write(html.join("crate_name/lib.rs"), "private_body_marker").unwrap();
-        let sources = DependencySources::public_api(stage).unwrap();
+        let registry = tempfile::tempdir().unwrap();
+        fs::write(registry.path().join("lib.rs"), "private_body_marker").unwrap();
+        let mut sources = DependencySources::default();
+        sources
+            .insert("cargo-registry", registry.path(), None, None)
+            .unwrap();
+        sources.add_public_api(stage).unwrap();
         let base = format!("{ROOT}/{PUBLIC_API}");
         let inspect = |name, args: Value, path: &str| {
             sources.inspect(
@@ -605,8 +643,23 @@ mod tests {
                 &mut search::Budget::default(),
             )
         };
-        assert!(sources.for_scope(false).is_none());
-        assert!(sources.for_scope(true).is_some());
+        assert_eq!(
+            sources.for_scope(false).aliases().collect::<Vec<_>>(),
+            ["cargo-registry", PUBLIC_API]
+        );
+        let flat = sources.for_scope(true);
+        assert_eq!(flat.aliases().collect::<Vec<_>>(), [PUBLIC_API]);
+        assert_ne!(
+            flat.inspect(
+                &tool("read_file", json!({})),
+                &Map::new(),
+                &format!("{ROOT}/cargo-registry/lib.rs"),
+                &mut search::Budget::default(),
+            )
+            .unwrap()
+            .outcome,
+            ReadOutcome::Inspection,
+        );
         let page = format!("{base}/crate_name/index.html");
         assert!(
             inspect("read_file", json!({"start_byte":0}), &page)
@@ -741,11 +794,11 @@ mod tests {
         symlink(other.join("lib.rs"), locked.join("link.rs")).unwrap();
         let deps = DependencySources(BTreeMap::from([(
             "cargo-registry",
-            SourceRoot {
+            Arc::new(SourceRoot {
                 directory: open_root(&cache).unwrap(),
                 packages: Some([PathBuf::from("index/demo-1.0.0")].into()),
                 _retained: None,
-            },
+            }),
         )]));
         let base = format!("{ROOT}/cargo-registry/index");
         let path = format!("{base}/demo-1.0.0/lib.rs");

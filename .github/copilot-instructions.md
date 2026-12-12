@@ -45,7 +45,11 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
    in `REQUIREMENTS.md`; consumer-visible interfaces and semantics in
    `CONTRACT.md`; and private structure, algorithms, state transitions, edge
    cases, and recovery in `DESIGN.md`. Reference optional native schemas from
-   `CONTRACT.md` with exact paths and dialect/version.
+   `CONTRACT.md` with exact paths and dialect/version. Link generated public
+   Rustdoc from Rust component contracts. Rustdoc owns signatures, item-level
+   usage, and applicable errors, panics, and safety preconditions. The contract
+   explains how to compose the API and which behavioral and authority
+   guarantees consumers may rely on; do not copy declarations or inventories.
 4. Make `TODOS.yaml` atomic, ordered, and traceable to requirements. New work
    proceeds through implementation with white-box tests, independent public
    contract tests, security audit, and compliance review, in that order.
@@ -59,8 +63,9 @@ proposing or implementing a feature. Preserve these non-negotiable principles:
    surface exists, apply its review opportunity to controlled project intent
    such as vision, architecture, root contract, ADRs, and referenced native
    schemas.
-6. Implement against approved intent and deliver passing white-box tests with
-   it. Independently author public-contract tests outside the component without
+6. Implement against approved intent and deliver public API documentation and
+   passing white-box tests with it. Documentation is not a separate lifecycle
+   phase. Independently author public-contract tests outside the component without
    access to its source. Use generated public Rustdoc HTML for Rust
    signatures and `CONTRACT.md` for behavior; don't duplicate signatures
    in fixture notes. If an assertion finds a discrepancy, schedule a
