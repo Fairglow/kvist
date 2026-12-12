@@ -367,7 +367,17 @@ fn render_markdown_theme(
                     CodeBlockKind::Indented => code_language.clear(),
                 }
                 if code_language != "mermaid"
-                    && let (Some(syntax), Some(theme)) = (find_syntax(ss, &code_language), theme)
+                    && let (Some(syntax), Some(theme)) = (
+                        find_syntax(
+                            ss,
+                            if code_language == "yaml+markdown" {
+                                "yaml"
+                            } else {
+                                &code_language
+                            },
+                        ),
+                        theme,
+                    )
                 {
                     hl = Some(HighlightLines::new(syntax, theme));
                 }
@@ -1322,16 +1332,38 @@ fn footnote_marker(id: &str) -> String {
 ///   (possibly across a blank line).
 /// - Multiple consecutive terms share the following definition block.
 /// - Multiple definitions for a term are separated by blank lines.
-/// - Lines indented four or more spaces are code blocks and are left alone.
+/// - Fenced code blocks and lines indented four or more spaces are left alone.
 /// - Frontmatter (between `---`/`+++` delimiters) is left untouched.
 fn normalize_definition_lists(source: &str) -> std::borrow::Cow<'_, str> {
-    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut fences = (source.contains("```") || source.contains("~~~"))
+        .then(|| crate::frontmatter::events(source, crate::links::parser_options()))
+        .into_iter()
+        .flatten()
+        .filter_map(|(event, range)| {
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            )
+            .then_some(range)
+        })
+        .peekable();
     let mut in_frontmatter = false;
     let mut frontmatter_delim = "";
     let mut has_term = false;
 
     let mut output = String::with_capacity(source.len());
-    for line in &lines {
+    let mut end = 0;
+    for line in source.split_inclusive('\n') {
+        let start = end;
+        end += line.len();
+        while fences.peek().is_some_and(|range| range.end <= start) {
+            fences.next();
+        }
+        if fences.peek().is_some_and(|range| range.start < end) {
+            has_term = false;
+            output.push_str(line);
+            continue;
+        }
         let trimmed = line.trim_end_matches(['\n', '\r']);
         let content = trimmed.trim_start_matches([' ', '\t']);
         let indent = trimmed.len() - content.len();

@@ -65,6 +65,33 @@ fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
         !displayed.contains('\x1b') && !displayed.contains("**Rendered**"),
         "{displayed}"
     );
+
+    let markdown = temp.path().join("response.md");
+    std::fs::write(
+        &markdown,
+        concat!(
+            "---\nmessage: '**frontmatter**'\n---\n\n",
+            "```yaml\nresult:\n  message: '**ordinary**'\n```\n\n",
+            "````yaml+markdown\nresult:\n  message: '**fenced**'\n",
+            "  path: a/**literal**.md\n````\n",
+        ),
+    )
+    .unwrap();
+    let display = blad()
+        .args(["--dump", "--yaml-markdown", "message"])
+        .arg(markdown)
+        .output()
+        .unwrap();
+    assert!(display.status.success(), "{:?}", display.stderr);
+    let display = String::from_utf8(display.stdout).unwrap();
+    assert!(
+        display.lines().any(|line| line == "    fenced"),
+        "{display}"
+    );
+    assert!(!display.contains("**fenced**"), "{display}");
+    assert!(display.contains("  path: a/**literal**.md"), "{display}");
+    assert!(display.contains("  message: '**ordinary**'"), "{display}");
+    assert!(display.contains("message: '**frontmatter**'"), "{display}");
 }
 
 #[test]

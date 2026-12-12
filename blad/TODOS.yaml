@@ -33,6 +33,19 @@ tasks:
     status: pending
     depends_on: ["yaml-prose-implementation"]
     requirements: ["REQUIREMENTS.md#R-009"]
+    regression_tests: ["yaml_prose_requires_opt_in_and_does_not_change_literal_fields"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "yaml-prose-source-review"
+    item: "yaml-prose"
+    title: "Record observed YAML prose behavior"
+    description: "Derive a scoped implementation record from source and test evidence without access to intent."
+    context: "Observe standalone YAML and the Markdown fence path."
+    purpose: "Provide independent observations for compliance comparison."
+    expected_outcome: "The implementation record describes opt-in selection, isolation and failure handling."
+    kind: source-review
+    status: pending
+    depends_on: ["yaml-prose-contract-tests"]
+    requirements: ["REQUIREMENTS.md#R-009"]
     timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
   - id: "yaml-prose-security-audit"
     item: "yaml-prose"
@@ -43,7 +56,7 @@ tasks:
     expected_outcome: "The audit records boundaries and concrete evidence gaps."
     kind: security-audit
     status: pending
-    depends_on: ["yaml-prose-contract-tests"]
+    depends_on: ["yaml-prose-source-review"]
     requirements: ["REQUIREMENTS.md#R-009"]
     timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
   - id: "yaml-prose-compliance-review"

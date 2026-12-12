@@ -233,6 +233,7 @@ FIFOs/devices and theme files retain the regular-file checks.
 | `--line-numbers` | Show rendered-line numbers in the interactive viewer |
 | `--syntax SYNTAX` | Override the highlighting grammar for detection (R-006); unrecognized tags render plain |
 | `--input-format FORMAT` | Trust an explicit format instead of detecting it (markdown, plain, diff, log, or any bundled syntax); unknown formats fail |
+| `--yaml-markdown FIELD` | Render strings in a named YAML prose field as Markdown; repeat for additional fields |
 | `--theme auto\|dark\|light\|terminal` | Appearance; default auto uses file appearance, then `COLORFGBG`, otherwise dark |
 | `--theme-file PATH` | Explicit JSON appearance/palette overrides, up to 64 KiB |
 | `--color auto\|always\|never` | Color independently of appearance; auto honors TTY, `NO_COLOR`, `TERM=dumb` |
@@ -989,6 +990,18 @@ blad --input-format json events.json
 cat events.json | blad --input-format json
 blad --input-format yaml config.yml
 ```
+
+YAML is literal by default. To display prose alongside literal fields in a
+structured response, opt in by field name:
+
+```bash
+blad --input-format yaml --yaml-markdown message --yaml-markdown report response.yaml
+```
+
+This works for single-line and multiline strings, including string items in
+a selected field's list. Other values remain literal. In Markdown documents,
+the opt-in applies only to `yaml+markdown` fences, not ordinary YAML fences
+or frontmatter. Treat the result as terminal presentation, not a YAML export.
 
 ### Trusted formats for streaming input
 
