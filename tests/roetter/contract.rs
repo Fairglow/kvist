@@ -6,7 +6,7 @@
 //! with a fixture-only marker to prevent recursion.
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Marker selecting the child-fixture assertions inside this same executable.
 const CHILD_ENV_MARKER: &str = "KVIST_CONTRACT_XDG_CHILD";
@@ -46,10 +46,14 @@ fn run_parent() {
         std::fs::create_dir_all(dir).expect("create sandbox root");
     }
 
-    let child_status = Command::new(std::env::current_exe().expect("current executable"))
+    // The child re-runs this same test binary. If its libtest output were
+    // inherited, the parent's captured stream would contain the named case and
+    // the summary line twice, and the verifier rejects a named case that
+    // appears more than once. Pipe the child's output into this process so it
+    // stays out of the captured stream; surface it only when the child fails.
+    let child = Command::new(std::env::current_exe().expect("current executable"))
         .arg("--exact")
         .arg("test_roetter_xdg_cache_root_resolution")
-        .arg("--nocapture")
         .current_dir(sandbox)
         .env_remove("XDG_CACHE_HOME")
         .env_remove("XDG_STATE_HOME")
@@ -60,12 +64,16 @@ fn run_parent() {
         .env("HOME", &home)
         .env("CARGO_HOME", &cargo_home)
         .env(CHILD_ENV_MARKER, "1")
-        .status()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
         .expect("spawn isolated child process");
 
     assert!(
-        child_status.success(),
-        "child fixture process failed with status {child_status:?}"
+        child.status.success(),
+        "child fixture process failed with status {:?}:\n{}",
+        child.status,
+        String::from_utf8_lossy(&child.stdout)
     );
 }
 

@@ -7796,6 +7796,8 @@ pub(crate) fn run_selection(
     let detached = config.task_run.uses_detached();
     let strict_checkout = config.task_run.checks_publishing_checkout();
     let mut settled = BTreeSet::new();
+    let mut stopped = BTreeSet::new();
+    let mut first_failure: Option<KvistError> = None;
     let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
@@ -7824,6 +7826,7 @@ pub(crate) fn run_selection(
             let deferred_tasks = deferred.entry(context.component_path.clone()).or_default();
             let has_work = if skipped.contains(&context.component_path)
                 || settled.contains(&context.component_path)
+                || stopped.contains(&context.component_path)
             {
                 false
             } else {
@@ -7866,12 +7869,23 @@ pub(crate) fn run_selection(
                     Err(error) if continuous::is_component_fence(&error) => {
                         report_workspace_skip(context, &error, &mut skipped, &mut reports);
                     }
+                    Err(error) if matches!(error, KvistError::TaskRunCancelled { .. }) => {
+                        // An explicit stop (operator interruption or a reconciled
+                        // runner shutdown) still halts the whole run.
+                        return Err(error);
+                    }
                     Err(error) => {
+                        // A hard, non-fence failure in one component must not starve
+                        // ready work in independent components. Record the first
+                        // failure and keep scheduling; surface it once every runnable
+                        // component has been given its turn.
                         eprintln!(
-                            "Project run stopped in `{}`. No further work was scheduled. Inspect `kvist status --unfinished` before retrying.",
+                            "Project run stopped in `{}`. Continuing with independent ready work. Inspect `kvist status --unfinished` before retrying.",
                             context.component_path.display()
                         );
-                        return Err(error);
+                        if stopped.insert(context.component_path.clone()) {
+                            first_failure = Some(error);
+                        }
                     }
                 }
             }
@@ -7932,6 +7946,9 @@ pub(crate) fn run_selection(
         summary.push_str(&components.join("\n"));
     }
     reports.push(summary);
+    if let Some(error) = first_failure {
+        return Err(error);
+    }
     Ok((None, reports.join("\n\n")))
 }
 
