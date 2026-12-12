@@ -1,12 +1,12 @@
 schema_version: 1
 component:
   requirements_revision: "sha256:69c1669bed70c383e15d46f8d52397bd2f42005dbebf71ad7a3502d82bcd71b1"
-  contract_revision: "sha256:20286c731b3de5497421e1ef3cc24df70e520e7e31b18c38866f7893d00eb8f8"
-  design_revision: "sha256:8ee5477d0df107bd028d903158a079e5f233f0176b86af2334a2e6a2b87163cc"
+  contract_revision: "sha256:09d659140678a57a985c699a4c358564ff784ae3abc2a5c76f7d2076c3f233c0"
+  design_revision: "sha256:8dd8fd00bc4ed7d09e44866ed81bdfa0a7bcad41d4cecf2aeba1e492d8dbbb43"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-12T14:50:27Z"
+    checked_at: "2026-12-12T23:31:08Z"
     stale_since: null
     causes: []
 tasks:
@@ -45,10 +45,11 @@ tasks:
       - "yaml_prose_requires_opt_in_and_does_not_change_literal_fields"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T15:13:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "yaml-prose-source-review"
     item: "yaml-prose"
     title: "Record observed YAML prose behavior"
@@ -4240,10 +4241,11 @@ tasks:
       - "test_document_viewer_library_embedding"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T23:40:20Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "public-api-reference-source-review"
     item: "public-api-reference"
     title: "Review Blad's embedding reference against the implementation"

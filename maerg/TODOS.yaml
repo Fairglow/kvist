@@ -47,10 +47,11 @@ tasks:
       - "shell_on_a_pty_shows_the_banner_and_exits_cleanly"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-12T10:53:27Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "bark-json-responses-source-review"
     item: "bark-json-responses"
     title: "Record observed Bark response behavior"
@@ -124,7 +125,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-12-09T21:00:27Z"
-      updated_at: "2026-12-11T10:04:56Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -227,7 +228,7 @@ tasks:
       - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-10T23:12:46Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -328,7 +329,7 @@ tasks:
       - "src/task_commands/contract_gate/recovery.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-10T23:24:18Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -431,7 +432,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-10T23:34:26Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -532,7 +533,7 @@ tasks:
       - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
-      updated_at: "2026-12-11T00:05:08Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -632,7 +633,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-11T10:04:56Z"
+      updated_at: "2026-12-12T23:39:22Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2487,7 +2488,7 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-11T10:04:56Z"
+      updated_at: "2026-12-12T09:37:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -6734,7 +6735,7 @@ tasks:
       - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-11T01:17:20Z"
+      updated_at: "2026-12-12T09:37:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7832,7 +7833,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-11T10:04:56Z"
+      updated_at: "2026-12-11T14:42:51Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8077,7 +8078,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-11T10:04:56Z"
+      updated_at: "2026-12-11T15:13:59Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8176,7 +8177,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-12-11T02:03:36Z"
+      updated_at: "2026-12-12T09:37:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8275,7 +8276,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-09T07:52:29Z"
+      updated_at: "2026-12-12T09:37:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8375,7 +8376,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-12-09T07:52:29Z"
+      updated_at: "2026-12-11T16:14:01Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8477,7 +8478,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-11-24T06:59:40Z"
-      updated_at: "2026-12-09T07:52:29Z"
+      updated_at: "2026-12-11T17:17:08Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8577,7 +8578,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T11:37:44Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-12T09:37:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8681,7 +8682,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-26T13:40:41Z"
-      updated_at: "2026-12-07T16:32:27Z"
+      updated_at: "2026-12-11T17:58:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null

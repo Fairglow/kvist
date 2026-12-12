@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:4ee28034a4b997979dd53170fe323026cfb2310548a14d27fdc0c0c6a53815dc"
-  contract_revision: "sha256:e180f6dfcdb4f7c20d376dfc1e36066bae039870ba02152ea02f44c894eb298a"
-  design_revision: "sha256:11d1aac10857c6d7497d04e3ada0ca187852a71625703c6197f32a16d03b16a6"
+  requirements_revision: "sha256:e372ee068f89994c931a581418a50846beac2c33f3604f9b69db11d9f411a4a7"
+  contract_revision: "sha256:bd073cf92c6d0235b7bfe2c543beb6f862783632d5dfa26cd34cc09aae9be514"
+  design_revision: "sha256:161ac3f3b8d652eab79c6020386ea098ea5745bd6c7450f8e17ec7f1dddaeb9c"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-09T11:31:54Z"
+    checked_at: "2026-12-12T14:50:51Z"
     stale_since: null
     causes: []
 tasks:
@@ -360,7 +360,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-11T10:05:34Z"
+      updated_at: "2026-12-12T15:03:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -425,64 +425,99 @@ tasks:
       completed_at: null
     blocked_reason: null
     recovery_state: null
-  - id: public-api-reference-implementation
-    item: public-api-reference
-    title: Document Roetter's public Rust API
+  - id: "public-api-reference-implementation"
+    item: "public-api-reference"
+    title: "Document Roetter's public Rust API"
     description: "Start at src/lib.rs and follow the public rust modules and re-exports. Resolve missing-docs diagnostics and explain selector, catalogue, admission, and acquisition responsibilities and errors at their call sites."
     context: "No API or behavior change; CONTRACT.md owns cross-call authority and cache guarantees."
-    purpose: Make Roetter's public Rust functions usable without reading source.
+    purpose: "Make Roetter's public Rust functions usable without reading source."
     expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Roetter's temporary CI allowance with the accepted delivery."
     kind: implementation
     status: pending
     depends_on: []
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-contract-test
-    item: public-api-reference
-    title: Reconcile Roetter's consumer contract with the reference
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-contract-test"
+    item: "public-api-reference"
+    title: "Reconcile Roetter's consumer contract with the reference"
     description: "After backfill, compare Rustdoc with CONTRACT.md. Request exact operator-approved edits for remaining API inventories or missing guidance on choosing the native or explicit export workflow. Independently verify the cache root selection guarantees."
     context: "Start with test_roetter_xdg_cache_root_resolution. Keep intent edits in the intent workflow and preserve existing assertions."
-    purpose: Verify a documented cache selection workflow.
+    purpose: "Verify a documented cache selection workflow."
     expected_outcome: "The linked contract explains integration without copying signatures; the external root-selection case passes."
     kind: contract-test
     status: pending
-    depends_on: [public-api-reference-implementation]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    regression_tests: [test_roetter_xdg_cache_root_resolution]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-source-review
-    item: public-api-reference
-    title: Review Roetter's Rustdoc coverage and accuracy
+    depends_on:
+      - "public-api-reference-implementation"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    regression_tests:
+      - "test_roetter_xdg_cache_root_resolution"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-source-review"
+    item: "public-api-reference"
+    title: "Review Roetter's Rustdoc coverage and accuracy"
     description: "Check descriptions, errors, and examples against source and the current external test result. Report placeholders and undocumented public methods."
     context: "Review source and published API only; do not certify intent."
-    purpose: Check documentation quality beyond the lint.
+    purpose: "Check documentation quality beyond the lint."
     expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
     kind: source-review
     status: pending
-    depends_on: [public-api-reference-contract-test]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-security-audit
-    item: public-api-reference
-    title: Audit Roetter API examples and authority claims
+    depends_on:
+      - "public-api-reference-contract-test"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-security-audit"
+    item: "public-api-reference"
+    title: "Audit Roetter API examples and authority claims"
     description: "Check that examples keep operator-selected paths and acquisition authority distinct from offline catalogue results."
     context: "Inspect documented usage against source and tests without changing either."
-    purpose: Prevent misleading use of cache and acquisition boundaries.
+    purpose: "Prevent misleading use of cache and acquisition boundaries."
     expected_outcome: "Any unsupported authority claim is cited for remediation."
     kind: security-audit
     status: pending
-    depends_on: [public-api-reference-source-review]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
-  - id: public-api-reference-compliance-review
-    item: public-api-reference
-    title: Reassess Roetter's updated consumer contract
+    depends_on:
+      - "public-api-reference-source-review"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "public-api-reference-compliance-review"
+    item: "public-api-reference"
+    title: "Reassess Roetter's updated consumer contract"
     description: "Derive a fresh implementation observation, then independently compare CONTRACT.md and its Rustdoc reference with current public-test evidence. Report unresolved gaps for human arbitration."
     context: "The comparator receives no implementation source; Rustdoc is a reference, not proof of behavior."
-    purpose: Recheck compliance after documentation and contract reconciliation.
+    purpose: "Recheck compliance after documentation and contract reconciliation."
     expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
     kind: compliance-review
     status: pending
-    depends_on: [public-api-reference-security-audit]
-    requirements: ["CONTRACT.md#provided-interfaces"]
-    timestamps: {created_at: "2026-12-12T10:15:40Z", updated_at: "2026-12-12T10:15:40Z", completed_at: null}
+    depends_on:
+      - "public-api-reference-security-audit"
+    requirements:
+      - "CONTRACT.md#provided-interfaces"
+    timestamps:
+      created_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
