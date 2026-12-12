@@ -497,12 +497,13 @@ fn render_markdown_theme(
                         write_code_frame(w, &code_bg, terminal_width)?;
                     }
                     let reset = "\x1b[0m";
+                    let is_log = crate::syntax::structured_language(&code_language)
+                        == Some(crate::syntax::LOG);
                     for line in code_content.lines() {
                         // Measure the raw line's display width (full-width
                         // characters count double) before ANSI codes are
                         // added, so the padding is exact.
                         let content_width = crate::terminal_text::width_with_tabs(line);
-                        write!(w, "{}", code_bg)?;
                         // Unified diffs and structured logs have dedicated,
                         // high-signal highlighting (R-003, R-004) that the
                         // generic syntect path does not provide. The spans'
@@ -511,9 +512,27 @@ fn render_markdown_theme(
                             crate::syntax::highlight_structured_line(&code_language, line)
                         {
                             let styled = structured_line_ansi(&spans, &code_bg);
+                            if is_log
+                                && let Some(width) = terminal_width
+                                    .filter(|width| *width >= 2 && *width < content_width)
+                            {
+                                for row in
+                                    crate::terminal_text::TerminalLine::new(&styled).wrap(width)
+                                {
+                                    let pad = width.saturating_sub(row.width());
+                                    writeln!(
+                                        w,
+                                        "{code_bg}{}{code_bg}{:pad$}{reset}",
+                                        row.clip(0, row.width()),
+                                        ""
+                                    )?;
+                                }
+                                continue;
+                            }
                             let padded = pad_code_line(&styled, content_width, terminal_width);
-                            write!(w, "{}", padded)?;
+                            write!(w, "{code_bg}{padded}")?;
                         } else if let Some(highlighter) = hl.as_mut() {
+                            write!(w, "{code_bg}")?;
                             let syntax_line = format!("{line}\n");
                             match highlighter.highlight_line(&syntax_line, ss) {
                                 Ok(ranges) => {
@@ -535,7 +554,7 @@ fn render_markdown_theme(
                             // the code visible as plain text, but still on
                             // the mode-appropriate code panel.
                             let padded = pad_code_line(line, content_width, terminal_width);
-                            write!(w, "{}", padded)?;
+                            write!(w, "{code_bg}{padded}")?;
                         }
                         write!(w, "{}", reset)?;
                         writeln!(w)?;

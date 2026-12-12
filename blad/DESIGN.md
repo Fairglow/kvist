@@ -27,8 +27,10 @@ YAML and uses the existing YAML prose projection. Application Markdown can
 also contain explicitly fenced JSON; convert those parsed blocks without
 changing surrounding prose. Markdown fields reuse the normal Markdown
 renderer and Mermaid support. Explicit diagnostics use Blad's log syntax
-and plain rendering on redirected stderr. The existing file detector and
-viewer remain separate from host output classification.
+and plain rendering on redirected stderr. Embedded log blocks wrap styled
+rows to the available width without interpreting Markdown. Preformatted
+usage and interactive prompts use literal text. The existing file detector
+and viewer remain separate from host output classification.
 
 - **Syntax detection:** Precedence is explicit `--input-format` > explicit `--syntax` flag > file extension match (`find_syntax_by_extension`) > shebang line (`find_syntax_by_first_line`) > content checks (diff/log/Markdown markers) > plain text fallback. An `--input-format` selection resolves once, up front, through `blad::InputFormat::parse`; rendering then trusts the resolved classification verbatim with no path, extension, shebang or content inspection, and an unknown tag is rejected with an actionable diagnostic instead of being guessed.
 - **YAML prose:** Parse opted-in single documents with the workspace YAML

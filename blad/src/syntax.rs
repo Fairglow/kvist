@@ -259,7 +259,7 @@ pub(crate) const DIFF: &str = "diff";
 /// A structured log document.
 pub(crate) const LOG: &str = "log";
 
-fn structured_language(tag: &str) -> Option<&'static str> {
+pub(crate) fn structured_language(tag: &str) -> Option<&'static str> {
     match tag.to_ascii_lowercase().as_str() {
         DIFF | "patch" | "u_diff" | "udiff" => Some(DIFF),
         LOG | "syslog" | "journal" => Some(LOG),

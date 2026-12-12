@@ -81,6 +81,21 @@ pub fn write_stdout_text(source: &str) -> io::Result<()> {
         .map(|_| ())
 }
 
+/// A stdout writer for preformatted UTF-8 prompts. Each write preserves the
+/// layout and does not add a newline or interpret Markdown.
+pub struct StdoutText;
+
+impl Write for StdoutText {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        write_stdout_text(std::str::from_utf8(bytes).map_err(io::Error::other)?)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().flush()
+    }
+}
+
 /// Configures an application renderer for stdout. Other output policies can
 /// construct a [`MarkdownRenderer`] directly.
 pub fn stdout_renderer(markdown_fields: &[&str]) -> MarkdownRenderer {
@@ -216,5 +231,32 @@ mod tests {
         assert!(json_value("```json\n{}\n```\n\nOther prose").is_none());
         assert!(json_value("{invalid}").is_none());
         assert_eq!(json_value("```json\nfalse\n```"), Some(Value::Bool(false)));
+    }
+
+    #[test]
+    fn narrow_markdown_log_fences_keep_the_entire_diagnostic_visible() {
+        let mut renderer = MarkdownRenderer::with_options(RenderOptions::plain());
+        renderer.set_width(Some(24));
+        let mut bytes = Vec::new();
+        renderer
+            .render_markdown(
+                &fenced("ERROR **command** failed with a permission fixture", "log"),
+                &mut bytes,
+            )
+            .unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.lines().all(|line| line.len() <= 24), "{text}");
+        assert_eq!(
+            text.split_whitespace().collect::<Vec<_>>(),
+            [
+                "ERROR",
+                "**command**",
+                "failed",
+                "with",
+                "a",
+                "permission",
+                "fixture"
+            ],
+        );
     }
 }
