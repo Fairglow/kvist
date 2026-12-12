@@ -2857,6 +2857,23 @@ fn execute_agent_inner(
                     true,
                 )?;
                 if exhausted {
+                    let read_only = plan.dropped.iter().all(|dropped| {
+                        matches!(
+                            dropped.tool.as_str(),
+                            "read_file" | "list_files" | "search_files"
+                        )
+                    });
+                    if read_only {
+                        // Refused reads only: nothing was authorized to apply, so the
+                        // run is deferred for scoped architect guidance instead of
+                        // hard-blocking, mirroring the information-request path.
+                        information_blocked = true;
+                        stalled_authoring = true;
+                        let deferred = format!(
+                            "Protected proposal correction allowance exhausted: {reason}\n\nAll refused intents were read-only lookups; the protected boundary already names an approved readable location. Defer for scoped architect guidance identifying that location rather than retrying the refused read."
+                        );
+                        return Ok(Some(TurnFailure::blocked_information(deferred)));
+                    }
                     return Ok(Some(TurnFailure {
                         stop_reason: sav::runtime::StopReason::Stalled,
                         reason: format!(
