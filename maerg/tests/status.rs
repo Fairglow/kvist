@@ -510,8 +510,8 @@ fn status_overview_reports_compact_docs_and_task_progress() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
     assert!(stdout.contains("Project Status"));
-    assert!(stdout.contains("| Component | State | Artifacts | Tasks | Next action |"));
-    assert!(stdout.contains("| . | current | all valid | 0 ready of 0 |"));
+    assert!(stdout.contains("| Component | State | Tasks | Next ready |"));
+    assert!(stdout.contains("| . | current | No tasks |"));
 
     // A bare `status` defaults to the same human-friendly view.
     let output2 = run_kvist(&[
@@ -549,6 +549,20 @@ fn status_overview_lists_changed_documents_with_revisions_and_diff_hint() {
     assert!(stdout.contains("| observed | sha256:"));
     assert!(stdout.contains("git diff HEAD -- src/DESIGN.md"));
     assert!(stdout.contains("kvist component accept ."));
+
+    let validation = run_kvist(&[
+        "--json",
+        "validate",
+        "--component",
+        ".",
+        project.path().to_str().unwrap(),
+    ]);
+    assert_eq!(validation.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&validation.stderr).unwrap();
+    assert_eq!(report["valid"], false);
+    let cause = &report["components"][0]["revalidation_causes"][0];
+    assert_eq!(cause["path"], "DESIGN.md");
+    assert_ne!(cause["expected_revision"], cause["observed_revision"]);
 }
 
 /// A blocked component lists each blocked task with its reason and the exact
@@ -697,6 +711,23 @@ fn status_blocked_details_list_reasons_and_exact_next_commands() {
     ]);
     assert!(scoped.status.success());
     let stdout = String::from_utf8(scoped.stdout).expect("UTF-8 scoped overview");
+    assert!(
+        stdout.contains("2 blocked; 1 awaiting-decision"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("kvist doctor --component . "), "{stdout}");
+    assert!(
+        !stdout.contains("Preview retry for all unfinished tasks"),
+        "{stdout}"
+    );
+    let doctor = run_kvist(&[
+        "doctor",
+        "--component",
+        ".",
+        project.path().to_str().unwrap(),
+    ]);
+    assert!(doctor.status.success());
+    let stdout = String::from_utf8(doctor.stdout).unwrap();
     assert_eq!(
         stdout
             .matches("**Preview retry for all unfinished tasks:** `kvist recover . task --all`.")
@@ -776,12 +807,14 @@ fn status_overview_names_invalid_queue_defect_and_repair_action() {
     ]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 overview");
-    assert!(stdout.contains("**State:** invalid"));
-    assert!(stdout.contains("## Project documents"));
-    assert!(stdout.contains(
-        "| src/TODOS.yaml | invalid (invalid TODO queue: \\`requirements\\` must be lexically sorted and duplicate-free) |"
-    ));
-    assert!(stdout.contains("**Next Step:** Run 'kvist repair'"));
+    assert!(stdout.contains("(invalid)"));
+    assert!(stdout.contains("TODOS.yaml is invalid"));
+    assert!(stdout.contains("kvist validate --component ."));
+    assert!(!stdout.contains("must be lexically sorted"));
+    let validation = run_kvist(&["validate", project.path().to_str().unwrap()]);
+    assert_eq!(validation.status.code(), Some(1));
+    let report = String::from_utf8(validation.stderr).unwrap();
+    assert!(report.contains("must be lexically sorted and duplicate-free"));
 }
 
 #[test]
@@ -904,12 +937,9 @@ fn status_reports_uninitialized_project_action() {
     ]);
     assert!(overview.status.success());
     let stdout = String::from_utf8(overview.stdout).expect("UTF-8 overview");
-    assert!(stdout.contains("**State:** uninitialized"));
-    assert!(stdout.contains("## Project documents"));
-    assert!(stdout.contains("| kvist.toml | missing |"));
-    assert!(
-        stdout.contains("**Next Step:** Run 'kvist init' to create the Phase 1 root artifacts.")
-    );
+    assert!(stdout.contains("(uninitialized)"));
+    assert!(stdout.contains("kvist.toml: missing"));
+    assert!(stdout.contains("Initialize with `kvist init "));
 
     let text = run_kvist(&[
         "status",

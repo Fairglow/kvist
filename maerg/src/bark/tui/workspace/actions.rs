@@ -229,11 +229,10 @@ impl Workspace {
         Ok(())
     }
 
-    fn start_command(&mut self, mut arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
+    fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
         self.follow = true;
-        bark::json_arguments(&mut arguments);
         self.streams = std::array::from_fn(|index| {
             super::super::process::Stream::with_redactions(self.redactions.clone(), index == 0)
         });

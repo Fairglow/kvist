@@ -2053,16 +2053,23 @@ without recomputing away global diagnostics. Unknown selections are errors.
 When global intent is unhealthy but configuration and discovery remain usable,
 selected status may still inspect components without changing project
 classification or any execution gate.
-Default human status uses a shared compact Markdown projection: project identity,
-non-valid global artifacts/diagnostics and one component row containing artifact
-health, bounded parsed task progress and an actionable details/next command.
-Keep queue-read/parse failures visible. `--details`, component selection and
-artifact-only filters use the detailed projection; `doctor` remains detailed.
-Keep queue-ready facts distinct from executable next commands: suggest execution
-only when project and component are current. Apply shared prefill after TUI
-history recall while idle, including explicit-value observation, not to child
-stdin while running.
-Native text/JSON serialization stays unchanged apart from deliberate filtering.
+Default human status uses the same compact Markdown projection for either scope,
+including as the prose report in Bark. Show one queue summary row per component,
+with separate, single-line issue pointers rather than artifact inventories,
+digests, or raw logs. Preserve queue-read failures. Explicit detail and
+artifact-only filters still use the detailed projection, also available via
+scoped `doctor`. Keep queue-ready facts distinct from executable next commands:
+use the execution fence, policy, run holds and checkpoint evidence to choose a
+next dispatchable task. Scope presentation, not project-wide execution gates.
+Apply shared prefill after TUI history recall while idle, including explicit-value
+observation, not to child stdin while running. Keep native status formats.
+
+**Artifact validation.** Use structural inspection without probing the Rust
+toolchain or dispatching a task. Separate project artifacts from those already
+listed under a discovered component. Reuse native artifact validators for
+specific failure reasons, and report revision mismatches and invalid parent links
+separately from file-schema checks. Include tracking diagnostics independently
+of schema validity and emit the same evidence on a failed check as on success.
 
 **Transcript persistence and splitting.** The transcript is a bounded on-screen
 window over a durable, per-component, disk-persisted record under the

@@ -254,7 +254,7 @@ pub struct ComponentArtifactInspection {
 }
 
 /// An attributable recorded or derived intent-document revision mismatch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RevalidationCause {
     /// The changed local document or immediate-parent contract.
     pub kind: StalenessCauseKind,
@@ -277,8 +277,64 @@ pub struct ComponentInspection {
     pub artifacts: Vec<ComponentArtifactInspection>,
     /// Recorded and freshly derived document evidence explaining stale state.
     pub revalidation_causes: Vec<RevalidationCause>,
+    /// Why the recorded immediate-parent contract context cannot be used.
+    pub context_issue: Option<String>,
     /// Local artifact or immediate-parent contract paths with recovery placeholders.
     pub recovery_blockers: Vec<String>,
+}
+
+pub(crate) fn component_relative_dir(inspection: &ProjectInspection, component: &Path) -> PathBuf {
+    inspection
+        .component_root
+        .as_deref()
+        .unwrap_or(Path::new("."))
+        .join(component)
+        .components()
+        .filter(|part| *part != std::path::Component::CurDir)
+        .collect()
+}
+
+pub(crate) fn is_global_artifact(path: &str) -> bool {
+    REQUIRED_ROOT_ARTIFACT_PATHS[..4].contains(&path)
+}
+
+pub(crate) fn project_artifacts(
+    inspection: &ProjectInspection,
+    scoped: bool,
+) -> impl Iterator<Item = &ArtifactStatus> {
+    let component_dirs: std::collections::BTreeSet<_> = if scoped {
+        Default::default()
+    } else {
+        inspection
+            .components
+            .iter()
+            .map(|component| component_relative_dir(inspection, &component.path))
+            .collect()
+    };
+    inspection.artifacts.iter().filter(move |artifact| {
+        is_global_artifact(&artifact.path)
+            || (!scoped
+                && Path::new(&artifact.path)
+                    .parent()
+                    .is_none_or(|parent| !component_dirs.contains(parent)))
+    })
+}
+
+pub(crate) fn tracking_artifacts(
+    inspection: &ProjectInspection,
+    scoped: bool,
+) -> impl Iterator<Item = &vcs::VcsArtifactStatus> {
+    let directory = scoped
+        .then(|| inspection.components.first())
+        .flatten()
+        .map(|component| component_relative_dir(inspection, &component.path));
+    inspection.vcs.artifacts.iter().filter(move |artifact| {
+        if !scoped {
+            return true;
+        }
+        artifact.path.to_str().is_some_and(is_global_artifact)
+            || (directory.is_some() && artifact.path.parent() == directory.as_deref())
+    })
 }
 
 impl fmt::Display for ProjectInspection {
@@ -753,7 +809,7 @@ fn inspect_component(
     ];
 
     let mut revalidation_causes = Vec::new();
-    let mut context_is_invalid = false;
+    let mut context_issue = None;
     let mut recovery_blockers = artifacts
         .iter()
         .filter(|artifact| artifact.state == ComponentArtifactState::Blocked)
@@ -807,27 +863,43 @@ fn inspect_component(
             discovery::find_parent_component(component_root, &component.relative_path)?;
         match (&queue.component.parent_contract, parent_info) {
             (None, None) => {}
-            (Some(_), None) | (None, Some(_)) => context_is_invalid = true,
+            (Some(parent), None) => {
+                context_issue = Some(format!(
+                    "TODOS.yaml records parent contract {}, but no ancestor component was found",
+                    parent.path
+                ));
+            }
+            (None, Some((_, parent_relative_path))) => {
+                let expected =
+                    relative_parent_contract_path(&component.relative_path, &parent_relative_path);
+                context_issue = Some(format!(
+                    "TODOS.yaml has no parent contract reference to {expected}"
+                ));
+            }
             (Some(parent), Some((parent_component_dir, parent_relative_path))) => {
                 let parent_contract =
                     parent_component_dir.join(ComponentArtifact::Contract.filename());
                 let (state, contents) =
                     inspect_component_document(DocumentKind::Contract, &parent_contract)?;
+                let relative_parent_path =
+                    relative_parent_contract_path(&component.relative_path, &parent_relative_path);
                 if !matches!(
                     state,
                     ComponentArtifactState::Valid | ComponentArtifactState::Blocked
                 ) {
-                    context_is_invalid = true;
+                    context_issue = Some(format!(
+                        "Parent contract {relative_parent_path} is {}",
+                        state.name()
+                    ));
                 } else if let Some(contents) = contents {
-                    let relative_parent_path = relative_parent_contract_path(
-                        &component.relative_path,
-                        &parent_relative_path,
-                    );
                     if state == ComponentArtifactState::Blocked {
                         recovery_blockers.push(relative_parent_path.clone());
                     }
                     if parent.path != relative_parent_path {
-                        context_is_invalid = true;
+                        context_issue = Some(format!(
+                            "TODOS.yaml records parent contract {}; expected {relative_parent_path}",
+                            parent.path
+                        ));
                     }
                     add_revision_cause(
                         &mut revalidation_causes,
@@ -853,7 +925,7 @@ fn inspect_component(
     } else if artifacts
         .iter()
         .any(|artifact| artifact.state == ComponentArtifactState::Invalid)
-        || context_is_invalid
+        || context_issue.is_some()
     {
         ComponentState::Invalid
     } else if artifacts
@@ -880,6 +952,7 @@ fn inspect_component(
         state,
         artifacts,
         revalidation_causes,
+        context_issue,
         recovery_blockers,
     })
 }

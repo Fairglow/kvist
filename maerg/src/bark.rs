@@ -218,16 +218,6 @@ fn run_foreground(directory: &Path, arguments: &[String]) -> io::Result<std::pro
     status
 }
 
-fn json_arguments(arguments: &mut Vec<String>) {
-    if !arguments
-        .iter()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--json")
-    {
-        arguments.insert(0, "--json".into());
-    }
-}
-
 fn launches_terminal(command: Option<&cli::Command>, explicit_json: bool) -> bool {
     matches!(
         command,
@@ -336,7 +326,7 @@ impl Shell {
         use commands::{ThemeAction, UtilityCommand};
         use std::os::unix::process::ExitStatusExt;
 
-        let mut arguments = command_arguments(line)?;
+        let arguments = command_arguments(line)?;
         let parsed = parse_arguments(&arguments)?;
         let command = parsed.command.map(cli::normalize_run_alias);
         match &command {
@@ -386,7 +376,6 @@ impl Shell {
         let status = if launches_terminal(command.as_ref(), parsed.json) {
             run_foreground(&self.directory, &arguments)
         } else {
-            json_arguments(&mut arguments);
             run_with_responses(&self.directory, &arguments, self.theme)
         }
         .map_err(|source| KvistError::Io {

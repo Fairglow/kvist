@@ -4167,10 +4167,13 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
         overview.contains("Checkpoint blocked: local edits"),
         "{overview}"
     );
-    assert!(overview.contains("kvist status src"), "{overview}");
+    assert!(
+        overview.contains("kvist doctor --component src"),
+        "{overview}"
+    );
     assert!(overview.contains("kvist task run z-peer"), "{overview}");
 
-    let status = run_kvist(&project, &["status", "src"]);
+    let status = run_kvist(&project, &["doctor", "--component", "src"]);
     assert!(status.status.success(), "{status:?}");
     let details = String::from_utf8(status.stdout).unwrap();
     assert!(details.contains("src/IMPL.md | staged"), "{details}");
@@ -4432,6 +4435,14 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
         details.contains("Checkpoint blocked: task definitions changed"),
         "{details}"
     );
+    assert!(
+        details.contains("kvist doctor --component src"),
+        "{details}"
+    );
+    assert!(!details.contains("src/.kvist/continuous.json"), "{details}");
+    let details = run_kvist(&project, &["doctor", "--component", "src"]);
+    assert!(details.status.success(), "{details:?}");
+    let details = String::from_utf8(details.stdout).unwrap();
     assert!(details.contains("src/.kvist/continuous.json"), "{details}");
     assert!(details.contains("**Active item:** one"), "{details}");
     assert!(

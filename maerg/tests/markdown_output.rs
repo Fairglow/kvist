@@ -55,17 +55,35 @@ fn ordinary_commands_emit_markdown_but_machine_routes_remain_native() {
 }
 
 #[test]
-fn status_markdown_has_structured_document_and_task_facts() {
+fn bark_status_uses_the_compact_report_unless_json_was_requested() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &["init"]).status.success());
-    let status = run(dir.path(), &["status", "--details"]);
-    let text = String::from_utf8(status.stdout).unwrap();
-    // Valid artifacts are not itemized: the component states one ready line.
-    assert!(text.contains("**Documents:** all valid"), "{text}");
-    assert!(!text.contains("| Artifact | State |"), "{text}");
-    assert!(text.contains("0/0 completed; no ready task"), "{text}");
-    assert!(text.contains("Next"), "{text}");
-    assert!(!text.contains("╭──"), "{text}");
+    for args in [&["status"][..], &["status", "."]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+            .current_dir(dir.path())
+            .env("KVIST_BARK_RESPONSE", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let direct = String::from_utf8(run(dir.path(), args).stdout).unwrap();
+        assert_eq!(
+            response["report"].as_str().unwrap().trim_end(),
+            direct.trim_end()
+        );
+        assert!(response.get("root_artifacts").is_none(), "{response}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .current_dir(dir.path())
+        .env("KVIST_BARK_RESPONSE", "1")
+        .args(["--json", "status", "."])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.stdout,
+        run(dir.path(), &["--json", "status", "."]).stdout
+    );
 }
 
 #[test]
@@ -99,12 +117,16 @@ fn validate_names_every_artifact_and_its_state() {
     assert!(text.contains("| ARCHITECTURE.md | valid |"), "{text}");
     assert!(text.contains("| ROOT\\_CONTRACT.md | valid |"), "{text}");
     // And each component artifact under its component.
-    assert!(text.contains("### Component: ."), "{text}");
-    assert!(text.contains("| REQUIREMENTS.md | valid |"), "{text}");
-    assert!(text.contains("| CONTRACT.md | valid |"), "{text}");
-    assert!(text.contains("| DESIGN.md | valid |"), "{text}");
-    assert!(text.contains("| TODOS.yaml | valid |"), "{text}");
-    assert!(text.contains("| IMPL.md | valid |"), "{text}");
+    assert!(text.contains("## Component: ."), "{text}");
+    for file in [
+        "REQUIREMENTS.md",
+        "CONTRACT.md",
+        "DESIGN.md",
+        "TODOS.yaml",
+        "IMPL.md",
+    ] {
+        assert!(text.contains(&format!("| src/{file} | valid |")), "{text}");
+    }
 
     let json = run(dir.path(), &["--json", "validate"]);
     assert!(json.status.success());
@@ -136,15 +158,16 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
     assert!(run(dir.path(), &["init"]).status.success());
     std::fs::write(dir.path().join("VISION.md"), "# Not a Kvist vision\n").unwrap();
     let output = run(dir.path(), &["validate"]);
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("**Result:** issues found"), "{text}");
     assert!(text.contains("VISION.md | issue | invalid"), "{text}");
     // Other artifacts stay listed as valid.
     assert!(text.contains("| kvist.toml | valid |"), "{text}");
 
     let json = run(dir.path(), &["--json", "validate"]);
-    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json.status.code(), Some(1));
+    let value: serde_json::Value = serde_json::from_slice(&json.stderr).unwrap();
     assert_eq!(value["valid"], false, "{value}");
     let vision = value["root_artifacts"]
         .as_array()
@@ -160,7 +183,7 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
 }
 
 #[test]
-fn status_compacts_done_and_ready_work_but_names_attention() {
+fn status_collapses_delivery_item_phases_and_completed_work() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &["init"]).status.success());
     // A tracked project keeps durable-artifact checks quiet, so the report
@@ -194,17 +217,9 @@ fn status_compacts_done_and_ready_work_but_names_attention() {
     let queue_path = dir.path().join("src/TODOS.yaml");
     // One completed standalone task plus one item whose completed phases
     // leave a single ready compliance-review phase.
-    let queue = r#"schema_version: 1
-component:
-  requirements_revision: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  contract_revision: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-  design_revision: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-  parent_contract: null
-  revalidation:
-    state: current
-    checked_at: "2026-08-28T13:03:02Z"
-    stale_since: null
-    causes: []
+    let header = std::fs::read_to_string(&queue_path).unwrap();
+    let (header, _) = header.split_once("\ntasks:").unwrap();
+    let tasks = r#"
 tasks:
   - id: done-implementation
     title: Done task
@@ -320,20 +335,29 @@ tasks:
     blocked_reason: null
     recovery_state: null
 "#;
-    std::fs::write(&queue_path, queue).unwrap();
+    std::fs::write(&queue_path, format!("{header}{tasks}")).unwrap();
     let output = run(dir.path(), &["status", "."]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    // Ready work is a count plus the next task name, never an itemized list.
-    // Phases of one delivery item collapse into one visible row, so the two
-    // items appear as two rows: one done, one ready.
     assert!(
-        text.contains("**Tasks:** 1 ready of 2 (1 completed)"),
+        text.contains("| . | current | 1 dependency-ready; 0 blocked; 0 awaiting-decision |"),
         "{text}"
     );
-    // The next ready task is named; the completed item is only counted.
-    assert!(text.contains("ready-task"), "{text}");
     assert!(!text.contains("done-implementation"), "{text}");
-    // Valid artifacts are stated as one ready line.
-    assert!(text.contains("**Documents:** all valid"), "{text}");
+    assert!(!text.contains("**Documents:**"), "{text}");
+    let tasks = tasks
+        .replace("status: pending", "status: completed")
+        .replace(
+            "completed_at: null",
+            "completed_at: \"2026-08-28T13:03:02Z\"",
+        );
+    std::fs::write(&queue_path, format!("{header}{tasks}")).unwrap();
+    for args in [&["status"][..], &["status", "."]] {
+        let output = run(dir.path(), args);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("| . | current | Done (2/2) |  |"), "{text}");
+        assert!(!text.contains("**Attention**"), "{text}");
+        assert!(!text.contains("ready-task"), "{text}");
+    }
 }

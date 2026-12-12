@@ -189,9 +189,9 @@ fn render_text(
                 "\n  Next Step: An artifact uses an unsupported schema version; upgrade the kvist binary ('kvist help concepts' explains the artifact set).",
             );
         }
-        if let Some(reason) = execution {
+        if let Some(blocker) = execution {
             output.push_str("\n  Execution unavailable: ");
-            output.push_str(&escape_text(&reason));
+            output.push_str(&escape_text(blocker.detail()));
         }
         for (task, reason) in run.contract_holds {
             output.push_str(&format!(
@@ -310,7 +310,7 @@ pub fn render_component_markdown(
 
 /// Renders one compact Markdown row per component with bounded queue facts.
 pub fn render_summary_markdown(inspection: &ProjectInspection, unfinished: bool) -> String {
-    crate::status_markdown::render_summary(inspection, unfinished)
+    crate::status_markdown::render_summary(inspection, unfinished, false, false)
 }
 
 /// A blocked or awaiting-decision task rendered for status guidance.
@@ -455,24 +455,57 @@ pub(crate) fn next_dispatch_task<'a>(
     })
 }
 
+#[derive(Clone)]
+pub(super) enum ExecutionBlocker {
+    Prerequisite(String),
+    Policy {
+        detail: String,
+        tracking: bool,
+    },
+    Fence {
+        detail: String,
+        subject: String,
+        archive: bool,
+    },
+}
+
+impl ExecutionBlocker {
+    pub(super) fn detail(&self) -> &str {
+        match self {
+            Self::Prerequisite(detail)
+            | Self::Policy { detail, .. }
+            | Self::Fence { detail, .. } => detail,
+        }
+    }
+}
+
 pub(super) fn execution_blocker(
     inspection: &ProjectInspection,
     component: &ComponentInspection,
     queue: Option<&TaskQueue>,
-    execution_policy: &std::cell::OnceCell<Option<String>>,
-) -> Option<String> {
+    execution_policy: &std::cell::OnceCell<Option<ExecutionBlocker>>,
+) -> Option<ExecutionBlocker> {
+    use crate::KvistError;
+    use ExecutionBlocker::Prerequisite;
+
     if inspection.state != ProjectState::Current {
-        return Some(format!("project is {}", inspection.state.name()));
+        return Some(Prerequisite(format!(
+            "project is {}",
+            inspection.state.name()
+        )));
     }
     let Some(queue) = queue else {
-        return Some("task queue unavailable".into());
+        return Some(Prerequisite("task queue unavailable".into()));
     };
     if !matches!(
         component.state,
         ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
     ) || !component.recovery_blockers.is_empty()
     {
-        return Some(format!("component is {}", component.state.name()));
+        return Some(Prerequisite(format!(
+            "component is {}",
+            component.state.name()
+        )));
     }
     let context = TaskContext {
         project_dir: inspection.project_dir.clone(),
@@ -480,16 +513,33 @@ pub(super) fn execution_blocker(
         component_path: component.path.clone(),
     };
     if let Err(error) = task_commands::inspect_execution_fence(&context, queue) {
+        let detail = error.to_string();
         return Some(match error {
-            crate::error::KvistError::RepairFailed { reason } => format!(
-                "{reason} Preview `{}`",
-                task_commands::attempt_archive_command(&component.path)
-            ),
-            error => error.to_string(),
+            KvistError::RepairFailed { reason } => ExecutionBlocker::Fence {
+                detail: format!(
+                    "{reason} Preview `{}`",
+                    task_commands::attempt_archive_command(&component.path)
+                ),
+                subject: reason,
+                archive: true,
+            },
+            KvistError::TaskQueueUnavailable { reason, .. } => ExecutionBlocker::Fence {
+                detail,
+                subject: reason,
+                archive: false,
+            },
+            _ => ExecutionBlocker::Fence {
+                subject: detail.clone(),
+                detail,
+                archive: false,
+            },
         });
     }
     if !task_commands::runnable_component(component) {
-        return Some(format!("component is {}", component.state.name()));
+        return Some(Prerequisite(format!(
+            "component is {}",
+            component.state.name()
+        )));
     }
     let has_ready_work = dependency_ready(queue).next().is_some();
     if let Some(blocker) = inspection
@@ -498,14 +548,17 @@ pub(super) fn execution_blocker(
         .and_then(|state| state.blocker())
         && has_ready_work
     {
-        return Some(blocker.to_owned());
+        return Some(Prerequisite(blocker.to_owned()));
     }
     if has_ready_work {
         return execution_policy
             .get_or_init(|| {
                 task_commands::inspect_execution_policy(inspection)
                     .err()
-                    .map(|error| error.to_string())
+                    .map(|error| ExecutionBlocker::Policy {
+                        tracking: matches!(error, KvistError::TaskVcsNotCurrent { .. }),
+                        detail: error.to_string(),
+                    })
             })
             .clone();
     }
@@ -805,7 +858,7 @@ fn render_json(
             only_documents,
             only_impls,
             &run,
-            execution.as_deref(),
+            execution.as_ref().map(ExecutionBlocker::detail),
         );
         rendered_any = true;
     }
@@ -1051,7 +1104,8 @@ pub fn render_overview(inspection: &ProjectInspection) -> String {
             component,
             queue.as_ref().ok(),
             &execution_policy,
-        );
+        )
+        .map(|blocker| blocker.detail().to_owned());
         let run = run_inspection(inspection, component, queue.as_ref().ok());
         let notice = run
             .checkpoint
@@ -1391,6 +1445,7 @@ mod tests {
                 expected_revision: format!("sha256:{}", "a".repeat(64)),
                 observed_revision: format!("sha256:{}", "b".repeat(64)),
             }],
+            context_issue: None,
             recovery_blockers: Vec::new(),
         }
     }
@@ -1512,6 +1567,7 @@ tasks:
             state: ComponentState::Blocked,
             artifacts: stale_component().artifacts,
             revalidation_causes: Vec::new(),
+            context_issue: None,
             recovery_blockers: Vec::new(),
         };
         let inspection = inspection_with_component(dir.path(), blocked);

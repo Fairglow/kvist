@@ -284,6 +284,19 @@ strict structural templates:
    `blocked` > `current`.
 3. **Link Safety**: Discovery MUST reject symbolic links and link-like filesystem
    objects at component artifact paths.
+4. **Actionable Overview**: Default project and exact-component status MUST use
+   the same concise view. Show one summary line per component, with completed
+   components collapsed and unfinished queues showing ready, blocked, and
+   awaiting-decision counts. Identify the next dispatchable task when known.
+   Report each issue on one line with a scoped inspection command and, where
+   possible, a suggested next step. Do not enumerate healthy artifacts or
+   include full evidence in the default view.
+5. **Explicit Validation**: Operators MUST be able to request a read-only
+   project or exact-component artifact report in human and structured formats.
+   Report every artifact in scope, concrete defects, and intent baseline and
+   parent-context discrepancies. Detected validation issues MUST produce a
+   nonzero exit status without discarding the report. Verify scope isolation,
+   malformed inputs, and that task progress alone does not fail validation.
 
 ### REQ-TASK-LIFECYCLE
 

@@ -57,7 +57,7 @@ fn project_status_is_one_row_per_component_and_details_are_explicit() {
     let project = project();
     let overview = text(run(project.path(), &["status"]));
     assert!(
-        overview.contains("| Component | State | Artifacts | Tasks | Next action |"),
+        overview.contains("| Component | State | Tasks | Next ready |"),
         "{overview}"
     );
     assert_eq!(
@@ -69,11 +69,11 @@ fn project_status_is_one_row_per_component_and_details_are_explicit() {
         "{overview}"
     );
     assert!(
-        overview.contains("| . | current | all valid | 0 ready of 0 |"),
+        overview.contains("| . | current | No tasks |"),
         "{overview}"
     );
     assert!(overview.contains("| alpha | current |"), "{overview}");
-    assert!(overview.contains("kvist status alpha"), "{overview}");
+    assert!(!overview.contains("all valid"), "{overview}");
     assert!(
         overview.contains("| pipe\\|child | current |"),
         "{overview}"
@@ -109,18 +109,17 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
         "src/alpha".to_owned(),
         project.path().join("src/alpha").display().to_string(),
     ] {
-        for flag in [None, Some("--details")] {
-            let mut arguments = vec!["status", &argument];
-            arguments.extend(flag);
-            let output = text(run(project.path(), &arguments));
-            assert_eq!(output.matches("## Component:").count(), 1, "{output}");
-            assert!(output.contains("## Component: alpha\n"), "{output}");
-            // Component scope keeps its own artifacts; the shared VCS
-            // tracking summary is not repeated per component.
-            assert!(output.contains("## Component: alpha"), "{output}");
-            assert!(!output.contains("src/beta/"), "{output}");
-            assert!(!output.contains("src/alpha/child/"), "{output}");
-        }
+        let output = text(run(project.path(), &["status", &argument]));
+        assert!(
+            output.contains("| alpha | current | No tasks |"),
+            "{output}"
+        );
+        assert!(!output.contains("## Component:"), "{output}");
+        assert!(!output.contains("| beta |"), "{output}");
+        assert!(!output.contains("| alpha/child |"), "{output}");
+        let doctor = text(run(project.path(), &["doctor", "--component", &argument]));
+        assert_eq!(doctor.matches("## Component:").count(), 1, "{doctor}");
+        assert!(doctor.contains("## Component: alpha\n"), "{doctor}");
     }
     let native = run(project.path(), &["status", "alpha", "--format", "json"]);
     assert!(native.status.success());
@@ -141,7 +140,11 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
     assert!(native_text.contains("\ncomponent: alpha state: current\n"));
     for component in [".", "space child", "pipe|child", "./-flag"] {
         let output = text(run(project.path(), &["status", component]));
-        assert_eq!(output.matches("## Component:").count(), 1, "{output}");
+        assert_eq!(
+            output.lines().filter(|line| line.starts_with("| ")).count(),
+            3,
+            "{output}"
+        );
     }
 }
 
@@ -177,6 +180,60 @@ fn dot_component_roots_do_not_leak_peer_artifact_or_vcs_details() {
     assert_eq!(value["components"][0]["path"], "src/alpha");
     assert!(!selected.contains("src/beta/"), "{selected}");
     assert!(!selected.contains("src/alpha/child/"), "{selected}");
+}
+
+#[test]
+fn scoped_validation_reports_native_diagnostics_without_inspecting_peer_results() {
+    let project = project();
+    fs::rename(
+        project.path().join("src/beta"),
+        project.path().join("src/src"),
+    )
+    .unwrap();
+    let malformed = project.path().join("src/src/TODOS.yaml");
+    fs::write(&malformed, "not a valid queue").unwrap();
+    let selected = text(run(
+        project.path(),
+        &["--json", "validate", "--component", "alpha"],
+    ));
+    let report: serde_json::Value = serde_json::from_str(&selected).unwrap();
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["components"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["components"][0]["artifacts"][3]["path"],
+        "src/alpha/TODOS.yaml"
+    );
+
+    let outside = tempfile::tempdir().unwrap();
+    let target = project.path().to_str().unwrap();
+    let status = text(run(
+        outside.path(),
+        &["status", "--project", target, "src/src"],
+    ));
+    assert!(
+        status.contains(&format!("`kvist validate --component src/src {target}`")),
+        "{status}"
+    );
+    assert!(!status.contains("YAML"), "{status}");
+    let invalid = run(
+        outside.path(),
+        &["--json", "validate", "--component", "src/src", target],
+    );
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["components"].as_array().unwrap().len(), 1);
+    let queue = &report["components"][0]["artifacts"][3];
+    assert_eq!(queue["path"], "src/src/TODOS.yaml");
+    assert!(
+        queue["reason"]
+            .as_str()
+            .unwrap()
+            .contains("invalid TODO queue"),
+        "{report}"
+    );
+    assert_eq!(fs::read_to_string(malformed).unwrap(), "not a valid queue");
 }
 
 #[test]
@@ -265,7 +322,10 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
             task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
         }
         if matches!(status, TaskStatus::Blocked | TaskStatus::AwaitingDecision) {
-            task.blocked_reason = Some("Explicit human arbitration required.".into());
+            task.blocked_reason = Some(
+                "Explicit human arbitration required.\nFull evidence belongs outside status."
+                    .into(),
+            );
         }
         queue.tasks.push(task);
     }
@@ -282,30 +342,36 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
                 .success()
         );
     }
-    let overview = text(run(project.path(), &["status"]));
+    for args in [&["status"][..], &["status", "."]] {
+        let status = text(run(project.path(), args));
+        assert!(
+            status.contains("1 ready; 1 blocked; 1 awaiting-decision; 1 in-progress"),
+            "{status}"
+        );
+        assert!(
+            status.contains("pending-work - kvist task run . |"),
+            "{status}"
+        );
+        for task in ["blocked", "decision"] {
+            let line = status
+                .lines()
+                .find(|line| line.contains(&format!("kvist decision . show {task}`")))
+                .unwrap();
+            assert!(
+                line.contains("Explicit human arbitration required."),
+                "{line}"
+            );
+        }
+        assert!(!status.contains("Full evidence"), "{status}");
+        assert!(!status.contains("```"), "{status}");
+    }
+    let detail = text(run(project.path(), &["decision", ".", "show", "decision"]));
     assert!(
-        overview
-            .contains("1 ready of 5; 1 in-progress; 1 blocked; 1 awaiting-decision; 1 completed"),
-        "{overview}"
+        detail.contains("Full evidence belongs outside status."),
+        "{detail}"
     );
-    assert!(overview.contains("kvist task run . |"), "{overview}");
-    assert!(
-        !overview.contains("Explicit human arbitration required."),
-        "{overview}"
-    );
-    let details = text(run(project.path(), &["status", "."]));
-    assert!(
-        details.contains("Explicit human arbitration required."),
-        "{details}"
-    );
-    assert!(
-        details.contains("continue independent work with `kvist task run .`"),
-        "{details}"
-    );
-    assert!(
-        !details.contains("kvist task run . pending-work"),
-        "{details}"
-    );
+    let validation = text(run(project.path(), &["validate"]));
+    assert!(validation.contains("all artifacts valid"), "{validation}");
     queue.tasks = vec![template];
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     for arguments in [vec!["add", "-A"], vec!["commit", "--quiet", "-m", "ready"]] {
@@ -320,13 +386,23 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     }
     let ready = text(run(project.path(), &["status"]));
     assert!(ready.contains("kvist task run . pending-work"), "{ready}");
+    assert!(
+        Command::new("git")
+            .args(["rm", "--cached", "VISION.md"])
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let untracked = text(run(project.path(), &["status", "."]));
+    assert!(untracked.contains("VISION.md**: untracked"), "{untracked}");
+    assert!(untracked.contains("1 dependency-ready"), "{untracked}");
+    assert!(!untracked.contains("kvist task run"), "{untracked}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
     let unavailable = text(run(project.path(), &["status", "."]));
     assert!(!unavailable.contains("kvist task run"), "{unavailable}");
-    assert!(
-        unavailable.contains("Execution unavailable"),
-        "{unavailable}"
-    );
+    assert!(unavailable.contains("VISION.md: invalid"), "{unavailable}");
 }
 
 #[test]
@@ -340,11 +416,14 @@ fn explicit_project_and_positional_project_targets_remain_distinct_from_componen
         outside.path(),
         &["status", "--project", target, "alpha"],
     ));
-    assert_eq!(scoped.matches("## Component:").count(), 1, "{scoped}");
-    assert!(scoped.contains("## Component: alpha\n"));
+    assert!(
+        scoped.contains("| alpha | current | No tasks |"),
+        "{scoped}"
+    );
+    assert!(!scoped.contains("| beta |"), "{scoped}");
     let root = text(run(project.path(), &["status", "."]));
-    assert_eq!(root.matches("## Component:").count(), 1, "{root}");
-    assert!(root.contains("## Component: .\n"), "{root}");
+    assert!(root.contains("| . | current | No tasks |"), "{root}");
+    assert!(!root.contains("| alpha |"), "{root}");
     let explicit_project = text(run(
         project.path(),
         &["status", "--project", ".", "--details"],
@@ -385,8 +464,16 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     .unwrap();
     let before = fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap();
     let overview = text(run(project.path(), &["status"]));
-    assert!(overview.contains("unavailable"), "{overview}");
-    assert!(overview.contains("invalid TODO queue"), "{overview}");
+    assert!(
+        overview.contains("| beta | invalid | Unavailable |"),
+        "{overview}"
+    );
+    assert!(
+        overview.contains(
+            "**beta**: TODOS.yaml is invalid; details: `kvist validate --component beta`"
+        ),
+        "{overview}"
+    );
     assert_eq!(
         fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap(),
         before
@@ -396,7 +483,7 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     assert!(unfinished.contains("| beta |"), "{unfinished}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
     let selected = text(run(project.path(), &["status", "alpha"]));
-    assert!(selected.contains("**State:** invalid"), "{selected}");
+    assert!(selected.contains("(invalid)"), "{selected}");
     assert!(selected.contains("VISION.md"), "{selected}");
     assert!(selected.contains("line 1 must be"), "{selected}");
     assert!(selected.contains("kvist repair"), "{selected}");

@@ -21,11 +21,24 @@ fn inspect_status(
     project: Option<&Path>,
 ) -> Result<(project_state::ProjectInspection, bool)> {
     let (project, component) = context::ProjectContext::resolve_status(target, project)?;
-    let mut inspection = project_state::inspect(&project.project_dir)?;
-    let Some(component) = component else {
-        return Ok((inspection, false));
+    let scoped = component.is_some();
+    inspect_selection(&project, component.as_deref(), true).map(|inspection| (inspection, scoped))
+}
+
+fn inspect_selection(
+    project: &context::ProjectContext,
+    component: Option<&Path>,
+    operational: bool,
+) -> Result<project_state::ProjectInspection> {
+    let mut inspection = if operational {
+        project_state::inspect(&project.project_dir)?
+    } else {
+        project_state::inspect_artifacts(&project.project_dir)?
     };
-    let component = project.resolve_component(Some(&component))?;
+    let Some(component) = component else {
+        return Ok(inspection);
+    };
+    let component = project.resolve_component(Some(component))?;
     if inspection.component_root.is_none() {
         let (root, components, error) = project_state::inspect_components(&project.project_dir)?;
         inspection.component_root = root;
@@ -53,26 +66,22 @@ fn inspect_status(
     inspection
         .components
         .retain(|entry| entry.path == component);
-    let directory = inspection
-        .component_root
-        .as_deref()
-        .unwrap_or(Path::new("."))
-        .join(&component)
-        .components()
-        .filter(|part| *part != std::path::Component::CurDir)
-        .collect::<PathBuf>();
+    let directory = project_state::component_relative_dir(&inspection, &component);
     inspection.artifacts.retain(|artifact| {
-        matches!(
-            artifact.path.as_str(),
-            "kvist.toml" | "VISION.md" | "ARCHITECTURE.md" | "ROOT_CONTRACT.md"
-        ) || !artifact.is_valid()
+        project_state::is_global_artifact(&artifact.path)
+            || !artifact.is_valid()
             || Path::new(&artifact.path).parent() == Some(directory.as_path())
     });
-    inspection
-        .vcs
-        .artifacts
-        .retain(|artifact| artifact.path.parent() == Some(directory.as_path()));
-    Ok((inspection, true))
+    Ok(inspection)
+}
+
+fn inspect_named(
+    path: Option<&Path>,
+    component: Option<&Path>,
+    operational: bool,
+) -> Result<project_state::ProjectInspection> {
+    let project = context::ProjectContext::resolve(path)?;
+    inspect_selection(&project, component, operational)
 }
 
 /// Kvist's top-level command-line interface.
@@ -318,12 +327,15 @@ pub enum Command {
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
     },
-    /// Inspect root artifacts without changing the project.
+    /// Inspect detailed workflow and recovery diagnostics without changing the project.
     Doctor {
         /// Project directory; defaults to the nearest Kvist project at or
         /// above the current directory.
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
+        /// Limit component diagnostics to this exact component (`.` for the root).
+        #[arg(long, value_name = "COMPONENT_DIR")]
+        component: Option<PathBuf>,
     },
     /// Rigorously validate every root and component artifact, naming each
     /// artifact's state. This is the exhaustive artifact listing that
@@ -333,6 +345,9 @@ pub enum Command {
         /// above the current directory.
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
+        /// Validate this exact component (`.` for the root) and global artifacts.
+        #[arg(long, value_name = "COMPONENT_DIR")]
+        component: Option<PathBuf>,
     },
     /// Diagnose or recover retained workflow state.
     Recover {
@@ -438,7 +453,7 @@ pub enum Command {
     /// the stable report forms for scripts.
     #[command(visible_alias = "overview")]
     Status {
-        /// Component to inspect in detail, or a project directory to inspect.
+        /// Component to summarize, or a project directory to inspect.
         /// Literal `.` selects the root component.
         #[arg(value_name = "COMPONENT_DIR")]
         path: Option<PathBuf>,
@@ -1072,6 +1087,55 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     }
 }
 
+pub(crate) fn execute_for_shell(cli: Cli) -> Result<CommandOutput> {
+    match cli.command {
+        Some(Command::Status {
+            path,
+            project,
+            format: status::StatusFormat::Overview,
+            details: false,
+            only_documents: false,
+            only_impls: false,
+            unfinished,
+        }) if !cli.json => Ok(CommandOutput::json(json!({
+            "status": "success",
+            "command": "status",
+            "report": compact_status(path.as_deref(), project.as_deref(), unfinished)?,
+        }))),
+        command => execute(command, true),
+    }
+}
+
+fn compact_status(path: Option<&Path>, project: Option<&Path>, unfinished: bool) -> Result<String> {
+    let (inspection, scoped) = inspect_status(path, project)?;
+    let explicit_project = project.is_some() || path.is_some_and(|p| !scoped || p.is_absolute());
+    Ok(crate::status_markdown::render_summary(
+        &inspection,
+        unfinished,
+        scoped,
+        explicit_project,
+    ))
+}
+
+fn validation_output(
+    path: Option<&Path>,
+    component: Option<&Path>,
+    json: bool,
+) -> Result<CommandOutput> {
+    let inspection = inspect_named(path, component, false)?;
+    let report = crate::validate::validate(&inspection, component.is_some())?;
+    let output = if json {
+        report.to_json()
+    } else {
+        report.to_markdown()
+    };
+    if report.is_valid() {
+        Ok(CommandOutput::message(output))
+    } else {
+        Err(KvistError::JsonCommandFailure { output })
+    }
+}
+
 fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     let Some(command) = command else {
         return bare_invocation(json);
@@ -1383,21 +1447,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     .to_string(),
                 ))
             }
-            Command::Doctor { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let inspection = project_state::inspect(&project.project_dir)?;
+            Command::Doctor { path, component } => {
+                let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
                 let status_json =
                     status::render(&inspection, status::StatusFormat::Json, false, false, false);
                 Ok(CommandOutput::message(format!(
                     "{{\"status\":\"success\",\"command\":\"doctor\",\"inspection\":{status_json}}}"
                 )))
             }
-            Command::Validate { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let inspection = project_state::inspect(&project.project_dir)?;
-                let report = crate::validate::validate(&inspection);
-                Ok(CommandOutput::message(crate::validate::render(&report, json)))
-            }
+            Command::Validate { path, component } =>
+                validation_output(path.as_deref(), component.as_deref(), true),
             Command::Repair { path, dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
                 let report = repair::repair_with_options(&project.project_dir, &repair::RepairOptions {
@@ -2023,24 +2082,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
                 tree::render_project(&project.project_dir).map(CommandOutput::message)
             }
-            Command::Doctor { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                project_state::inspect(&project.project_dir).map(|inspection| {
-                    CommandOutput::message(status::render_markdown(
-                        &inspection,
-                        false,
-                        false,
-                        false,
-                    ))
-                })
+            Command::Doctor { path, component } => {
+                let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
+                Ok(CommandOutput::message(if component.is_some() {
+                    status::render_component_markdown(&inspection, false, false, false)
+                } else {
+                    status::render_markdown(&inspection, false, false, false)
+                }))
             }
-            Command::Validate { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let inspection = project_state::inspect(&project.project_dir)?;
-                let report = crate::validate::validate(&inspection);
-                Ok(CommandOutput::message(crate::validate::render(
-                    &report, json,
-                )))
+            Command::Validate { path, component } => {
+                validation_output(path.as_deref(), component.as_deref(), false)
             }
             Command::Repair {
                 path,
@@ -2089,6 +2140,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 only_impls,
                 unfinished,
             } => {
+                if format == status::StatusFormat::Overview
+                    && !details
+                    && !only_documents
+                    && !only_impls
+                {
+                    return compact_status(path.as_deref(), project.as_deref(), unfinished)
+                        .map(CommandOutput::message);
+                }
                 let (inspection, component_selected) =
                     inspect_status(path.as_deref(), project.as_deref())?;
                 Ok(CommandOutput::message(
@@ -2100,15 +2159,13 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                                 only_impls,
                                 unfinished,
                             )
-                        } else if details || only_documents || only_impls {
+                        } else {
                             status::render_markdown(
                                 &inspection,
                                 only_documents,
                                 only_impls,
                                 unfinished,
                             )
-                        } else {
-                            status::render_summary_markdown(&inspection, unfinished)
                         }
                     } else {
                         status::render(&inspection, format, only_documents, only_impls, unfinished)
@@ -3325,7 +3382,11 @@ mod tests {
     fn parses_doctor_with_the_current_directory_by_default() {
         let cli = Cli::try_parse_from(["kvist", "doctor"]).expect("valid doctor command");
 
-        let Some(Command::Doctor { path: project }) = cli.command else {
+        let Some(Command::Doctor {
+            path: project,
+            component: None,
+        }) = cli.command
+        else {
             panic!("expected doctor command");
         };
 
@@ -3334,21 +3395,36 @@ mod tests {
 
     #[test]
     fn parses_validate_with_an_explicit_project_directory() {
-        let cli = Cli::try_parse_from(["kvist", "validate", "/path/to/project"])
-            .expect("valid validate command");
+        let cli = Cli::try_parse_from([
+            "kvist",
+            "validate",
+            "/path/to/project",
+            "--component",
+            "nested/component",
+        ])
+        .expect("valid validate command");
 
-        let Some(Command::Validate { path: project }) = cli.command else {
+        let Some(Command::Validate {
+            path: project,
+            component,
+        }) = cli.command
+        else {
             panic!("expected validate command");
         };
 
         assert_eq!(project, Some(PathBuf::from("/path/to/project")));
+        assert_eq!(component, Some(PathBuf::from("nested/component")));
     }
 
     #[test]
     fn parses_validate_with_the_current_directory_by_default() {
         let cli = Cli::try_parse_from(["kvist", "validate"]).expect("valid validate command");
 
-        let Some(Command::Validate { path: project }) = cli.command else {
+        let Some(Command::Validate {
+            path: project,
+            component: None,
+        }) = cli.command
+        else {
             panic!("expected validate command");
         };
 

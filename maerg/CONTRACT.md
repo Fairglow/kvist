@@ -85,12 +85,20 @@ surfaces below describe the same authority boundaries for operators and tools.
 - **`kvist init [PROJECT_DIR]`**: Creates root artifacts (`VISION.md`,
   `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`) without overwriting existing files.
 - **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--format overview|text|json]`**:
-  Evaluates and displays project and component health, queue progress, and next actions.
-  Reports when mixed effects defer checkpoints to component completion.
-  Deferral alone does not make ready tasks unavailable.
+  Defaults to a compact project or exact-component overview. Issues include
+  commands for further inspection. Queue dependency readiness is distinct from
+  dispatch admission; deferred checkpoints alone do not prevent dispatch.
+  Explicit detail and native format options remain available.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
-- **`kvist doctor [PROJECT_DIR]`**: Read-only diagnostic of root artifacts, component
-  integrity, and recovery guidance.
+- **`kvist doctor [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
+  operational diagnostics, including full blocker evidence and recovery guidance.
+- **`kvist validate [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
+  validation report for project artifacts, adjacent component artifacts and
+  accepted intent in scope. `.` selects the root component with `--component`.
+  Unfinished or paused tasks are not artifact defects. Known tracking problems
+  are reported; when tracking cannot be checked, the report says so and does not
+  attest to it. When validation finds issues, exit 1 and write the full report
+  to stderr (compact JSON with global `--json`).
 - **`kvist tasks [COMPONENT_DIR] [--all] [--status STATUS]`**: Lists ready
   tasks in queue order by default, with the total task count. `--all` includes
   all current task phases; `--status` restricts the listing to that durable

@@ -154,8 +154,9 @@ Kvist component lifecycle
   Rejection works while stale; it does not certify completion or roll back.
   Then accept reviewed intent before transitioning the task to pending.
 
-  `kvist status` shows the exact action for every non-current state, and
-  `kvist help task-states` explains the task states that status reports.
+  `kvist status [DIR]` summarizes task counts and points to issue details.
+  Use `kvist validate` for artifact defects and `kvist doctor` for workflow
+  diagnostics. Both accept `--component DIR` to narrow the report.
 
 More: GUIDE.md §1-6 · docs/command-set.md
 "
@@ -189,7 +190,7 @@ How to achieve them
                               kvist task transition [DIR] TASK blocked --reason \"...\"
   in-progress -> awaiting-decision
                               kvist task transition [DIR] TASK awaiting-decision --reason \"...\"
-  blocked -> pending          fix the blocker (read blocked_reason in `kvist status`
+  blocked -> pending          fix the blocker (inspect it with `kvist decision DIR show TASK`
                               or `kvist tasks`; e.g. add [[test_policy.commands]]
                               to kvist.toml), then kvist task transition [DIR] TASK pending
                               Review any changed policy at the next interactive task run.

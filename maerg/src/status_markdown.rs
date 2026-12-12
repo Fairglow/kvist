@@ -5,13 +5,13 @@ use std::path::Path;
 
 use crate::presentation::{fence, literal};
 use crate::project_state::{
-    ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
+    self, ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection,
+    ProjectState,
 };
 use crate::status::{
-    QueueTaskFacts, checkpoint_guidance, checkpoint_label, checkpoint_path_state,
-    checkpoint_summary, contract_hold_summary, dependency_ready, execution_blocker, first_line,
-    handoff_hold_summary, is_finished, next_dispatch_task, queue_task_facts, read_component_queue,
-    run_inspection,
+    ExecutionBlocker, QueueTaskFacts, checkpoint_guidance, checkpoint_label, checkpoint_path_state,
+    checkpoint_summary, dependency_ready, execution_blocker, is_finished, queue_task_facts,
+    read_component_queue, run_inspection,
 };
 use crate::task_commands::{CheckpointBlocker, decisions};
 use crate::task_queue::{Task, TaskStatus};
@@ -24,7 +24,7 @@ pub fn render(
     only_impls: bool,
     unfinished: bool,
 ) -> String {
-    render_details(inspection, only_documents, only_impls, unfinished)
+    render_details(inspection, only_documents, only_impls, unfinished, false)
 }
 
 pub(super) fn render_component(
@@ -33,7 +33,7 @@ pub(super) fn render_component(
     only_impls: bool,
     unfinished: bool,
 ) -> String {
-    render_details(inspection, only_documents, only_impls, unfinished)
+    render_details(inspection, only_documents, only_impls, unfinished, true)
 }
 
 /// The tracking issue of one durable artifact, when it needs attention.
@@ -52,7 +52,7 @@ fn vcs_issue(artifact: &VcsArtifactStatus) -> Option<String> {
 /// count limit replaces the list.
 const MAX_VCS_ISSUES_DISPLAYED: usize = 20;
 
-fn render_context(inspection: &ProjectInspection, vcs_details: bool) -> String {
+fn render_context(inspection: &ProjectInspection, scoped: bool) -> String {
     let mut output = format!(
         "# Project Status\n\n**Project:** {}  \n**State:** {}\n\n",
         literal(&inspection.project_dir.display().to_string()),
@@ -60,21 +60,18 @@ fn render_context(inspection: &ProjectInspection, vcs_details: bool) -> String {
     );
     // Valid root artifacts need no attention: only issues are listed, and
     // the exhaustive artifact listing belongs to `kvist validate`.
-    if inspection
-        .artifacts
-        .iter()
-        .any(|artifact| !artifact.is_valid())
-    {
+    let issues: Vec<_> = project_state::project_artifacts(inspection, scoped)
+        .filter(|artifact| !artifact.is_valid() || artifact.is_blocked())
+        .collect();
+    if !issues.is_empty() {
         output.push_str("## Project documents\n\n| Artifact | State |\n| --- | --- |\n");
-        for artifact in &inspection.artifacts {
-            if !artifact.is_valid() {
-                let _ = writeln!(
-                    output,
-                    "| {} | {} |",
-                    literal(&artifact.path),
-                    literal(&artifact.status)
-                );
-            }
+        for artifact in issues {
+            let _ = writeln!(
+                output,
+                "| {} | {} |",
+                literal(&artifact.path),
+                literal(&artifact.status)
+            );
         }
     }
     for diagnostic in [&inspection.root_diagnostic, &inspection.discovery_error]
@@ -107,16 +104,11 @@ fn render_context(inspection: &ProjectInspection, vcs_details: bool) -> String {
     if let Some(diagnostic) = &inspection.vcs.diagnostic {
         let _ = writeln!(output, "\n**VCS diagnostic:** {}", literal(diagnostic));
     }
-    if vcs_details {
-        for artifact in inspection
-            .vcs
-            .artifacts
-            .iter()
-            .filter_map(vcs_issue)
-            .take(MAX_VCS_ISSUES_DISPLAYED)
-        {
-            let _ = writeln!(output, "\n**VCS artifact:** {}", literal(&artifact));
-        }
+    for artifact in project_state::tracking_artifacts(inspection, scoped)
+        .filter_map(vcs_issue)
+        .take(MAX_VCS_ISSUES_DISPLAYED)
+    {
+        let _ = writeln!(output, "\n**VCS artifact:** {}", literal(&artifact));
     }
     if let Some(toolchain) = &inspection.toolchain {
         let _ = write!(
@@ -145,8 +137,9 @@ fn render_details(
     only_documents: bool,
     only_impls: bool,
     unfinished: bool,
+    scoped: bool,
 ) -> String {
-    let mut output = render_context(inspection, true);
+    let mut output = render_context(inspection, scoped);
     let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
         let queue = read_component_queue(inspection, component);
@@ -216,6 +209,9 @@ fn render_details(
             component.state.name(),
             literal(&documents)
         );
+        if let Some(issue) = &component.context_issue {
+            let _ = writeln!(output, "\n**Parent context:** {}", literal(issue));
+        }
         if !only_impls {
             for cause in &component.revalidation_causes {
                 let _ = write!(
@@ -364,8 +360,12 @@ fn render_details(
                 );
             }
         }
-        if let Some(reason) = execution {
-            let _ = writeln!(output, "\n**Execution unavailable:** {}", literal(&reason));
+        if let Some(blocker) = execution {
+            let _ = writeln!(
+                output,
+                "\n**Execution unavailable:** {}",
+                literal(blocker.detail())
+            );
         }
         for (task, reason) in run.contract_holds {
             let _ = writeln!(
@@ -404,14 +404,141 @@ fn render_details(
     output
 }
 
-pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -> String {
-    let mut output = render_context(inspection, false);
-    output.push_str(
-        "\n## Components\n\nState describes the artifacts; next actions reflect known run blockers.\n\n\
-         | Component | State | Artifacts | Tasks | Next action |\n| --- | --- | --- | --- | --- |\n",
+pub(crate) fn render_summary(
+    inspection: &ProjectInspection,
+    unfinished: bool,
+    scoped: bool,
+    explicit_project: bool,
+) -> String {
+    let mut output = format!(
+        "# Project Status\n\n**Project:** {} ({})\n\n",
+        literal(&inspection.project_dir.display().to_string()),
+        inspection.state.name()
     );
+    let project_arg = if explicit_project {
+        format!(
+            " {}",
+            decisions::shell_token(&inspection.project_dir.to_string_lossy())
+        )
+    } else {
+        String::new()
+    };
+    let project_validate = format!("kvist validate{project_arg}");
+    let doctor = format!("kvist doctor{project_arg}");
+    let repair = format!(
+        "Inspect the repair preview with {}.",
+        inline_command(&format!("kvist repair --dry-run{project_arg}"))
+    );
+    let mut issues = String::new();
+    for artifact in project_state::project_artifacts(inspection, scoped) {
+        if !artifact.is_valid() || artifact.is_blocked() {
+            let reason = format!("{}: {}", artifact.path, brief(&artifact.status));
+            let action = if inspection.state == ProjectState::Uninitialized {
+                format!(
+                    "Initialize with {}.",
+                    inline_command(&format!("kvist init{project_arg}"))
+                )
+            } else if artifact.is_blocked() {
+                "Resolve the intent placeholders.".to_owned()
+            } else if artifact.status.starts_with("unsupported version") {
+                "Use a Kvist version that supports this artifact.".to_owned()
+            } else {
+                repair.clone()
+            };
+            issue(&mut issues, "Project", &reason, &project_validate, &action);
+        }
+    }
+    for (label, diagnostic, action) in [
+        (
+            "Project directory",
+            &inspection.root_diagnostic,
+            "Select a real project directory.",
+        ),
+        (
+            "Component discovery",
+            &inspection.discovery_error,
+            "Check the configured component root and discovery limits.",
+        ),
+    ] {
+        if let Some(reason) = diagnostic {
+            issue(
+                &mut issues,
+                label,
+                &brief(reason),
+                &project_validate,
+                action,
+            );
+        }
+    }
+    if scoped
+        && inspection.state != ProjectState::Current
+        && issues.is_empty()
+        && inspection
+            .artifacts
+            .iter()
+            .any(|artifact| !artifact.is_valid())
+    {
+        issue(
+            &mut issues,
+            "Project",
+            "project artifact health prevents dispatch",
+            &project_validate,
+            &repair,
+        );
+    }
+    if let Some(toolchain) = &inspection.toolchain
+        && toolchain.available == Some(false)
+    {
+        issue(
+            &mut issues,
+            "Rust verification",
+            &brief(
+                toolchain
+                    .diagnostic
+                    .as_deref()
+                    .unwrap_or("toolchain unavailable"),
+            ),
+            &doctor,
+            "Make the configured toolchain available.",
+        );
+    }
+    if let Some(diagnostic) = &inspection.vcs.diagnostic
+        && inspection.state == ProjectState::Current
+        && inspection.discovery_error.is_none()
+    {
+        issue(
+            &mut issues,
+            "Tracking",
+            &brief(&inspection.vcs.summary),
+            &project_validate,
+            &literal(&brief(diagnostic)),
+        );
+    }
+    for artifact in project_state::tracking_artifacts(inspection, scoped) {
+        if matches!(
+            artifact.state,
+            VcsArtifactState::Tracked | VcsArtifactState::Missing
+        ) {
+            continue;
+        }
+        let label = artifact.path.display().to_string();
+        let action = match artifact.state {
+            VcsArtifactState::Ignored => "Review the ignore rule before tracking this artifact.",
+            VcsArtifactState::Unknown => "Resolve the VCS diagnostic before relying on tracking.",
+            _ => "Track the artifact after reviewing it.",
+        };
+        issue(
+            &mut issues,
+            &label,
+            artifact.state.description(),
+            &project_validate,
+            action,
+        );
+    }
+    output.push_str("| Component | State | Tasks | Next ready |\n| --- | --- | --- | --- |\n");
     let mut count = 0;
     let execution_policy = std::cell::OnceCell::new();
+    let mut policy_reported = false;
     for component in &inspection.components {
         let queue = read_component_queue(inspection, component);
         let execution = execution_blocker(
@@ -429,14 +556,86 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
             continue;
         }
         count += 1;
-        let valid = component
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.state == ComponentArtifactState::Valid)
-            .count();
-        let argument = crate::task_commands::decisions::component_argument(&component.path);
-        let mut next = format!("kvist status {argument}");
-        let progress = match queue {
+        let path = component.path.to_string_lossy();
+        let locator = component_locator(inspection, &component.path);
+        let argument = decisions::component_argument(&locator);
+        let validate = format!("kvist validate --component {argument}{project_arg}");
+        let doctor = format!("kvist doctor --component {argument}{project_arg}");
+        let tasks = if explicit_project {
+            doctor.clone()
+        } else {
+            format!("kvist tasks {argument} --all")
+        };
+        let mut next = String::new();
+        for artifact in &component.artifacts {
+            let action = match artifact.state {
+                ComponentArtifactState::Valid => continue,
+                ComponentArtifactState::Blocked => "Resolve the recovery placeholders.",
+                ComponentArtifactState::Missing => "Restore or create the required artifact.",
+                ComponentArtifactState::Invalid => "Correct the reported artifact error.",
+                ComponentArtifactState::UnsupportedVersion => {
+                    "Use a Kvist version that supports this artifact."
+                }
+            };
+            issue(
+                &mut issues,
+                &path,
+                &format!("{} is {}", artifact.path, artifact.state.name()),
+                &validate,
+                action,
+            );
+        }
+        if let Some(reason) = &component.context_issue {
+            issue(
+                &mut issues,
+                &path,
+                &brief(reason),
+                &validate,
+                "Restore the immediate-parent contract context.",
+            );
+        }
+        for parent in &component.recovery_blockers {
+            if !component
+                .artifacts
+                .iter()
+                .any(|artifact| artifact.path == parent)
+            {
+                issue(
+                    &mut issues,
+                    &path,
+                    &format!("unresolved recovery placeholders in {parent}"),
+                    &validate,
+                    "Resolve the parent contract placeholders.",
+                );
+            }
+        }
+        let accept = if explicit_project {
+            "Review the changes before accepting the component's intent.".to_owned()
+        } else {
+            format!(
+                "Review the changes before {}.",
+                inline_command(&format!("kvist component accept {argument}"))
+            )
+        };
+        for cause in &component.revalidation_causes {
+            issue(
+                &mut issues,
+                &path,
+                &format!("{} changed since acceptance", cause.path),
+                &validate,
+                &accept,
+            );
+        }
+        if component.state == ComponentState::Stale && component.revalidation_causes.is_empty() {
+            issue(
+                &mut issues,
+                &path,
+                "TODOS.yaml marks accepted intent stale",
+                &validate,
+                &accept,
+            );
+        }
+        let progress = match &queue {
             Ok(queue) => {
                 let QueueTaskFacts {
                     total,
@@ -445,86 +644,186 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                     in_progress,
                     blocked,
                     awaiting,
-                    ..
-                } = queue_task_facts(&queue, &run);
-                // Done components state it; ready work is a count, not a list.
-                let mut progress = if total > 0 && completed == total {
-                    format!("all done ({completed}/{total})")
-                } else {
-                    format!("{ready_count} ready of {total}")
-                };
-                if in_progress > 0 {
-                    let _ = write!(progress, "; {in_progress} in-progress");
+                    next: candidate,
+                } = queue_task_facts(queue, &run);
+                for task in blocked.iter().chain(&awaiting) {
+                    let label = crate::task_queue::visible_status(
+                        task,
+                        crate::bark::status_label(task.status),
+                    );
+                    let reason = brief(
+                        task.blocked_reason
+                            .as_deref()
+                            .unwrap_or("no reason recorded"),
+                    );
+                    let task_id = task.public_id();
+                    let details = if explicit_project {
+                        doctor.clone()
+                    } else {
+                        crate::bark::blocked_decision_command(&locator.to_string_lossy(), task_id)
+                    };
+                    let action = if task.status == TaskStatus::AwaitingDecision {
+                        "Review the options and record a decision."
+                    } else {
+                        "Resolve the blocker before retrying."
+                    };
+                    issue(
+                        &mut issues,
+                        &path,
+                        &format!("{task_id} {label}: {reason}"),
+                        &details,
+                        action,
+                    );
                 }
-                if !blocked.is_empty() {
-                    let _ = write!(progress, "; {} blocked", blocked.len());
-                }
-                if !awaiting.is_empty() {
-                    let _ = write!(progress, "; {} awaiting-decision", awaiting.len());
-                }
-                if completed > 0 && completed < total {
-                    let _ = write!(progress, "; {completed} completed");
-                }
-                if let Some(reason) = &execution {
-                    next = format!("Execution unavailable: {}; {next}", first_line(reason));
-                    if let Some(blocker) = run
-                        .checkpoint
-                        .as_ref()
-                        .filter(|blocker| blocker.blocks_run())
+                if let Some(task) = candidate.filter(|_| execution.is_none()) {
+                    next = task.public_id().to_owned();
+                    if !explicit_project
+                        && let Some(command) =
+                            ready_command(inspection, component, task.public_id())
                     {
-                        next.push_str("; ");
-                        next.push_str(&checkpoint_summary(blocker));
+                        let _ = write!(next, " - {command}");
                     }
-                } else if let Some(blocker) = run
-                    .checkpoint
-                    .as_ref()
-                    .filter(|blocker| blocker.blocks_run())
-                {
-                    next = format!("{}; {next}", checkpoint_summary(blocker));
-                } else if let Some(task) = next_dispatch_task(&queue, &run) {
-                    match ready_command(inspection, component, task.public_id()) {
-                        Some(command) => next = format!("{} — {command}", task.public_id()),
-                        None => next = format!("next: {}", task.public_id()),
-                    }
-                } else if dependency_ready(&queue).next().is_some() {
-                    next = format!("No dispatchable task; {next}");
+                }
+                if total == 0 {
+                    "No tasks".to_owned()
+                } else if completed == total {
+                    format!("Done ({completed}/{total})")
                 } else {
-                    next = format!("No ready task; {next}");
+                    let ready_label = if ready_count > 0
+                        && (execution.is_some()
+                            || !run.contract_holds.is_empty()
+                            || !run.handoff_holds.is_empty()
+                            || run
+                                .checkpoint
+                                .as_ref()
+                                .is_some_and(CheckpointBlocker::blocks_run))
+                    {
+                        "dependency-ready"
+                    } else {
+                        "ready"
+                    };
+                    let mut progress = format!(
+                        "{ready_count} {ready_label}; {} blocked; {} awaiting-decision",
+                        blocked.len(),
+                        awaiting.len()
+                    );
+                    if in_progress > 0 {
+                        let _ = write!(progress, "; {in_progress} in-progress");
+                    }
+                    if ready_count == 0
+                        && blocked.is_empty()
+                        && awaiting.is_empty()
+                        && in_progress == 0
+                    {
+                        issue(
+                            &mut issues,
+                            &path,
+                            "unfinished work has no ready task",
+                            &tasks,
+                            "Review task dependencies.",
+                        );
+                    }
+                    progress
                 }
-                if let Some(notice) = run
-                    .checkpoint
-                    .as_ref()
-                    .filter(|notice| !notice.blocks_run())
-                {
-                    next.push_str("; ");
-                    next.push_str(&checkpoint_summary(notice));
-                }
-                if let Some(notice) = contract_hold_summary(&run) {
-                    next.push_str("; ");
-                    next.push_str(&notice);
-                }
-                if let Some(notice) = handoff_hold_summary(&run) {
-                    next.push_str("; ");
-                    next.push_str(&notice);
-                }
-                progress
             }
             Err(error) => {
-                next = format!("Execution unavailable; {next}");
-                format!("unavailable: {error}")
+                if component.artifacts.iter().any(|artifact| {
+                    artifact.path == "TODOS.yaml" && artifact.state == ComponentArtifactState::Valid
+                }) {
+                    issue(
+                        &mut issues,
+                        &path,
+                        &brief(&error.to_string()),
+                        &validate,
+                        "Check that the task queue is readable.",
+                    );
+                }
+                "Unavailable".to_owned()
             }
         };
-        // A component whose artifacts are all valid needs no per-artifact
-        // column detail; only issue counts are reported.
-        let artifacts = if valid == component.artifacts.len() {
-            "all valid".to_owned()
-        } else {
-            format!("{valid}/{} valid", component.artifacts.len())
-        };
+        match execution {
+            Some(ExecutionBlocker::Policy { detail, tracking }) if !policy_reported => {
+                let explanation = if tracking {
+                    "durable artifact tracking is incomplete".to_owned()
+                } else {
+                    brief(&detail)
+                };
+                issue(
+                    &mut issues,
+                    "Project",
+                    &format!("Execution unavailable: {explanation}"),
+                    if tracking { &project_validate } else { &doctor },
+                    if tracking {
+                        "Review project-wide tracking before running."
+                    } else {
+                        "Resolve the execution policy prerequisites before running."
+                    },
+                );
+                policy_reported = true;
+            }
+            Some(ExecutionBlocker::Fence {
+                subject, archive, ..
+            }) => {
+                let action = if archive && !explicit_project {
+                    format!(
+                        "Preview recovery with {}.",
+                        inline_command(&crate::task_commands::attempt_archive_command(&locator))
+                    )
+                } else {
+                    "Check the retained run state before attempting recovery.".to_owned()
+                };
+                issue(
+                    &mut issues,
+                    &path,
+                    &format!("Execution unavailable: {}", brief(&subject)),
+                    &doctor,
+                    &action,
+                );
+            }
+            _ => {}
+        }
+        for (task, reason) in &run.contract_holds {
+            issue(
+                &mut issues,
+                &path,
+                &format!("Contract test held: {task}: {}", brief(reason)),
+                &doctor,
+                "Review the failed verification before retrying.",
+            );
+        }
+        for (task, reason) in &run.handoff_holds {
+            issue(
+                &mut issues,
+                &path,
+                &format!("Verification handoff held: {task}: {}", brief(reason)),
+                &doctor,
+                "Restore the required evidence or inputs before retrying.",
+            );
+        }
+        if let Some(blocker) = &run.checkpoint {
+            let action = match blocker {
+                CheckpointBlocker::UnassignedItem { .. } => {
+                    "Review the task's delivery item assignment."
+                }
+                CheckpointBlocker::DirtyBaseline { .. }
+                | CheckpointBlocker::DirtyPublishingCheckout { .. } => {
+                    "Review local edits; keep intended changes before retrying."
+                }
+                CheckpointBlocker::Deferred => "Ready work can continue.",
+                _ => "Review the retained state before choosing a recovery action.",
+            };
+            let mut reason = checkpoint_summary(blocker);
+            if let CheckpointBlocker::Unavailable { reason: detail }
+            | CheckpointBlocker::RetainedRecovery { reason: detail } = blocker
+            {
+                let _ = write!(reason, ": {}", brief(detail));
+            }
+            issue(&mut issues, &path, &reason, &doctor, action);
+        }
         let _ = writeln!(
             output,
-            "| {} | {} | {artifacts} | {} | {} |",
-            literal(&component.path.display().to_string()),
+            "| {} | {} | {} | {} |",
+            literal(&path),
             component.state.name(),
             literal(&progress),
             literal(&next),
@@ -533,8 +832,43 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
     if count == 0 {
         output.push_str("\nNo components match this report's filters or project discovery.\n");
     }
-    output.push_str("\nUse `kvist status COMPONENT` for component details or `kvist status --details` for all component details.\n");
+    if !issues.is_empty() {
+        output.push_str("\n**Attention**\n\n");
+        output.push_str(&issues);
+    }
     output
+}
+
+fn brief(reason: &str) -> String {
+    let first = reason
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let mut chars = first.chars();
+    let mut brief: String = chars.by_ref().take(140).collect();
+    if chars.next().is_some() {
+        brief.push_str("...");
+    }
+    brief
+}
+
+fn inline_command(details: &str) -> String {
+    let details = crate::presentation::sanitize(&details.replace(['\r', '\n'], " "));
+    let longest = details.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let ticks = "`".repeat(longest + 1);
+    let padding = if longest > 0 { " " } else { "" };
+    format!("{ticks}{padding}{details}{padding}{ticks}")
+}
+
+fn issue(output: &mut String, scope: &str, reason: &str, details: &str, action: &str) {
+    let _ = writeln!(
+        output,
+        "- **{}**: {}; details: {}. {action}",
+        literal(scope),
+        literal(reason),
+        inline_command(details)
+    );
 }
 
 fn ready_command(
@@ -547,12 +881,25 @@ fn ready_command(
     {
         return None;
     }
-    let argument = crate::task_commands::decisions::component_argument(&component.path);
+    let argument = decisions::component_argument(&component_locator(inspection, &component.path));
     Some(if component.state == ComponentState::Blocked {
         format!("kvist task run {argument}")
     } else {
         format!("kvist task run {argument} {task}")
     })
+}
+
+fn component_locator(inspection: &ProjectInspection, path: &Path) -> std::path::PathBuf {
+    // The CLI strips a configured root prefix. Escape that ambiguity when the
+    // component itself begins with the same prefix.
+    if let Some(root) = &inspection.component_root
+        && root != Path::new(".")
+        && path.starts_with(root)
+    {
+        root.join(path)
+    } else {
+        path.to_owned()
+    }
 }
 
 /// Renders one blocked or awaiting-decision task as an attention section:

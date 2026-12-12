@@ -72,6 +72,7 @@ pub fn run() -> Result<cli::CommandOutput> {
         shell,
     };
     match cli::Cli::try_parse() {
+        Ok(cli) if shell => cli::execute_for_shell(cli).map_err(response_error),
         Ok(cli) if cli.json => cli::execute(cli.command, true).map_err(response_error),
         Ok(cli) => cli::execute(cli.command, false),
         Err(error) => {
@@ -80,7 +81,11 @@ pub fn run() -> Result<cli::CommandOutput> {
                 .take_while(|arg| arg != "--")
                 .any(|arg| arg == "--json");
             let error = KvistError::from(error);
-            Err(if json { response_error(error) } else { error })
+            Err(if json || shell {
+                response_error(error)
+            } else {
+                error
+            })
         }
     }
 }
