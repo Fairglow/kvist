@@ -399,12 +399,22 @@ with `/usr/bin/rustup` and a host toolchain including rustfmt and Clippy:
 cargo test --offline --locked -p kvist-maerg --test kvist-contract detached_task_shelves::
 ```
 
-Galla's own tests have two explicit lanes:
+Maerg and Galla both separate portable checks from trials that launch real
+Galla:
 
 ```bash
+cargo test --offline --locked -p kvist-maerg # portable, including inside Galla
+KVIST_GALLA=/opt/target/debug/galla bash tools/test-maerg-host.sh
 cargo test --offline --locked -p kvist-galla # portable, including inside Galla
 just test-galla-host                       # outer Linux with Bubblewrap
 ```
+
+Run the two host recipes on outer Linux. The stable and MSRV GitHub jobs run
+both. Maerg's portable workflow tests use fake runners; their Rustdoc fixture
+writes HTML to the host directory backing
+`/workspace/scratch/target/doc`. The host lane separately verifies real
+Bubblewrap execution. Use an installed `galla` outside the Git worktree and
+adjust `KVIST_GALLA` to its path.
 
 `just test-galla-host` runs the same [host recipe](../tools/test-galla-host.sh)
 as the stable and MSRV [GitHub jobs](../.github/workflows/rust.yml). It runs
@@ -629,24 +639,25 @@ drives actual automatic Skott preparation, compares every installed version and
 target, verifies compiler/doc selection under all three Cargo selection forms,
 and checks denied mutations and unchanged host installations. CI explicitly
 runs it in ordinary workspace tests using the same separately provisioned
-multi-version/cross-target prerequisites. This inventory test and maerg's
-`rust_authoring_has_host_inventory_private_defaults_and_offline_builds` are
-**non-ignored**: ordinary `cargo test` runs them and missing runner/backend/
-Rust prerequisites fail rather than skip. Both compare the host default and
-inventory, exercise offline selection/builds, and snapshot host content and
-metadata excluding access times. Build `galla` outside the worktree first,
-then run:
+multi-version/cross-target prerequisites. Skott's inventory test runs in
+ordinary `cargo test`. Maerg's
+`rust_authoring_has_host_inventory_private_defaults_and_offline_builds` runs
+in `tools/test-maerg-host.sh`, not in the portable suite. Both compare the host
+default and inventory, exercise offline selection/builds, and snapshot host
+content and metadata excluding access times. Build `galla` outside the worktree
+first, then run:
 
 ```bash
 KVIST_GALLA=/opt/target/debug/galla \
   cargo test --offline --locked -p kvist-skott --test rustup_inventory
 KVIST_GALLA=/opt/target/debug/galla \
-  cargo test --offline --locked -p kvist-maerg --test sandbox_toolchain
+  cargo test --offline --locked -p kvist-maerg --test sandbox_toolchain \
+  rust_authoring_has_host_inventory_private_defaults_and_offline_builds -- --ignored --exact
 ```
 
 Quality and MSRV CI provision these prerequisites on the host before ordinary
 workspace tests. Tests never install anything or acquire dependencies.
-Maerg's ordinary
+Maerg's host trial
 `rust_authoring_builds_workspace_members_with_readonly_provider_context`
 also builds an inherited workspace with a sibling provider, formats the
 authored crate when the host default includes rustfmt, recompiles edited source,

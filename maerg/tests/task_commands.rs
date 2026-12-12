@@ -29,7 +29,7 @@ fn run_kvist(project: &TempDir, arguments: &[&str]) -> Output {
 fn answer_run_preflight(project: &TempDir, args: &[&str], answer: &[u8]) -> (bool, String) {
     use nix::{
         fcntl::{FcntlArg, OFlag, fcntl},
-        pty::openpty,
+        pty::{Winsize, openpty},
         unistd::{read, write},
     };
     use std::{
@@ -38,7 +38,13 @@ fn answer_run_preflight(project: &TempDir, args: &[&str], answer: &[u8]) -> (boo
         time::{Duration, Instant},
     };
 
-    let pty = openpty(None, None).unwrap();
+    let size = Winsize {
+        ws_row: 30,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let pty = openpty(Some(&size), None).unwrap();
     fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(args)
@@ -160,6 +166,18 @@ case "$request" in
     ;;
 esac
 case "$request" in
+  *'"doc","--offline","--locked","--workspace","--all-features","--lib"]'*)
+    # The caller reads the HTML from the host side of the writable grant.
+    scratch=$(printf '%s\n' "$request" |
+      sed -n 's|.*"source":"\([^"]*\)","destination":"/workspace/scratch","access":"read-write","purpose":"scratch".*|\1|p')
+    if [ ! -d "$scratch" ]; then
+      printf 'missing writable scratch grant for fixture Rustdoc\n' >&2
+      exit 1
+    fi
+    mkdir -p -- "$scratch/target/doc/fixture" &&
+      printf '<!doctype html><title>Fixture Rustdoc</title>\n' > "$scratch/target/doc/fixture/index.html"
+    exit $?
+    ;;
   *'"clippy","--offline","--locked"'*)
     if [ -f fail-clippy ]; then
       printf 'fixture clippy failure\n' >&2
@@ -6526,7 +6544,7 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
     let blocked = run_kvist(&project, &["task", "run", "."]);
     assert!(blocked.status.success(), "{blocked:?}");
     assert!(
-        String::from_utf8_lossy(&blocked.stdout).contains("**one-write-tests:** blocked"),
+        String::from_utf8_lossy(&blocked.stdout).contains("one-write-tests: blocked"),
         "{blocked:?}"
     );
     assert!(
@@ -7782,7 +7800,11 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
             .contains("Refreshing current public-contract evidence: 2 case(s)"),
         "{run:?}"
     );
-    assert!(String::from_utf8_lossy(&run.stdout).contains("Task `one` completed"));
+    assert!(
+        String::from_utf8_lossy(&run.stdout)
+            .contains("Task one completed; no work was accepted automatically."),
+        "{run:?}"
+    );
     let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
     assert!(
         queue.tasks[..5]

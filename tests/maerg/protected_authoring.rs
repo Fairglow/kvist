@@ -855,14 +855,19 @@ fn lock_writer_workspace(project: &Project) {
         &runner,
         &probe.replacen(
             "#!/bin/sh\n",
-            r#"#!/bin/sh
+            concat!(
+                r#"#!/bin/sh
 if [ "$1" = "--kvist-sandbox-request-v1" ]; then
     request=$(cat)
     case "$request" in
+"#,
+                include_str!("public_rustdoc.sh"),
+                r#"
         *'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"test","--offline","--locked"'*) exit 0 ;;
     esac
 fi
 "#,
+            ),
             1,
         ),
     );

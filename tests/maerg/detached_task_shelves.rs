@@ -1290,7 +1290,8 @@ fn output_text(output: &Output) -> String {
 
 // Use the request's host mount sources, not the publishing checkout. The real
 // applier still checks and performs each write from the broker's staged intent.
-const RUNNER: &str = r#"#!/bin/sh
+const RUNNER: &str = concat!(
+    r#"#!/bin/sh
 set -eu
 printf '%s\n' "$1" >> '@SCRATCH@/runner-requests.log'
 if [ "$1" = "--kvist-sandbox-probe-v1" ]; then
@@ -1402,6 +1403,9 @@ contract_result() {
     esac
 }
 case "$request" in
+"#,
+    include_str!("public_rustdoc.sh"),
+    r#"
     *'authoring-apply'*)
         intent=$(fixture_path "$(source_for /workspace/authoring/intent.json)")
         mount=$(source_for /workspace/component/src)
@@ -1436,7 +1440,8 @@ case "$request" in
         ;;
     *) printf 'unexpected shelf fixture runner argv: %s\n' "$argv" >&2; exit 1 ;;
 esac
-"#;
+"#,
+);
 
 enum FirstImplementation {
     Write,
