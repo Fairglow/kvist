@@ -70,8 +70,9 @@ impl Diagnostics {
         // The screen is already restored. Preserve messages that arrived
         // after the last draw, including panic and startup diagnostics.
         let pending = (|| {
+            let renderer = blad::MarkdownRenderer::with_options(blad::RenderOptions::plain());
             for line in self.lines.try_iter().chain(self.omission_notice()) {
-                writeln!(&self.original, "{line}")?;
+                renderer.render_log(&format!("{line}\n"), &mut &self.original)?;
             }
             Ok(())
         })();
@@ -79,7 +80,10 @@ impl Diagnostics {
     }
 
     pub(super) fn report_error(&self, message: &str) {
-        let _ = writeln!(&self.original, "{message}");
+        let renderer = blad::MarkdownRenderer::with_options(blad::RenderOptions::plain());
+        if let Err(error) = renderer.render_log(&format!("{message}\n"), &mut &self.original) {
+            let _ = writeln!(&self.original, "could not write diagnostic: {error}");
+        }
     }
 
     fn omission_notice(&self) -> Option<String> {

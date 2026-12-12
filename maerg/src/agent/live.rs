@@ -36,14 +36,14 @@ impl LiveRun {
         redact_values(&mut metadata, redactions);
         let identity = format!("kvist-{}", hex::encode(Sha256::digest(run_id.as_bytes())));
         let journal = RunJournal::create(path, &identity, metadata)?;
-        eprintln!(
+        blad::diagnostic!(
             "live run journal: {}",
             path.display().to_string().escape_debug()
         );
         let feed = match crate::workspace_feed::Writer::open() {
             Ok(feed) => feed,
             Err(error) => {
-                eprintln!("Skott presentation feed unavailable: {error}");
+                blad::diagnostic!("Skott presentation feed unavailable: {error}");
                 None
             }
         };
@@ -69,7 +69,7 @@ impl LiveRun {
             && let Err(error) = writer.send(value)
         {
             *feed = None;
-            eprintln!("Skott presentation feed stopped: {error}");
+            blad::diagnostic!("Skott presentation feed stopped: {error}");
         }
     }
 
@@ -155,7 +155,7 @@ impl LiveRun {
         if std::env::var_os(crate::workspace_feed::ENV).is_some() {
             self.present(&json!({"type":"workspace_control","data":path}));
         } else {
-            eprintln!(
+            blad::diagnostic!(
                 "private run control: {}",
                 path.display().to_string().escape_debug()
             );
@@ -405,7 +405,7 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
                 if self.live.is_some_and(|live| !live.presenting())
                     && let Some(performance) = performance
                 {
-                    eprintln!("\n{}", redact_bounded(&performance, self.redactions, 1024));
+                    blad::diagnostic!("\n{}", redact_bounded(&performance, self.redactions, 1024));
                 }
                 Ok(())
             }

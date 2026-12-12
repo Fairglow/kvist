@@ -213,7 +213,7 @@ pub fn start(request: ExternalRequest<'_>) -> Result<ExternalRun> {
         &json!({"type":"external_dispatch","data":{"opaque":true,"automatic_retries":false}}),
     )?;
     journal.checkpoint()?;
-    eprintln!("{CAPABILITY_NOTICE}");
+    blad::diagnostic!("{CAPABILITY_NOTICE}");
     let cancellation = CancellationToken::new();
     let token = cancellation.clone();
     let worker = thread::Builder::new()
@@ -289,7 +289,9 @@ pub fn run_profile(
         .as_ref()
         .is_some_and(|worker| !worker.is_finished())
     {
-        eprintln!("viewer detached; the run owner is still waiting. Ctrl+C requests cancellation.");
+        blad::diagnostic!(
+            "viewer detached; the run owner is still waiting. Ctrl+C requests cancellation."
+        );
     }
     run.wait()?;
     Ok(std::process::ExitCode::SUCCESS)

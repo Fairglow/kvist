@@ -295,7 +295,7 @@ fn host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics() 
     assert!(!work.join("should-not-exist").exists());
     let gemini = run("gemini", true, "fixture Gemini", false);
     assert!(gemini.status.success(), "{gemini:?}");
-    assert_eq!(gemini.stdout, b"Gemini fixture answer");
+    assert_eq!(gemini.stdout, b"Gemini fixture answer\n");
     let stderr = String::from_utf8_lossy(&gemini.stderr);
     assert!(
         stderr.contains("3 reported tool calls; 25 reported tokens"),

@@ -9,6 +9,8 @@ use std::io::Cursor;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+pub(crate) const OUTCOME_MARKDOWN_FIELDS: &[&str] = &["reason"];
+
 /// One visual transcript row plus a flag marking whether it is code.
 #[derive(Debug, Clone)]
 pub struct RenderedLine {
@@ -128,7 +130,7 @@ impl MarkdownRenderer {
         self.panel_bg = bg;
     }
 
-    /// Render markdown with the renderer's configured options.
+    /// Render application output with the renderer's configured options.
     ///
     /// Uses the configured width and theme. For one-off rendering with
     /// different settings, construct a new `MarkdownRenderer` instance.
@@ -136,7 +138,13 @@ impl MarkdownRenderer {
         // Use Blad's markdown rendering, capture the output, and convert to
         // ratatui-compatible lines.
         let mut output = Cursor::new(Vec::new());
-        let mut blade = BladRenderer::new();
+        let mut blade = BladRenderer::with_options(blad::RenderOptions {
+            yaml_markdown_fields: OUTCOME_MARKDOWN_FIELDS
+                .iter()
+                .map(|&field| field.to_owned())
+                .collect(),
+            ..Default::default()
+        });
         blade.set_width(Some(self.width));
         if let Some(ref theme) = self.syntax_theme {
             blade.set_syntax_theme(Some(theme.as_str()));
@@ -144,12 +152,14 @@ impl MarkdownRenderer {
         if let Some(bg) = self.panel_bg {
             blade.set_background(bg);
         }
-        let _ = blade.render_markdown(md, &mut output);
+        if let Err(error) = blade.render_output(md, &mut output) {
+            return vec![RenderedLine {
+                line: Line::raw(format!("Could not render output: {error}")),
+                is_code: false,
+            }];
+        }
         let ansi_bytes = output.into_inner();
-        let ansi_text = String::from_utf8(ansi_bytes).unwrap_or_default();
-
-        // Parse the ANSI output into styled spans for ratatui
-        parse_ansi_to_lines(&ansi_text)
+        parse_ansi_to_lines(&String::from_utf8_lossy(&ansi_bytes))
     }
 }
 
@@ -195,7 +205,7 @@ fn parse_ansi_to_lines(ansi_text: &str) -> Vec<RenderedLine> {
 }
 
 /// Parse ANSI escape sequences in a single line into styled spans.
-fn parse_ansi_line(line: &str) -> Vec<Span<'static>> {
+pub(crate) fn parse_ansi_line(line: &str) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut current_text = String::new();
     let mut current_style = RStyle::default();

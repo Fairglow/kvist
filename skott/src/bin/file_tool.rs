@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("native file tool failed: {error}");
+            blad::diagnostic!("native file tool failed: {error}");
             ExitCode::from(2)
         }
     }

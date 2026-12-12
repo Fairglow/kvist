@@ -137,7 +137,7 @@ impl ModelRetry<'_> {
                 "delay_ms":delay.as_millis(),"remaining_ms":self.budget.remaining_limit().map(|left| left.as_millis())
             }}))
             .map_err(|error| self.failure_context(&source, error))?;
-            eprintln!(
+            blad::diagnostic!(
                 "{}",
                 redact_bounded(
                     &format!(
@@ -175,7 +175,7 @@ impl ModelRetry<'_> {
             "phase":self.phase,"model":self.model,"attempt":attempt,
             "reason":cause,"proposals_executed":false
         }}))?;
-        eprintln!(
+        blad::diagnostic!(
             "Discarding provisional streamed progress from the failed model attempt; no proposals from that incomplete response were executed."
         );
         Ok(())

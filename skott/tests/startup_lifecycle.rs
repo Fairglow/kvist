@@ -229,9 +229,15 @@ fn phase4_real_pty_failed_tool_displays_cause_certainty_and_safe_next_step() {
     let mut tui = Tui::start(&provider, Some("a"), false);
     tui.wait_for("Context:");
     tui.type_text(b"run one command\r\r");
-    tui.wait_for("permission fixture");
-    tui.wait_for("may_have_effects");
-    tui.wait_for("inspect");
+    for text in [
+        "permission",
+        "fixture",
+        "may_have_effects",
+        "inspect",
+        "replay.",
+    ] {
+        tui.wait_for(text);
+    }
     let screen = visible_text(&tui.output);
     assert!(!screen.contains("✓toolshell"), "{screen}");
     tui.quit();

@@ -60,7 +60,7 @@ impl EventSink for OutputSink {
                 _ => None,
             };
             if let Some(text) = text {
-                eprintln!("{text}");
+                blad::presentation::write_stderr(format_args!("{text}"))?;
             }
             Ok(())
         }
@@ -203,7 +203,7 @@ pub fn run_with_controls(
             }}))?;
         }
         if overrides.allow_host_execution {
-            eprintln!("HOST UNCONFINED: agent runs with host privileges");
+            blad::diagnostic!("HOST UNCONFINED: agent runs with host privileges");
         }
         sav::install_handler();
         let result = agent.run(prompt, &CancellationToken::new(), &sink);
@@ -252,14 +252,14 @@ pub fn run_with_controls(
         crate::config::Select::Active {
             model_id, reason, ..
         } => {
-            eprintln!("{}", crate::error::terminal_text(reason));
+            blad::diagnostic!("{}", crate::error::terminal_text(reason));
             model_id.clone()
         }
         crate::config::Select::Single { model_id } => model_id.clone(),
         crate::config::Select::Default {
             model_id, reason, ..
         } => {
-            eprintln!("{}", crate::error::terminal_text(reason));
+            blad::diagnostic!("{}", crate::error::terminal_text(reason));
             model_id.clone()
         }
         // No active match and no single default model to fall back to: headless
@@ -334,7 +334,7 @@ pub fn run_with_controls(
     let resource_notes = registry.diagnostics().to_vec();
     let definitions = registry.tool_definitions();
     let scope = if host {
-        eprintln!("HOST UNCONFINED: tools run with host privileges");
+        blad::diagnostic!("HOST UNCONFINED: tools run with host privileges");
         crate::session_log::ExecutionScope::HostUnconfined
     } else {
         crate::session_log::ExecutionScope::SandboxedWorkspace
@@ -380,7 +380,7 @@ pub fn run_with_controls(
     );
     for note in &resource_notes {
         crate::session::Recorder::notice(&mut log, note)?;
-        eprintln!("{}", crate::error::terminal_text(note));
+        blad::diagnostic!("{}", crate::error::terminal_text(note));
     }
     crate::session::Recorder::on_prompt(&mut log, prompt)?;
     session.begin_task(prompt);
@@ -417,7 +417,7 @@ pub fn run_with_controls(
     let control_server = if allow_control {
         let server = sav::observation::bind_runtime_controls(&controls, &cancellation)?;
         crate::run::validate_control_path(server.path(), &workdir)?;
-        eprintln!("private control socket: {}", server.path().display());
+        blad::diagnostic!("private control socket: {}", server.path().display());
         Some(server)
     } else {
         None
@@ -476,9 +476,7 @@ fn present_summary(sink: &OutputSink, summary: &RunSummary) -> Result<()> {
     } else if summary.success()
         && let Some(answer) = &summary.answer
     {
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(crate::error::terminal_text(answer).as_bytes())?;
-        stdout.flush()?;
+        blad::presentation::write_stdout(answer, crate::markdown::OUTCOME_MARKDOWN_FIELDS)?;
     }
     Ok(())
 }

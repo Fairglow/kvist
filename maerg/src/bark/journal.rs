@@ -40,7 +40,7 @@ fn load_existing(path: &Path) -> Vec<JournalEntry> {
     };
     if metadata.len() > MAX_JOURNAL_BYTES {
         // An oversized journal is reported rather than materialized in memory.
-        eprintln!(
+        blad::diagnostic!(
             "warning: session journal at `{}` is larger than {} bytes and will not be listed; \
                truncate it to restore `journal` output",
             path.display(),
@@ -93,7 +93,7 @@ impl SessionJournal {
         if let Some(parent) = self.journal_path.parent()
             && let Err(error) = fs::create_dir_all(parent)
         {
-            eprintln!("warning: could not create journal directory: {error}");
+            blad::diagnostic!("warning: could not create journal directory: {error}");
             return;
         }
         match OpenOptions::new()
@@ -107,10 +107,10 @@ impl SessionJournal {
                     .and_then(|_| file.flush())
                     .is_err()
                 {
-                    eprintln!("warning: could not append to session journal");
+                    blad::diagnostic!("warning: could not append to session journal");
                 }
             }
-            Err(error) => eprintln!("warning: could not open session journal: {error}"),
+            Err(error) => blad::diagnostic!("warning: could not open session journal: {error}"),
         }
     }
 
@@ -151,7 +151,20 @@ pub fn render_journal(theme: Theme, entries: &[JournalEntry]) -> String {
 
 /// Displays the session journal entries through the shared pager.
 pub fn display_session_status(theme: Theme, journal: &SessionJournal) {
-    display_output(&render_journal(theme, &journal.entries()));
+    let source = render_journal(Theme::plain(), &journal.entries());
+    let renderer = if theme.is_enabled() {
+        blad::presentation::stdout_renderer(&[])
+    } else {
+        blad::MarkdownRenderer::with_options(blad::RenderOptions::plain())
+    };
+    let mut output = Vec::new();
+    let rendered = renderer
+        .render_log(&source, &mut output)
+        .and_then(|()| String::from_utf8(output).map_err(std::io::Error::other));
+    match rendered {
+        Ok(text) => display_output(&text),
+        Err(error) => blad::diagnostic!("could not render session journal: {error}"),
+    }
 }
 
 #[cfg(test)]

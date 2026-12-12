@@ -325,16 +325,27 @@ struct SetupArguments {
 
 fn main() -> ExitCode {
     match execute() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
-            eprintln!("error: {error}");
+            blad::diagnostic!("error: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn execute() -> sav::Result<()> {
-    let cli = Cli::parse();
+fn execute() -> sav::Result<ExitCode> {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            if error.use_stderr() {
+                blad::presentation::StderrLog.write_all(error.to_string().as_bytes())
+            } else {
+                blad::presentation::write_stdout_text(&error.to_string())
+            }
+            .map_err(|source| output_error("write command usage", "<terminal>", source))?;
+            return Ok(ExitCode::from(error.exit_code() as u8));
+        }
+    };
     match cli.command {
         Command::Model(arguments) => model(arguments),
         Command::Models(arguments) => models(arguments),
@@ -355,96 +366,39 @@ fn execute() -> sav::Result<()> {
             );
             Ok(())
         }
-    }
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn replay(arguments: ReplayArguments) -> sav::Result<()> {
     let report = sav::replay_trajectory(&arguments.session_file, arguments.max_turns)?;
+    let mut writer = std::io::stdout().lock();
     if arguments.json {
-        let json = serde_json::to_string(&report).map_err(|e| Error::InvalidModelRequest {
-            reason: format!("failed to serialize replay report: {e}"),
+        serde_json::to_writer(&mut writer, &report).map_err(|error| {
+            output_error(
+                "write replay JSON",
+                "<stdout>",
+                std::io::Error::other(error),
+            )
         })?;
-        println!("{json}");
+        writeln!(writer).map_err(|source| output_error("write replay JSON", "<stdout>", source))?;
     } else {
-        println!(
-            "Replaying session `{}` for task `{}`:",
-            report.session_id.as_deref().unwrap_or("unknown"),
-            report.task_id.as_deref().unwrap_or("unknown"),
-        );
-        println!(
-            "Total events: {}, Replayed turns: {}, Tool calls: {}",
-            report.total_events, report.replayed_turns, report.tool_calls_count
-        );
-        println!("------------------------------------------------------------");
-        for event in &report.events {
-            match event {
-                sav::TrajectoryEvent::SessionStart {
-                    session_id,
-                    task_id,
-                    timestamp,
-                } => {
-                    println!("[SessionStart] id={session_id} task={task_id} time={timestamp}");
-                }
-                sav::TrajectoryEvent::TurnStart { turn, timestamp } => {
-                    println!("\n--- Turn {turn} (time={timestamp}) ---");
-                }
-                sav::TrajectoryEvent::PromptEval {
-                    turn,
-                    new_tokens,
-                    cached_tokens,
-                    ..
-                } => {
-                    println!(
-                        "[Turn {turn} PromptEval] new_tokens={new_tokens:?} cached_tokens={cached_tokens:?}"
-                    );
-                }
-                sav::TrajectoryEvent::ModelReasoning { turn, reasoning } => {
-                    println!("[Turn {turn} Reasoning]: {reasoning}");
-                }
-                sav::TrajectoryEvent::ToolDispatch {
-                    turn,
-                    tool,
-                    args,
-                    action_hash,
-                    ..
-                } => {
-                    println!(
-                        "[Turn {turn} ToolDispatch] {tool} (hash: {action_hash})\n  args: {args}"
-                    );
-                }
-                sav::TrajectoryEvent::ToolResult {
-                    turn,
-                    tool,
-                    exit_code,
-                    bytes,
-                    state_mutated,
-                    ..
-                } => {
-                    println!(
-                        "[Turn {turn} ToolResult] {tool} exit_code={exit_code} bytes={bytes} mutated={state_mutated}"
-                    );
-                }
-                sav::TrajectoryEvent::TurnFinish {
-                    turn,
-                    finish_reason,
-                    output_tokens,
-                } => {
-                    println!(
-                        "[Turn {turn} Finish] reason={finish_reason} output_tokens={output_tokens:?}"
-                    );
-                }
-                sav::TrajectoryEvent::SessionFinish {
-                    total_turns,
-                    total_tokens,
-                    success,
-                    ..
-                } => {
-                    println!(
-                        "\n[SessionFinish] turns={total_turns} tokens={total_tokens} success={success}"
-                    );
+        let mut value =
+            serde_json::to_value(&report).map_err(|error| Error::InvalidModelRequest {
+                reason: format!("failed to serialize replay report: {error}"),
+            })?;
+        // Preserve the human replay's metadata-only view of tool results.
+        if let Some(events) = value["events"].as_array_mut() {
+            for event in events {
+                if let Some(result) = event.as_object_mut() {
+                    result.remove("stdout");
+                    result.remove("stderr");
                 }
             }
         }
+        blad::presentation::stdout_renderer(&["reason", "reasoning"])
+            .render_json(&value, &mut writer)
+            .map_err(|source| output_error("render replay output", "<stdout>", source))?;
     }
     Ok(())
 }
@@ -697,13 +651,9 @@ fn run_model_turn(
             write_stderr(reasoning.as_bytes())?;
             write_stderr(b"\n")?;
         }
-        writer
-            .write_all(turn.text.as_bytes())
-            .map_err(|source| Error::Io {
-                operation: "write model output",
-                path: PathBuf::from("<stdout>"),
-                source,
-            })?;
+        blad::presentation::stdout_renderer(&["reason"])
+            .render_output(&turn.text, writer)
+            .map_err(|source| output_error("render model output", "<stdout>", source))?;
     }
     // Only bounded lifecycle accounting reaches the journal: the normalized
     // finish reason and numeric token counts, never prompt or reply text.
@@ -903,8 +853,7 @@ fn setup(arguments: SetupArguments) -> sav::Result<()> {
     })?;
     let stdin = std::io::stdin();
     let mut reader = std::io::BufReader::new(stdin.lock());
-    let stdout = std::io::stdout();
-    let mut writer = stdout.lock();
+    let mut writer = blad::presentation::StdoutText;
     run_registry_setup(
         &mut reader,
         &mut writer,
@@ -920,21 +869,24 @@ fn setup(arguments: SetupArguments) -> sav::Result<()> {
 
 fn show_initial_prompt(prompt: &str) {
     if std::io::stderr().is_terminal() {
-        eprintln!("Prompt:\n{prompt}\n\nResponse:");
+        blad::diagnostic!("Prompt:\n{prompt}\n\nResponse:");
     }
 }
 
 fn write_stderr(bytes: &[u8]) -> sav::Result<()> {
-    let stderr = std::io::stderr();
-    let mut writer = stderr.lock();
+    let mut writer = blad::presentation::StderrLog;
     writer
         .write_all(bytes)
         .and_then(|()| writer.flush())
-        .map_err(|source| Error::Io {
-            operation: "write provider reasoning",
-            path: PathBuf::from("<stderr>"),
-            source,
-        })
+        .map_err(|source| output_error("write provider reasoning", "<stderr>", source))
+}
+
+fn output_error(operation: &'static str, path: &str, source: std::io::Error) -> Error {
+    Error::Io {
+        operation,
+        path: PathBuf::from(path),
+        source,
+    }
 }
 
 fn write_json(writer: &mut impl Write, turn: &sav::ModelTurn) -> sav::Result<()> {

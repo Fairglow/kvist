@@ -996,35 +996,24 @@ impl KvistError {
                 }
             }
             Self::ArgumentParsing(error) => {
-                if error.kind() == clap::error::ErrorKind::DisplayVersion {
-                    return error.print();
-                }
-                let text = crate::presentation::document(
-                    if error.exit_code() == 0 {
-                        "Kvist Help"
-                    } else {
-                        "Command error"
-                    },
-                    &crate::presentation::fence(&error.to_string(), "text"),
-                );
                 if error.use_stderr() {
-                    writeln!(io::stderr().lock(), "{text}")
+                    blad::presentation::StderrLog.write_all(error.to_string().as_bytes())
                 } else {
-                    writeln!(io::stdout().lock(), "{text}")
+                    blad::presentation::write_stdout_text(&error.to_string())
                 }
             }
             Self::JsonCommandFailure { output } => {
-                let mut stderr = io::stderr().lock();
-                writeln!(stderr, "{output}")
+                // The explicit JSON path wraps this variant in JsonResponse.
+                // Here it is a full human failure report, not a protocol record.
+                let mut rendered = Vec::new();
+                blad::MarkdownRenderer::with_options(blad::RenderOptions {
+                    yaml_markdown_fields: crate::bark::response::markdown_fields(),
+                    ..blad::RenderOptions::plain()
+                })
+                .render_output(output, &mut rendered)?;
+                blad::presentation::StderrLog.write_all(&rendered)
             }
-            _ => {
-                let mut stderr = io::stderr().lock();
-                writeln!(
-                    stderr,
-                    "{}",
-                    crate::presentation::document("Error", &format!("error: {self}"))
-                )
-            }
+            _ => blad::presentation::write_stderr(format_args!("error: {self}")),
         }
     }
 }

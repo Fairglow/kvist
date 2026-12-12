@@ -4,8 +4,8 @@
 //! interactive terminal UI. All logic lives in the `skott` library;
 //! this binary only wires the CLI to it and maps failures to exit codes.
 
-use std::path::Path;
 use std::process::ExitCode;
+use std::{io::Write, path::Path};
 
 use clap::Parser;
 use skott::{
@@ -18,19 +18,29 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("{}", error.describe());
+            blad::diagnostic!("{}", error.describe());
             ExitCode::from(error.exit_code())
         }
     }
 }
 
 fn run() -> skott::Result<ExitCode> {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            if error.use_stderr() {
+                blad::presentation::StderrLog.write_all(error.to_string().as_bytes())?;
+            } else {
+                blad::presentation::write_stdout_text(&error.to_string())?;
+            }
+            return Ok(ExitCode::from(error.exit_code() as u8));
+        }
+    };
     if cli.vendor {
         let project = cli.cwd.clone().unwrap_or(std::env::current_dir()?);
         let cancellation = sav::CancellationToken::new();
         if !cli.check {
-            eprintln!(
+            blad::diagnostic!(
                 "Explicit host Rust native-cache provisioning for `{}`. {} Cargo may read host configuration; no model, toolchain installation, or automatic replay.",
                 skott::error::terminal_text(&project.to_string_lossy()),
                 if cli.offline {
@@ -42,7 +52,7 @@ fn run() -> skott::Result<ExitCode> {
         }
         let report =
             skott::dependencies::run(&project, cli.check, cli.offline, cli.force, &cancellation)?;
-        println!("{report}");
+        blad::presentation::write_stdout(&report.to_string(), &[])?;
         return Ok(ExitCode::SUCCESS);
     }
     if cli.init_config {
@@ -57,19 +67,18 @@ fn run() -> skott::Result<ExitCode> {
             cli.model.as_deref(),
             cli.registry.as_deref(),
         )?;
-        println!(
-            "Created `{}` without overwriting existing files.",
-            skott::error::terminal_text(&destination.to_string_lossy())
-        );
-        if cli.model.is_some() {
-            println!(
-                "References the selected shared native profile; workspace defaults to the launch directory. Use --config PATH if this is not your project or user config."
-            );
+        let next = if cli.model.is_some() {
+            "References the selected shared native profile; workspace defaults to the launch directory. Use `--config PATH` if this is not your project or user config."
         } else {
-            println!(
-                "Next: run `skott --setup`, then edit default_provider to match your native profiles, or fill in the commented [[models]] example. This starter is not yet a configured model."
-            );
-        }
+            "Next: run `skott --setup`, then edit `default_provider` to match your native profiles, or fill in the commented `[[models]]` example. This starter is not yet a configured model."
+        };
+        blad::presentation::write_stdout(
+            &format!(
+                "Created `{}` without overwriting existing files.\n\n{next}",
+                skott::error::terminal_text(&destination.to_string_lossy())
+            ),
+            &[],
+        )?;
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(path) = cli.attach.as_deref() {
@@ -106,9 +115,10 @@ fn run() -> skott::Result<ExitCode> {
         if matches!(&profile.profile.backend, sav::registry::Backend::ExternalAgent(agent)
             if agent.provider == sav::registry::ExternalProvider::Copilot)
         {
-            println!(
-                "The Copilot profile is available in the agent picker. Host execution defaults to prompt mode (add --acp to opt in to ACP) and uses Copilot's own sign-in. Galla needs a [hosted_acp.copilot] runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included."
-            );
+            blad::presentation::write_stdout(
+                "The Copilot profile is available in the agent picker. Host execution defaults to prompt mode (add `--acp` to opt in to ACP) and uses Copilot's own sign-in. Galla needs a `[hosted_acp.copilot]` runtime pin and a provider-owned inference socket. The relay is built in; a Copilot subscription connector is not yet included.",
+                &[],
+            )?;
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -120,8 +130,7 @@ fn run() -> skott::Result<ExitCode> {
 
     // Listing configured models is a read-only, non-interactive command.
     if cli.list_models {
-        return list_models(&config_path, cli.registry.as_deref())
-            .map_err(|reason| Error::Config { path: None, reason });
+        return list_models(&config_path, cli.registry.as_deref());
     }
 
     // Project document review is a standalone command that operates on
@@ -136,38 +145,40 @@ fn run() -> skott::Result<ExitCode> {
             })?,
         };
 
-        println!("Project document review for: {}", project_dir.display());
-        println!("Governed documents:");
+        let mut lines = vec![
+            format!("Project document review for: {}", project_dir.display()),
+            String::new(),
+            "Governed documents:".into(),
+        ];
         for doc in project_review::GOVERNED_DOCUMENTS {
-            println!("  - {}", doc);
+            lines.push(format!("- {doc}"));
         }
-        println!("ADR directory: {}", project_review::ADRS_DIR);
-        println!();
+        lines.push(format!("\nADR directory: {}\n", project_review::ADRS_DIR));
 
         let documents = project_review::discover_governed_documents(&project_dir)?;
-        println!("Discovered {} governed document(s):", documents.len());
+        lines.push(format!(
+            "Discovered {} governed document(s):",
+            documents.len()
+        ));
         for doc in &documents {
             let status = if doc.exists { "exists" } else { "missing" };
-            println!("  - {} ({})", doc.path, status);
+            lines.push(format!("- {} ({status})", doc.path));
         }
-        println!();
 
         let statuses = project_review::list_acceptance_status(&project_dir, &documents)?;
-        println!("Acceptance status:");
+        lines.push("\nAcceptance status:".into());
         for (path, status) in &statuses {
-            match status {
+            let status = match status {
                 project_review::AcceptanceStatus::Accepted { receipt_id } => {
-                    println!("  - {}: accepted ({})", path, receipt_id);
+                    format!("accepted ({receipt_id})")
                 }
-                project_review::AcceptanceStatus::Pending => {
-                    println!("  - {}: pending", path);
-                }
+                project_review::AcceptanceStatus::Pending => "pending".into(),
                 project_review::AcceptanceStatus::OptedOut { reason } => {
-                    println!("  - {}: opted out ({})", path, reason);
+                    format!("opted out ({reason})")
                 }
-            }
+            };
+            lines.push(format!("- {path}: {status}"));
         }
-        println!();
 
         // Accept all existing governed documents.
         let existing_docs: Vec<_> = documents.iter().filter(|d| d.exists).cloned().collect();
@@ -178,15 +189,16 @@ fn run() -> skott::Result<ExitCode> {
                 "project document review",
                 None,
             )?;
-            println!(
-                "Accepted {} document(s) with receipt: {}",
+            lines.push(format!(
+                "\nAccepted {} document(s) with receipt: {}",
                 existing_docs.len(),
                 receipt.id
-            );
+            ));
         } else {
-            println!("No existing governed documents to accept.");
+            lines.push("\nNo existing governed documents to accept.".into());
         }
 
+        blad::presentation::write_stdout(&lines.join("\n"), &[])?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -273,7 +285,7 @@ fn run() -> skott::Result<ExitCode> {
         let summary =
             skott::headless::run_with_controls(config, overrides, cli.json, cli.allow_control)?;
         if let Some(failure) = &summary.failure {
-            eprintln!("{}", skott::error::terminal_text(failure));
+            blad::diagnostic!("{}", skott::error::terminal_text(failure));
         }
         Ok(ExitCode::from(if summary.success() {
             0
@@ -287,21 +299,17 @@ fn run() -> skott::Result<ExitCode> {
     }
 }
 
-fn list_models(
-    config_path: &Path,
-    registry: Option<&Path>,
-) -> std::result::Result<ExitCode, String> {
-    let config =
-        Config::load_with_registry(config_path, registry).map_err(|error| error.describe())?;
+fn list_models(config_path: &Path, registry: Option<&Path>) -> skott::Result<ExitCode> {
+    let config = Config::load_with_registry(config_path, registry)?;
 
-    println!("configured models:");
+    let mut lines = vec!["configured models:".to_owned()];
     if config.selection_ids().next().is_none() {
-        println!("  (none)");
+        lines.push("  (none)".into());
     } else {
         for model in &config.models {
             let marker = if model.is_default { "*" } else { " " };
             let id = format!("{marker}{}", skott::error::terminal_text(&model.id));
-            println!(
+            lines.push(format!(
                 "  {:<12} {:<12} {}  {}  (deadline {}s)",
                 id,
                 match model.provider {
@@ -311,15 +319,15 @@ fn list_models(
                 skott::error::terminal_text(&model.base_url),
                 skott::error::terminal_text(&model.model),
                 model.deadline_secs
-            );
+            ));
         }
     }
     for (id, profile) in &config.external_acp {
-        println!(
+        lines.push(format!(
             "  {:<12} external-acp {}",
             skott::error::terminal_text(id),
             skott::error::terminal_text(&profile.executable.to_string_lossy())
-        );
+        ));
     }
     for profile in config.shared_profiles.values() {
         if let sav::registry::Backend::ExternalAgent(agent) = &profile.profile.backend {
@@ -330,13 +338,13 @@ fn list_models(
             } else {
                 "explicit host execution only"
             };
-            println!(
+            lines.push(format!(
                 "  {:<12} external-agent {}  {}  {} ({scope})",
                 skott::error::terminal_text(&profile.name),
                 agent.provider.as_str(),
                 skott::error::terminal_text(&agent.executable),
                 skott::error::terminal_text(agent.model.as_deref().unwrap_or("(provider default)")),
-            );
+            ));
         }
     }
     let default_label = match (config.default_model(), config.external_session_id(None)) {
@@ -347,10 +355,11 @@ fn list_models(
             config.default_provider
         ),
     };
-    println!(
+    lines.push(format!(
         "\ndefault provider: {}\nfall-back model: {}",
         config.default_provider,
         skott::error::terminal_text(&default_label)
-    );
+    ));
+    blad::presentation::write_stdout(&blad::presentation::fenced(&lines.join("\n"), "text"), &[])?;
     Ok(ExitCode::SUCCESS)
 }

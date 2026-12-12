@@ -4,7 +4,6 @@
 //! written to standard error, never structured output on standard output.
 //! The interactive UI routes stderr into its on-screen transcript.
 
-use std::io::IsTerminal;
 use std::sync::Once;
 use tracing_subscriber::EnvFilter;
 
@@ -49,12 +48,10 @@ pub fn init_logging_with_default(default_level: &str) {
             _ => EnvFilter::new(default_level),
         };
 
-        let is_terminal = std::io::stderr().is_terminal();
-
         let subscriber = tracing_subscriber::fmt()
-            .with_writer(std::io::stderr)
+            .with_writer(|| blad::presentation::StderrLog)
             .with_env_filter(filter)
-            .with_ansi(is_terminal)
+            .with_ansi(false)
             .compact()
             .finish();
 

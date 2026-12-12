@@ -104,8 +104,28 @@ pub fn next_block_end(pending: &str) -> Option<usize> {
             rest = &rest[line_end + 1..];
         }
     } else {
-        // A paragraph: flush up to and including the next blank line.
-        stripped.find("\n\n").map(|pos| lead + pos + 2)
+        let first_break = stripped.find("\n\n")?;
+        if stripped.trim_start().starts_with(['{', '[']) {
+            let mut json =
+                serde_json::Deserializer::from_str(stripped).into_iter::<serde_json::Value>();
+            match json.next()? {
+                Ok(_) => {
+                    // Only a blank line after the full value ends the block.
+                    let end = json.byte_offset();
+                    let boundary = stripped[end..].find("\n\n");
+                    if let Some(boundary) = boundary {
+                        if stripped[end..end + boundary].trim().is_empty() {
+                            return Some(lead + end + boundary + 2);
+                        }
+                    } else if stripped[end..].trim().is_empty() {
+                        return None;
+                    }
+                }
+                Err(error) if error.is_eof() => return None,
+                Err(_) => {}
+            }
+        }
+        Some(lead + first_break + 2)
     }
 }
 
@@ -161,6 +181,21 @@ mod tests {
         // The second paragraph is still pending (no trailing blank line).
         assert!(!buf.is_empty());
         assert_eq!(buf.flush_all(), Some("second paragraph".to_owned()));
+    }
+
+    #[test]
+    fn internal_json_blank_lines_do_not_split_a_streamed_outcome() {
+        let mut buf = BlockBuffer::new();
+        buf.push("{\n  \"status\": \"blocked\",\n\n");
+        assert!(buf.flush_completed().is_empty());
+        buf.push("  \"reason\": \"**Review needed**\"\n}\n\nNext paragraph\n\n");
+        let blocks = buf.flush_completed();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(
+            blad::presentation::json_value(&blocks[0]).unwrap()["reason"],
+            "**Review needed**"
+        );
+        assert_eq!(blocks[1], "Next paragraph\n\n");
     }
 
     #[test]

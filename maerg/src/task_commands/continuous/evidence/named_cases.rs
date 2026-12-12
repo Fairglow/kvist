@@ -85,7 +85,7 @@ impl Scope {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            eprintln!(
+            blad::diagnostic!(
                 "Refreshing current public-contract evidence: {} case(s) for `{}`.",
                 combined.regression_tests.len(),
                 task.public_id()

@@ -52,39 +52,39 @@ fn text(output: Output) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+fn component_rows(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|line| !line.starts_with("Component") || !line.contains("| Next ready"))
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .collect()
+}
+
+fn has_component(text: &str, path: &str) -> bool {
+    component_rows(text).iter().any(|line| {
+        line.rsplitn(4, '|')
+            .nth(3)
+            .is_some_and(|cell| cell.trim() == path)
+    })
+}
+
 #[test]
 fn project_status_is_one_row_per_component_and_details_are_explicit() {
     let project = project();
     let overview = text(run(project.path(), &["status"]));
-    assert!(
-        overview.contains("| Component | State | Tasks | Next ready |"),
-        "{overview}"
-    );
-    assert_eq!(
-        overview
-            .lines()
-            .filter(|line| line.starts_with("| "))
-            .count(),
-        9,
-        "{overview}"
-    );
-    assert!(
-        overview.contains("| . | current | No tasks |"),
-        "{overview}"
-    );
-    assert!(overview.contains("| alpha | current |"), "{overview}");
+    assert_eq!(component_rows(&overview).len(), 7, "{overview}");
+    assert!(has_component(&overview, "."), "{overview}");
+    assert!(overview.contains("No tasks"), "{overview}");
+    assert!(has_component(&overview, "alpha"), "{overview}");
     assert!(!overview.contains("all valid"), "{overview}");
-    assert!(
-        overview.contains("| pipe\\|child | current |"),
-        "{overview}"
-    );
+    assert!(has_component(&overview, "pipe|child"), "{overview}");
     assert!(!overview.contains("## Component:"), "{overview}");
     assert!(!overview.contains("| VCS artifact |"), "{overview}");
     assert!(!overview.contains("### Changed document:"), "{overview}");
     let detailed = text(run(project.path(), &["status", "--details"]));
     assert_eq!(detailed.matches("## Component:").count(), 7, "{detailed}");
     assert!(
-        detailed.contains("**Tasks:** 0/0 completed; no ready task"),
+        detailed.contains("Tasks: 0/0 completed; no ready task"),
         "{detailed}"
     );
     assert!(text(run(project.path(), &["doctor"])).contains("## Component: alpha"));
@@ -111,12 +111,12 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
     ] {
         let output = text(run(project.path(), &["status", &argument]));
         assert!(
-            output.contains("| alpha | current | No tasks |"),
+            has_component(&output, "alpha") && output.contains("No tasks"),
             "{output}"
         );
         assert!(!output.contains("## Component:"), "{output}");
-        assert!(!output.contains("| beta |"), "{output}");
-        assert!(!output.contains("| alpha/child |"), "{output}");
+        assert!(!has_component(&output, "beta"), "{output}");
+        assert!(!has_component(&output, "alpha/child"), "{output}");
         let doctor = text(run(project.path(), &["doctor", "--component", &argument]));
         assert_eq!(doctor.matches("## Component:").count(), 1, "{doctor}");
         assert!(doctor.contains("## Component: alpha\n"), "{doctor}");
@@ -140,11 +140,7 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
     assert!(native_text.contains("\ncomponent: alpha state: current\n"));
     for component in [".", "space child", "pipe|child", "./-flag"] {
         let output = text(run(project.path(), &["status", component]));
-        assert_eq!(
-            output.lines().filter(|line| line.starts_with("| ")).count(),
-            3,
-            "{output}"
-        );
+        assert_eq!(component_rows(&output).len(), 1, "{output}");
     }
 }
 
@@ -211,7 +207,7 @@ fn scoped_validation_reports_native_diagnostics_without_inspecting_peer_results(
         &["status", "--project", target, "src/src"],
     ));
     assert!(
-        status.contains(&format!("`kvist validate --component src/src {target}`")),
+        status.contains(&format!("kvist validate --component src/src {target}")),
         "{status}"
     );
     assert!(!status.contains("YAML"), "{status}");
@@ -349,13 +345,13 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
             "{status}"
         );
         assert!(
-            status.contains("pending-work - kvist task run . |"),
+            status.contains("pending-work - kvist task run ."),
             "{status}"
         );
         for task in ["blocked", "decision"] {
             let line = status
                 .lines()
-                .find(|line| line.contains(&format!("kvist decision . show {task}`")))
+                .find(|line| line.contains(&format!("kvist decision . show {task}")))
                 .unwrap();
             assert!(
                 line.contains("Explicit human arbitration required."),
@@ -396,7 +392,7 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
             .success()
     );
     let untracked = text(run(project.path(), &["status", "."]));
-    assert!(untracked.contains("VISION.md**: untracked"), "{untracked}");
+    assert!(untracked.contains("VISION.md: untracked"), "{untracked}");
     assert!(untracked.contains("1 dependency-ready"), "{untracked}");
     assert!(!untracked.contains("kvist task run"), "{untracked}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
@@ -417,13 +413,16 @@ fn explicit_project_and_positional_project_targets_remain_distinct_from_componen
         &["status", "--project", target, "alpha"],
     ));
     assert!(
-        scoped.contains("| alpha | current | No tasks |"),
+        has_component(&scoped, "alpha") && scoped.contains("No tasks"),
         "{scoped}"
     );
-    assert!(!scoped.contains("| beta |"), "{scoped}");
+    assert!(!has_component(&scoped, "beta"), "{scoped}");
     let root = text(run(project.path(), &["status", "."]));
-    assert!(root.contains("| . | current | No tasks |"), "{root}");
-    assert!(!root.contains("| alpha |"), "{root}");
+    assert!(
+        has_component(&root, ".") && root.contains("No tasks"),
+        "{root}"
+    );
+    assert!(!has_component(&root, "alpha"), "{root}");
     let explicit_project = text(run(
         project.path(),
         &["status", "--project", ".", "--details"],
@@ -434,7 +433,7 @@ fn explicit_project_and_positional_project_targets_remain_distinct_from_componen
         "{explicit_project}"
     );
     let nested = text(run(&project.path().join("src/alpha"), &["status"]));
-    assert!(nested.contains("| beta |"), "{nested}");
+    assert!(has_component(&nested, "beta"), "{nested}");
 }
 
 #[test]
@@ -465,13 +464,16 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     let before = fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap();
     let overview = text(run(project.path(), &["status"]));
     assert!(
-        overview.contains("| beta | invalid | Unavailable |"),
+        component_rows(&overview)
+            .iter()
+            .any(|row| row
+                .split('|')
+                .map(str::trim)
+                .eq(["beta", "invalid", "Unavailable", ""])),
         "{overview}"
     );
     assert!(
-        overview.contains(
-            "**beta**: TODOS.yaml is invalid; details: `kvist validate --component beta`"
-        ),
+        overview.contains("beta: TODOS.yaml is invalid; details: kvist validate --component beta"),
         "{overview}"
     );
     assert_eq!(
@@ -479,8 +481,8 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
         before
     );
     let unfinished = text(run(project.path(), &["status", "--unfinished"]));
-    assert!(!unfinished.contains("| alpha |"), "{unfinished}");
-    assert!(unfinished.contains("| beta |"), "{unfinished}");
+    assert!(!has_component(&unfinished, "alpha"), "{unfinished}");
+    assert!(has_component(&unfinished, "beta"), "{unfinished}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
     let selected = text(run(project.path(), &["status", "alpha"]));
     assert!(selected.contains("(invalid)"), "{selected}");

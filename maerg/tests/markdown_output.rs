@@ -9,7 +9,7 @@ fn run(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn ordinary_commands_emit_markdown_but_machine_routes_remain_native() {
+fn human_commands_render_through_blad_but_machine_routes_remain_native() {
     let dir = tempfile::tempdir().unwrap();
     let initialized = run(dir.path(), &["init"]);
     assert!(initialized.status.success());
@@ -67,11 +67,11 @@ fn bark_status_uses_the_compact_report_unless_json_was_requested() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let direct = String::from_utf8(run(dir.path(), args).stdout).unwrap();
-        assert_eq!(
-            response["report"].as_str().unwrap().trim_end(),
-            direct.trim_end()
-        );
+        let mut rendered = Vec::new();
+        blad::MarkdownRenderer::with_options(blad::RenderOptions::plain())
+            .render_markdown(response["report"].as_str().unwrap(), &mut rendered)
+            .unwrap();
+        assert_eq!(run(dir.path(), args).stdout, rendered);
         assert!(response.get("root_artifacts").is_none(), "{response}");
     }
     let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
@@ -87,7 +87,7 @@ fn bark_status_uses_the_compact_report_unless_json_was_requested() {
 }
 
 #[test]
-fn incomplete_human_repair_is_markdown_and_explicit_json_stays_native() {
+fn incomplete_human_repair_is_a_rendered_report_and_explicit_json_stays_native() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("kvist.toml"),
@@ -110,12 +110,17 @@ fn validate_names_every_artifact_and_its_state() {
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.starts_with("# Artifact Validation"), "{text}");
-    assert!(text.contains("**Result:** all artifacts valid"), "{text}");
+    assert!(text.contains("Result: all artifacts valid"), "{text}");
+    assert!(!text.contains("**Result:**"), "{text}");
     // The rigorous listing names each root artifact.
-    assert!(text.contains("| kvist.toml | valid |"), "{text}");
-    assert!(text.contains("| VISION.md | valid |"), "{text}");
-    assert!(text.contains("| ARCHITECTURE.md | valid |"), "{text}");
-    assert!(text.contains("| ROOT\\_CONTRACT.md | valid |"), "{text}");
+    for file in [
+        "kvist.toml",
+        "VISION.md",
+        "ARCHITECTURE.md",
+        "ROOT_CONTRACT.md",
+    ] {
+        assert!(has_row(&text, &[file, "valid", ""]), "{text}");
+    }
     // And each component artifact under its component.
     assert!(text.contains("## Component: ."), "{text}");
     for file in [
@@ -125,7 +130,10 @@ fn validate_names_every_artifact_and_its_state() {
         "TODOS.yaml",
         "IMPL.md",
     ] {
-        assert!(text.contains(&format!("| src/{file} | valid |")), "{text}");
+        assert!(
+            has_row(&text, &[&format!("src/{file}"), "valid", ""]),
+            "{text}"
+        );
     }
 
     let json = run(dir.path(), &["--json", "validate"]);
@@ -160,10 +168,20 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
     let output = run(dir.path(), &["validate"]);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stderr).unwrap();
-    assert!(text.contains("**Result:** issues found"), "{text}");
-    assert!(text.contains("VISION.md | issue | invalid"), "{text}");
+    assert!(text.contains("Result: issues found"), "{text}");
+    assert!(
+        text.lines().any(|line| {
+            let mut cells = line.split('|').map(str::trim);
+            cells.next() == Some("VISION.md")
+                && cells.next() == Some("issue")
+                && cells
+                    .next()
+                    .is_some_and(|reason| reason.starts_with("invalid"))
+        }),
+        "{text}"
+    );
     // Other artifacts stay listed as valid.
-    assert!(text.contains("| kvist.toml | valid |"), "{text}");
+    assert!(has_row(&text, &["kvist.toml", "valid", ""]), "{text}");
 
     let json = run(dir.path(), &["--json", "validate"]);
     assert_eq!(json.status.code(), Some(1));
@@ -180,6 +198,11 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
         vision["reason"].as_str().unwrap().contains("invalid"),
         "{vision}"
     );
+}
+
+fn has_row(text: &str, expected: &[&str]) -> bool {
+    text.lines()
+        .any(|line| line.split('|').map(str::trim).eq(expected.iter().copied()))
 }
 
 #[test]
@@ -340,7 +363,15 @@ tasks:
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
-        text.contains("| . | current | 1 dependency-ready; 0 blocked; 0 awaiting-decision |"),
+        has_row(
+            &text,
+            &[
+                ".",
+                "current",
+                "1 dependency-ready; 0 blocked; 0 awaiting-decision",
+                ""
+            ]
+        ),
         "{text}"
     );
     assert!(!text.contains("done-implementation"), "{text}");
@@ -356,8 +387,11 @@ tasks:
         let output = run(dir.path(), args);
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.contains("| . | current | Done (2/2) |  |"), "{text}");
-        assert!(!text.contains("**Attention**"), "{text}");
+        assert!(
+            has_row(&text, &[".", "current", "Done (2/2)", ""]),
+            "{text}"
+        );
+        assert!(!text.lines().any(|line| line == "Attention"), "{text}");
         assert!(!text.contains("ready-task"), "{text}");
     }
 }

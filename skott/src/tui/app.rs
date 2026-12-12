@@ -644,8 +644,7 @@ impl App {
                 self.flush_pending();
                 self.quit_running();
                 self.status = "done".to_owned();
-                // Render the final result with markdown support.
-                self.push_markdown_block(format!("✓ {message}"));
+                self.push_markdown_block(message);
             }
             // The prompt loop exited with no answer. Without this the UI would
             // keep showing "working…" forever once the single-turn cap (or the
@@ -662,7 +661,7 @@ impl App {
                 self.flush_pending();
                 self.quit_running();
                 self.status = "error".to_owned();
-                self.note(self.theme.err, &crate::operational::printable(&text));
+                self.push_diagnostic(&format!("ERROR: {}", crate::operational::printable(&text)));
             }
             Event::Note(text) => {
                 self.flush_pending();
@@ -679,10 +678,10 @@ impl App {
                 ..
             } => {
                 self.flush_pending();
-                self.note(
-                    self.theme.err,
-                    &crate::operational::failure_text(&description, &failure),
-                );
+                self.push_diagnostic(&format!(
+                    "ERROR: {}",
+                    crate::operational::failure_text(&description, &failure)
+                ));
             }
             Event::Progress {
                 token_accounting,
@@ -1673,7 +1672,7 @@ impl App {
     }
 
     pub(super) fn push_diagnostic(&mut self, text: &str) {
-        self.note(self.theme.dim, text);
+        self.push_markdown_block(blad::presentation::fenced(text, "log"));
     }
 
     /// Leaves the "working" state: clears the running flag and its spinner
@@ -2862,10 +2861,10 @@ mod tests {
         assert_eq!(foreground_for("✓ tool ls finished"), Some(theme.ok));
         assert_eq!(background_for("✗ tool cat failed"), Some(theme.panel_bg));
         assert_eq!(foreground_for("✗ tool cat failed"), Some(theme.err));
-        assert_eq!(background_for("✓ done"), Some(theme.panel_bg));
-        // The "✓ done" line is rendered as markdown (not a note), so it has no
+        assert_eq!(background_for("done"), Some(theme.panel_bg));
+        // The final answer is rendered as Markdown (not a note), so it has no
         // explicit foreground color (it inherits the panel's default text color).
-        assert_eq!(foreground_for("✓ done"), None);
+        assert_eq!(foreground_for("done"), None);
 
         // Thinking is set apart by its tint and its left edge; everything else
         // stays on the panel background.
@@ -4626,6 +4625,62 @@ table_sep = { fg = "gray" }
             "bold text is a distinct styled span, not plain text: {:?}",
             bold_row.line.spans
         );
+    }
+
+    #[test]
+    fn streamed_outcome_uses_blad_for_yaml_and_the_reason() {
+        let mut app = app();
+        app.push_event(Event::Text("{\"outcome\":\"blocked\",\n\n".into()));
+        assert!(
+            !app.lines
+                .iter()
+                .any(|row| row.line.to_string().contains("blocked")),
+            "a JSON fragment must not be shown as prose"
+        );
+        app.push_event(Event::Text(
+            r#""reason":"**Review needed**","path":"**literal**"}"#.into(),
+        ));
+        app.push_diagnostic("WARN **literal log text**");
+        app.flush_pending();
+
+        let lines = app
+            .lines
+            .iter()
+            .map(|row| row.line.to_string())
+            .collect::<Vec<_>>();
+        let text = lines.join("\n");
+        for part in [
+            "outcome: blocked",
+            "reason: |-",
+            "Review needed",
+            "**literal**",
+            "WARN **literal log text**",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(
+            !text.contains("**Review needed**") && !text.contains("\"outcome\""),
+            "{text}"
+        );
+        let reason = &app
+            .lines
+            .iter()
+            .find(|row| row.line.to_string().contains("Review needed"))
+            .unwrap()
+            .line;
+        for word in ["Review", "needed"] {
+            assert!(
+                reason.spans.iter().any(|span| {
+                    span.content.contains(word)
+                        && span
+                            .style
+                            .add_modifier
+                            .contains(ratatui::style::Modifier::BOLD)
+                }),
+                "reason must be styled as Markdown: {:?}",
+                reason.spans
+            );
+        }
     }
 
     #[test]

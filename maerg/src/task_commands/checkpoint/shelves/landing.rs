@@ -110,7 +110,7 @@ impl Store<'_> {
             };
             match finish() {
                 Ok(commit) => {
-                    eprintln!(
+                    blad::diagnostic!(
                         "Local unaccepted checkpoint for `{}`: {commit}",
                         self.binding.item
                     );
@@ -724,7 +724,7 @@ impl Store<'_> {
             return Ok(());
         }
         if registration.owner.is_none() {
-            eprintln!(
+            blad::diagnostic!(
                 "Retained the published checkout for {:?}: its recorded registration does not bind ownership.",
                 record.binding.item
             );

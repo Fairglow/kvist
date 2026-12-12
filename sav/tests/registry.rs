@@ -361,7 +361,7 @@ fn native_cli_executes_the_selected_structured_profile_and_inspection_is_read_on
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"OK");
+    assert_eq!(output.stdout, b"OK\n");
     server.join().unwrap();
     assert_eq!(fs::read_to_string(registry).unwrap(), original);
 }

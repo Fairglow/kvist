@@ -610,7 +610,7 @@ mod tests {
             .close()
             .expect("clean the exact owned FIFO/socket fixture");
         assert!(!root.exists());
-        eprintln!(
+        blad::diagnostic!(
             "owned FIFO helper reaped; rescue_writer={}; status={status}; exact fixture {} absent",
             !timely,
             root.display()

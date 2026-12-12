@@ -448,7 +448,7 @@ where
                     max_attempts = policy.max_retries + 1,
                     "supervisor retrying after failure"
                 );
-                eprintln!(
+                blad::diagnostic!(
                     "[supervisor] retrying after {} (attempt {}/{})",
                     cause.description(),
                     attempt_number + 1,

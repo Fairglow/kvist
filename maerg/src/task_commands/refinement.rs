@@ -220,7 +220,7 @@ pub(super) fn prepare(
             held.reason
         )));
     }
-    eprintln!(
+    blad::diagnostic!(
         "Task `{}` is pending. Asking the architect for a more concrete handoff.",
         task.public_id()
     );
@@ -276,7 +276,7 @@ pub(super) fn prepare(
                 evidence_error(format!("serialize architect handoff guidance: {error}"))
             })?;
             if referral.previous != Some(guidance.as_str()) {
-                eprintln!("Retrying `{}` with architect guidance.", task.public_id());
+                blad::diagnostic!("Retrying `{}` with architect guidance.", task.public_id());
                 handoff.guidance = Some(guidance);
                 return Ok(handoff);
             }

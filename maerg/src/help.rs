@@ -157,6 +157,7 @@ Kvist component lifecycle
   `kvist status [DIR]` summarizes task counts and points to issue details.
   Use `kvist validate` for artifact defects and `kvist doctor` for workflow
   diagnostics. Both accept `--component DIR` to narrow the report.
+  See `kvist help task-states` for legal task transitions.
 
 More: GUIDE.md §1-6 · docs/command-set.md
 "

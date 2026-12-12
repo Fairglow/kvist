@@ -1021,9 +1021,18 @@ fn standalone_cli_replays_trajectory_journal() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Replaying session `test-session-1` for task `my-task`"));
-    assert!(stdout.contains("[Turn 1 ToolDispatch] read_file"));
-    assert!(stdout.contains("[SessionFinish] turns=1 tokens=42 success=true"));
+    for field in [
+        "session_id: test-session-1",
+        "task_id: my-task",
+        "event: tool_dispatch",
+        "tool: read_file",
+        "total_turns: 1",
+        "total_tokens: 42",
+        "final_success: true",
+    ] {
+        assert!(stdout.contains(field), "{stdout}");
+    }
+    assert!(!stdout.contains("fn main() {}"), "{stdout}");
 }
 
 #[test]

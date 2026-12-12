@@ -1,7 +1,5 @@
 //! Canonical Markdown presentation, independent of terminal capabilities.
 
-use serde_json::Value;
-
 /// Makes terminal controls inert without discarding report text.
 pub fn sanitize(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
@@ -38,22 +36,19 @@ pub fn literal(text: &str) -> String {
 
 /// A collision-free fenced block for tool output or executable source.
 pub fn fence(text: &str, language: &str) -> String {
-    let text = sanitize(text);
-    let length = text
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1)
-        .max(3);
-    let delimiter = "`".repeat(length);
-    format!("{delimiter}{language}\n{text}\n{delimiter}")
+    blad::presentation::fenced(&sanitize(text), language)
 }
 
-/// Projects a report into Markdown, decoding nested JSON and report strings.
-/// Unknown fields are retained; report prose remains authored Markdown.
+/// Prepares human output for a Markdown transcript, projecting JSON as YAML.
 pub fn report(text: &str) -> String {
-    report_redacted(text, &[])
+    if let Some(value) = blad::presentation::json_value(text) {
+        match blad::presentation::yaml_document(&value) {
+            Ok(document) => document,
+            Err(error) => format!("Could not render structured report: {error}"),
+        }
+    } else {
+        sanitize(text)
+    }
 }
 
 pub(crate) fn redact(text: &str, values: &[String]) -> String {
@@ -61,153 +56,6 @@ pub(crate) fn redact(text: &str, values: &[String]) -> String {
     let mut result = redactor.absorb(text);
     result.push_str(&redactor.finish());
     result
-}
-
-pub(crate) fn report_redacted(text: &str, values: &[String]) -> String {
-    match serde_json::from_str::<Value>(text) {
-        Ok(mut value @ (Value::Object(_) | Value::Array(_))) => {
-            redact_value(&mut value, values, 0);
-            value_markdown(&value, 2)
-        }
-        _ => sanitize(&redact(text, values)),
-    }
-}
-
-fn redact_value(value: &mut Value, values: &[String], depth: usize) {
-    match value {
-        Value::String(text) => {
-            if depth <= 16
-                && let Ok(mut nested @ (Value::Object(_) | Value::Array(_))) =
-                    serde_json::from_str::<Value>(text)
-            {
-                redact_value(&mut nested, values, depth + 1);
-                *text = nested.to_string();
-            } else {
-                *text = redact(text, values);
-            }
-        }
-        Value::Object(fields) => {
-            for value in fields.values_mut() {
-                redact_value(value, values, depth + 1);
-            }
-        }
-        Value::Array(items) => {
-            for value in items {
-                redact_value(value, values, depth + 1);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn label(key: &str) -> String {
-    literal(&key.replace('_', " "))
-}
-
-fn scalar(value: &Value) -> String {
-    match value {
-        Value::String(text) => literal(text),
-        Value::Null => "—".to_owned(),
-        _ => literal(&value.to_string()),
-    }
-}
-
-fn value_markdown(value: &Value, depth: usize) -> String {
-    if depth > 12 {
-        return fence(&value.to_string(), "json");
-    }
-    match value {
-        Value::Object(fields) => {
-            let mut output = String::new();
-            for (key, value) in fields {
-                match value {
-                    Value::String(text)
-                        if matches!(
-                            key.as_str(),
-                            "report"
-                                | "markdown"
-                                | "message"
-                                | "content"
-                                | "text"
-                                | "output"
-                                | "log_content"
-                                | "replay"
-                        ) =>
-                    {
-                        output.push_str(&format!(
-                            "{} {}\n\n{}\n\n",
-                            "#".repeat(depth.min(6)),
-                            label(key),
-                            report(text)
-                        ));
-                    }
-                    Value::Object(_) | Value::Array(_) => {
-                        output.push_str(&format!(
-                            "{} {}\n\n{}\n\n",
-                            "#".repeat(depth.min(6)),
-                            label(key),
-                            value_markdown(value, depth + 1)
-                        ));
-                    }
-                    _ => output.push_str(&format!("- **{}:** {}\n", label(key), scalar(value))),
-                }
-            }
-            output
-        }
-        Value::Array(items) => {
-            if items.is_empty() {
-                return "_None._".to_owned();
-            }
-            let table_keys = items.first().and_then(Value::as_object).filter(|first| {
-                !first.is_empty()
-                    && items.iter().all(|item| {
-                        item.as_object().is_some_and(|fields| {
-                            fields.keys().eq(first.keys())
-                                && fields.values().all(|v| {
-                                    !v.is_object()
-                                        && !v.is_array()
-                                        && v.as_str().is_none_or(|s| !s.contains('\n'))
-                                })
-                        })
-                    })
-            });
-            if let Some(keys) = table_keys {
-                let keys: Vec<_> = keys.keys().collect();
-                let mut output = format!(
-                    "| {} |\n| {} |\n",
-                    keys.iter()
-                        .map(|k| label(k))
-                        .collect::<Vec<_>>()
-                        .join(" | "),
-                    vec!["---"; keys.len()].join(" | ")
-                );
-                for item in items {
-                    output.push_str(&format!(
-                        "| {} |\n",
-                        keys.iter()
-                            .map(|key| scalar(&item[*key]))
-                            .collect::<Vec<_>>()
-                            .join(" | ")
-                    ));
-                }
-                output
-            } else {
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| {
-                        format!(
-                            "{} Item {}\n\n{}\n\n",
-                            "#".repeat(depth.min(6)),
-                            index + 1,
-                            value_markdown(item, depth + 1)
-                        )
-                    })
-                    .collect()
-            }
-        }
-        _ => scalar(value),
-    }
 }
 
 /// Wraps a command result as a standalone Markdown document.
@@ -302,9 +150,10 @@ mod tests {
         let output = report(
             r##"{"report":"# Findings\n\n| A | B |\n|---|---|\n| x | y |","needs_decision":true,"other":{"tokens":42}}"##,
         );
-        assert!(output.contains("# Findings\n\n| A | B |"));
-        assert!(output.contains("**needs decision:** true"));
-        assert!(output.contains("**tokens:** 42"));
+        assert!(output.starts_with("```yaml+markdown"));
+        assert!(output.contains("# Findings") && output.contains("| A | B |"));
+        assert!(output.contains("needs_decision: true"));
+        assert!(output.contains("tokens: 42"));
         assert!(!output.contains("\\n"));
     }
 

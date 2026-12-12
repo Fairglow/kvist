@@ -99,15 +99,17 @@ pub fn run_with_controls(
     allow_control: bool,
 ) -> ExitCode {
     if overrides.max_turns == Some(0) || overrides.max_results == Some(0) {
-        eprintln!("turn and result limits must be positive");
+        blad::diagnostic!("turn and result limits must be positive");
         return ExitCode::from(2);
     }
     if allow_control && (overrides.no_logs || overrides.allow_host_execution) {
-        eprintln!("private controls require sandboxed execution and durable private logging");
+        blad::diagnostic!(
+            "private controls require sandboxed execution and durable private logging"
+        );
         return ExitCode::from(2);
     }
     if !std::io::stdin().is_terminal() {
-        eprintln!(
+        blad::diagnostic!(
             "{}",
             Error::NotInteractive {
                 reason: "standard input is not a terminal".to_owned()
@@ -121,7 +123,7 @@ pub fn run_with_controls(
         && !config.selection_ids().any(|available| available == id)
     {
         let available = config.selection_ids().map(str::to_owned).collect();
-        eprintln!(
+        blad::diagnostic!(
             "{}",
             Error::ModelNotFound {
                 requested: id.to_owned(),
@@ -132,7 +134,7 @@ pub fn run_with_controls(
         return ExitCode::from(2);
     }
     if let Err(error) = overrides.limits.validate() {
-        eprintln!("{}", error.describe());
+        blad::diagnostic!("{}", error.describe());
         return ExitCode::from(Error::from(error).exit_code());
     }
 
@@ -145,7 +147,7 @@ pub fn run_with_controls(
     ) {
         Ok(path) => path,
         Err(error) => {
-            eprintln!("{}", error.describe());
+            blad::diagnostic!("{}", error.describe());
             return ExitCode::from(error.exit_code());
         }
     };
@@ -156,7 +158,7 @@ pub fn run_with_controls(
         ) {
             Ok(path) => overrides.log_dir = Some(path),
             Err(error) => {
-                eprintln!("{}", error.describe());
+                blad::diagnostic!("{}", error.describe());
                 return ExitCode::from(error.exit_code());
             }
         }
@@ -228,7 +230,7 @@ pub fn run_with_controls(
         Ok(diagnostics) => diagnostics,
         Err(error) => {
             let error = crate::error::io_error("capture interactive diagnostics", None, error);
-            eprintln!("{}", error.describe());
+            blad::diagnostic!("{}", error.describe());
             return ExitCode::from(error.exit_code());
         }
     };
@@ -737,7 +739,7 @@ fn run_ui<M: std::io::Write>(
         // iteration. Copying is a terminal-side convenience, so a failure here is
         // reported but never aborts the run.
         if let Err(error) = crate::tui::app::emit_pending_osc_52(app) {
-            eprintln!("copy: {error}");
+            blad::diagnostic!("copy: {error}");
         }
 
         // Drain loop events without blocking.

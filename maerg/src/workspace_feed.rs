@@ -15,7 +15,7 @@ pub(crate) fn boundary(value: Value) {
     let result =
         Writer::open().and_then(|writer| writer.map_or(Ok(()), |mut writer| writer.send(&value)));
     if let Err(error) = result {
-        eprintln!("Skott presentation boundary unavailable: {error}");
+        blad::diagnostic!("Skott presentation boundary unavailable: {error}");
     }
 }
 

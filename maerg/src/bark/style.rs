@@ -572,20 +572,9 @@ pub fn terminal_size() -> Option<(usize, usize)> {
     terminal_size::terminal_size().map(|(cols, rows)| (cols.0 as usize, rows.0 as usize))
 }
 
-/// Prints a shell-level error with a styled `error:` prefix; multi-line
-/// messages keep their continuation lines aligned under the message text.
-pub fn report_error(theme: Theme, message: &str) {
-    let prefix = theme.style("1;31", "error:");
-    let indent = " ".repeat(visible_len(&prefix) + 1);
-    let mut first = true;
-    for line in message.lines() {
-        if first {
-            eprintln!("{prefix} {line}");
-            first = false;
-        } else {
-            eprintln!("{indent}{line}");
-        }
-    }
+/// Prints a shell-level error using Blad's stderr log syntax.
+pub fn report_error(_theme: Theme, message: &str) {
+    blad::diagnostic!("error: {}", message.replace('\n', "\n       "));
 }
 
 #[cfg(test)]

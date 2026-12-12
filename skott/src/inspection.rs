@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use blad::{MarkdownRenderer, RenderOptions};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -48,7 +49,7 @@ pub fn inspect(
         };
         let reply =
             send_control(control, &request, Duration::from_secs(2)).map_err(observation_error)?;
-        eprintln!(
+        blad::diagnostic!(
             "control {}: {}{}",
             reply.id,
             terminal_text(&reply.status),
@@ -84,11 +85,12 @@ fn plain_view(journal: &mut JournalFollower, follow: bool) -> Result<()> {
     sav::install_handler();
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
+    let renderer = record_renderer(RenderOptions::plain());
     loop {
         let records = journal.poll().map_err(observation_error)?;
         let has_more = records.len() == 256;
         for record in records {
-            writeln!(writer, "{}", display_record(&record))?;
+            render_record(&record, &renderer, &mut writer)?;
         }
         writer.flush()?;
         if journal.is_finished() {
@@ -112,23 +114,98 @@ fn plain_view(journal: &mut JournalFollower, follow: bool) -> Result<()> {
     }
 }
 
-fn display_record(record: &JournalRecord) -> String {
-    // JSON string rendering escapes untrusted terminal control bytes.
-    let event = record.event.to_string();
-    let mut end = event.len().min(MAX_LINE_BYTES);
-    while !event.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!(
-        "{} {}{}",
-        record.sequence,
-        &event[..end],
-        if end < event.len() {
-            " [display truncated]"
-        } else {
-            ""
+fn record_renderer(options: RenderOptions) -> MarkdownRenderer {
+    MarkdownRenderer::with_options(RenderOptions {
+        yaml_markdown_fields: crate::markdown::OUTCOME_MARKDOWN_FIELDS
+            .iter()
+            .map(|&field| field.to_owned())
+            .collect(),
+        ..options
+    })
+}
+
+fn render_record(
+    record: &JournalRecord,
+    renderer: &MarkdownRenderer,
+    writer: &mut impl Write,
+) -> std::io::Result<()> {
+    let event = &record.event;
+    let data = &event["data"];
+    if event["type"] == "external_output"
+        && let Some(stream @ ("stdout" | "stderr")) = data["stream"].as_str()
+        && let Some(text) = data["text"].as_str()
+    {
+        let text = bounded_preview(text);
+        writeln!(writer, "{} {stream}:", record.sequence)?;
+        if stream == "stderr" {
+            renderer.render_log(&text, writer)?;
+            return writeln!(writer);
         }
+        return renderer.render_output(&text, writer);
+    }
+    let serialized = event.to_string();
+    let event = if serialized.len() > MAX_LINE_BYTES {
+        serde_json::json!({"type": event["type"], "preview": bounded_preview(&serialized)})
+    } else {
+        event.clone()
+    };
+    renderer.render_json(
+        &serde_json::json!({"sequence": record.sequence, "event": event}),
+        writer,
     )
+}
+
+fn bounded_preview(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.len() <= MAX_LINE_BYTES {
+        text.into()
+    } else {
+        format!(
+            "{} [display truncated]",
+            &text[..text.floor_char_boundary(MAX_LINE_BYTES)]
+        )
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    fn display(event: serde_json::Value) -> String {
+        let record = JournalRecord {
+            schema_version: 1,
+            run_id: "fixture".into(),
+            sequence: 1,
+            event,
+        };
+        let mut bytes = Vec::new();
+        render_record(
+            &record,
+            &record_renderer(RenderOptions::plain()),
+            &mut bytes,
+        )
+        .unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn observer_formats_structured_records_and_does_not_parse_stderr_as_markdown() {
+        let text = display(serde_json::json!({
+            "type": "outcome",
+            "data": {"status": "blocked", "reason": "**Review required**"}
+        }));
+        assert!(
+            text.contains("status: blocked") && text.contains("Review required"),
+            "{text}"
+        );
+        assert!(!text.contains("**Review required**"), "{text}");
+        let text = display(serde_json::json!({
+            "type": "external_output",
+            "data": {"stream": "stderr", "text": "WARN **literal**", "raw_hex": "omitted"}
+        }));
+        assert!(text.contains("stderr:\nWARN **literal**"), "{text}");
+        assert!(!text.contains("omitted"), "{text}");
+    }
 }
 
 struct Screen {
@@ -179,7 +256,8 @@ fn terminal_view(
     let mut screen = Screen::enter()?;
     let result = (|| {
         let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
-        let mut lines: VecDeque<String> = VecDeque::new();
+        let renderer = record_renderer(RenderOptions::default());
+        let mut lines: VecDeque<(Line<'static>, usize)> = VecDeque::new();
         let mut retained = 0usize;
         let mut offset = 0usize;
         let mut horizontal = 0u16;
@@ -189,12 +267,16 @@ fn terminal_view(
         let mut status = String::new();
         loop {
             for record in journal.poll().map_err(observation_error)? {
-                let text = display_record(&record);
-                retained += text.len();
-                lines.push_back(text);
+                let mut bytes = Vec::new();
+                render_record(&record, &renderer, &mut bytes)?;
+                for text in String::from_utf8_lossy(&bytes).lines() {
+                    retained += text.len();
+                    let line = Line::from(crate::markdown::parse_ansi_line(text));
+                    lines.push_back((line, text.len()));
+                }
                 while retained > MAX_VIEW_BYTES || lines.len() > MAX_VIEW_LINES {
-                    if let Some(line) = lines.pop_front() {
-                        retained -= line.len();
+                    if let Some((_, bytes)) = lines.pop_front() {
+                        retained -= bytes;
                         dropped += 1;
                         offset = offset.saturating_sub(1);
                     }
@@ -208,10 +290,10 @@ fn terminal_view(
                     .split(frame.area());
                 let content = lines
                     .iter()
-                    .map(|line| Line::raw(line.as_str()))
+                    .map(|(line, _)| line.clone())
                     .collect::<Vec<_>>();
                 let title = format!(
-                    "Inspection ({}) | {} | {dropped} older display records omitted",
+                    "Inspection ({}) | {} | {dropped} older display rows omitted",
                     if control.is_some() || owner_cancel.is_some() {"explicit controls enabled"} else {"read-only"},
                     if journal.is_finished() {
                         "terminal disposition recorded"

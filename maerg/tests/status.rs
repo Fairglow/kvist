@@ -510,8 +510,22 @@ fn status_overview_reports_compact_docs_and_task_progress() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
     assert!(stdout.contains("Project Status"));
-    assert!(stdout.contains("| Component | State | Tasks | Next ready |"));
-    assert!(stdout.contains("| . | current | No tasks |"));
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.split('|').map(str::trim).eq([
+                "Component",
+                "State",
+                "Tasks",
+                "Next ready"
+            ]))
+    );
+    assert!(stdout.lines().any(|line| {
+        line.split('|')
+            .map(str::trim)
+            .take(3)
+            .eq([".", "current", "No tasks"])
+    }));
 
     // A bare `status` defaults to the same human-friendly view.
     let output2 = run_kvist(&[
@@ -543,10 +557,17 @@ fn status_overview_lists_changed_documents_with_revisions_and_diff_hint() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 overview");
     assert!(stdout.contains("Component: ."));
-    assert!(stdout.contains("**State:** stale"));
+    assert!(stdout.contains("State: stale"));
     assert!(stdout.contains("### Changed document: DESIGN.md"));
-    assert!(stdout.contains("| expected | sha256:"));
-    assert!(stdout.contains("| observed | sha256:"));
+    for revision in ["expected", "observed"] {
+        assert!(stdout.lines().any(|line| {
+            let mut fields = line.split('|').map(str::trim);
+            fields.next() == Some(revision)
+                && fields
+                    .next()
+                    .is_some_and(|digest| digest.starts_with("sha256:"))
+        }));
+    }
     assert!(stdout.contains("git diff HEAD -- src/DESIGN.md"));
     assert!(stdout.contains("kvist component accept ."));
 
@@ -730,7 +751,7 @@ fn status_blocked_details_list_reasons_and_exact_next_commands() {
     let stdout = String::from_utf8(doctor.stdout).unwrap();
     assert_eq!(
         stdout
-            .matches("**Preview retry for all unfinished tasks:** `kvist recover . task --all`.")
+            .matches("Preview retry for all unfinished tasks: kvist recover . task --all.")
             .count(),
         1,
         "{stdout}"
@@ -939,7 +960,7 @@ fn status_reports_uninitialized_project_action() {
     let stdout = String::from_utf8(overview.stdout).expect("UTF-8 overview");
     assert!(stdout.contains("(uninitialized)"));
     assert!(stdout.contains("kvist.toml: missing"));
-    assert!(stdout.contains("Initialize with `kvist init "));
+    assert!(stdout.contains("Initialize with kvist init "), "{stdout}");
 
     let text = run_kvist(&[
         "status",

@@ -1427,6 +1427,7 @@ dependencies = [
  "agent-client-protocol-schema",
  "clap",
  "hex",
+ "kvist-blad",
  "nix 0.32.0",
  "serde",
  "serde_json",

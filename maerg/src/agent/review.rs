@@ -282,7 +282,7 @@ impl<'a> ReviewSession<'a> {
             "human_acceptance":false,
             "timeout_seconds":session.budget.total.map(|limit| limit.as_secs()), "max_output_bytes":profile.max_output_bytes,
         }))?;
-        eprintln!(
+        blad::diagnostic!(
             "{}",
             redact_bounded(
                 &format!(
@@ -887,7 +887,7 @@ impl<'a> ReviewSession<'a> {
                 },
             });
             self.live.record(&limits, true)?;
-            eprintln!(
+            blad::diagnostic!(
                 "{}: {phase}; fresh context, no authoring tools; approximately {} input tokens, {current_reserve} output tokens reserved; {:.1}s remains.",
                 if decision_support {
                     "Advisory decision support"
@@ -951,7 +951,7 @@ impl<'a> ReviewSession<'a> {
                     current_reserve = current_reserve.min(max_context_reserve);
                     request.max_output_tokens = Some(current_reserve);
                     if current_reserve == 0 || self.tokens.preflight(&request).is_err() {
-                        eprintln!(
+                        blad::diagnostic!(
                             "Independent review: {phase}; the configured context or remaining token allowance does not fit a correction."
                         );
                         return Err(ModelError::RepetitiveGeneration { report }.into());
@@ -961,7 +961,7 @@ impl<'a> ReviewSession<'a> {
                         "type":"review_repetition_correction", "phase":phase,
                         "failed_attempt":attempts, "cause":report.to_string(),
                     }))?;
-                    eprintln!(
+                    blad::diagnostic!(
                         "Independent review: {phase}; repetitive generation ({report}). Discarded the response; regenerating this frame once with focused guidance."
                     );
                     continue;
@@ -1039,7 +1039,7 @@ impl<'a> ReviewSession<'a> {
                         }),
                         true,
                     )?;
-                    eprintln!(
+                    blad::diagnostic!(
                         "{}",
                         redact_bounded(
                             &format!(
@@ -1125,7 +1125,7 @@ impl<'a> ReviewSession<'a> {
                     "type":"review_report_correction","phase":phase,"failed_attempt":attempts,
                     "cause":error.to_string(),"proposals_executed":false
                 }))?;
-                eprintln!(
+                blad::diagnostic!(
                     "{}",
                     redact_bounded(
                         &format!(
@@ -1191,7 +1191,7 @@ impl<'a> ReviewSession<'a> {
                             ),
                         });
                     }
-                    eprintln!(
+                    blad::diagnostic!(
                         "Independent review: {phase}; Decision not surfaced: {reason}. Report retained as advisory evidence."
                     );
                 }

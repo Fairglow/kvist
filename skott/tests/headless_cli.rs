@@ -361,7 +361,12 @@ fn plain_answer_escapes_terminal_commands_but_private_text_is_preserved() {
             .chars()
             .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
     );
-    assert!(text.contains("next\tline"));
+    assert!(
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|words| words == ["next", "line"])
+    );
     assert!(transcript.contains(sentinel));
     let (json_output, _) = trial_text("stop", sentinel, true);
     let last: Value = serde_json::from_str(
@@ -373,6 +378,35 @@ fn plain_answer_escapes_terminal_commands_but_private_text_is_preserved() {
     )
     .unwrap();
     assert_eq!(last["event"]["data"]["answer"], sentinel);
+}
+
+#[test]
+fn headless_projects_outcomes_to_yaml_without_changing_the_protocol_or_transcript() {
+    let answer = r#"{"outcome":"blocked","reason":"**Review needed**\n\n```mermaid\nflowchart LR\nA[Start] --> B[Done]\n```","path":"**literal**"}"#;
+    let (human, transcript) = trial_text("stop", answer, false);
+    assert!(human.status.success(), "{human:?}");
+    let human = String::from_utf8(human.stdout).unwrap();
+    for part in [
+        "outcome: blocked",
+        "reason: |-",
+        "Review needed",
+        "Start",
+        "Done",
+        "path: '**literal**'",
+    ] {
+        assert!(human.contains(part), "{human}");
+    }
+    for source in ["**Review needed**", "flowchart LR", "\x1b"] {
+        assert!(!human.contains(source), "{human}");
+    }
+    assert!(transcript.contains(answer));
+
+    let (machine, _) = trial_text("stop", answer, true);
+    assert!(machine.status.success(), "{machine:?}");
+    let machine = String::from_utf8(machine.stdout).unwrap();
+    let last: Value = serde_json::from_str(machine.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"]["type"], "run_summary");
+    assert_eq!(last["event"]["data"]["answer"], answer);
 }
 
 #[test]

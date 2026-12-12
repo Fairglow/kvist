@@ -27,7 +27,7 @@ pub(crate) fn author_task_prompt(task_id: &str) -> Result<String> {
         });
     }
 
-    eprintln!("Authoring a prompt for task `{task_id}` in component `{component}`:");
+    blad::diagnostic!("Authoring a prompt for task `{task_id}` in component `{component}`:");
     let prompt = edit_prompt_with_seed(&build_prompt_seed(task))?;
     print_prompt_block(&prompt);
     if !super::confirm("Submit this prompt and start the agent run? [y/N] ") {
@@ -251,12 +251,12 @@ Edit the prompt below and save to submit:
 
 /// Displays the authored prompt as a formatted block before submission.
 pub fn print_prompt_block(prompt: &str) {
-    eprintln!("--------------------------------------------------");
-    eprintln!(" prompt");
+    blad::diagnostic!("--------------------------------------------------");
+    blad::diagnostic!(" prompt");
     for line in prompt.lines() {
-        eprintln!("   {line}");
+        blad::diagnostic!("   {line}");
     }
-    eprintln!("--------------------------------------------------");
+    blad::diagnostic!("--------------------------------------------------");
 }
 
 #[cfg(test)]

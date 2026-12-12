@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::Write;
 
 /// Streaming longest-match redaction at UTF-8 boundaries.
 pub(crate) struct StreamRedactor {
@@ -60,7 +60,7 @@ impl StreamRedactor {
 
     pub(super) fn emit_progress(text: &str) {
         if !text.is_empty() {
-            let mut stderr = io::stderr().lock();
+            let mut stderr = blad::presentation::StderrLog;
             let _ = stderr.write_all(text.as_bytes());
             let _ = stderr.flush();
         }

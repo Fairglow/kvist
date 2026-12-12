@@ -51,7 +51,7 @@ impl FixContext<'_> {
             return self.unavailable(&command, "the task has no time remaining for repair");
         }
         require_current_verification_scopes(source, scopes)?;
-        eprintln!("Trying automatic quality repair: {command}");
+        blad::diagnostic!("Trying automatic quality repair: {command}");
         let roots = self
             .write_scope
             .iter()

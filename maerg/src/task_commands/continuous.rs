@@ -721,7 +721,7 @@ fn run_locked(
                     return true;
                 };
                 if reported_holds.insert(task.id.clone()) {
-                    eprintln!(
+                    blad::diagnostic!(
                         "Contract task `{}` held before dispatch: {reason}",
                         task.public_id()
                     );
@@ -743,7 +743,7 @@ fn run_locked(
                 ledger.defer_checkpoints = true;
                 ledger.active_item = None;
                 save(context, &mut ledger, secret)?;
-                eprintln!(
+                blad::diagnostic!(
                     "Deferring automatic checkpoints for `{}` until component completion; continuing independent work.",
                     context.component_path.display()
                 );
@@ -868,7 +868,7 @@ fn run_locked(
         ledger.phase = Phase::Running;
         ledger.expected_effects = effect_digest(context)?;
         save(context, &mut ledger, secret)?;
-        eprintln!(
+        blad::diagnostic!(
             "Running `{}` ({}) in `{}`...",
             task.public_id(),
             task.phase_label(),
@@ -916,7 +916,7 @@ fn run_locked(
             ensure_component_attempts_recovered_except(&context.component_dir, &after, None)?;
             let retry_after_refinement = status == TaskStatus::Pending
                 && deferred.after_outcome(task.id.clone(), diagnostic);
-            eprintln!("{diagnostic}");
+            blad::diagnostic!("{diagnostic}");
             let next = if retry_after_refinement {
                 "Requesting architect guidance before retrying this phase."
             } else if item.is_none() {
@@ -945,7 +945,7 @@ fn run_locked(
         if task.item.is_some() && status == TaskStatus::Completed {
             run_reporting::phase(context, task, "phase completed", "Not human acceptance.");
         } else {
-            eprintln!("{output}");
+            blad::diagnostic!("{output}");
         }
         match status {
             TaskStatus::Completed => {}
@@ -1035,7 +1035,7 @@ fn create_checkpoint(
             .as_deref()
             .ok_or_else(|| error(context, "automatic checkpoint has no recorded HEAD"))?;
         let message = checkpoint::subject(context.component_path.display(), item);
-        eprintln!(
+        blad::diagnostic!(
             "Preparing local unaccepted checkpoint for `{item}`; existing Git signing policy remains in effect."
         );
         let prepared = checkpoint::prepare(context, head, &ledger.baseline, &after, &message);
@@ -1149,7 +1149,7 @@ fn finish_checkpoint(
     // replayed; only the unaccepted checkpoint is re-based.
     let (head, _branch) = checkpoint::head_branch(context)?;
     if head != prepared.expected_head && head != prepared.commit_id {
-        eprintln!(
+        blad::diagnostic!(
             "Retained checkpoint was orphaned by external commits; re-preparing it against the current HEAD."
         );
         let reprepared = checkpoint::reprepare(
@@ -1168,7 +1168,7 @@ fn finish_checkpoint(
         .as_ref()
         .ok_or_else(|| error(context, "no prepared checkpoint"))?;
     let commit = checkpoint::finish(context, prepared)?;
-    eprintln!("Local unaccepted checkpoint: {commit}");
+    blad::diagnostic!("Local unaccepted checkpoint: {commit}");
     ledger.expected_head = Some(commit);
     ledger.expected_branch = Some(prepared.branch.clone());
     ledger.baseline = checkpoint::capture(context)?;
@@ -1904,7 +1904,7 @@ pub(super) fn execute_review(
     match (outcome, finished) {
         (Err(_), Ok(())) if cancelled => {
             if let Some(message) = retained {
-                eprintln!("{message}");
+                blad::diagnostic!("{message}");
             }
             Err(KvistError::ReviewCancelled {
                 log: session.log_path(),
@@ -1934,7 +1934,7 @@ pub(super) fn execute_review(
         (Ok(result), Ok(())) => Ok(result),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => {
             if let Some(message) = retained {
-                eprintln!("{message}");
+                blad::diagnostic!("{message}");
             }
             Err(error)
         }

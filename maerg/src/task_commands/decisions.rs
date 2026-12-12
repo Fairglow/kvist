@@ -124,7 +124,7 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
     let action = match action.unwrap_or(Action::Show { task_id: None }) {
         Action::Do { number } => {
             let (command, response) = engine::shortcuts::resolve(&context, number)?;
-            eprintln!("Decision response {number}: {}", response.description);
+            blad::diagnostic!("Decision response {number}: {}", response.description);
             match command {
                 engine::shortcuts::Command::OptionPlan {
                     task,

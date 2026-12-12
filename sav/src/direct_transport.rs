@@ -2079,7 +2079,7 @@ impl OpenAiStreamState {
                         value = %value,
                         "ignoring malformed SSE event name in streaming model response"
                     );
-                    eprintln!(
+                    blad::diagnostic!(
                         "Warning: ignoring malformed SSE `event` value `{value}` in streaming model response."
                     );
                     return Ok(false);
@@ -2120,7 +2120,7 @@ impl OpenAiStreamState {
                         value = %value,
                         "ignoring non-numeric SSE retry field in streaming model response"
                     );
-                    eprintln!(
+                    blad::diagnostic!(
                         "Warning: ignoring non-numeric SSE `retry` value `{value}` in streaming model response."
                     );
                 }
@@ -2134,7 +2134,7 @@ impl OpenAiStreamState {
                     value = %value,
                     "ignoring unsupported SSE field in streaming model response"
                 );
-                eprintln!(
+                blad::diagnostic!(
                     "Warning: ignoring unsupported SSE field `{field}` with value `{value}` in streaming model response."
                 );
                 Ok(false)

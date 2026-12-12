@@ -3082,15 +3082,21 @@ pub fn unlock(project_dir: &Path, component_path: &Path, force: bool) -> Result<
     match fs::symlink_metadata(&lock_path) {
         Ok(_) => {
             if !force {
-                eprint!(
-                    "Component at '{}' is locked. Do you really want to unlock it? (y/N): ",
-                    component_path.display()
-                );
-                std::io::stderr().flush().map_err(|source| KvistError::Io {
-                    operation: "flush stderr",
-                    path: PathBuf::from("stderr"),
-                    source,
-                })?;
+                let mut stderr = blad::presentation::StderrLog;
+                stderr
+                    .write_all(
+                        format!(
+                            "Component at '{}' is locked. Do you really want to unlock it? (y/N): ",
+                            component_path.display()
+                        )
+                        .as_bytes(),
+                    )
+                    .and_then(|()| stderr.flush())
+                    .map_err(|source| KvistError::Io {
+                        operation: "display unlock confirmation",
+                        path: PathBuf::from("stderr"),
+                        source,
+                    })?;
 
                 let mut input = String::new();
                 let mut reader = crate::interruptible_stdin::interruptible_reader();
@@ -5861,13 +5867,13 @@ fn execute_task_under_lock(
                 });
             }
             if !changed.is_empty() {
-                eprintln!(
+                blad::diagnostic!(
                     "Rechecking `{}` against current inputs: {}.",
                     task.public_id(),
                     changed.join(", ")
                 );
             }
-            eprintln!(
+            blad::diagnostic!(
                 "Resuming verification for `{}` without model execution...",
                 task.public_id()
             );
@@ -6330,7 +6336,7 @@ fn execute_task_under_lock(
         }
         if let Some(scopes) = reverification_scopes {
             if let Some(correction) = correction {
-                eprintln!(
+                blad::diagnostic!(
                     "Reverifying the committed contract fixture correction for `{}` without model execution.",
                     task.public_id()
                 );
@@ -6440,7 +6446,7 @@ fn execute_task_under_lock(
             sandbox_backend = %sandbox_probe.backend.kind,
             "running task model turn on host (effect sandbox reserved)"
         );
-        eprintln!(
+        blad::diagnostic!(
             "Running protected task `{}` ({}; attempt `{attempt_id}`, role `{}`)...",
             task.public_id(),
             task.phase_label(),
@@ -6609,7 +6615,7 @@ fn execute_task_under_lock(
                         repair_round,
                         "running task verification"
                     );
-                    eprintln!("Running {verification_label}...");
+                    blad::diagnostic!("Running {verification_label}...");
                     let mut scopes_before = verification_source_scopes(source);
                     let existing_scopes = if std::mem::take(&mut initial_verify_existing) {
                         let Some(expected) = &existing_verification_scopes else {
@@ -6646,7 +6652,7 @@ fn execute_task_under_lock(
                             }
                             Ok(quality_fix::Outcome::Observed(_)) => None,
                             Ok(quality_fix::Outcome::Unavailable(reason)) => {
-                                eprintln!("Automatic Go formatting unavailable: {reason}");
+                                blad::diagnostic!("Automatic Go formatting unavailable: {reason}");
                                 None
                             }
                             Err(error) => Some(Err(error)),
@@ -6897,7 +6903,7 @@ fn execute_task_under_lock(
                             )?);
                         }
                         resource_recovery_started = true;
-                        eprintln!(
+                        blad::diagnostic!(
                             "{verification_cause} Continuing with targeted resource recovery."
                         );
                         format!(
@@ -6930,7 +6936,7 @@ fn execute_task_under_lock(
                             )?);
                         }
                         environment_recovery_started = true;
-                        eprintln!(
+                        blad::diagnostic!(
                             "{verification_cause} Continuing with focused test-environment recovery."
                         );
                         format!(
@@ -6967,7 +6973,7 @@ fn execute_task_under_lock(
                         }
                         repair_round += 1;
                         sequence.repairs_started = repair_round;
-                        eprintln!(
+                        blad::diagnostic!(
                             "Verification failed (repair round {repair_round}/{MAX_VERIFICATION_REPAIR_ROUNDS}); making diagnostics available for focused repair..."
                         );
                         let runtime_context = if serial {
@@ -7698,7 +7704,7 @@ fn run_task_with_deferrals(
                     },
                 ) = &result
                 {
-                    eprintln!("{error}");
+                    blad::diagnostic!("{error}");
                     run()
                 } else {
                     result
@@ -7804,7 +7810,7 @@ pub(crate) fn run_selection(
             });
         }
         let diagnostic = hold.diagnostic();
-        eprintln!("{diagnostic}");
+        blad::diagnostic!("{diagnostic}");
         reports.push(diagnostic);
         if policy.is_current() {
             deferred
@@ -7922,7 +7928,7 @@ pub(crate) fn run_selection(
                         // ready work in independent components. Record the first
                         // failure and keep scheduling; surface it once every runnable
                         // component has been given its turn.
-                        eprintln!(
+                        blad::diagnostic!(
                             "Project run stopped in `{}`. Continuing with independent ready work. Inspect `kvist status --unfinished` before retrying.",
                             context.component_path.display()
                         );
@@ -8224,7 +8230,7 @@ fn report_workspace_skip(
             "Skipped component `{}`: {error}",
             context.component_path.display()
         );
-        eprintln!("{report}");
+        blad::diagnostic!("{report}");
         reports.push(report);
     }
 }
@@ -8466,7 +8472,8 @@ pub fn replay_task_session(session_file: &Path, max_turns: Option<usize>) -> Res
                 ..
             } => {
                 out.push_str(&format!(
-                    "[Turn {turn} ToolDispatch] {tool} (hash: {action_hash})\n  args: {args}\n"
+                    "[Turn {turn} ToolDispatch] {tool} (hash: {action_hash})\nargs:\n\n{}\n\n",
+                    crate::presentation::fence(&args.to_string(), "json")
                 ));
             }
             sav::TrajectoryEvent::ToolResult {

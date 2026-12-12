@@ -982,29 +982,56 @@ impl From<TaskStatusArgument> for TaskStatus {
 
 /// Successful command output written by the binary at the process boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandOutput(String);
+pub struct CommandOutput {
+    text: String,
+    native: bool,
+}
 
 impl CommandOutput {
     pub(crate) fn json(value: serde_json::Value) -> Self {
-        Self(value.to_string())
+        Self {
+            text: value.to_string(),
+            native: true,
+        }
     }
 
     pub(crate) fn message(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            text: message.into(),
+            native: false,
+        }
     }
 
     pub(crate) fn none() -> Self {
-        Self(String::new())
+        Self::message("")
     }
 
+    /// Returns whether dispatch produced no response to write.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.text.is_empty()
+    }
+
+    /// Writes the response to stdout. Explicit machine output stays native;
+    /// human output is rendered by Blad.
+    ///
+    /// # Errors
+    ///
+    /// Propagates output and rendering errors.
+    pub fn print(&self) -> io::Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        if self.native {
+            writeln!(io::stdout().lock(), "{}", self.text)
+        } else {
+            blad::presentation::write_stdout(&self.text, crate::bark::response::MARKDOWN_FIELDS)
+        }
     }
 }
 
 impl std::fmt::Display for CommandOutput {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&self.text)
     }
 }
 
@@ -1035,7 +1062,6 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     } else {
         None
     };
-
     let native = json
         || matches!(
             &command,
@@ -1060,7 +1086,13 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         Some(Command::Agent { .. }) => "Agent Configuration",
         _ => "Kvist",
     };
-    let tree_output = matches!(&command, Some(Command::Tree { .. }));
+    let literal_format = match &command {
+        Some(Command::Tree { .. } | Command::Help { .. }) => Some("text"),
+        Some(Command::Task {
+            command: TaskCommand::Log { .. },
+        }) => Some("log"),
+        _ => None,
+    };
     let output = execute_raw(command, json).map_err(|error| {
         if let Some(command) = json_agent_command {
             KvistError::JsonCommandFailure {
@@ -1073,18 +1105,21 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             error
         }
     })?;
-    if native || output.is_empty() || output.0.starts_with("# ") {
-        Ok(output)
-    } else {
-        let body = if tree_output {
-            crate::presentation::fence(&output.0, "text")
-        } else {
-            crate::presentation::legacy_report(&output.0)
-        };
-        Ok(CommandOutput::message(crate::presentation::document(
-            title, &body,
-        )))
+    if native
+        || output.is_empty()
+        || (literal_format.is_none()
+            && (output.text.starts_with("# ")
+                || blad::presentation::json_value(&output.text).is_some()))
+    {
+        return Ok(CommandOutput { native, ..output });
     }
+    let body = literal_format.map_or_else(
+        || crate::presentation::legacy_report(&output.text),
+        |format| crate::presentation::fence(&output.text, format),
+    );
+    Ok(CommandOutput::message(crate::presentation::document(
+        title, &body,
+    )))
 }
 
 pub(crate) fn execute_for_shell(cli: Cli) -> Result<CommandOutput> {
@@ -1309,7 +1344,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 let (current_dir, _) = agent_scope()?;
                 let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(std::io::stderr());
+                let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
                 match wizard::run_wizard_with_force(
                     &mut reader,
                     &mut writer,
@@ -1358,7 +1393,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let (current_dir, fallback_global) = agent_scope()?;
                 let global = global || fallback_global;
                 let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(std::io::stderr());
+                let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
                 match wizard::check_agents(&mut reader, &mut writer, &current_dir, global) {
                     Ok(()) => Ok(CommandOutput::message(
                         r#"{"status":"success","command":"agent-check","message":"agent check complete"}"#.to_owned()
@@ -1985,7 +2020,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 let (current_dir, _) = agent_scope()?;
                 let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(std::io::stdout());
+                let mut writer = std::io::BufWriter::new(blad::presentation::StdoutText);
                 match wizard::run_wizard_with_force(&mut reader, &mut writer, &current_dir, force) {
                     Ok(()) => Ok(CommandOutput::message(
                         "agent setup wizard complete".to_owned(),
@@ -2055,7 +2090,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let (current_dir, fallback_global) = agent_scope()?;
                 let global = global || fallback_global;
                 let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(std::io::stdout());
+                let mut writer = std::io::BufWriter::new(blad::presentation::StdoutText);
                 match wizard::check_agents(&mut reader, &mut writer, &current_dir, global) {
                     Ok(()) => Ok(CommandOutput::message("agent check complete".to_owned())),
                     Err(KvistError::AgentSetupCancelled) => {
@@ -2570,8 +2605,9 @@ pub(crate) fn confirm_run_policy(
         source,
     };
     {
-        let mut stderr = io::stderr().lock();
-        write!(stderr, "{}\n\n{}", approval.prompt(), approval.question())
+        let mut stderr = blad::presentation::StderrLog;
+        stderr
+            .write_all(format!("{}\n\n{}", approval.prompt(), approval.question()).as_bytes())
             .and_then(|()| stderr.flush())
             .map_err(|source| terminal_error("display execution approval prompt for", source))?;
     }
@@ -2587,10 +2623,11 @@ pub(crate) fn confirm_run_policy(
         if approval.valid_answer(&answer) {
             return approval.approve(&project.project_dir, &answer);
         }
-        let mut stderr = io::stderr().lock();
-        writeln!(stderr, "Invalid selection. {}", approval.question())
-            .and_then(|()| stderr.flush())
-            .map_err(|source| terminal_error("display execution approval prompt for", source))?;
+        blad::presentation::write_stderr(format_args!(
+            "Invalid selection. {}",
+            approval.question()
+        ))
+        .map_err(|source| terminal_error("display execution approval prompt for", source))?;
     }
 }
 

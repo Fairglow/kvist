@@ -54,7 +54,7 @@ fn model_command_prompts_a_local_ollama_endpoint() {
         assert!(body.contains("\"stream\":false"));
         assert!(body.contains("\"format\":{\"type\":\"object\"}"));
 
-        let response = r#"{"model":"local-test","created_at":"2026-09-01T00:00:00Z","message":{"role":"assistant","content":"local response"},"done":true,"done_reason":"stop","prompt_eval_count":2,"eval_count":2}"#;
+        let response = r#"{"model":"local-test","created_at":"2026-09-01T00:00:00Z","message":{"role":"assistant","content":"{\"status\":\"ok\",\"reason\":\"**local response**\"}"},"done":true,"done_reason":"stop","prompt_eval_count":2,"eval_count":2}"#;
         write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
@@ -84,10 +84,12 @@ fn model_command_prompts_a_local_ollama_endpoint() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("UTF-8 output"),
-        "local response"
+    let text = String::from_utf8(output.stdout).expect("UTF-8 output");
+    assert!(
+        text.contains("status: ok") && text.contains("local response"),
+        "{text}"
     );
+    assert!(!text.contains("**local response**"), "{text}");
 }
 
 /// The standalone model CLI must route its diagnostic journal by execution

@@ -615,7 +615,7 @@ fn run_stream_attempt<T: ModelTransport>(
             let chunk = redactor.absorb(&delta);
             if !chunk.is_empty() {
                 if is_tty && !printed_text_newline {
-                    eprintln!();
+                    blad::diagnostic!();
                     printed_text_newline = true;
                 }
                 StreamRedactor::emit_progress(&chunk);
@@ -627,7 +627,7 @@ fn run_stream_attempt<T: ModelTransport>(
     let tail = redactor.finish();
     if !tail.is_empty() {
         if is_tty && !printed_text_newline {
-            eprintln!();
+            blad::diagnostic!();
         }
         StreamRedactor::emit_progress(&tail);
     }
@@ -931,7 +931,7 @@ fn execute_host_turn(
                     }),
                     true,
                 )?;
-                eprintln!(
+                blad::diagnostic!(
                     "{}",
                     redact_bounded(
                         &format!(
@@ -1620,7 +1620,7 @@ fn context_correction(
         true,
     )?;
     if !exhausted && !live.presenting() {
-        eprintln!("{notice}");
+        blad::diagnostic!("{notice}");
     }
     Ok((!exhausted).then_some(notice))
 }
@@ -1849,7 +1849,7 @@ fn execute_agent_inner(
     let effort = profile
         .thinking_effort
         .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT);
-    eprintln!(
+    blad::diagnostic!(
         "{}",
         redact_bounded(
             &format!(
@@ -1989,7 +1989,7 @@ fn execute_agent_inner(
             }}),
             true,
         )?;
-        eprintln!(
+        blad::diagnostic!(
             "Task brief and original instructions: {} bytes ({} KiB limit; tool schemas and framing separate).",
             task_context.message_bytes,
             context::MAX_INITIAL_MESSAGE_KIB
@@ -2035,7 +2035,7 @@ fn execute_agent_inner(
             }}),
             true,
         )?;
-        eprintln!(
+        blad::diagnostic!(
             "Execution limits: task timeout {}; per-request deadline at most {:.1}s; per-effect deadline at most {}s; response limit {} bytes (includes protocol overhead and reasoning, not just visible text).",
             budget.label(),
             request_deadline.as_secs_f64(),
@@ -2116,7 +2116,7 @@ fn execute_agent_inner(
                 }}),
                 true,
             )?;
-            eprintln!("{}", redact_bounded(&feedback, &redactions, 4096));
+            blad::diagnostic!("{}", redact_bounded(&feedback, &redactions, 4096));
             conversation.push_user(feedback);
             Ok(None)
         };
@@ -2224,7 +2224,7 @@ fn execute_agent_inner(
                     compaction.compacted_turns
                 );
                 live.record(&serde_json::json!({"type":"context_compaction","data":{"completed_groups":compaction.compacted_turns,"compactions":context.compactions(),"lossy":true,"canonical_evidence":false,"preparation_seconds":preparation_seconds,"notice":notice}}),true)?;
-                eprintln!("{notice}");
+                blad::diagnostic!("{notice}");
             }
             let est_input = sav::runtime::context::estimate_request(&model_request);
             // One rich status line, rewritten in place every turn so the
@@ -2386,7 +2386,7 @@ fn execute_agent_inner(
                         "context_limit":context.limit_tokens(), "source":context.capacity_source(),
                         "proposals_replayed":false
                     }}), true)?;
-                    eprintln!(
+                    blad::diagnostic!(
                         "Provider context exhausted after generation {generations}; opening a fresh conversation for the same task."
                     );
                     conversation.restart_context(execution_prompt, None);
@@ -2454,7 +2454,7 @@ fn execute_agent_inner(
                         }}),
                         true,
                     )?;
-                    eprintln!("{notice}");
+                    blad::diagnostic!("{notice}");
                     *provider_grammar_corrected = true;
                     *corrections_used = corrections_used.saturating_add(1);
                     conversation.restart_context(execution_prompt, None);
@@ -2508,9 +2508,10 @@ fn execute_agent_inner(
                     }));
                 };
                 *corrections_used = corrections_used.saturating_add(1);
-                eprintln!(
+                blad::diagnostic!(
                     "Model output was truncated. Discarding the incomplete turn and refocusing in fresh context (correction {}/{}).",
-                    step.attempt, step.limit,
+                    step.attempt,
+                    step.limit,
                 );
                 conversation.restart_context(execution_prompt, None);
                 context.clear_history();
@@ -2713,7 +2714,7 @@ fn execute_agent_inner(
                     }));
                 }
                 if !live.presenting() {
-                    eprintln!("{notice}");
+                    blad::diagnostic!("{notice}");
                 }
                 if refocus {
                     conversation.restart_context(execution_prompt, None);
@@ -3464,7 +3465,7 @@ fn execute_agent_inner(
     // loop-break, cancellation, turn failure, surfaced decision) so that
     // subsequent stderr output starts on a fresh line whether stderr is a
     // terminal or a captured pipe.
-    eprintln!();
+    blad::diagnostic!();
     let failure = match &outcome {
         Ok(failure) => failure.clone(),
         Err(error) => Some(TurnFailure::from_kvist_error(error)),
@@ -3526,7 +3527,7 @@ fn execute_agent_inner(
     };
     let diagnostics = sequence.diagnostics(sequence.last_stop);
     if !live.presenting() {
-        eprintln!("{}", diagnostics.message());
+        blad::diagnostic!("{}", diagnostics.message());
     }
     let sequence_recorded = live.record(
         &serde_json::json!({"type":"sequence_accounting","data":diagnostics}),

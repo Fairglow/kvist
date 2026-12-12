@@ -1,7 +1,7 @@
 use super::{Task, TaskContext, VerificationResult};
 
 pub(super) fn phase(context: &TaskContext, task: &Task, state: &str, detail: &str) {
-    eprintln!(
+    blad::diagnostic!(
         "\nTask `{}` in `{}` ({}): {state}. {detail}",
         task.public_id(),
         context.component_path.display(),

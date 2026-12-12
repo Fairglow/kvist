@@ -3162,7 +3162,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                             ),
                         });
                     }
-                    eprintln!("Verifying: {command}");
+                    blad::diagnostic!("Verifying: {command}");
                     let result = execute_offline_cargo_request(
                         config,
                         request,
@@ -3196,7 +3196,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         check_retry()?;
                         reset_cargo_home_mountpoint(request.scratch_host_dir)?;
                         *parallelism = CargoParallelism::Serial;
-                        eprintln!(
+                        blad::diagnostic!(
                             "Galla ended `{command}` after exceeding its {} process/thread limit; retrying the same check with one Cargo job and one test thread.",
                             DEFAULT_MAX_PROCESSES
                         );

@@ -373,7 +373,7 @@ fn diagnostic_or_response(output: String, responses: bool) -> String {
     if responses || output.is_empty() {
         output
     } else {
-        format!("\n\n{}\n\n", crate::presentation::fence(&output, "text"))
+        format!("\n\n{}\n\n", crate::presentation::fence(&output, "log"))
     }
 }
 

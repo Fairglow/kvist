@@ -310,7 +310,7 @@ impl Shell {
             Err(error) => {
                 self.last_failed = error.exit_code() != 0;
                 if let Err(source) = response::display(error.response(), self.theme) {
-                    eprintln!("error: failed to report command failure: {source}");
+                    blad::diagnostic!("error: failed to report command failure: {source}");
                 }
                 self.journal.append(journal_entry(
                     line,
@@ -716,8 +716,14 @@ pub(crate) fn destructive_gate(command: &cli::Command) -> Option<&'static str> {
 /// treated as a refusal.
 pub(crate) fn confirm(prompt: &str) -> bool {
     sav::install_handler();
-    eprint!("{prompt}");
-    let _ = io::stderr().flush();
+    let mut stderr = blad::presentation::StderrLog;
+    if let Err(error) = stderr
+        .write_all(prompt.as_bytes())
+        .and_then(|()| stderr.flush())
+    {
+        blad::diagnostic!("could not write confirmation prompt: {error}");
+        return false;
+    }
     let mut answer = String::new();
     let mut reader = crate::interruptible_stdin::interruptible_reader();
     match reader.read_line(&mut answer) {
@@ -840,7 +846,9 @@ fn build_editor(
     ) {
         Ok(history) => Box::new(history),
         Err(error) => {
-            eprintln!("warning: persistent history unavailable ({error}); using in-memory history");
+            blad::diagnostic!(
+                "warning: persistent history unavailable ({error}); using in-memory history"
+            );
             Box::new(reedline::FileBackedHistory::default())
         }
     };
@@ -876,13 +884,13 @@ pub(crate) fn install_panic_hook(project_dir: &Path) {
     let project_dir = project_dir.to_path_buf();
     std::panic::set_hook(Box::new(move |info| {
         let file = write_crash_log(&project_dir, info);
-        eprintln!();
+        blad::diagnostic!();
         match file {
-            Some(path) => eprintln!(
+            Some(path) => blad::diagnostic!(
                 "kvist: the shell panicked; a crash log with a backtrace was written to {}",
                 path.display()
             ),
-            None => eprintln!("kvist: the shell panicked; no crash log could be written"),
+            None => blad::diagnostic!("kvist: the shell panicked; no crash log could be written"),
         }
     }));
 }
@@ -931,8 +939,8 @@ fn write_crash_log(project_dir: &Path, info: &std::panic::PanicHookInfo<'_>) -> 
     match std::fs::write(&path, &record) {
         Ok(()) => Some(path),
         Err(write_error) => {
-            eprintln!("kvist: could not write crash log ({write_error}); record follows:");
-            eprintln!("{record}");
+            blad::diagnostic!("kvist: could not write crash log ({write_error}); record follows:");
+            blad::diagnostic!("{record}");
             None
         }
     }
@@ -1010,7 +1018,7 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
     if let Some(diagnostic) = crate::project_state::inspect_toolchain(project_dir)
         .and_then(|toolchain| toolchain.diagnostic)
     {
-        eprintln!("{}", crate::presentation::sanitize(&diagnostic));
+        blad::diagnostic!("{}", crate::presentation::sanitize(&diagnostic));
     }
 
     let mut consecutive_read_failures = 0_u32;
@@ -1061,13 +1069,15 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
                 // times, then exit with an actionable diagnostic.
                 consecutive_read_failures += 1;
                 if consecutive_read_failures >= MAX_CONSECUTIVE_READ_FAILURES {
-                    eprintln!("error: the terminal stopped responding (last error: {error})");
-                    eprintln!(
+                    blad::diagnostic!(
+                        "error: the terminal stopped responding (last error: {error})"
+                    );
+                    blad::diagnostic!(
                         "hint: check the terminal size and kill hung child processes, then run `kvist shell` again"
                     );
                     break;
                 }
-                eprintln!(
+                blad::diagnostic!(
                     "warning: could not read a line ({error}); retrying ({consecutive_read_failures}/{MAX_CONSECUTIVE_READ_FAILURES})..."
                 );
                 continue;

@@ -41,7 +41,7 @@ pub fn run(
                 ));
             }
             rust::cache::SourceAdmission::CargoOfflineRequired { .. } => {
-                eprintln!(
+                blad::diagnostic!(
                     "Explicit host Rust source admission for `{}`: metadata --offline --locked --format-version 1 --all-features. Cargo may read host configuration, update native cache administration or extract cached sources; no acquisition, compilation, lock resolution or receipt minting.",
                     crate::error::terminal_text(&project.to_string_lossy()),
                 );

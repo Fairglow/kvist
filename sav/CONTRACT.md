@@ -34,7 +34,8 @@ their native representation. Diagnostics are separate from answer stdout.
 
 ## Required interfaces
 
-None. Sav connects directly to local or network model endpoints.
+Sav connects directly to local or network model endpoints. Its human-output
+adapter uses `blad.library/v1`; machine and transport framing do not.
 
 ## Data and schemas
 

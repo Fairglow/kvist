@@ -45,12 +45,15 @@ pub fn resolve_prompt(
         return read_bounded(stdin.lock(), "standard input");
     }
 
-    eprint!("No prompt supplied. Open an editor? [Y/n]: ");
-    io::stderr().flush().map_err(|source| Error::Io {
-        operation: "flush prompt input request",
-        path: PathBuf::from("stderr"),
-        source,
-    })?;
+    let mut stderr = blad::presentation::StderrLog;
+    stderr
+        .write_all(b"No prompt supplied. Open an editor? [Y/n]: ")
+        .and_then(|()| stderr.flush())
+        .map_err(|source| Error::Io {
+            operation: "display prompt input request",
+            path: PathBuf::from("stderr"),
+            source,
+        })?;
     let mut reader = stdin.lock();
     let mut choice = String::new();
     reader.read_line(&mut choice).map_err(|source| Error::Io {
@@ -62,7 +65,7 @@ pub fn resolve_prompt(
         return edit_prompt();
     }
 
-    eprintln!("Enter the prompt, then press Ctrl-D:");
+    blad::diagnostic!("Enter the prompt, then press Ctrl-D:");
     read_bounded(reader, "standard input")
 }
 

@@ -176,7 +176,7 @@ impl Theme {
         match file::parse_str(toml_text, name) {
             Ok(theme) => theme,
             Err(error) => {
-                eprintln!(
+                blad::diagnostic!(
                     "warning: built-in `{name}` theme failed to parse ({error}); \
                      falling back to the terminal theme"
                 );

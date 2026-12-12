@@ -1,4 +1,4 @@
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 
 use serde_json::Value;
 
@@ -7,27 +7,30 @@ use crate::presentation;
 pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const SHELL_RESPONSE: &str = "KVIST_BARK_RESPONSE";
 
-pub(super) fn markdown_fields() -> Vec<String> {
-    [
-        "message",
-        "report",
-        "markdown",
-        "hint",
-        "guidance",
-        "reason",
-        "description",
-        "title",
-        "summary",
-        "rationale",
-        "recommendation",
-        "consequences",
-        "question",
-        "answer",
-        "warnings",
-        "error",
-    ]
-    .map(str::to_owned)
-    .into()
+pub(crate) const MARKDOWN_FIELDS: &[&str] = &[
+    "message",
+    "report",
+    "markdown",
+    "hint",
+    "guidance",
+    "reason",
+    "description",
+    "title",
+    "summary",
+    "rationale",
+    "recommendation",
+    "consequences",
+    "question",
+    "answer",
+    "warnings",
+    "error",
+];
+
+pub(crate) fn markdown_fields() -> Vec<String> {
+    MARKDOWN_FIELDS
+        .iter()
+        .map(|&field| field.to_owned())
+        .collect()
 }
 
 pub(super) fn parse(line: &[u8]) -> io::Result<Value> {
@@ -75,27 +78,23 @@ pub(super) fn document(mut value: Value, redactions: &[String]) -> io::Result<St
     if !redactions.is_empty() {
         redact_values(&mut value, redactions)?;
     }
-    let yaml = serde_yaml::to_string(&value).map_err(io::Error::other)?;
     Ok(format!(
         "\n\n{}\n\n",
-        presentation::fence(&yaml, "yaml+markdown")
+        blad::presentation::yaml_document(&value)?
     ))
 }
 
 pub(super) fn display(value: Value, host: super::Theme) -> io::Result<()> {
-    let source = document(value, &[])?;
-    let options = if std::io::stdout().is_terminal() && host.is_enabled() {
-        blad::RenderOptions::default()
+    let renderer = if host.is_enabled() {
+        blad::presentation::stdout_renderer(MARKDOWN_FIELDS)
     } else {
-        blad::RenderOptions::plain()
+        blad::MarkdownRenderer::with_options(blad::RenderOptions {
+            yaml_markdown_fields: markdown_fields(),
+            ..blad::RenderOptions::plain()
+        })
     };
-    let mut renderer = blad::MarkdownRenderer::with_options(blad::RenderOptions {
-        yaml_markdown_fields: markdown_fields(),
-        ..options
-    });
-    renderer.set_width(super::style::terminal_size().map(|(width, _)| width));
     let mut stdout = io::stdout().lock();
-    renderer.render_markdown(&source, &mut stdout)?;
+    renderer.render_json(&value, &mut stdout)?;
     stdout.flush()
 }
 

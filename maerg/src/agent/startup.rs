@@ -98,7 +98,7 @@ pub(super) fn model_context(
                 || "using a provisional local budget; set context_limit to the actual serving window if known".into(),
                 |limit| format!("using the selected profile's configured {limit}-token hint"),
             );
-            eprintln!(
+            blad::diagnostic!(
                 "{}",
                 redact_bounded(
                     &format!(
@@ -189,9 +189,9 @@ pub(super) fn reprobe_capacity(
     live.present(&json!({"type":"workspace_context","data":{"limit":limit,"source":source}}));
     check_capacity(native, live, limit, source)?;
     if source == "provider" {
-        eprintln!("Serving capacity confirmed after inference: {limit} tokens.");
+        blad::diagnostic!("Serving capacity confirmed after inference: {limit} tokens.");
     } else {
-        eprintln!(
+        blad::diagnostic!(
             "Serving capacity is still unavailable after inference; keeping the {limit}-token local budget ({source})."
         );
     }

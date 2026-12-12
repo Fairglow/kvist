@@ -90,7 +90,7 @@ pub(in crate::task_commands) fn run(
                 let commit = store
                     .publish_metadata(metadata, &queue)
                     .map_err(|error| stopped_operation(item, error))?;
-                eprintln!("Local checkpoint of accepted queue metadata: {commit}");
+                blad::diagnostic!("Local checkpoint of accepted queue metadata: {commit}");
                 continue 'dispatch;
             }
         }
@@ -148,7 +148,9 @@ pub(in crate::task_commands) fn run(
                 })
             })();
             match commit {
-                Ok(commit) => eprintln!("Local unaccepted checkpoint for `{item}`: {commit}"),
+                Ok(commit) => {
+                    blad::diagnostic!("Local unaccepted checkpoint for `{item}`: {commit}")
+                }
                 Err(error) => {
                     if let Ok(Some(record)) = store.discover()
                         && matches!(record.state, State::Landing { .. })
@@ -230,7 +232,7 @@ pub(in crate::task_commands) fn run(
             )?;
             if correction.is_some() && pass.item.is_none() {
                 pass.deferred.extend([task.id.clone()]);
-                eprintln!("{}", contract_gate::detached_guidance(context, task));
+                blad::diagnostic!("{}", contract_gate::detached_guidance(context, task));
                 continue;
             }
             if let Some(record) = records.get(item.as_str()) {
@@ -248,7 +250,7 @@ pub(in crate::task_commands) fn run(
                     Err(error @ KvistError::TaskRunCancelled { .. }) => return Err(error),
                     Err(error) if correction.is_some() => {
                         pass.deferred.extend([task.id.clone()]);
-                        eprintln!(
+                        blad::diagnostic!(
                             "Contract fixture retry for `{}` could not reconcile the retained work: {error}",
                             task.public_id()
                         );
@@ -290,7 +292,7 @@ pub(in crate::task_commands) fn run(
             };
             match outcome {
                 PhaseDisposition::Completed(output) => {
-                    eprintln!("{output}");
+                    blad::diagnostic!("{output}");
                     run_reporting::phase(
                         context,
                         task,
@@ -299,11 +301,11 @@ pub(in crate::task_commands) fn run(
                     );
                 }
                 PhaseDisposition::Decision(output) => {
-                    eprintln!("{output}");
+                    blad::diagnostic!("{output}");
                     run_reporting::phase(context, task, "awaiting decision", next);
                 }
                 PhaseDisposition::LocallyBlocked(error) => {
-                    eprintln!("{error}");
+                    blad::diagnostic!("{error}");
                     run_reporting::phase(context, task, "blocked", next);
                 }
                 PhaseDisposition::PreflightDeferred(error) => {
@@ -312,10 +314,10 @@ pub(in crate::task_commands) fn run(
                         && let KvistError::TaskDeferred { reason, .. } = &error
                     {
                         if reported_deferrals.insert(reason.clone()) {
-                            eprintln!("Dispatch deferred before model inference: {reason}");
+                            blad::diagnostic!("Dispatch deferred before model inference: {reason}");
                         }
                     } else {
-                        eprintln!("{error}");
+                        blad::diagnostic!("{error}");
                     }
                     run_reporting::phase(context, task, "pending (deferred)", next);
                 }
@@ -325,7 +327,7 @@ pub(in crate::task_commands) fn run(
                     } else {
                         next
                     };
-                    eprintln!("{error}");
+                    blad::diagnostic!("{error}");
                     run_reporting::phase(context, task, "pending (attempt deferred)", next);
                 }
                 PhaseDisposition::ProjectionLost(error) => {
@@ -416,7 +418,7 @@ fn discard_for_pass(
     });
     store.discard(record.as_ref(), phases)?;
     if !discarded.insert(store.binding.item.clone()) {
-        eprintln!(
+        blad::diagnostic!(
             "Could not finish `{}` in this pass: {error}",
             store.binding.item
         );

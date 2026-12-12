@@ -2048,7 +2048,7 @@ command = "/usr/bin/bash -c : 'mocking verify'"
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout_str = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout_str.contains("task `implement-code` executed and verified successfully"));
+    assert!(stdout_str.contains("task implement-code executed and verified successfully"));
 }
 
 #[test]
@@ -2355,11 +2355,11 @@ fn workspace_finalization_fences_staged_overlap_without_replaying_completed_task
     assert!(run.status.success(), "{run:?}");
     let summary = String::from_utf8(run.stdout).unwrap();
     assert!(
-        summary.contains("Skipped component `src`") && summary.contains("staged changes overlap"),
+        summary.contains("Skipped component src") && summary.contains("staged changes overlap"),
         "{summary}"
     );
     assert!(
-        summary.contains("Component `z-peer` execution is complete"),
+        summary.contains("Component z-peer execution is complete"),
         "{summary}"
     );
     let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
@@ -2436,11 +2436,9 @@ fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let first = stdout
-        .find("Component `src` execution is complete")
-        .unwrap();
+    let first = stdout.find("Component src execution is complete").unwrap();
     let second = stdout
-        .find("Component `z-peer` execution is complete")
+        .find("Component z-peer execution is complete")
         .unwrap();
     assert!(first < second, "{stdout}");
     for component in ["src", "z-peer"] {
@@ -2571,11 +2569,11 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
-        text.contains("Component `z-peer` execution is complete"),
+        text.contains("Component z-peer execution is complete"),
         "{text}"
     );
     assert!(
-        text.contains("**Project tasks awaiting decisions:** 0."),
+        text.contains("Project tasks awaiting decisions: 0."),
         "{text}"
     );
     let queue = read();
@@ -2769,7 +2767,7 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(
-            text.contains("Component `z-peer` execution is complete"),
+            text.contains("Component z-peer execution is complete"),
             "{text}"
         );
         assert!(!project.path().join("src/tests/unexpected.rs").exists());
@@ -3537,11 +3535,11 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
         assert!(output.status.success(), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(
-            stdout.contains("Component `z-peer` execution is complete"),
+            stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
         assert!(
-            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            stdout.contains("Project tasks awaiting decisions: 0."),
             "{stdout}"
         );
         assert!(corrections.load(Ordering::SeqCst) > 0);
@@ -3658,11 +3656,11 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
         assert!(output.status.success(), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(
-            stdout.contains("Component `z-peer` execution is complete"),
+            stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
         assert!(
-            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            stdout.contains("Project tasks awaiting decisions: 0."),
             "{stdout}"
         );
         let requests = requests.lock().unwrap();
@@ -3833,11 +3831,11 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         assert!(schema.get("maxLength").is_none(), "{schema}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(
-            stdout.contains("Component `z-peer` execution is complete"),
+            stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
         assert!(
-            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            stdout.contains("Project tasks awaiting decisions: 0."),
             "{stdout}"
         );
         let queue = read();
@@ -4054,11 +4052,11 @@ fn assert_workspace_run_skips_attempt_fence(history: &[u8], diagnostic: &str) {
     assert!(project_run.status.success(), "{project_run:?}");
     let stdout = String::from_utf8(project_run.stdout).unwrap();
     assert!(
-        stdout.contains("Skipped component `src`") && stdout.contains(diagnostic),
+        stdout.contains("Skipped component src") && stdout.contains(diagnostic),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component `z-peer` execution is complete"),
+        stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
     assert_eq!(fs::read(queue).unwrap(), before);
@@ -4122,13 +4120,13 @@ fn workspace_status_reports_unassigned_checkpoint_item_before_dispatch() {
     let run = run_kvist(&project, &["task", "run"]);
     assert!(run.status.success(), "{run:?}");
     let displayed = String::from_utf8(run.stdout).unwrap();
-    assert!(displayed.contains("Skipped component `src`"), "{displayed}");
+    assert!(displayed.contains("Skipped component src"), "{displayed}");
     assert!(
-        displayed.contains("`viewport-correction` has no delivery item"),
+        displayed.contains("viewport-correction has no delivery item"),
         "{displayed}"
     );
     assert!(
-        displayed.contains("Component `z-peer` execution is complete"),
+        displayed.contains("Component z-peer execution is complete"),
         "{displayed}"
     );
     assert_eq!(fs::read_to_string(queue_path).unwrap(), before);
@@ -4176,8 +4174,14 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
     let status = run_kvist(&project, &["doctor", "--component", "src"]);
     assert!(status.status.success(), "{status:?}");
     let details = String::from_utf8(status.stdout).unwrap();
-    assert!(details.contains("src/IMPL.md | staged"), "{details}");
-    assert!(details.contains("src/src/lib.rs | worktree"), "{details}");
+    for (path, state) in [("src/IMPL.md", "staged"), ("src/src/lib.rs", "worktree")] {
+        assert!(
+            details.lines().any(|line| line
+                .split_once('|')
+                .is_some_and(|(left, right)| left.trim() == path && right.trim() == state)),
+            "{details}"
+        );
+    }
     assert!(details.contains("diff --cached --"), "{details}");
     assert!(
         !details.contains("kvist task run src one-write-tests"),
@@ -4198,13 +4202,13 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("Skipped component `src`") && stdout.contains("dirty overlapping"),
+        stdout.contains("Skipped component src") && stdout.contains("dirty overlapping"),
         "{stdout}"
     );
     assert!(stdout.contains("src/IMPL.md (staged)"), "{stdout}");
     assert!(stdout.contains("src/src/lib.rs (worktree)"), "{stdout}");
     assert!(
-        stdout.contains("Component `z-peer` execution is complete"),
+        stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
@@ -4300,13 +4304,13 @@ fn assert_workspace_run_isolates_verification_failure(
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component `z-peer` execution is complete"),
+        stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
     if let Some((diagnostic, rounds)) = repair_stop {
         assert!(stdout.contains(diagnostic), "{stdout}");
         assert!(
-            stdout.contains("**Project tasks awaiting decisions:** 0."),
+            stdout.contains("Project tasks awaiting decisions: 0."),
             "{stdout}"
         );
         let evidence = fs::read_to_string(
@@ -4361,7 +4365,7 @@ fn assert_workspace_run_isolates_verification_failure(
     assert!(resumed.status.success(), "{resumed:?}");
     let stdout = String::from_utf8(resumed.stdout).unwrap();
     assert!(
-        stdout.contains("Component `src` execution is complete"),
+        stdout.contains("Component src execution is complete"),
         "{stdout}"
     );
     let log = Command::new("git")
@@ -4444,7 +4448,7 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
     assert!(details.status.success(), "{details:?}");
     let details = String::from_utf8(details.stdout).unwrap();
     assert!(details.contains("src/.kvist/continuous.json"), "{details}");
-    assert!(details.contains("**Active item:** one"), "{details}");
+    assert!(details.contains("Active item: one"), "{details}");
     assert!(
         details.contains("A Git commit alone does not clear this blocker"),
         "{details}"
@@ -4472,11 +4476,11 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("Skipped component `src`") && stdout.contains("definitions changed"),
+        stdout.contains("Skipped component src") && stdout.contains("definitions changed"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component `z-peer` execution is complete"),
+        stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
     let skipped_only = run_kvist(&project, &["--json", "task", "run"]);
@@ -4540,14 +4544,14 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component `z-peer` execution is complete"),
+        stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("**Project tasks awaiting decisions:** 1."),
+        stdout.contains("Project tasks awaiting decisions: 1."),
         "{stdout}"
     );
-    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
+    assert!(stdout.contains("kvist decision src"), "{stdout}");
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
     assert!(
@@ -4590,11 +4594,11 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
     assert!(resumed.status.success(), "{resumed:?}");
     let stdout = String::from_utf8(resumed.stdout).unwrap();
     assert!(
-        stdout.contains("Component `src` execution is complete"),
+        stdout.contains("Component src execution is complete"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        stdout.contains("Project tasks awaiting decisions: 0."),
         "{stdout}"
     );
     let git = Command::new("git")
@@ -4853,13 +4857,13 @@ fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("**Project tasks awaiting decisions:** 2."),
+        stdout.contains("Project tasks awaiting decisions: 2."),
         "{stdout}"
     );
-    assert!(stdout.contains("`kvist decision src`"), "{stdout}");
-    assert!(stdout.contains("`kvist decision z-peer`"), "{stdout}");
+    assert!(stdout.contains("kvist decision src"), "{stdout}");
+    assert!(stdout.contains("kvist decision z-peer"), "{stdout}");
     assert!(
-        stdout.contains("**one-extra-implement-code:** in-progress"),
+        stdout.contains("one-extra-implement-code: in-progress"),
         "{stdout}"
     );
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
@@ -4941,14 +4945,12 @@ fn workspace_task_run_revisits_components_unblocked_during_the_run() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let peer = stdout
-        .find("Component `z-peer` execution is complete")
+        .find("Component z-peer execution is complete")
         .unwrap();
-    let reopened = stdout
-        .find("Component `src` execution is complete")
-        .unwrap();
+    let reopened = stdout.find("Component src execution is complete").unwrap();
     assert!(peer < reopened, "{stdout}");
     assert!(
-        stdout.contains("**Project tasks awaiting decisions:** 0."),
+        stdout.contains("Project tasks awaiting decisions: 0."),
         "{stdout}"
     );
 }
@@ -10969,10 +10971,12 @@ fn task_replay_replays_session_trajectory() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Replaying session `sess-99` for task `implement-code`"));
+    assert!(stdout.contains("Replaying session sess-99 for task implement-code"));
     assert!(stdout.contains("Turn 1"));
     assert!(stdout.contains("Analyzing the task requirements"));
     assert!(stdout.contains("read_file"));
+    assert!(stdout.contains("path: src/lib.rs"), "{stdout}");
+    assert!(!stdout.contains("pub fn run() {}"));
 }
 
 #[test]

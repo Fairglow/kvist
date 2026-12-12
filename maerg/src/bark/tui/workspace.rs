@@ -207,7 +207,7 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
                 if !diagnostic.is_empty() {
                     workspace.append(&format!(
                         "\n\n### Host diagnostics\n\n{}\n\n",
-                        crate::presentation::fence(&diagnostic, "text")
+                        crate::presentation::fence(&diagnostic, "log")
                     ))?;
                 }
                 workspace.pump()?;
@@ -298,7 +298,9 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
                     // the shell alive and surfaces the error so the user can decide.
                     if error.to_string() != last_error {
                         if let Err(record_error) = workspace.record_error(&error.to_string()) {
-                            eprintln!("kvist: could not record workspace error: {record_error}");
+                            blad::diagnostic!(
+                                "kvist: could not record workspace error: {record_error}"
+                            );
                         }
                         last_error = error.to_string();
                     }
@@ -336,7 +338,7 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
         // exit into an unhandled crash.
         let _ = terminal.show_cursor();
         if let Err(error) = TerminalGuard::restore() {
-            eprintln!("kvist: could not fully restore the terminal: {error}");
+            blad::diagnostic!("kvist: could not fully restore the terminal: {error}");
         }
         Ok(())
     })();
@@ -555,7 +557,7 @@ impl Workspace {
             "\n\n## Error\n\n{}\n\n",
             crate::presentation::report(error)
         )) {
-            eprintln!("kvist: could not append error to transcript: {append_error}");
+            blad::diagnostic!("kvist: could not append error to transcript: {append_error}");
         }
         Ok(())
     }
