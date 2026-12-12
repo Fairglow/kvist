@@ -3333,6 +3333,29 @@ mod tests {
     }
 
     #[test]
+    fn parses_validate_with_an_explicit_project_directory() {
+        let cli = Cli::try_parse_from(["kvist", "validate", "/path/to/project"])
+            .expect("valid validate command");
+
+        let Some(Command::Validate { path: project }) = cli.command else {
+            panic!("expected validate command");
+        };
+
+        assert_eq!(project, Some(PathBuf::from("/path/to/project")));
+    }
+
+    #[test]
+    fn parses_validate_with_the_current_directory_by_default() {
+        let cli = Cli::try_parse_from(["kvist", "validate"]).expect("valid validate command");
+
+        let Some(Command::Validate { path: project }) = cli.command else {
+            panic!("expected validate command");
+        };
+
+        assert_eq!(project, None);
+    }
+
+    #[test]
     fn parses_component_creation() {
         let cli = Cli::try_parse_from(["kvist", "component", "new", "src/network"])
             .expect("valid component creation command");

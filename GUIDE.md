@@ -195,10 +195,11 @@ cd my-project
 
 ```bash
 kvist doctor .
+kvist validate .
 kvist status .
 ```
 
-`kvist doctor` verifies file permissions, VCS status (Git/Jujutsu), and artifact schema versions without modifying any files.
+`kvist doctor` verifies file permissions, VCS status (Git/Jujutsu), and artifact schema versions without modifying any files. `kvist validate` then names every artifact with its exact state, so you can see precisely what is valid and what needs attention. `kvist status` focuses on work needing attention: valid artifacts are not itemized, and ready work is summarized as a count plus the next task.
 
 #### Step 3: Configure Agent Profiles and Assign Roles
 
@@ -752,7 +753,8 @@ For detailed instructions on compliance reviews, refer to [`REVIEW_RUNBOOK.md`](
 | `kvist` _(no args)_                                    | Inside a project: the project overview and what to do next. Outside: the guided help.                                                                                                        |
 | `kvist`                                                | Open the Markdown workspace with command input and dynamic tab-completion.                                                                                                                   |
 | `kvist doctor [DIR]`                                   | Check project health, versions, and VCS configuration.                                                                                                                                       |
-| `kvist status [COMPONENT] [--details] [--project DIR]` | Compact project table by default; name a component for its details, or use `--details` for all details. `--format text\|json` retains native script forms.                                   |
+| `kvist validate [DIR]`                                 | Rigorously name every root and component artifact with its state and reason; the exhaustive artifact listing that `status` omits. `--json validate` emits compact JSON.                      |
+| `kvist status [COMPONENT] [--details] [--project DIR]` | Compact project table focused on work needing attention: valid artifacts stay unlisted, ready work is a count plus the next task, done components state they are done. `--format text\|json` retains native script forms. |
 | `kvist tree [DIR]`                                     | Render an ASCII component tree.                                                                                                                                                              |
 | `kvist help [TOPIC]`                                   | Guided help: the 30-second tour, or a topic — `concepts`, `lifecycle`, `task-states` (states, legal transitions, and the command that achieves each). Tab-completable; also a shell builtin. |
 | `kvist completions <SHELL>`                            | Generate shell auto-completion scripts (`bash`, `zsh`, `fish`, `powershell`).                                                                                                                |
