@@ -50,6 +50,7 @@ pub mod task_commands;
 pub mod task_queue;
 pub mod toolchain;
 pub mod tree;
+pub mod validate;
 pub mod vcs;
 pub mod vcs_commit;
 pub mod vendor_command;

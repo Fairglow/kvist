@@ -511,7 +511,7 @@ fn status_overview_reports_compact_docs_and_task_progress() {
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
     assert!(stdout.contains("Project Status"));
     assert!(stdout.contains("| Component | State | Artifacts | Tasks | Next action |"));
-    assert!(stdout.contains("| . | current | 5/5 valid | 0/0 completed |"));
+    assert!(stdout.contains("| . | current | all valid | 0 ready of 0 |"));
 
     // A bare `status` defaults to the same human-friendly view.
     let output2 = run_kvist(&[

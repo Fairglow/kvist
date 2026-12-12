@@ -69,7 +69,7 @@ fn project_status_is_one_row_per_component_and_details_are_explicit() {
         "{overview}"
     );
     assert!(
-        overview.contains("| . | current | 5/5 valid | 0/0 completed |"),
+        overview.contains("| . | current | all valid | 0 ready of 0 |"),
         "{overview}"
     );
     assert!(overview.contains("| alpha | current |"), "{overview}");
@@ -84,7 +84,7 @@ fn project_status_is_one_row_per_component_and_details_are_explicit() {
     let detailed = text(run(project.path(), &["status", "--details"]));
     assert_eq!(detailed.matches("## Component:").count(), 7, "{detailed}");
     assert!(
-        detailed.contains("**Task progress:** 0/0 completed"),
+        detailed.contains("**Tasks:** 0/0 completed; no ready task"),
         "{detailed}"
     );
     assert!(text(run(project.path(), &["doctor"])).contains("## Component: alpha"));
@@ -115,7 +115,9 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
             let output = text(run(project.path(), &arguments));
             assert_eq!(output.matches("## Component:").count(), 1, "{output}");
             assert!(output.contains("## Component: alpha\n"), "{output}");
-            assert!(output.contains("| VCS artifact |"), "{output}");
+            // Component scope keeps its own artifacts; the shared VCS
+            // tracking summary is not repeated per component.
+            assert!(output.contains("## Component: alpha"), "{output}");
             assert!(!output.contains("src/beta/"), "{output}");
             assert!(!output.contains("src/alpha/child/"), "{output}");
         }
@@ -282,7 +284,8 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     }
     let overview = text(run(project.path(), &["status"]));
     assert!(
-        overview.contains("1/5 completed; 1 in-progress; 1 blocked; 1 awaiting-decision"),
+        overview
+            .contains("1 ready of 5; 1 in-progress; 1 blocked; 1 awaiting-decision; 1 completed"),
         "{overview}"
     );
     assert!(overview.contains("kvist task run . |"), "{overview}");
@@ -296,7 +299,7 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
         "{details}"
     );
     assert!(
-        details.contains("**Continue independent work:** `kvist task run .`"),
+        details.contains("continue independent work with `kvist task run .`"),
         "{details}"
     );
     assert!(
@@ -403,8 +406,8 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
 fn artifact_filters_imply_details_and_do_not_expand_component_scope() {
     let project = project();
     for (flag, included, excluded) in [
-        ("--only-documents", "| DESIGN.md |", "| IMPL.md |"),
-        ("--only-impls", "| IMPL.md |", "| DESIGN.md |"),
+        ("--only-documents", "DESIGN.md (valid)", "IMPL.md"),
+        ("--only-impls", "IMPL.md (valid)", "DESIGN.md"),
     ] {
         let selected = text(run(project.path(), &["status", "alpha", flag]));
         let component = selected.split("## Component:").nth(1).unwrap();

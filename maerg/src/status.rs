@@ -387,6 +387,60 @@ pub(super) fn dependency_ready(queue: &TaskQueue) -> impl Iterator<Item = &Task>
         .filter(|task| task_commands::task_is_ready(task, &queue.tasks))
 }
 
+/// The compact task facts a status report presents: how much work is ready,
+/// how much is done, and which tasks need attention. Itemizing ready work is
+/// deliberately absent: reports summarize it as a count plus the next task.
+pub(crate) struct QueueTaskFacts<'a> {
+    /// Total visible tasks in the current phases.
+    pub total: usize,
+    /// Tasks in the completed state.
+    pub completed: usize,
+    /// Tasks that are dependency-ready (pending with completed dependencies).
+    pub ready_count: usize,
+    /// Tasks in the in-progress state.
+    pub in_progress: usize,
+    /// Blocked tasks in current-phase order.
+    pub blocked: Vec<&'a Task>,
+    /// Awaiting-decision tasks in current-phase order.
+    pub awaiting: Vec<&'a Task>,
+    /// The first dispatchable task, when execution is unblocked.
+    pub next: Option<&'a Task>,
+}
+
+/// Collects the compact task facts for one component queue.
+pub(crate) fn queue_task_facts<'a>(
+    queue: &'a TaskQueue,
+    run: &'a RunInspection,
+) -> QueueTaskFacts<'a> {
+    let visible = crate::task_queue::current_phases(&queue.tasks);
+    QueueTaskFacts {
+        total: visible.len(),
+        completed: visible
+            .iter()
+            .filter(|task| task.status == TaskStatus::Completed)
+            .count(),
+        ready_count: visible
+            .iter()
+            .filter(|task| crate::task_commands::task_is_ready(task, &queue.tasks))
+            .count(),
+        in_progress: visible
+            .iter()
+            .filter(|task| task.status == TaskStatus::InProgress)
+            .count(),
+        blocked: visible
+            .iter()
+            .copied()
+            .filter(|task| task.status == TaskStatus::Blocked)
+            .collect(),
+        awaiting: visible
+            .iter()
+            .copied()
+            .filter(|task| task.status == TaskStatus::AwaitingDecision)
+            .collect(),
+        next: next_dispatch_task(queue, run),
+    }
+}
+
 pub(crate) fn next_dispatch_task<'a>(
     queue: &'a TaskQueue,
     run: &RunInspection,

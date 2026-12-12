@@ -325,6 +325,15 @@ pub enum Command {
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
     },
+    /// Rigorously validate every root and component artifact, naming each
+    /// artifact's state. This is the exhaustive artifact listing that
+    /// `status` deliberately omits in favor of work needing attention.
+    Validate {
+        /// Project directory; defaults to the nearest Kvist project at or
+        /// above the current directory.
+        #[arg(value_name = "PROJECT_DIR")]
+        path: Option<PathBuf>,
+    },
     /// Diagnose or recover retained workflow state.
     Recover {
         #[arg(
@@ -1025,6 +1034,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     let title = match &command {
         Some(Command::Status { .. }) | None => "Project Status",
         Some(Command::Doctor { .. }) => "Project Inspection",
+        Some(Command::Validate { .. }) => "Artifact Validation",
         Some(Command::Tree { .. }) => "Component Tree",
         Some(Command::Help { .. }) => "Kvist Help",
         Some(Command::Task { .. }) => "Task Result",
@@ -1381,6 +1391,12 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 Ok(CommandOutput::message(format!(
                     "{{\"status\":\"success\",\"command\":\"doctor\",\"inspection\":{status_json}}}"
                 )))
+            }
+            Command::Validate { path } => {
+                let project = context::ProjectContext::resolve(path.as_deref())?;
+                let inspection = project_state::inspect(&project.project_dir)?;
+                let report = crate::validate::validate(&inspection);
+                Ok(CommandOutput::message(crate::validate::render(&report, json)))
             }
             Command::Repair { path, dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
@@ -2017,6 +2033,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                         false,
                     ))
                 })
+            }
+            Command::Validate { path } => {
+                let project = context::ProjectContext::resolve(path.as_deref())?;
+                let inspection = project_state::inspect(&project.project_dir)?;
+                let report = crate::validate::validate(&inspection);
+                Ok(CommandOutput::message(crate::validate::render(
+                    &report, json,
+                )))
             }
             Command::Repair {
                 path,

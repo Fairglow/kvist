@@ -8,12 +8,14 @@ use crate::project_state::{
     ComponentArtifactState, ComponentInspection, ComponentState, ProjectInspection, ProjectState,
 };
 use crate::status::{
-    checkpoint_guidance, checkpoint_label, checkpoint_path_state, checkpoint_summary,
-    contract_hold_summary, dependency_ready, execution_blocker, first_line, handoff_hold_summary,
-    is_finished, next_dispatch_task, read_component_queue, run_inspection,
+    QueueTaskFacts, checkpoint_guidance, checkpoint_label, checkpoint_path_state,
+    checkpoint_summary, contract_hold_summary, dependency_ready, execution_blocker, first_line,
+    handoff_hold_summary, is_finished, next_dispatch_task, queue_task_facts, read_component_queue,
+    run_inspection,
 };
 use crate::task_commands::{CheckpointBlocker, decisions};
-use crate::task_queue::TaskStatus;
+use crate::task_queue::{Task, TaskStatus};
+use crate::vcs::{VcsArtifactState, VcsArtifactStatus};
 
 /// Presents inspection and bounded queue facts as Markdown.
 pub fn render(
@@ -22,7 +24,7 @@ pub fn render(
     only_impls: bool,
     unfinished: bool,
 ) -> String {
-    render_details(inspection, only_documents, only_impls, unfinished, true)
+    render_details(inspection, only_documents, only_impls, unfinished)
 }
 
 pub(super) fn render_component(
@@ -31,28 +33,41 @@ pub(super) fn render_component(
     only_impls: bool,
     unfinished: bool,
 ) -> String {
-    render_details(inspection, only_documents, only_impls, unfinished, false)
+    render_details(inspection, only_documents, only_impls, unfinished)
 }
 
-fn render_context(
-    inspection: &ProjectInspection,
-    project_details: bool,
-    vcs_details: bool,
-) -> String {
+/// The tracking issue of one durable artifact, when it needs attention.
+fn vcs_issue(artifact: &VcsArtifactStatus) -> Option<String> {
+    if artifact.state == VcsArtifactState::Tracked {
+        return None;
+    }
+    Some(format!(
+        "{}: {}",
+        artifact.path.display(),
+        artifact.state.description()
+    ))
+}
+
+/// The number of untracked durable artifacts listed per report before the
+/// count limit replaces the list.
+const MAX_VCS_ISSUES_DISPLAYED: usize = 20;
+
+fn render_context(inspection: &ProjectInspection, vcs_details: bool) -> String {
     let mut output = format!(
         "# Project Status\n\n**Project:** {}  \n**State:** {}\n\n",
         literal(&inspection.project_dir.display().to_string()),
         inspection.state.name()
     );
-    if project_details
-        || inspection
-            .artifacts
-            .iter()
-            .any(|artifact| !artifact.is_valid())
+    // Valid root artifacts need no attention: only issues are listed, and
+    // the exhaustive artifact listing belongs to `kvist validate`.
+    if inspection
+        .artifacts
+        .iter()
+        .any(|artifact| !artifact.is_valid())
     {
         output.push_str("## Project documents\n\n| Artifact | State |\n| --- | --- |\n");
         for artifact in &inspection.artifacts {
-            if project_details || !artifact.is_valid() {
+            if !artifact.is_valid() {
                 let _ = writeln!(
                     output,
                     "| {} | {} |",
@@ -80,19 +95,27 @@ fn render_context(
             crate::presentation::sanitize(&inspection.guidance)
         );
     }
-    let _ = write!(output, "\n**VCS:** {}\n", literal(&inspection.vcs.summary));
+    // Valid tracking needs no attention: only the VCS issue and its
+    // diagnostics are reported; per-artifact tracking stays in `validate`.
+    if !inspection
+        .vcs
+        .summary
+        .starts_with("all required durable artifacts")
+    {
+        let _ = write!(output, "\n**VCS:** {}\n", literal(&inspection.vcs.summary));
+    }
     if let Some(diagnostic) = &inspection.vcs.diagnostic {
         let _ = writeln!(output, "\n**VCS diagnostic:** {}", literal(diagnostic));
     }
-    if vcs_details && !inspection.vcs.artifacts.is_empty() {
-        output.push_str("\n| VCS artifact | Tracking |\n| --- | --- |\n");
-        for artifact in &inspection.vcs.artifacts {
-            let _ = writeln!(
-                output,
-                "| {} | {} |",
-                literal(&artifact.path.display().to_string()),
-                artifact.state.description()
-            );
+    if vcs_details {
+        for artifact in inspection
+            .vcs
+            .artifacts
+            .iter()
+            .filter_map(vcs_issue)
+            .take(MAX_VCS_ISSUES_DISPLAYED)
+        {
+            let _ = writeln!(output, "\n**VCS artifact:** {}", literal(&artifact));
         }
     }
     if let Some(toolchain) = &inspection.toolchain {
@@ -122,9 +145,8 @@ fn render_details(
     only_documents: bool,
     only_impls: bool,
     unfinished: bool,
-    project_details: bool,
 ) -> String {
-    let mut output = render_context(inspection, project_details, true);
+    let mut output = render_context(inspection, true);
     let execution_policy = std::cell::OnceCell::new();
     for component in &inspection.components {
         let queue = read_component_queue(inspection, component);
@@ -147,29 +169,53 @@ fn render_details(
         } else {
             component.path.display().to_string()
         };
+        // Valid artifacts need no attention: the component states one ready
+        // line and lists only artifacts that need attention. The exhaustive
+        // artifact listing belongs to `kvist validate`; an explicit artifact
+        // filter still lists the selected artifacts with their states.
+        let selected: Vec<&crate::project_state::ComponentArtifactInspection> = component
+            .artifacts
+            .iter()
+            .filter(|artifact| {
+                (!only_impls || artifact.path == "IMPL.md")
+                    && (!only_documents
+                        || matches!(
+                            artifact.path,
+                            "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md"
+                        ))
+            })
+            .collect();
+        let attention: Vec<String> = selected
+            .iter()
+            .filter(|artifact| artifact.state != ComponentArtifactState::Valid)
+            .map(|artifact| format!("{}: {}", literal(artifact.path), artifact.state.name()))
+            .collect();
+        let documents = if only_documents || only_impls {
+            format!(
+                "{} selected artifact(s): {}",
+                selected.len(),
+                selected
+                    .iter()
+                    .map(|artifact| format!(
+                        "{} ({})",
+                        literal(artifact.path),
+                        artifact.state.name()
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else if attention.is_empty() {
+            "all valid".to_owned()
+        } else {
+            format!("{} issue(s): {}", attention.len(), attention.join(", "))
+        };
         let _ = write!(
             output,
-            "\n## Component: {}\n\n**State:** {}\n\n| Artifact | State |\n| --- | --- |\n",
+            "\n## Component: {}\n\n**State:** {}\n**Documents:** {}\n",
             literal(&path),
-            component.state.name()
+            component.state.name(),
+            literal(&documents)
         );
-        for artifact in &component.artifacts {
-            if only_impls && artifact.path != "IMPL.md"
-                || only_documents
-                    && !matches!(
-                        artifact.path,
-                        "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md"
-                    )
-            {
-                continue;
-            }
-            let _ = writeln!(
-                output,
-                "| {} | {} |",
-                literal(artifact.path),
-                artifact.state.name()
-            );
-        }
         if !only_impls {
             for cause in &component.revalidation_causes {
                 let _ = write!(
@@ -207,41 +253,80 @@ fn render_details(
         }
         match queue {
             Ok(queue) => {
-                let visible = crate::task_queue::current_phases(&queue.tasks);
-                let done = visible
-                    .iter()
-                    .filter(|task| task.status == crate::task_queue::TaskStatus::Completed)
-                    .count();
-                let _ = write!(
-                    output,
-                    "\n**Task progress:** {done}/{} completed\n",
-                    visible.len()
-                );
-                for status in [
-                    crate::task_queue::TaskStatus::Blocked,
-                    crate::task_queue::TaskStatus::AwaitingDecision,
-                    crate::task_queue::TaskStatus::InProgress,
-                ] {
-                    let count = visible.iter().filter(|task| task.status == status).count();
-                    if count > 0 {
-                        let _ =
-                            writeln!(output, "\n- {count} {}", super::bark::status_label(status));
+                // Ready work is summarized, never itemized: a count of ready
+                // tasks and the next task name. Blocked and awaiting-decision
+                // tasks are the attention section and stay detailed below.
+                let QueueTaskFacts {
+                    total,
+                    completed,
+                    ready_count,
+                    in_progress,
+                    blocked,
+                    awaiting,
+                    next,
+                } = queue_task_facts(&queue, &run);
+                if total > 0 && completed == total {
+                    let _ = write!(
+                        output,
+                        "\n**Tasks:** all done ({completed}/{total} completed)\n"
+                    );
+                } else if ready_count == 0
+                    && in_progress == 0
+                    && blocked.is_empty()
+                    && awaiting.is_empty()
+                {
+                    let _ = write!(
+                        output,
+                        "\n**Tasks:** {completed}/{total} completed; no ready task; \
+                         inspect dependencies or blockers\n"
+                    );
+                    if total == 0 {
+                        let _ = writeln!(
+                            output,
+                            "\n**Next:** add tasks to this component's TODOS.yaml \
+                             to start work here.\n"
+                        );
                     }
+                } else {
+                    let _ = write!(output, "\n**Tasks:** {ready_count} ready of {total}");
+                    let mut parts = Vec::new();
+                    if in_progress > 0 {
+                        parts.push(format!("{in_progress} in-progress"));
+                    }
+                    if !blocked.is_empty() {
+                        parts.push(format!("{} blocked", blocked.len()));
+                    }
+                    if !awaiting.is_empty() {
+                        parts.push(format!("{} awaiting-decision", awaiting.len()));
+                    }
+                    if completed > 0 {
+                        parts.push(format!("{completed} completed"));
+                    }
+                    if !parts.is_empty() {
+                        let _ = write!(output, " ({})", parts.join(", "));
+                    }
+                    let _ = writeln!(output);
                 }
-                if let Some(next) = next_dispatch_task(&queue, &run)
+                if let Some(next) = next
                     && execution.is_none()
                 {
-                    let next = next.public_id();
-                    let _ = writeln!(output, "\n**Next ready:** {}", literal(next));
-                    if let Some(command) = ready_command(inspection, component, next) {
+                    if let Some(command) = ready_command(inspection, component, next.public_id()) {
                         if component.state == ComponentState::Blocked {
                             let _ = writeln!(
                                 output,
-                                "\n**Continue independent work:** `{command}`. Blocked tasks remain paused."
+                                "\n**Next:** {}; continue independent work with \
+                                 `{command}`. Blocked tasks remain paused.",
+                                literal(next.public_id())
                             );
                         } else {
-                            let _ = writeln!(output, "\n**Next command:** `{command}`");
+                            let _ = writeln!(
+                                output,
+                                "\n**Next:** {} — `{command}`",
+                                literal(next.public_id())
+                            );
                         }
+                    } else {
+                        let _ = writeln!(output, "\n**Next:** {}", literal(next.public_id()));
                     }
                 } else if let Some(next) = dependency_ready(&queue).next() {
                     let _ = writeln!(
@@ -249,34 +334,12 @@ fn render_details(
                         "\n**Dependency-ready, not dispatchable:** {}. See diagnostics below before starting work.",
                         literal(next.public_id()),
                     );
-                } else {
-                    output.push_str("\n**Next ready:** no ready task; inspect blockers/dependencies or review completed work.\n");
                 }
-                for task in visible {
-                    if let Some(reason) = &task.blocked_reason {
-                        let label = super::bark::status_label(task.status);
-                        let heading = if task.item.is_some() {
-                            format!(
-                                "{} — {}",
-                                literal(task.public_id()),
-                                crate::task_queue::visible_status(task, label)
-                            )
-                        } else {
-                            format!("{label}: {}", literal(task.public_id()))
-                        };
-                        let _ = write!(output, "\n### {heading}\n\n{}\n\n", fence(reason, "text"));
-                        if let Some(next) = super::bark::next_command_for(task, &queue.tasks, &path)
-                        {
-                            let _ = writeln!(output, "**Next:**\n\n{}", fence(&next, "sh"));
-                        }
-                        if task.recovery_state.is_none() {
-                            let retry = crate::task_commands::task_retry_command(
-                                &component.path,
-                                task.public_id(),
-                            );
-                            let _ = writeln!(output, "\n**Retry without accepting:** `{retry}`.");
-                        }
-                    }
+                for task in blocked {
+                    render_attention_task(&mut output, task, &queue.tasks, &component.path);
+                }
+                for task in awaiting {
+                    render_attention_task(&mut output, task, &queue.tasks, &component.path);
                 }
                 if queue.tasks.iter().any(|task| {
                     matches!(
@@ -342,7 +405,7 @@ fn render_details(
 }
 
 pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -> String {
-    let mut output = render_context(inspection, false, false);
+    let mut output = render_context(inspection, false);
     output.push_str(
         "\n## Components\n\nState describes the artifacts; next actions reflect known run blockers.\n\n\
          | Component | State | Artifacts | Tasks | Next action |\n| --- | --- | --- | --- | --- |\n",
@@ -375,21 +438,32 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
         let mut next = format!("kvist status {argument}");
         let progress = match queue {
             Ok(queue) => {
-                let visible = crate::task_queue::current_phases(&queue.tasks);
-                let completed = visible
-                    .iter()
-                    .filter(|task| task.status == TaskStatus::Completed)
-                    .count();
-                let mut progress = format!("{completed}/{} completed", visible.len());
-                for status in [
-                    TaskStatus::InProgress,
-                    TaskStatus::Blocked,
-                    TaskStatus::AwaitingDecision,
-                ] {
-                    let count = visible.iter().filter(|task| task.status == status).count();
-                    if count > 0 {
-                        let _ = write!(progress, "; {count} {}", super::bark::status_label(status));
-                    }
+                let QueueTaskFacts {
+                    total,
+                    completed,
+                    ready_count,
+                    in_progress,
+                    blocked,
+                    awaiting,
+                    ..
+                } = queue_task_facts(&queue, &run);
+                // Done components state it; ready work is a count, not a list.
+                let mut progress = if total > 0 && completed == total {
+                    format!("all done ({completed}/{total})")
+                } else {
+                    format!("{ready_count} ready of {total}")
+                };
+                if in_progress > 0 {
+                    let _ = write!(progress, "; {in_progress} in-progress");
+                }
+                if !blocked.is_empty() {
+                    let _ = write!(progress, "; {} blocked", blocked.len());
+                }
+                if !awaiting.is_empty() {
+                    let _ = write!(progress, "; {} awaiting-decision", awaiting.len());
+                }
+                if completed > 0 && completed < total {
+                    let _ = write!(progress, "; {completed} completed");
                 }
                 if let Some(reason) = &execution {
                     next = format!("Execution unavailable: {}; {next}", first_line(reason));
@@ -407,10 +481,11 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                     .filter(|blocker| blocker.blocks_run())
                 {
                     next = format!("{}; {next}", checkpoint_summary(blocker));
-                } else if let Some(task) = next_dispatch_task(&queue, &run)
-                    && let Some(command) = ready_command(inspection, component, task.public_id())
-                {
-                    next = command;
+                } else if let Some(task) = next_dispatch_task(&queue, &run) {
+                    match ready_command(inspection, component, task.public_id()) {
+                        Some(command) => next = format!("{} — {command}", task.public_id()),
+                        None => next = format!("next: {}", task.public_id()),
+                    }
                 } else if dependency_ready(&queue).next().is_some() {
                     next = format!("No dispatchable task; {next}");
                 } else {
@@ -439,12 +514,18 @@ pub(super) fn render_summary(inspection: &ProjectInspection, unfinished: bool) -
                 format!("unavailable: {error}")
             }
         };
+        // A component whose artifacts are all valid needs no per-artifact
+        // column detail; only issue counts are reported.
+        let artifacts = if valid == component.artifacts.len() {
+            "all valid".to_owned()
+        } else {
+            format!("{valid}/{} valid", component.artifacts.len())
+        };
         let _ = writeln!(
             output,
-            "| {} | {} | {valid}/{} valid | {} | {} |",
+            "| {} | {} | {artifacts} | {} | {} |",
             literal(&component.path.display().to_string()),
             component.state.name(),
-            component.artifacts.len(),
             literal(&progress),
             literal(&next),
         );
@@ -472,6 +553,38 @@ fn ready_command(
     } else {
         format!("kvist task run {argument} {task}")
     })
+}
+
+/// Renders one blocked or awaiting-decision task as an attention section:
+/// its recorded reason, the exact next command, and the retry preview.
+fn render_attention_task(output: &mut String, task: &Task, tasks: &[Task], component: &Path) {
+    let label = super::bark::status_label(task.status);
+    let heading = if task.item.is_some() {
+        format!(
+            "{} — {}",
+            literal(task.public_id()),
+            crate::task_queue::visible_status(task, label)
+        )
+    } else {
+        format!("{label}: {}", literal(task.public_id()))
+    };
+    let path = if component.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        component.display().to_string()
+    };
+    let reason = task
+        .blocked_reason
+        .as_deref()
+        .unwrap_or("no reason recorded");
+    let _ = write!(output, "\n### {heading}\n\n{}\n\n", fence(reason, "text"));
+    if let Some(next) = super::bark::next_command_for(task, tasks, &path) {
+        let _ = writeln!(output, "**Next:**\n\n{}", fence(&next, "sh"));
+    }
+    if task.recovery_state.is_none() {
+        let retry = crate::task_commands::task_retry_command(component, task.public_id());
+        let _ = writeln!(output, "\n**Retry without accepting:** `{retry}`.");
+    }
 }
 
 fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component: &Path) {
