@@ -185,22 +185,40 @@ lifecycle:
 
 ## Polyglot Terminal Presentation: Blad
 
-Blad is the universal terminal viewer across Kvist. It operates as an embedded
-view in Krona tabs (`F2`–`F11`) and as a standalone CLI tool (`blad`):
+Blad is the shared renderer at operator-facing output boundaries: direct
+commands, Bark, Krona, Skott, and standalone tools. Engine libraries, sandbox
+and provider protocols, and stored evidence supply native data; hosts select
+the presentation without changing those channels. Explicit script formats
+and opaque live terminal/byte relays bypass the human projection.
 
 - **Document Viewing:** Renders Markdown documents with full fidelity, including
-  tables, blockquotes, and embedded diagrams.
+  tables, blockquotes, and supported Mermaid diagrams. Markdown is the default
+  for prose unless the host knows the source format.
 - **Syntax Highlighting:** High-performance polyglot code highlighting powered by
   `syntect`, leveraging local XDG-cached syntax databases.
 - **Diff Rendering:** Structured visual presentation of unified diffs with clear
   additions, deletions, and hunk context.
-- **Tool Inspection:** Displays agent tool executions with highlighted JSON
-  parameters, separated stdout/stderr streams, and deterministic CLI
+- **Tool Inspection:** Presents structured results as highlighted YAML with
+  Markdown only in identified prose fields. Stderr stays separate and is
+  rendered as logs, including when captured into a transcript. Tool views
+  retain deterministic CLI
   equivalency headers (`kvist.*`, `sovra.*`, `forma.*`) that show the exact
   terminal command equivalent to the tool call.
 - **Scrollbar Policy:** Blad omits vertical scrollbars by default, ensuring that
   terminal selections and copy-paste buffers remain free of trailing column
   artifacts.
+
+```mermaid
+flowchart TD
+    A[Component output] --> B{Presentation channel}
+    B -->|Machine contract| C[Native bytes]
+    B -->|Structured JSON| D[YAML with declared prose]
+    B -->|Diagnostics or stderr| E[Logs]
+    B -->|Known format or Markdown default| F[Document]
+    D --> G[Blad]
+    E --> G
+    F --> G
+```
 
 ## Configuration Architecture: 5-File XDG Hierarchy
 

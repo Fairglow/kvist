@@ -50,6 +50,12 @@ descriptors before payload launch.
 
 ## Internal structure
 
+The runner does not put a renderer inside the enforcement or relay path.
+It emits native protocol frames and forwards payload streams unchanged;
+the presenting host routes runner diagnostics and payload stderr to Blad
+logs and renders stdout according to its known format. A raw PTY remains
+owned by the invoked program.
+
 | Path                   | Responsibility                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/protocol.rs`      | Closed, `deny_unknown_fields` version-one request, probe, and session types and bounds                                                                        |

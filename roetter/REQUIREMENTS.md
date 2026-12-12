@@ -50,6 +50,14 @@ attesting per-file content integrity or source origin.
 
 ## Functional requirements
 
+### DEP-REQ-OUTPUT-PRESENTATION
+
+Roetter MUST provide preparation results and diagnostics to its caller
+without terminal styling. A Kvist host presenting them MUST use Blad:
+structured JSON appears as YAML, untyped prose as Markdown (including
+supported Mermaid), and stderr as logs. Cache data and receipts retain their
+native formats.
+
 ### DEP-REQ-RUST
 
 Rust provisioning MUST consume an existing bounded regular non-link `Cargo.lock`,

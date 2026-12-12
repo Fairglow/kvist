@@ -10,6 +10,7 @@ Kvist is a headless, architecture-driven tool where clarity, determinism, and in
 ## Core Principles
 
 - **Stream Isolation**: Standard output (`stdout`) is reserved strictly for command outputs (human-readable reports or deterministic JSON objects). All diagnostic and event logging (`tracing`) is emitted exclusively to standard error (`stderr`).
+- **Presentation**: Kvist renders human diagnostics and captured stderr as Blad logs, not Markdown. Redirected diagnostics are unstyled; explicitly machine-readable error responses stay native.
 - **Level Appropriateness**: Higher log levels (e.g. `INFO`) answer _what_ is happening at key lifecycle milestones. Lower log levels (`DEBUG`, `TRACE`) answer _why_ decisions were made, with full parameter and configuration context.
 - **Anti-Spamming & Deduplication**: Loops, polling intervals, stream chunk decoders, and recursive directory walks must never produce repetitive log entries at `INFO` or `WARN`. Aggregate summaries and thresholded logs are used instead.
 - **Security & Privacy Boundary**: Secret tokens, API keys, private credentials, and sensitive prompt/response sentinels must never be emitted to global tracing subscribers.
@@ -69,7 +70,7 @@ If neither is set, Kvist defaults to `warn` to keep CLI execution quiet and clea
 
 Skott uses `SKOTT_LOG`, falling back to `RUST_LOG`, with the same quiet warning
 default. While the interactive composer is open, application diagnostics from
-stderr appear as plain text in the on-screen transcript, not in the prompt
+stderr appear as Blad log output in the on-screen transcript, not in the prompt
 editor. This does not add them to the agent conversation or the saved session
 journal. If diagnostics arrive faster than the UI can display them, the
 transcript reports how many were omitted. Diagnostics outside the interactive

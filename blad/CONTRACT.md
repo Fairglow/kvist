@@ -44,6 +44,14 @@ the terminal event loop and routes global shortcuts before forwarding viewer
 events. Global host shortcuts (such as `F1`–`F12`, `Ctrl+Tab`, or host command
 prefixes) MUST NOT be consumed by `handle_event`.
 
+For application output, hosts can render an explicit input format or use the
+human-output projection. The latter recognizes complete JSON objects and
+arrays (including a standalone `json` fence) and otherwise renders Markdown.
+When the host already has JSON data it can project that value directly, even
+for a scalar. YAML Markdown fields are opt-in. Use log rendering for
+diagnostics, not the human stdout heuristic. Explicit file/source viewing
+retains its own format selection.
+
 ## Required interfaces
 
 None. Blad operates as an independent, self-contained terminal rendering library without cross-component service dependencies.
@@ -64,7 +72,7 @@ See the Rust API reference for library data shapes.
    - `<STATUS>`: `TOP` when `<start> == 1`, `BOTTOM` when `<end> == <total>`, or `SCROLL` otherwise.
 3. **Tool inspection formatting:**
    When rendering tool execution records:
-   - Tool arguments MUST be displayed with syntax-highlighted JSON formatting.
+   - Structured tool payloads use syntax-highlighted YAML in human output.
    - Code edits and patches MUST be displayed with unified diff syntax highlighting.
    - For all Kvist MCP tool operations (`kvist.*`, `sovra.*`, `forma.*`), the viewer MUST display a header containing the exact deterministic CLI equivalent command.
 4. **Document highlighting:**

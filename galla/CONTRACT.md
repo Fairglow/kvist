@@ -186,6 +186,10 @@ Non-normative JSON Schemas are published in:
 
 ## Behavioral guarantees
 
+Galla's protocol frames and payload streams are native bytes, never terminal
+projections. A Kvist host presenting captured output owns Blad formatting;
+Galla does not format a payload's stdio or change its runner log record.
+
 ### Native Cargo Source Mode
 
 `Cache.native: Option<NativeCache>` explicitly selects native mode:

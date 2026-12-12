@@ -60,11 +60,16 @@ tool execution presentation MUST be delegated to Blad (`kvist-blad`):
 - Blad MUST render Markdown with full fidelity, including tables, lists, links, and
   fenced blocks.
 - Code blocks MUST be syntax-highlighted via `syntect` using XDG-cached syntax databases.
-- Tool call views MUST format arguments as highlighted JSON, separate stdout/stderr,
+- Tool call views MUST format structured data as highlighted YAML, separate stdout/stderr,
   and prefix inspections with deterministic CLI equivalency headers (`kvist.*`,
   `sovra.*`, `forma.*`) displaying the exact command-line invocation.
 - Transcripts and replay views MUST omit vertical scrollbars, preserving terminal
   selection buffers free of column artifacts.
+- Present human answers and outcome reports through Blad in the transcript,
+  observer and headless modes. JSON outcome documents are shown as YAML and
+  their `reason` is Markdown, including supported Mermaid fences. Untyped
+  text is Markdown; stderr is log output. Preserve native JSON/NDJSON and
+  saved records for automation and replay.
 
 ### RUN-REQ-XDG-CONFIGURATION
 

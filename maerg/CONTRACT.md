@@ -75,7 +75,9 @@ surfaces below describe the same authority boundaries for operators and tools.
      or raw logs. YAML with rendered prose is a terminal view, not an export.
      Run `kvist --json COMMAND` directly for compact JSON (NDJSON for `prompt`).
      Diagnostics and prompts are separate from result stdout. Direct invocations
-     retain their explicit text and overview formats.
+     render human reports through Blad (without ANSI when redirected). Explicit
+     JSON, stable text and completion exports keep their native representation.
+     Diagnostics remain on stderr and are displayed as logs.
    - Commands that explicitly launch another terminal UI (such as `shell` or
      `prompt --allow-host-execution`) and external prompt editors use the
      foreground terminal, not the structured transcript.

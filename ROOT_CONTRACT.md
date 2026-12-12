@@ -26,10 +26,12 @@ constraint set injected into component work.
   multi-tab task supervision, Blad artifact viewing, and operator approvals.
   Bark provides non-conversational, model-independent command execution,
   completions, and direct scriptable control.
-- Viewer and inspection surfaces use Blad, the extended polyglot terminal
-  viewer. Blad renders Markdown, source code with syntect syntax highlighting,
-  unified diffs, logs, and structured tool parameter/result inspections across
-  Krona tabs, Bark, and the standalone `blad` binary with no vertical scrollbar.
+- Use Blad wherever a component or its host presents output to an operator.
+  Present JSON as YAML, use Markdown for otherwise untyped text and designated
+  prose fields, preserve known syntax, and render stderr as logs. Prefer
+  supported Mermaid diagrams when they clarify a result or design. This is a
+  projection: preserve native machine formats, evidence and opaque process
+  streams. Blad viewports omit vertical scrollbars.
 - Configuration follows an XDG-compliant 5-file hierarchy:
   1. `providers.toml`: Provider endpoints, credentials, and model profiles
      (system `/etc/kvist/providers.toml` or user `$XDG_CONFIG_HOME/kvist/providers.toml`).

@@ -98,6 +98,7 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
    only designated prose fields as Markdown. Structured fields MUST not be
    repeated as a second presentation-only report. Direct `--json` consumers
    MUST be able to parse the response without parsing presentation text.
+
 4. **Deterministic Scripting**: Bark MUST execute idempotently in headless
    environments, returning standard POSIX exit codes (0 for success, non-zero
    for failure).
@@ -107,6 +108,15 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
    manual handling of disposable shelves. Verify a clean preview, a successful
    recovery, a stale approval, and equivalent prefixed and unprefixed shell
    commands.
+
+### REQ-OUTPUT-PRESENTATION
+
+Direct human output and the Krona and Bark output surfaces MUST use Blad.
+JSON shown to the operator becomes YAML with Markdown in designated prose
+fields; otherwise-untyped text is Markdown, known document formats retain
+their syntax, and stderr is presented as logs. Supported Mermaid blocks MUST
+reach Blad intact. Explicit machine formats, completion scripts and internal
+process responses MUST remain usable without interpreting a terminal view.
 
 ### REQ-SOVRA-DECISION-ENGINE
 

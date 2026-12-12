@@ -125,6 +125,9 @@ Bubblewrap for strict process and filesystem isolation.
 9. **Independent compliance evidence.** Implementers cannot certify their own
    output; clean-slate observation and independent testing precede promotion.
 10. **Polyglot terminal presentation.** Every command, document, and tool
-    interaction renders through Blad with syntax highlighting and deterministic
-    CLI equivalency headers, omitting vertical scrollbars to ensure clean
-    terminal selections.
+    interaction uses Blad wherever Kvist owns human presentation. JSON is
+    shown as YAML, prose defaults to Markdown, diagnostics and stderr are
+    shown as logs, and supported Mermaid diagrams render inline. Syntax
+    highlighting, CLI equivalency headers, and scrollbar-free viewports aid
+    inspection. Explicit machine output and stored artifacts retain their
+    native formats.

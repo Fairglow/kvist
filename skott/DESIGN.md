@@ -20,6 +20,14 @@ The Ratatui loop handles terminal input. When an in-flight tool executes, the co
 
 ## Algorithms and decisions
 
+The transcript classifies output at complete block boundaries; a JSON
+outcome spanning stream fragments is not parsed as separate paragraphs.
+Blad projects it to YAML with `reason` opted into Markdown. The retained
+presentation block re-renders on resize, including Mermaid diagrams.
+Headless human output uses the same classification, and observers project
+bounded journal records without changing the journal. Captured stderr uses
+Blad's log syntax, outside the model conversation and saved session.
+
 The About build timestamp formats `SOURCE_DATE_EPOCH` (or the build clock when
 unset) in UTC without executing a platform-specific `date` command. An invalid
 explicit epoch fails the build instead of substituting a nondeterministic time.

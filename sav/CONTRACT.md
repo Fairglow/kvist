@@ -25,6 +25,10 @@ authorization; a reported tool call does not authorize an effect.
 - Provider concurrency tracking (`max_concurrent_requests`) and FIFO queueing.
 
 ### 2. Standalone CLI (`sav.cli/v1`)
+
+Finite human model and replay output uses Blad. Explicit JSON results, the
+registry's JSON interface, and live answer or subprocess byte streams keep
+their native representation. Diagnostics are separate from answer stdout.
 - `sav setup`: Interactive provider configuration wizard writing to `$XDG_CONFIG_HOME/kvist/providers.toml`.
 - `sav run`: Direct model invocation.
 

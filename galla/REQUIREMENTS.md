@@ -53,6 +53,13 @@ request MUST fail closed.
 
 ## Functional requirements
 
+### SR-REQ-OUTPUT-PRESENTATION
+
+Galla MUST preserve machine protocol output and opaque payload streams. A
+Kvist host displaying runner or payload output to an operator MUST use Blad
+where it owns presentation: stderr is a log, and stdout follows the host's
+known-format, JSON-as-YAML or Markdown path, including supported Mermaid.
+
 ### SR-REQ-STANDALONE-LOG-ROUTING
 
 When no usable scoped runner log is available, Galla MUST diagnose the

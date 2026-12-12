@@ -33,6 +33,11 @@ explicitly configured.
 
 ## Internal structure
 
+Roetter is library-only; preparation results, typed errors and captured
+tool output reach the calling CLI or TUI. That host owns format selection and
+Blad rendering. No renderer participates in the native cache, receipt or
+admission paths.
+
 | Module               | Responsibility                                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `src/rust.rs`        | Native cache view, admission, and provisioning workflows; directory export transactions and process orchestration |

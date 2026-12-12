@@ -19,6 +19,11 @@ Sav manages per-provider request queues. When active requests reach `max_concurr
 
 ## Algorithms and decisions
 
+- **Output boundary:** The standalone CLI sends finite human answers through
+  Blad's JSON/YAML or Markdown path, including Mermaid, and labels diagnostics
+  as logs. The supervisor and model transport retain native frames and
+  captured bytes for machine routes, immediate streaming, and embedding
+  hosts; neither renders nor changes evidence.
 - **Decoupled XDG Providers:** Providers are configured once in `$XDG_CONFIG_HOME/kvist/providers.toml` or `/etc/kvist/providers.toml` and shared across projects.
 - **Sanitization:** Log appenders pass through regex sanitizers to scrub secrets.
 - **Control sockets:** Bind under a fresh mode-0700 directory in the Linux

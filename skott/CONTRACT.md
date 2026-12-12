@@ -27,6 +27,10 @@ separate from model output in either mode.
 
 ### 2. Bark CLI and Headless Execution (`skott.cli/v1`)
 - Deterministic non-conversational execution with NDJSON event streaming.
+- Human answers and outcome reports use Blad, with JSON shown as YAML and
+  Markdown rendered in `reason`. Stderr remains diagnostic log content, also
+  when it is captured into the transcript. The NDJSON and journal formats
+  are unchanged.
 
 ### 3. MCP stdio Client Adapter
 - Connects to Maerg MCP server over stdio for `kvist.*`, `sovra.*`, and `forma.*` tools.

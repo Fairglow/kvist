@@ -80,8 +80,9 @@ execution sessions, and transcripts:
 - **Forma Lifecycle**: Model prompts, proposal evaluations, and diff reviews managed
   in `.kvist/proposals/` MUST execute through `sav`'s native runtime or supervised
   external backends.
-- **Blad Presentation**: Markdown outputs, syntax-highlighted code blocks, unified
-  diffs, and tool execution traces MUST be formatted for rendering in Blad without
+- **Blad Presentation**: Markdown outputs, including supported Mermaid blocks,
+  syntax-highlighted code blocks, unified diffs, and tool execution traces MUST
+  be formatted for rendering in Blad without
   vertical scrollbars.
 
 ### SAV-REQ-ROLE-INTEGRATION
@@ -228,6 +229,10 @@ effort MUST be applied only through a declared template placeholder or a transpo
 explicitly supports it; it MUST NOT be silently ignored or converted into shell text.
 
 ### AR-REQ-OUTPUT-PRESENTATION
+
+Finite human model and replay output MUST use Blad. JSON is presented as
+YAML, untyped prose as Markdown, and diagnostics as logs. Machine results and
+byte-oriented process/stream interfaces MUST retain their native formats.
 
 Plain-text prompt commands MUST write only provider answer content to standard output.
 Interactive standard error streams MAY show initial prompt identification and live

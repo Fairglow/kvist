@@ -2044,6 +2044,14 @@ fields within those blocks. The line editor uses the same projection outside
 the full-screen host. Keep code, command strings, logs and other literal fields
 out of Markdown parsing. Scripts can consume the compact JSON directly.
 
+Direct dispatch marks native output before reaching the process boundary.
+Human results are rendered through Blad instead of printing their Markdown
+source. Bark retains its response framing and redaction, then delegates YAML
+projection to Blad; captured stderr and host diagnostics use Blad log
+formatting rather than the response parser. Markdown input retains supported
+Mermaid fences. Protocol output and terminal control sequences do not pass
+through content rendering.
+
 **Scoped status.** Resolve one project and optional exact component before
 rendering, using existing project/context normalization and discovery. Keep
 positional project-directory inspection and add explicit `--project` for

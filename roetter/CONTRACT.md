@@ -217,6 +217,10 @@ None. Roetter inspects local filesystem caches and invokes Cargo toolchain comma
 
 ## Behavioral guarantees
 
+Preparation results and diagnostics are data for the caller. Roetter does
+not write terminal output or alter receipt formats for display; the calling
+Kvist surface owns rendering.
+
 Inspection is bounded, deterministic, process-free, write-free, and network-free.
 Catalogue presence is not content integrity, immutable readiness, or source
 provenance attestation. Missing locks, malformed or unsupported metadata, unsafe
