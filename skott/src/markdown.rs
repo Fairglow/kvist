@@ -143,6 +143,9 @@ impl MarkdownRenderer {
                 .iter()
                 .map(|&field| field.to_owned())
                 .collect(),
+            // Skott's transcript prose (reasons, guidance, reports) is
+            // commonly multi-line; render it as Markdown by default.
+            yaml_markdown_multiline: true,
             ..Default::default()
         });
         blade.set_width(Some(self.width));

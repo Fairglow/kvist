@@ -37,7 +37,9 @@ and viewer remain separate from host output classification.
   serializer. Highlight the structure and render each selected scalar
   independently into its indented slot. Disable YAML prose recursion inside
   each scalar and do not register scalar links with document navigation.
-  Default rendering and ordinary YAML fences/frontmatter stay literal.
+  Selection is by named field and/or the opt-in multi-line heuristic; the
+  structural (literal) pass never applies prose selection. Default rendering
+  and ordinary YAML fences/frontmatter stay literal.
 - **Clean terminal selection:** The right edge omits vertical scrollbars, terminating in whitespace so mouse drags capture clean code.
 - **Window location indicator:** Viewing position is formatted as `[ <percentage>%] L<start>-<end>/<total> <STATUS>`.
 

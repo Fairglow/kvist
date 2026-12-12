@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- New **`--yaml-markdown-multiline`** heuristic extends the opt-in YAML prose
+  projection to every multi-line string in YAML documents and `yaml+markdown`
+  fences, independent of field name. Single-line values and named fields are
+  unaffected, and the default remains literal, so existing dumps and pipelines
+  are byte-identical. Hosts select the same heuristic through
+  `RenderOptions.yaml_markdown_multiline`; Skott and Kvist enable it by default
+  in their human transcript renderers (never in protocol/JSON output).
+
 ## 0.4.0 (2026-12-10)
 
 - New **`--input-format <FORMAT>`** trusts an explicit input format instead

@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use serde_yaml::Value;
 
-use crate::{MarkdownRenderer, RenderCancellation};
+use crate::{MarkdownRenderer, RenderCancellation, RenderOptions};
 
 pub(crate) fn render(
     renderer: &MarkdownRenderer,
@@ -23,13 +23,10 @@ pub(crate) fn render(
         .find(|index| !namespaces.contains(index))
         .ok_or_else(|| io::Error::other("could not reserve a YAML prose marker"))?;
     let marker = format!("BLAD_YAML_PROSE_{namespace}_");
+    let fields = &renderer.options().yaml_markdown_fields;
+    let multiline = renderer.options().yaml_markdown_multiline;
     let mut prose = Vec::new();
-    replace_fields(
-        &mut value,
-        &renderer.options().yaml_markdown_fields,
-        &marker,
-        &mut prose,
-    );
+    replace_fields(&mut value, fields, multiline, &marker, &mut prose);
     if prose.is_empty() {
         return Ok(false);
     }
@@ -38,10 +35,15 @@ pub(crate) fn render(
     let syntax = crate::InputFormat::parse("yaml")
         .map_err(io::Error::other)?
         .resolved;
+    // The literal pass renders structure verbatim: no prose
+    // selection at all, by field name or by the multi-line
+    // heuristic.
     let mut literal = renderer.clone();
-    let mut options = literal.options().clone();
-    options.yaml_markdown_fields.clear();
-    literal.set_options(options);
+    literal.set_options(RenderOptions {
+        yaml_markdown_fields: Vec::new(),
+        yaml_markdown_multiline: false,
+        ..literal.options().clone()
+    });
     let mut chunk = String::new();
     let mut output = output;
     let mut rendered = 0;
@@ -92,28 +94,60 @@ fn block_indent(prefix: &str) -> usize {
     indent
 }
 
-fn replace_fields(value: &mut Value, fields: &[String], marker: &str, prose: &mut Vec<String>) {
+/// A prose selection is present when either opt-in is active: named
+/// fields, or the multi-line heuristic.
+pub(crate) fn prose_enabled(fields: &[String], multiline: bool) -> bool {
+    multiline || !fields.is_empty()
+}
+
+/// Replaces a direct string value with a prose marker, applying the
+/// multi-line heuristic as well. Named fields replace any string value, so
+/// a single-line value is covered; the heuristic additionally renders any
+/// multi-line value, which is where long prose usually lives.
+fn replace_value(
+    value: &mut Value,
+    named: bool,
+    multiline: bool,
+    marker: &str,
+    prose: &mut Vec<String>,
+) {
+    if named {
+        replace_string(value, marker, prose);
+    } else if let Value::String(text) = value
+        && text.contains('\n')
+        && multiline
+    {
+        replace_string(value, marker, prose);
+    }
+}
+
+fn replace_fields(
+    value: &mut Value,
+    fields: &[String],
+    multiline: bool,
+    marker: &str,
+    prose: &mut Vec<String>,
+) {
     match value {
         Value::Mapping(map) => {
             for (key, value) in map {
-                if key
+                let named = key
                     .as_str()
-                    .is_some_and(|key| fields.iter().any(|f| f == key))
-                {
-                    if let Value::Sequence(items) = value {
-                        for item in items {
-                            replace_string(item, marker, prose);
-                        }
-                    } else {
-                        replace_string(value, marker, prose);
+                    .is_some_and(|key| fields.iter().any(|f| f == key));
+                if let Value::Sequence(items) = value {
+                    for item in items {
+                        replace_value(item, named, multiline, marker, prose);
                     }
+                } else {
+                    replace_value(value, named, multiline, marker, prose);
                 }
-                replace_fields(value, fields, marker, prose);
+                replace_fields(value, fields, multiline, marker, prose);
             }
         }
         Value::Sequence(items) => {
             for item in items {
-                replace_fields(item, fields, marker, prose);
+                replace_value(item, false, multiline, marker, prose);
+                replace_fields(item, fields, multiline, marker, prose);
             }
         }
         _ => {}

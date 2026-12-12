@@ -95,6 +95,37 @@ fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
 }
 
 #[test]
+fn yaml_multiline_heuristic_renders_long_strings_on_opt_in() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("report.yaml");
+    let source = concat!(
+        "note: 'single **line** stays literal'\n",
+        "message: |\n",
+        "    **Multi** line\n",
+        "    prose.\n",
+    );
+    std::fs::write(&path, source).unwrap();
+    let run = |args: &[&str]| {
+        let output = blad().arg("--dump").args(args).arg(&path).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // Default: every value stays literal, including the multi-line one.
+    assert_eq!(run(&[]), source);
+    // Heuristic on: the multi-line string renders as Markdown, the
+    // single-line string stays literal, and no styling escapes leak
+    // into the escape-free dump.
+    let rendered = run(&["--yaml-markdown-multiline"]);
+    assert!(rendered.contains("Multi line"), "{rendered}");
+    assert!(!rendered.contains("**Multi**"), "{rendered}");
+    assert!(
+        rendered.contains("single **line** stays literal"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains('\x1b'), "{rendered}");
+}
+
+#[test]
 fn xdg_theme_resolution_preserves_defaults_and_explicit_override() {
     let user = tempfile::tempdir().unwrap();
     let system = tempfile::tempdir().unwrap();

@@ -46,7 +46,9 @@ pub fn fenced(source: &str, language: &str) -> String {
 }
 
 /// Builds a Markdown block for embedding a structured response in a
-/// transcript. Use [`RenderOptions::yaml_markdown_fields`] to opt prose in.
+/// transcript. Use [`RenderOptions::yaml_markdown_fields`], or the
+/// multi-line heuristic [`RenderOptions::yaml_markdown_multiline`],
+/// to opt prose in.
 ///
 /// # Errors
 ///

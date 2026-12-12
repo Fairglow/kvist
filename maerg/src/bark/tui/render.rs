@@ -169,6 +169,9 @@ pub(super) fn markdown(
             theme,
             palette: Some(palette),
             yaml_markdown_fields: crate::bark::response::markdown_fields(),
+            // Kvist's transcript prose (reasons, guidance, reports)
+            // is commonly multi-line; render it as Markdown by default.
+            yaml_markdown_multiline: true,
             ..Default::default()
         });
         renderer.set_width(Some(usize::from(width.max(1))));

@@ -120,6 +120,8 @@ fn record_renderer(options: RenderOptions) -> MarkdownRenderer {
             .iter()
             .map(|&field| field.to_owned())
             .collect(),
+        // Human record view: render multi-line prose by default.
+        yaml_markdown_multiline: true,
         ..options
     })
 }

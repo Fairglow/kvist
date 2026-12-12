@@ -83,6 +83,11 @@ pub struct Cli {
     #[clap(long, global = true, value_name = "FIELD")]
     yaml_markdown: Vec<String>,
 
+    /// Also render every multi-line YAML string as Markdown; a
+    /// presentation heuristic for known-prose output
+    #[clap(long, global = true)]
+    yaml_markdown_multiline: bool,
+
     /// Files in tab order; '-' reads redirected stdin (also used with no files)
     #[arg(value_name = "FILE", num_args = 1..)]
     files: Vec<PathBuf>,
@@ -193,6 +198,7 @@ fn render_options_in(
         diagram_charset: cli.diagram_charset,
         strip_html: cli.strip_html,
         yaml_markdown_fields: cli.yaml_markdown.clone(),
+        yaml_markdown_multiline: cli.yaml_markdown_multiline,
         palette,
     };
     Ok((options, line_numbers))

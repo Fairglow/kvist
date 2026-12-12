@@ -194,6 +194,12 @@ pub struct RenderOptions {
     /// String fields to render as Markdown in YAML documents and
     /// `yaml+markdown` fences. Empty leaves YAML literal.
     pub yaml_markdown_fields: Vec<String>,
+    /// Also render any multi-line string scalar as Markdown in YAML
+    /// documents and `yaml+markdown` fences, independent of field
+    /// name. Off by default: a multi-line scalar is not always
+    /// prose, so this is a presentation heuristic for hosts that
+    /// know their values are prose.
+    pub yaml_markdown_multiline: bool,
 }
 
 impl RenderOptions {

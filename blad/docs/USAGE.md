@@ -234,6 +234,7 @@ FIFOs/devices and theme files retain the regular-file checks.
 | `--syntax SYNTAX` | Override the highlighting grammar for detection (R-006); unrecognized tags render plain |
 | `--input-format FORMAT` | Trust an explicit format instead of detecting it (markdown, plain, diff, log, or any bundled syntax); unknown formats fail |
 | `--yaml-markdown FIELD` | Render strings in a named YAML prose field as Markdown; repeat for additional fields |
+| `--yaml-markdown-multiline` | Also render every multi-line YAML string as Markdown; a presentation heuristic for known-prose output |
 | `--theme auto\|dark\|light\|terminal` | Appearance; default auto uses file appearance, then `COLORFGBG`, otherwise dark |
 | `--theme-file PATH` | Explicit JSON appearance/palette overrides, up to 64 KiB |
 | `--color auto\|always\|never` | Color independently of appearance; auto honors TTY, `NO_COLOR`, `TERM=dumb` |
@@ -999,9 +1000,15 @@ blad --input-format yaml --yaml-markdown message --yaml-markdown report response
 ```
 
 This works for single-line and multiline strings, including string items in
-a selected field's list. Other values remain literal. In Markdown documents,
-the opt-in applies only to `yaml+markdown` fences, not ordinary YAML fences
-or frontmatter. Treat the result as terminal presentation, not a YAML export.
+a selected field's list. Other values remain literal.
+
+`--yaml-markdown-multiline` extends the projection to every multi-line
+string, whether or not its field is named. A multi-line scalar is not
+always prose, so this stays a presentation heuristic for output whose
+long values are known to be prose; single-line values and named fields
+are unaffected. In Markdown documents, the opt-in applies only to
+`yaml+markdown` fences, not ordinary YAML fences or frontmatter. Treat
+the result as terminal presentation, not a YAML export.
 
 ### Trusted formats for streaming input
 

@@ -200,7 +200,10 @@ impl MarkdownRenderer {
             return self.render_navigation(source, w);
         }
         if matches!(syntax, DocumentSyntax::Code(syntax) if syntax.name == "YAML")
-            && !self.options.yaml_markdown_fields.is_empty()
+            && crate::yaml::prose_enabled(
+                &self.options.yaml_markdown_fields,
+                self.options.yaml_markdown_multiline,
+            )
             && crate::yaml::render(self, source, w, self.width, None)?
         {
             return Ok(Default::default());
@@ -472,7 +475,10 @@ fn render_markdown_theme(
                     )?;
                     writeln!(w)?;
                 } else if code_language == "yaml+markdown"
-                    && !settings.yaml_markdown_fields.is_empty()
+                    && crate::yaml::prose_enabled(
+                        &settings.yaml_markdown_fields,
+                        settings.yaml_markdown_multiline,
+                    )
                     && crate::yaml::render(
                         &MarkdownRenderer {
                             options: settings.clone(),

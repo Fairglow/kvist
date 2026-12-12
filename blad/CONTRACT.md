@@ -81,8 +81,13 @@ See the Rust API reference for library data shapes.
 5. **YAML prose:** Repeat `--yaml-markdown FIELD` to enable Markdown for string
    values and direct string list items of those fields in YAML documents or
    `yaml+markdown` fences. Hosts select the same fields through render options.
-   Neither multiline strings nor YAML frontmatter opt in by themselves. This
-   is a read-only terminal projection, not a YAML transformation or export.
+   YAML frontmatter never opts in. `--yaml-markdown-multiline` is an
+   additional, independent heuristic: it renders any multi-line string as
+   Markdown, independent of field name, because a multi-line scalar is not
+   always prose and the flag is a presentation choice for output whose long
+   values are known to be prose. Without either opt-in, multiline strings
+   stay literal. This is a read-only terminal projection, not a YAML
+   transformation or export.
 
 ## Errors and failure semantics
 
