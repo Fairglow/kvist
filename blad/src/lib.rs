@@ -113,3 +113,4 @@ mod viewer_navigation;
 mod viewer_reload;
 mod viewer_terminal;
 mod viewport;
+mod yaml;

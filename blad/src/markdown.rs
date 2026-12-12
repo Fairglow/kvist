@@ -143,6 +143,12 @@ impl MarkdownRenderer {
         if matches!(syntax, DocumentSyntax::Markdown) {
             return self.render_navigation(source, w);
         }
+        if matches!(syntax, DocumentSyntax::Code(syntax) if syntax.name == "YAML")
+            && !self.options.yaml_markdown_fields.is_empty()
+            && crate::yaml::render(self, source, w, self.width, None)?
+        {
+            return Ok(Default::default());
+        }
         let source = inert_source(source);
         if self.options.plain || matches!(syntax, DocumentSyntax::Plain) {
             w.write_all(source.as_bytes())?;
@@ -199,7 +205,7 @@ impl MarkdownRenderer {
             .map(|_| ())
     }
 
-    fn render_controlled(
+    pub(crate) fn render_controlled(
         &self,
         md: &str,
         w: &mut impl Write,
@@ -376,6 +382,21 @@ fn render_markdown_theme(
                         terminal_width,
                         cancellation,
                     )?;
+                    writeln!(w)?;
+                } else if code_language == "yaml+markdown"
+                    && !settings.yaml_markdown_fields.is_empty()
+                    && crate::yaml::render(
+                        &MarkdownRenderer {
+                            options: settings.clone(),
+                            width: terminal_width,
+                            syntax_theme: theme_name.map(str::to_owned),
+                        },
+                        &code_content,
+                        w,
+                        terminal_width,
+                        cancellation,
+                    )?
+                {
                     writeln!(w)?;
                 } else {
                     // A full-width frame line directly above and below the

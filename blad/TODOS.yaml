@@ -10,6 +10,54 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "yaml-prose-implementation"
+    item: "yaml-prose"
+    title: "Render selected YAML prose with Markdown"
+    description: "Expose CLI and library field selection and project opted-in YAML scalars without reinterpreting literal data."
+    context: "Bark needs a readable projection of its structured responses."
+    purpose: "Embed readable command results without changing the source YAML."
+    expected_outcome: "Selected single-line and multiline prose renders inertly; default YAML, literal values and surrounding structure are preserved."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements: ["REQUIREMENTS.md#R-009"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T11:01:00Z", completed_at: "2026-12-12T11:01:00Z"}
+  - id: "yaml-prose-contract-tests"
+    item: "yaml-prose"
+    title: "Verify the opt-in YAML prose contract independently"
+    description: "Exercise the documented library and CLI routes in a source-blind fixture."
+    context: "Use the public CLI and Rustdoc, not the renderer implementation."
+    purpose: "Pin opt-in, literal-field preservation and inert output."
+    expected_outcome: "Independent tests cover nested fields, Markdown and literal text in the same response."
+    kind: contract-test
+    status: pending
+    depends_on: ["yaml-prose-implementation"]
+    requirements: ["REQUIREMENTS.md#R-009"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "yaml-prose-security-audit"
+    item: "yaml-prose"
+    title: "Audit YAML prose rendering boundaries"
+    description: "Independently observe scalar isolation, untrusted terminal controls and parser failure behavior."
+    context: "Derive the observed behavior from source and test evidence alone."
+    purpose: "Retain source-derived evidence without certifying the implementation."
+    expected_outcome: "The audit records boundaries and concrete evidence gaps."
+    kind: security-audit
+    status: pending
+    depends_on: ["yaml-prose-contract-tests"]
+    requirements: ["REQUIREMENTS.md#R-009"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
+  - id: "yaml-prose-compliance-review"
+    item: "yaml-prose"
+    title: "Compare YAML prose evidence with approved intent"
+    description: "Use source-blind comparison of the independent implementation and test evidence."
+    context: "Follow the independent observation; do not infer acceptance."
+    purpose: "Flag discrepancies for operator arbitration."
+    expected_outcome: "Findings and coverage limits are recorded independently."
+    kind: compliance-review
+    status: pending
+    depends_on: ["yaml-prose-security-audit"]
+    requirements: ["REQUIREMENTS.md#R-009"]
+    timestamps: {created_at: "2026-12-12T10:53:27Z", updated_at: "2026-12-12T10:53:27Z", completed_at: null}
   - id: "html-fd-write-tests"
     title: "write_tests: reproduce HTML loss and process-substitution failure"
     description: "Pin R-077 HTML projection/source fallback/stripping and R-078 inherited descriptor snapshots through library, CLI and PTY tests."

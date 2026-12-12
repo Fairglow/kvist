@@ -8,6 +8,66 @@ fn blad() -> Command {
 }
 
 #[test]
+fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("response.yaml");
+    let source = concat!(
+        "result:\n",
+        "- path: 'a/**literal**.md'\n",
+        "  message: '**Rendered** and `literal code`'\n",
+        "  report: |-\n",
+        "    First paragraph.\n\n",
+        "    - **Second**\n",
+        "  log: |-\n",
+        "    **raw**\n",
+        "    # not a heading\n",
+        "  warnings: ['**Read** this']\n",
+        "  intact: BLAD_YAML_PROSE_0_0\n",
+        "  count: 2\n",
+        "  ready: false\n",
+        "  terminal: \"\\e]52;c;payload\\a\"\n",
+    );
+    std::fs::write(&path, source).unwrap();
+    let render = |args: &[&str]| {
+        let output = blad().arg("--dump").args(args).arg(&path).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(render(&[]), source);
+    let displayed = render(&[
+        "--yaml-markdown",
+        "message",
+        "--yaml-markdown",
+        "report",
+        "--yaml-markdown",
+        "warnings",
+        "--yaml-markdown",
+        "terminal",
+    ]);
+    assert!(
+        displayed.contains("    Rendered and literal code"),
+        "{displayed}"
+    );
+    assert!(
+        displayed.contains("    First paragraph.") && displayed.contains("Second"),
+        "{displayed}"
+    );
+    assert!(displayed.contains("Read this"), "{displayed}");
+    assert!(
+        displayed.contains("a/**literal**.md") && displayed.contains("**raw**"),
+        "{displayed}"
+    );
+    assert!(
+        displayed.contains("BLAD_YAML_PROSE_0_0") && displayed.contains("ready: false"),
+        "{displayed}"
+    );
+    assert!(
+        !displayed.contains('\x1b') && !displayed.contains("**Rendered**"),
+        "{displayed}"
+    );
+}
+
+#[test]
 fn xdg_theme_resolution_preserves_defaults_and_explicit_override() {
     let user = tempfile::tempdir().unwrap();
     let system = tempfile::tempdir().unwrap();

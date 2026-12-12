@@ -33,7 +33,7 @@ Blad operates as both a standalone, zero-setup CLI utility and an embedded Rust 
 
 ### Tool Input and Output Inspection
 
-9. **R-009 Structured payload formatting:** Blad formats agent tool call arguments with syntax-highlighted JSON pretty-printing, file edits with unified diff highlighting, and separated stdout/stderr streams.
+9. **R-009 Structured payload formatting:** Blad formats agent tool call arguments with syntax-highlighted JSON pretty-printing, file edits with unified diff highlighting, and separated stdout/stderr streams. Hosts and CLI users can opt in to Markdown presentation for named YAML prose fields without reinterpreting keys or other scalar values.
 10. **R-010 Deterministic CLI equivalency headers:** For Kvist MCP tool calls (`kvist.*`, `sovra.*`, `forma.*`), Blad renders a structured header showing the equivalent deterministic CLI command invocation.
 
 ### Interactive Viewer and Navigation

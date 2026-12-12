@@ -69,10 +69,18 @@ See the Rust API reference for library data shapes.
    - For all Kvist MCP tool operations (`kvist.*`, `sovra.*`, `forma.*`), the viewer MUST display a header containing the exact deterministic CLI equivalent command.
 4. **Document highlighting:**
    Blad classifies and styles documents using `syntect` with the following precedence: explicit `--input-format` > explicit `--syntax` flag > file extension > shebang line > content checks (diff/log/Markdown markers) > plain text fallback. An explicit `--input-format` selection is trusted verbatim — no detection runs — and an unknown format is rejected with an actionable diagnostic instead of guessing. An unrecognized `--syntax` tag renders plain text.
+5. **YAML prose:** Repeat `--yaml-markdown FIELD` to enable Markdown for string
+   values and direct string list items of those fields in YAML documents or
+   `yaml+markdown` fences. Hosts select the same fields through render options.
+   Neither multiline strings nor YAML frontmatter opt in by themselves. This
+   is a read-only terminal projection, not a YAML transformation or export.
 
 ## Errors and failure semantics
 
 Malformed documents or unrecognized syntax tags fall back gracefully to unstyled plain text without aborting or corrupting the terminal buffer. An unrecognized `--input-format` tag is the deliberate exception: it is rejected with an actionable diagnostic before any input is read, because a trusted format must never be silently reinterpreted. File I/O errors are reported as structured `std::io::Error` values.
+
+The opt-in YAML prose projection requires a valid single YAML document.
+Malformed or multi-document YAML in that mode produces a rendering error.
 
 Standalone configuration merges valid system and user files in that order. A malformed configuration file, including a file containing unknown `[ui]` keys, or a layer that cannot be read as a bounded regular file is ignored in full. Blad emits one stderr diagnostic naming the file and the reason. Other valid layers still apply, and diagnostics do not alter rendered stdout. A missing configuration file is silent.
 

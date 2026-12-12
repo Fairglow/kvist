@@ -191,6 +191,9 @@ pub struct RenderOptions {
     /// Remove unsupported HTML markup rather than displaying it literally.
     /// Supported text-only elements and all text contents remain visible.
     pub strip_html: bool,
+    /// String fields to render as Markdown in YAML documents and
+    /// `yaml+markdown` fences. Empty leaves YAML literal.
+    pub yaml_markdown_fields: Vec<String>,
 }
 
 impl RenderOptions {

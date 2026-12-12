@@ -22,6 +22,11 @@ When embedded in Krona, the host application owns the Ratatui event loop and all
 ## Algorithms and decisions
 
 - **Syntax detection:** Precedence is explicit `--input-format` > explicit `--syntax` flag > file extension match (`find_syntax_by_extension`) > shebang line (`find_syntax_by_first_line`) > content checks (diff/log/Markdown markers) > plain text fallback. An `--input-format` selection resolves once, up front, through `blad::InputFormat::parse`; rendering then trusts the resolved classification verbatim with no path, extension, shebang or content inspection, and an unknown tag is rejected with an actionable diagnostic instead of being guessed.
+- **YAML prose:** Parse opted-in single documents with the workspace YAML
+  serializer. Highlight the structure and render each selected scalar
+  independently into its indented slot. Disable YAML prose recursion inside
+  each scalar and do not register scalar links with document navigation.
+  Default rendering and ordinary YAML fences/frontmatter stay literal.
 - **Clean terminal selection:** The right edge omits vertical scrollbars, terminating in whitespace so mouse drags capture clean code.
 - **Window location indicator:** Viewing position is formatted as `[ <percentage>%] L<start>-<end>/<total> <STATUS>`.
 
