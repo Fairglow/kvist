@@ -1080,7 +1080,7 @@ fn location_indicator(pct: f64, start: usize, end: usize, total_lines: usize) ->
 pub struct ToolCallRecord<'a> {
     /// The MCP tool name, e.g. `kvist.task_get`.
     pub name: &'a str,
-    /// The raw JSON call arguments, pretty-printed with syntax highlighting.
+    /// The raw JSON call arguments, presented as YAML.
     pub arguments: &'a str,
     /// An optional file patch rendered as a unified diff.
     pub patch: Option<&'a str>,
@@ -1094,11 +1094,14 @@ pub struct ToolCallRecord<'a> {
 ///
 /// The record shows, in order: a title line naming the tool; for known
 /// Kvist MCP tools (`kvist.*`, `sovra.*`, `forma.*`) — a header line with the
-/// exact deterministic CLI equivalent from the approved mapping, syntax-
-/// highlighted JSON arguments, an optional unified-diff patch, and separately
-/// labeled `stdout` and `stderr` sections. The source text is never rewritten;
-/// highlighting reuses the shared syntax routing (JSON for arguments, the
-/// diff renderer for patches).
+/// exact deterministic CLI equivalent from the approved mapping, highlighted
+/// YAML arguments, an optional unified-diff patch, and separately labeled
+/// stdout (YAML or Markdown) and stderr (logs). Invalid argument JSON is
+/// shown as literal source so the inspection can explain malformed calls.
+///
+/// # Errors
+///
+/// Propagates output and rendering errors.
 pub fn render_tool_record(
     record: &ToolCallRecord<'_>,
     options: &RenderOptions,
@@ -1109,24 +1112,30 @@ pub fn render_tool_record(
         writeln!(output, "Equivalent CLI: {cli}")?;
     }
     writeln!(output, "Parameters:")?;
-    let arguments = pretty_json(record.arguments);
     let renderer = MarkdownRenderer::with_options(options.clone());
-    renderer.render_document(
-        &arguments,
-        document_syntax(Some("json"), None, &arguments),
-        output,
-    )?;
-    terminate_section(output, &arguments)?;
+    if let Ok(arguments) = serde_json::from_str(record.arguments) {
+        renderer.render_json(&arguments, output)?;
+    } else {
+        renderer.render_document(
+            record.arguments,
+            document_syntax(Some("json"), None, record.arguments),
+            output,
+        )?;
+        terminate_section(output, record.arguments)?;
+    }
     if let Some(patch) = record.patch {
         writeln!(output, "Patch:")?;
         renderer.render_document(patch, DocumentSyntax::Structured(DIFF), output)?;
         terminate_section(output, patch)?;
     }
-    for (label, stream) in [("stdout", record.stdout), ("stderr", record.stderr)] {
-        let Some(stream) = stream else { continue };
-        writeln!(output, "{label}:")?;
-        renderer.render_document(stream, DocumentSyntax::Plain, output)?;
-        terminate_section(output, stream)?;
+    if let Some(stdout) = record.stdout {
+        writeln!(output, "stdout:")?;
+        renderer.render_output(stdout, output)?;
+    }
+    if let Some(stderr) = record.stderr {
+        writeln!(output, "stderr:")?;
+        renderer.render_log(stderr, output)?;
+        terminate_section(output, stderr)?;
     }
     Ok(())
 }
@@ -1152,17 +1161,6 @@ fn canonical_cli(name: &str) -> Option<&'static str> {
         "kvist.session_list" => Some("kvist session list"),
         _ => None,
     }
-}
-
-/// Pretty-print raw JSON arguments with two-space indentation.
-///
-/// JSON that does not parse is returned verbatim, so inspection never
-/// corrupts or drops the source payload.
-fn pretty_json(arguments: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(arguments).map_or_else(
-        |_| arguments.to_string(),
-        |value| serde_json::to_string_pretty(&value).unwrap_or_else(|_| arguments.to_string()),
-    )
 }
 
 fn anchor_row(document: &Document, anchor: &str) -> Option<usize> {
@@ -1334,13 +1332,13 @@ mod tests {
         assert!(plain.contains("Tool Call: kvist.task_get"));
         assert!(plain.contains("Equivalent CLI: kvist task show acp-auth -c sav"));
 
-        // The arguments are pretty-printed JSON with every value preserved.
+        // The YAML projection retains both argument values.
         assert!(
-            plain.contains("\"component\": \"sav\","),
-            "arguments must be indented JSON: {plain:?}"
+            plain.contains("\ncomponent: sav\n"),
+            "arguments must be presented as YAML: {plain:?}"
         );
         assert!(
-            plain.contains("\"task_id\": \"acp-auth\""),
+            plain.contains("\ntask_id: acp-auth\n"),
             "argument values must survive: {plain:?}"
         );
 

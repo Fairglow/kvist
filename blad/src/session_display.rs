@@ -41,7 +41,15 @@ pub fn show_session_with_options(session: &Session, options: &RenderOptions) -> 
         writeln!(stdout, "Started: {}", inert_source(created_at))?;
     }
     writeln!(stdout, "Messages: {}\n", session.message_count)?;
-    let renderer = MarkdownRenderer::with_options(options.clone());
+    let mut options = options.clone();
+    if !options
+        .yaml_markdown_fields
+        .iter()
+        .any(|field| field == "reason")
+    {
+        options.yaml_markdown_fields.push("reason".into());
+    }
+    let renderer = MarkdownRenderer::with_options(options);
     for message in &messages {
         print_message(message, &mut stdout, &renderer)?;
     }
@@ -123,7 +131,11 @@ fn print_message(
         "### {}{disposition}",
         inert_source(message_label(&message.kind))
     )?;
-    renderer.render_markdown(&message.content, writer)?;
+    if message.kind == "user" {
+        renderer.render_markdown(&message.content, writer)?;
+    } else {
+        renderer.render_output(&message.content, writer)?;
+    }
     writeln!(writer)?;
     Ok(())
 }

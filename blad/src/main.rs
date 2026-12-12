@@ -164,7 +164,7 @@ fn render_options_in(
 ) -> std::io::Result<(RenderOptions, bool)> {
     let loaded = xdg_config::load_from(config_paths.iter().cloned());
     for issue in &loaded.issues {
-        eprintln!("{issue}");
+        blad::diagnostic!("{issue}");
     }
     let (theme, palette) = resolve_appearance(cli, &loaded.config.ui, theme_paths)?;
     let line_numbers = cli.line_numbers || loaded.config.ui.line_numbers == Some(true);
@@ -244,7 +244,7 @@ fn resolve_appearance(
 
 fn warn_configured_theme_failures(failures: &[String]) {
     if !failures.is_empty() {
-        eprintln!("Ignoring invalid configured theme: {}", failures.join("; "));
+        blad::diagnostic!("Ignoring invalid configured theme: {}", failures.join("; "));
     }
 }
 
@@ -326,7 +326,7 @@ fn report_io(context: &str, result: std::io::Result<()>) {
         if error.kind() == std::io::ErrorKind::BrokenPipe {
             return;
         }
-        eprintln!("Failed to {context}: {}", error.to_string().escape_debug());
+        blad::diagnostic!("Failed to {context}: {}", error.to_string().escape_debug());
         std::process::exit(1);
     }
 }
@@ -337,13 +337,24 @@ fn report_io(context: &str, result: std::io::Result<()>) {
 /// error per the contract, not a soft success: callers of the CLI must be able
 /// to distinguish them from a successful, empty result by the exit status.
 fn fail(message: &str) -> ! {
-    eprintln!("{message}");
+    blad::diagnostic!("{message}");
     std::process::exit(1);
 }
 
 fn main() {
     blad::logging::init_logging();
-    let mut cli = Cli::parse();
+    let mut cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let result = if error.use_stderr() {
+                blad::presentation::StderrLog.write_all(error.to_string().as_bytes())
+            } else {
+                blad::presentation::write_stdout_text(&error.to_string())
+            };
+            report_io("print command usage", result);
+            std::process::exit(error.exit_code());
+        }
+    };
     #[cfg(feature = "sessions")]
     if cli.command.is_some() && !cli.files.is_empty() {
         fail("Files and session commands cannot be combined; use -- before command-like filenames");
@@ -356,7 +367,7 @@ fn main() {
         if std::io::stdin().is_terminal() {
             report_io(
                 "print help",
-                Cli::command().write_help(&mut std::io::stderr()),
+                Cli::command().write_help(&mut blad::presentation::StderrLog),
             );
             std::process::exit(2);
         }

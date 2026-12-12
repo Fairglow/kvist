@@ -677,10 +677,11 @@ fn test_embedded_location_api() {
 }
 
 /// Contract coverage:
-/// - R-009: `blad::display::render_tool_record` formats tool arguments as
-///   syntax-highlighted pretty-printed JSON, patches with unified diff
-///   highlighting (added vs deleted lines), and separated stdout/stderr
-///   streams that do not run into each other.
+/// - R-009: `blad::display::render_tool_record` presents tool arguments as
+///   highlighted YAML, preserves unified diff highlighting (added vs deleted
+///   lines), and separates stdout and stderr even without trailing newlines.
+/// - R-027: Complete JSON stdout is presented as highlighted YAML, other
+///   stdout as Markdown, and stderr as logs with literal Markdown punctuation.
 /// - R-010: Kvist MCP tool calls (`kvist.*`) render an `Equivalent CLI:`
 ///   header with the deterministic command; an unrelated non-Kvist tool has
 ///   no equivalent CLI heading.
@@ -692,14 +693,15 @@ fn test_tool_call_inspection_and_cli_mapping() {
     use blad::RenderOptions;
     use blad::display::{ToolCallRecord, render_tool_record};
 
+    let stderr = "2026-02-13T12:34:56Z ERROR STDERR-MARKER disk **almost full**";
     let record = ToolCallRecord {
         name: "kvist.task_list",
         arguments: r#"{"status":"open","limit":10}"#,
         patch: Some("--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-old line\n+new line\n"),
         // Streams deliberately omit trailing newlines: the contract requires
         // that they stay separated regardless.
-        stdout: Some("STDOUT-MARKER task-1 done"),
-        stderr: Some("STDERR-MARKER disk almost full"),
+        stdout: Some(r#"{"result":"STDOUT-MARKER task-1 done","count":27}"#),
+        stderr: Some(stderr),
     };
     let mut bytes = Vec::new();
     render_tool_record(&record, &RenderOptions::default(), &mut bytes)
@@ -738,25 +740,12 @@ fn test_tool_call_inspection_and_cli_mapping() {
     // Each section carries its own content, and the unterminated stdout stays
     // inside the stdout section so the streams cannot run into each other.
     let parameters_section = section(parameters + "Parameters:".len(), patch);
-    assert!(
-        parameters_section.contains("\"status\""),
-        "arguments missing \"status\": {parameters_section:?}"
-    );
-    assert!(
-        parameters_section.contains("\"open\""),
-        "arguments missing \"open\": {parameters_section:?}"
-    );
-    assert!(
-        parameters_section.contains("10"),
-        "arguments missing limit 10: {parameters_section:?}"
-    );
-    // R-009 requires pretty-printed JSON: each field on its own line.
-    assert!(
-        !parameters_section
-            .lines()
-            .any(|line| line.contains("\"status\"") && line.contains("\"limit\"")),
-        "arguments must be pretty-printed JSON, one field per line: {parameters_section:?}"
-    );
+    for field in ["status: open", "limit: 10"] {
+        assert!(
+            parameters_section.lines().any(|line| line.trim() == field),
+            "arguments missing YAML field {field:?}: {parameters_section:?}"
+        );
+    }
 
     let patch_section = section(patch + "Patch:".len(), stdout_label);
     for line in [
@@ -773,26 +762,27 @@ fn test_tool_call_inspection_and_cli_mapping() {
     }
 
     let stdout_section = section(stdout_label + "stdout:".len(), stderr_label);
+    for field in ["result: STDOUT-MARKER task-1 done", "count: 27"] {
+        assert!(
+            stdout_section.lines().any(|line| line.trim() == field),
+            "stdout missing YAML field {field:?}: {stdout_section:?}"
+        );
+    }
+    let stderr_section = &text[stderr_label + "stderr:".len()..];
     assert!(
-        stdout_section.contains("STDOUT-MARKER task-1 done"),
-        "stdout section missing its marker: {stdout_section:?}"
+        text.lines().any(|line| line.trim() == "stderr:")
+            && !stdout_section.contains("STDERR-MARKER")
+            && !stderr_section.contains("STDOUT-MARKER"),
+        "stdout and stderr streams ran into each other: {text:?}"
     );
     assert!(
-        !stdout_section.contains("STDERR-MARKER"),
-        "stdout and stderr streams ran into each other: {stdout_section:?}"
-    );
-    assert!(
-        text.contains("STDERR-MARKER disk almost full"),
-        "stderr section missing its marker: {text:?}"
+        stderr_section.lines().any(|line| line.trim() == stderr),
+        "stderr log must retain literal Markdown punctuation: {stderr_section:?}"
     );
 
-    // R-009 styling: JSON values are syntax-highlighted, and diff highlighting
-    // distinguishes added from deleted patch lines.
-    let json_styles = rendered.styles_for("\"open\"");
-    assert!(
-        json_styles.iter().any(|style| style.foreground.is_some()),
-        "JSON values should carry syntax highlighting; got {json_styles:?}"
-    );
+    rendered.assert_distinct_roles("open", &["10"]);
+    rendered.assert_distinct_roles("STDOUT-MARKER task-1 done", &["27"]);
+    rendered.assert_distinct_roles("disk **almost full**", &["ERROR"]);
     assert_ne!(
         rendered.styles_for("+new line"),
         rendered.styles_for("-old line"),
@@ -805,7 +795,7 @@ fn test_tool_call_inspection_and_cli_mapping() {
         name: "sibling.search",
         arguments: r#"{"query":"notes"}"#,
         patch: None,
-        stdout: Some("RESULT-MARKER matches"),
+        stdout: Some("RESULT-MARKER **matches**"),
         stderr: None,
     };
     let mut unrelated_bytes = Vec::new();
@@ -824,6 +814,12 @@ fn test_tool_call_inspection_and_cli_mapping() {
         "an unrelated tool must not have a CLI equivalent: {:?}",
         unrelated.text
     );
+    assert!(
+        unrelated.text.contains("RESULT-MARKER matches"),
+        "Markdown stdout should present emphasis without literal asterisks: {:?}",
+        unrelated.text
+    );
+    unrelated.assert_distinct_roles("RESULT-MARKER", &["matches"]);
 }
 
 /// Contract coverage:

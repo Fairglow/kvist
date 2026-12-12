@@ -72,6 +72,7 @@
 pub mod display;
 pub mod links;
 pub mod markdown;
+pub mod presentation;
 #[cfg(feature = "sessions")]
 pub mod session;
 pub mod theme;

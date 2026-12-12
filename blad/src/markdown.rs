@@ -124,6 +124,62 @@ impl MarkdownRenderer {
         self.render_controlled(md, w, None).map(|_| ())
     }
 
+    /// Renders application output as Markdown, presenting complete bare JSON
+    /// objects, arrays, and explicitly fenced JSON values as YAML. This is not
+    /// a streaming parser.
+    ///
+    /// # Errors
+    ///
+    /// Propagates rendering and writer errors.
+    pub fn render_output(&self, source: &str, w: &mut impl Write) -> std::io::Result<()> {
+        match crate::presentation::json_value(source) {
+            Some(value) => self.render_json(&value, w),
+            None => self.render_markdown_mode(source, w, None, true).map(|_| ()),
+        }
+    }
+
+    /// Presents structured JSON data as YAML with configured prose fields.
+    /// Use a JSON serializer instead when writing a machine response.
+    ///
+    /// # Errors
+    ///
+    /// Propagates serialization, rendering, and writer errors.
+    pub fn render_json(
+        &self,
+        value: &serde_json::Value,
+        w: &mut impl Write,
+    ) -> std::io::Result<()> {
+        self.render_markdown(&crate::presentation::yaml_document(value)?, w)
+    }
+
+    /// Renders a known input format without content detection or conversion.
+    ///
+    /// # Errors
+    ///
+    /// Propagates rendering and writer errors.
+    pub fn render_with_format(
+        &self,
+        source: &str,
+        format: &crate::InputFormat,
+        w: &mut impl Write,
+    ) -> std::io::Result<()> {
+        self.render_document(source, format.resolved, w).map(|_| ())
+    }
+
+    /// Renders diagnostic text as logs, keeping Markdown punctuation literal.
+    ///
+    /// # Errors
+    ///
+    /// Propagates output errors.
+    pub fn render_log(&self, source: &str, w: &mut impl Write) -> std::io::Result<()> {
+        self.render_document(
+            source,
+            crate::syntax::DocumentSyntax::Structured(crate::syntax::LOG),
+            w,
+        )
+        .map(|_| ())
+    }
+
     pub(crate) fn render_navigation(
         &self,
         md: &str,
@@ -211,6 +267,16 @@ impl MarkdownRenderer {
         w: &mut impl Write,
         cancellation: Option<&crate::RenderCancellation>,
     ) -> std::io::Result<crate::render_writer::Navigation> {
+        self.render_markdown_mode(md, w, cancellation, false)
+    }
+
+    fn render_markdown_mode(
+        &self,
+        md: &str,
+        w: &mut impl Write,
+        cancellation: Option<&crate::RenderCancellation>,
+        project_json: bool,
+    ) -> std::io::Result<crate::render_writer::Navigation> {
         if let Some(control) = cancellation {
             control.checkpoint()?;
         }
@@ -222,6 +288,7 @@ impl MarkdownRenderer {
             self.syntax_theme.as_deref(),
             &self.options,
             cancellation,
+            project_json,
         )?;
         output.flush()?;
         if let Some(control) = cancellation {
@@ -244,6 +311,7 @@ fn render_markdown_theme(
     theme_name: Option<&str>,
     settings: &RenderOptions,
     cancellation: Option<&crate::RenderCancellation>,
+    project_json: bool,
 ) -> std::io::Result<crate::render_writer::Navigation> {
     let mut tracked = crate::render_writer::RenderWriter::new(w, terminal_width, settings);
     let w = &mut tracked;
@@ -384,6 +452,16 @@ fn render_markdown_theme(
             }
             Event::End(TagEnd::CodeBlock) => {
                 in_code_block = false;
+                if project_json
+                    && code_language.eq_ignore_ascii_case("json")
+                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(&code_content)
+                {
+                    code_content = serde_yaml::to_string(&value).map_err(std::io::Error::other)?;
+                    code_language = "yaml+markdown".to_owned();
+                    hl = find_syntax(ss, "yaml")
+                        .zip(theme)
+                        .map(|(syntax, theme)| HighlightLines::new(syntax, theme));
+                }
                 if code_language == "mermaid" {
                     crate::diagram::write(
                         &code_content,

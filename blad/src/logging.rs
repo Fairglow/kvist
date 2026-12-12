@@ -69,7 +69,7 @@ pub fn init_logging_with_default(default_level: &str) {
             Some(path) if !path.is_empty() => match open_log_file(Path::new(&path)) {
                 Ok(file) => LogFileWriter(Some(file)),
                 Err(error) => {
-                    eprintln!(
+                    crate::diagnostic!(
                         "blad: cannot open diagnostic log {}: {}; using stderr",
                         path.to_string_lossy().escape_debug(),
                         error.to_string().escape_debug()
@@ -83,6 +83,7 @@ pub fn init_logging_with_default(default_level: &str) {
         let subscriber = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_writer(writer)
+            .with_ansi(false)
             .compact()
             .finish();
 
@@ -119,7 +120,7 @@ impl std::io::Write for LogWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             LogWriter::File(file) => file.write(buf),
-            LogWriter::Stderr => std::io::stderr().write(buf),
+            LogWriter::Stderr => crate::presentation::StderrLog.write(buf),
         }
     }
 
