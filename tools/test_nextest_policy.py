@@ -99,7 +99,7 @@ class NextestPolicyTests(unittest.TestCase):
         self.assertEqual(self.profiles["ci"].get("overrides", []), [])
         self.assertNotIn("slow-timeout", self.profiles["ci"])
         self.assertEqual(self.profiles["default"]["slow-timeout"],
-                         {"period": "30s", "terminate-after": 10})
+                         {"period": "180s", "terminate-after": 10})
 
     def test_exclusive_trials_precede_long_parallel_inventory_checks(self):
         rules = self.profiles["default"]["overrides"]
