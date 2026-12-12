@@ -124,6 +124,9 @@ fn retry_a_blocked_task_preserves_local_work_and_other_task_records() {
     let other_tasks = queue.tasks[1..].to_vec();
     queue.tasks[0].status = TaskStatus::Blocked;
     queue.tasks[0].blocked_reason = Some("fixture failure".into());
+    // A blocked task is not completed; clear any completion timestamp so the
+    // synthetic fixture stays valid under the queue schema.
+    queue.tasks[0].timestamps.completed_at = None;
     let before = serialize(&queue).unwrap();
     fs::write(&queue_path, &before).unwrap();
     let source = context.component_dir.join("src/lib.rs");

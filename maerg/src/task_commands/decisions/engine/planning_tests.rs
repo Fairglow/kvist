@@ -54,7 +54,7 @@ fn fresh_queue_plans_require_exact_approval_and_schedule_only() {
     let id = staged.plan_id.as_deref().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), before_text);
     assert_eq!(staged.actions.len(), 1);
-    assert!(staged.message.contains("kvist decision . do "));
+    assert!(staged.message.contains("kvist task apply . "));
     assert!(staged.message.contains("### `empty-queue-output`"));
     assert!(!staged.message.contains("empty-queue-output-contract-tests"));
     let (implementation, remaining) = staged

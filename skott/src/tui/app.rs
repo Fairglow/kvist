@@ -3357,13 +3357,14 @@ table_sep = { fg = "gray" }
             .map(|row| row.line.to_string())
             .collect::<Vec<_>>()
             .join("\n");
+        let unwrapped = text.split_whitespace().collect::<Vec<_>>().join(" ");
         for part in [
             "process_exit",
             "may_have_effects",
             "useful cause",
             "inspect state",
         ] {
-            assert!(text.contains(part), "{text}");
+            assert!(unwrapped.contains(part), "{text}");
         }
         assert!(!text.contains('\u{1b}'));
         assert!(!text.contains('\u{7}'));
