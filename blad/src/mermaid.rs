@@ -581,7 +581,11 @@ fn admit_model(model: &SemanticDiagramModel) -> Result<(), DiagramError> {
                 model.nodes.len() + model.boundaries.len(),
                 MAX_NODES,
             )?;
-            ceiling("usecase relationships", model.relationships.len(), MAX_EDGES)?;
+            ceiling(
+                "usecase relationships",
+                model.relationships.len(),
+                MAX_EDGES,
+            )?;
             return Ok(());
         }
         _ => {}

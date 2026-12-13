@@ -504,7 +504,11 @@ fn block_agentflow_usecase_and_swimlane_render_clean_spatial_text() {
     // The `usecase` header alone is not in the admitted family list, so the
     // beta header is the admitted spelling.
     assert!(matches!(
-        render("usecase\nactor User(\"User\")\nUser --> (Login)", false, None),
+        render(
+            "usecase\nactor User(\"User\")\nUser --> (Login)",
+            false,
+            None
+        ),
         Err(DiagramError::Unsupported(_))
     ));
 }
