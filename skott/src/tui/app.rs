@@ -340,10 +340,6 @@ pub struct App {
     /// Most recent `(elapsed_secs, context_tokens)` progress sample, used to
     /// forecast the time until the live context reaches its hard limit.
     last_growth: Option<(f64, usize)>,
-    /// Whether reasoning lines are collapsed in the transcript for an overview.
-    pub collapse_reasoning: bool,
-    /// Reasoning lines removed by a collapse, restored on reveal, in order.
-    hidden_reasoning: Vec<Vec<ScreenLine>>,
     /// The presentation visibility mode of transcript regions (reasoning and
     /// tool output). Strictly display-only: everything is always logged either
     /// way, and the state of any region can be changed at any time. Defaults to
@@ -433,8 +429,6 @@ impl App {
             config_path,
             stats: None,
             last_growth: None,
-            collapse_reasoning: false,
-            hidden_reasoning: Vec::new(),
             visibility: VisibilityMode::AutoCompact,
             reasoning_override: None,
             tool_override: None,
@@ -932,81 +926,33 @@ impl App {
             .collect()
     }
 
-    /// Collapses or reveals reasoning lines in the transcript for a cleaner
-    /// overview. Removed thinking is retained in memory, so reveal restores it.
+    /// Collapses or reveals the reasoning regions for a cleaner overview.
+    /// Visibility is strictly display-only: this sets the reasoning
+    /// presentation override (collapsed `false`, expanded `true`) without
+    /// mutating the logged transcript, so everything is always logged either
+    /// way and the state can be changed at any time. The presentation layer
+    /// (`presented_rows`) applies it; reveal re-presents the logged reasoning.
     pub fn set_collapse_reasoning(&mut self, collapse: bool) {
-        if collapse == self.collapse_reasoning {
+        let current = self
+            .reasoning_override
+            .map(|open| !open)
+            .unwrap_or_else(|| !self.mode_keeps_open(true));
+        if collapse == current {
             return;
         }
-        self.collapse_reasoning = collapse;
-        if collapse {
-            let mut next: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
-            let mut current_run: Vec<ScreenLine> = Vec::new();
-            for line in std::mem::take(&mut self.lines) {
-                if line.kind == LineKind::Reasoning {
-                    current_run.push(line);
-                } else {
-                    if !current_run.is_empty() {
-                        self.hidden_reasoning.push(std::mem::take(&mut current_run));
-                        next.extend(collapse_placeholder_rows(self.content_width(), &self.theme));
-                    }
-                    next.push(line);
-                }
-            }
-            if !current_run.is_empty() {
-                self.hidden_reasoning.push(std::mem::take(&mut current_run));
-                next.extend(collapse_placeholder_rows(self.content_width(), &self.theme));
-            }
-            self.lines = next;
-        } else {
-            let mut next: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
-            let mut hidden = std::mem::take(&mut self.hidden_reasoning).into_iter();
-            let width = self
-                .content_width()
-                .saturating_sub(Span::raw(REASONING_EDGE_FIRST).width())
-                .max(1);
-            for line in std::mem::take(&mut self.lines) {
-                if line.kind == LineKind::Placeholder {
-                    if let Some(run) = hidden.next() {
-                        // Restore the hidden thinking, re-rendering each
-                        // retained Markdown block so the edge and tint follow
-                        // the current theme and width even if either changed
-                        // while collapsed; plain rows re-wrap as before.
-                        let mut rows = run.into_iter();
-                        while let Some(row) = rows.next() {
-                            if let Some(MarkdownRow::Start(source)) = row.md.clone() {
-                                next.extend(self.reasoning_block_rows(&source, width));
-                                for cont in rows.by_ref() {
-                                    debug_assert!(
-                                        matches!(cont.md, Some(MarkdownRow::Continuation)),
-                                        "a reasoning block's continuation rows follow its source row"
-                                    );
-                                }
-                            } else {
-                                let text = row.line.to_string();
-                                let text = text
-                                    .strip_prefix(REASONING_EDGE_FIRST)
-                                    .or_else(|| text.strip_prefix(REASONING_EDGE_CONT))
-                                    .unwrap_or(&text);
-                                next.extend(self.reasoning_rows(text, self.content_width()));
-                            }
-                        }
-                    }
-                } else if line.kind != LineKind::PlaceholderContinuation {
-                    next.push(line);
-                }
-            }
-            self.lines = next;
-        }
-        self.maybe_truncate();
+        self.reasoning_override = Some(!collapse);
         self.clamp_scroll();
         self.follow();
     }
 
-    /// Whether any reasoning has been collapsed and can be revealed.
-    #[allow(dead_code)]
+    /// Whether any reasoning region is currently collapsed in the presentation
+    /// and can be revealed: the reasoning override forces collapsed, or no
+    /// override is set and the mode keeps reasoning collapsed. Display-only —
+    /// the logged reasoning is always retained either way.
     pub fn can_reveal_reasoning(&self) -> bool {
-        self.collapse_reasoning && !self.hidden_reasoning.is_empty()
+        self.reasoning_override
+            .map(|open| !open)
+            .unwrap_or_else(|| !self.mode_keeps_open(true))
     }
 
     /// The transcript rows presented for display, applying the visibility mode
@@ -1049,10 +995,10 @@ impl App {
             let open = match kind {
                 LineKind::Reasoning => self
                     .reasoning_override
-                    .unwrap_or(self.mode_keeps_open(LineKind::Reasoning, is_latest)),
+                    .unwrap_or(self.mode_keeps_open(is_latest)),
                 LineKind::Tool => self
                     .tool_override
-                    .unwrap_or(self.mode_keeps_open(LineKind::Tool, is_latest)),
+                    .unwrap_or(self.mode_keeps_open(is_latest)),
                 _ => true,
             };
             if open {
@@ -1068,8 +1014,9 @@ impl App {
     /// Whether the current visibility mode keeps one class's run open: under
     /// `AutoCompact` only the latest run of the class stays open (a prior run
     /// is collapsed once a newer one arrives); under `Expanded` every run stays
-    /// open; under `Collapsed` and `Hidden` none does.
-    fn mode_keeps_open(&self, kind: LineKind, is_latest: bool) -> bool {
+    /// open; under `Collapsed` and `Hidden` none does. The semantics are
+    /// identical for reasoning and tool output, in the same manner for both.
+    fn mode_keeps_open(&self, is_latest: bool) -> bool {
         match self.visibility {
             VisibilityMode::AutoCompact => is_latest,
             VisibilityMode::Expanded => true,
@@ -1467,8 +1414,9 @@ impl App {
                 if self.running {
                     KeyAction::Idle
                 } else {
-                    let reveal = self.collapse_reasoning && !self.hidden_reasoning.is_empty();
-                    self.set_collapse_reasoning(!reveal);
+                    // Ctrl+T toggles the reasoning regions in the presentation
+                    // (display-only): reveal when collapsed, collapse when open.
+                    self.set_collapse_reasoning(!self.can_reveal_reasoning());
                     KeyAction::Idle
                 }
             }
@@ -1771,15 +1719,13 @@ impl App {
 
     /// Evicts the oldest lines past MAX_LINES so the transcript stays bounded,
     /// keeping the scroll offset anchored to the bottom while doing so.
+    /// Bounds the logged transcript by dropping the oldest rows once it exceeds
+    /// the maximum. Visibility is strictly display-only and presentation is
+    /// applied at render time, so there is no hidden store to evict here: the
+    /// logged rows are simply bounded, and the scroll offset follows.
     fn maybe_truncate(&mut self) {
         if self.lines.len() > MAX_LINES {
             let overflow = self.lines.len() - MAX_LINES;
-            let placeholders = self.lines[..overflow]
-                .iter()
-                .filter(|row| row.kind == LineKind::Placeholder)
-                .count();
-            self.hidden_reasoning
-                .drain(..placeholders.min(self.hidden_reasoning.len()));
             self.lines.drain(0..overflow);
             self.scroll = self.scroll.saturating_sub(overflow as u16);
         }
@@ -2083,7 +2029,8 @@ impl App {
         self.pending_prompt = None;
         self.pending_text.clear();
         self.pending_reasoning.clear();
-        self.hidden_reasoning.clear();
+        self.reasoning_override = None;
+        self.tool_override = None;
         self.reset_stats();
         self.pending_osc_52 = None;
         self.last_copied_escape = None;
@@ -2741,24 +2688,6 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// The dim placeholder lines shown where thinking has been collapsed.
-fn collapse_placeholder_rows(width: usize, theme: &Theme) -> Vec<ScreenLine> {
-    wrap(collapse_placeholder_text(), width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| {
-            ScreenLine::plain(
-                text,
-                theme.reasoning_placeholder,
-                if index == 0 {
-                    LineKind::Placeholder
-                } else {
-                    LineKind::PlaceholderContinuation
-                },
-                theme.reasoning_bg,
-            )
-        })
-        .collect()
-}
 
 fn collapse_placeholder_text() -> &'static str {
     "▸ thinking hidden — press T to reveal"
@@ -3172,22 +3101,36 @@ a\n\nb\n```\n"
         let before = reasoning_rows_of(&app);
         assert!(!before.is_empty());
 
+        // Collapse is display-only: the presentation hides every reasoning
+        // row behind its placeholder, while the logged truth retains it.
         app.set_collapse_reasoning(true);
         assert!(
-            !app.lines
+            !app.presented_rows()
                 .iter()
                 .any(|line| line.kind == LineKind::Reasoning),
-            "collapse hides every reasoning row"
+            "collapse hides every reasoning row in the presentation"
+        );
+        assert!(
+            app.presented_rows()
+                .iter()
+                .any(|line| line.kind == LineKind::Placeholder),
+            "collapse leaves its placeholder in the presentation"
         );
         assert!(
             app.lines
                 .iter()
-                .any(|line| line.kind == LineKind::Placeholder),
-            "collapse leaves its placeholder"
+                .any(|line| line.kind == LineKind::Reasoning),
+            "everything is always logged either way"
         );
 
+        // Reveal re-presents the logged reasoning; the presentation returns.
         app.set_collapse_reasoning(false);
-        let after = reasoning_rows_of(&app);
+        let after = app
+            .presented_rows()
+            .iter()
+            .filter(|line| line.kind == LineKind::Reasoning)
+            .map(|line| (line.line.to_string(), line.kind, line.bg))
+            .collect::<Vec<_>>();
         assert_eq!(before, after, "reveal restores the rendered reasoning");
     }
 
@@ -3744,7 +3687,6 @@ table_sep = { fg = "gray" }
         });
         app.last_growth = Some((10.0, 1000));
         app.pending_prompt = Some("old queued task".into());
-        app.hidden_reasoning.push(Vec::new());
         assert!(!app.lines.is_empty());
         assert_eq!(app.on_key(ctrl(KeyCode::Char('n'))), KeyAction::NewSession);
         assert!(
@@ -3760,7 +3702,10 @@ table_sep = { fg = "gray" }
         assert!(app.stats.is_none());
         assert!(app.last_growth.is_none());
         assert!(app.pending_prompt.is_none());
-        assert!(app.hidden_reasoning.is_empty());
+        // A fresh session resets the presentation overrides (display-only);
+        // visibility is never a permanent state, changeable at any time.
+        assert!(app.reasoning_override.is_none());
+        assert!(app.tool_override.is_none());
         app.flush_pending();
         let text = rendered_text(&app).join("\n");
         assert!(!text.contains("old partial answer"));
@@ -3868,24 +3813,36 @@ table_sep = { fg = "gray" }
                 .any(|line| line.kind == LineKind::Reasoning)
         );
 
+        // Collapse is display-only: the presentation hides the reasoning
+        // behind its placeholder, while the logged truth retains it.
         app.set_collapse_reasoning(true);
         assert!(app.can_reveal_reasoning());
         assert!(
-            !app.lines
+            !app.presented_rows()
                 .iter()
-                .any(|line| line.kind == LineKind::Reasoning)
+                .any(|line| line.kind == LineKind::Reasoning),
+            "collapse hides reasoning in the presentation"
+        );
+        assert!(
+            app.presented_rows()
+                .iter()
+                .any(|line| line.kind == LineKind::Placeholder),
+            "collapse leaves its placeholder in the presentation"
         );
         assert!(
             app.lines
                 .iter()
-                .any(|line| line.kind == LineKind::Placeholder)
+                .any(|line| line.kind == LineKind::Reasoning),
+            "everything is always logged either way"
         );
 
+        // Reveal re-presents the logged reasoning.
         app.set_collapse_reasoning(false);
         assert!(
-            app.lines
+            app.presented_rows()
                 .iter()
-                .any(|line| line.kind == LineKind::Reasoning)
+                .any(|line| line.kind == LineKind::Reasoning),
+            "reveal restores the reasoning in the presentation"
         );
     }
 
@@ -3904,29 +3861,44 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Finished {
             message: "done".into(),
         });
-        let original: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
-        let visible: Vec<_> = app
-            .lines
+        // Collapse is display-only: answers, tools, and notices stay presented
+        // while reasoning collapses behind its placeholder; reveal re-presents
+        // everything. The logged truth (`app.lines`) is retained either way.
+        let logged: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
+        let non_reasoning: Vec<_> = app
+            .presented_rows()
             .iter()
-            .filter(|row| row.kind != LineKind::Reasoning)
+            .filter(|row| row.kind != LineKind::Reasoning && row.kind != LineKind::Placeholder)
             .map(|row| row.line.to_string())
             .collect();
         app.set_collapse_reasoning(true);
         assert_eq!(
-            app.lines
+            app.presented_rows()
                 .iter()
                 .filter(|row| row.kind != LineKind::Placeholder)
                 .map(|row| row.line.to_string())
                 .collect::<Vec<_>>(),
-            visible
+            non_reasoning
         );
-        app.set_collapse_reasoning(false);
+        assert!(
+            app.presented_rows()
+                .iter()
+                .any(|row| row.kind == LineKind::Placeholder),
+            "reasoning collapses behind its placeholder in the presentation"
+        );
         assert_eq!(
             app.lines
                 .iter()
                 .map(|row| row.line.to_string())
                 .collect::<Vec<_>>(),
-            original
+            logged,
+            "the logged truth is unchanged by a display-only collapse"
+        );
+        app.set_collapse_reasoning(false);
+        assert_eq!(
+            presented_text(&app),
+            logged,
+            "reveal re-presents the whole logged transcript"
         );
     }
 
@@ -4487,6 +4459,16 @@ table_sep = { fg = "gray" }
         app.lines.iter().map(|line| line.line.to_string()).collect()
     }
 
+    /// The text the transcript *presents* for display (visibility-mode and
+    /// override-filtered). Visibility is strictly display-only: `rendered_text`
+    /// is the always-logged truth, this is what the user sees at any point.
+    fn presented_text(app: &App) -> Vec<String> {
+        app.presented_rows()
+            .iter()
+            .map(|line| line.line.to_string())
+            .collect()
+    }
+
     /// The rendered text with the thinking-edge prefixes stripped, so text
     /// assertions compare content rather than decoration.
     fn text_without_edges(rows: &[String]) -> String {
@@ -4695,10 +4677,23 @@ table_sep = { fg = "gray" }
         ));
         app.lines.push(reasoning("second"));
         app.set_collapse_reasoning(true);
-        // Reasoning rows carry the two-cell edge; the placeholder too.
-        assert!(app.lines.iter().all(|row| row.line.width() <= 7));
+        // Collapse is display-only: the presented placeholder stands in for the
+        // collapsed reasoning and fits the current narrow width; the logged
+        // truth retains its reasoning rows regardless of the presentation.
+        assert!(
+            app.presented_rows().iter().all(|row| row.line.width() <= 7),
+            "the collapsed placeholder fits the current width"
+        );
+        assert!(
+            app.lines.iter().any(|row| row.kind == LineKind::Reasoning),
+            "everything is always logged either way"
+        );
         app.set_collapse_reasoning(false);
-        assert_eq!(text_without_edges(&rendered_text(&app)), "firstmidsecond");
+        assert_eq!(
+            text_without_edges(&presented_text(&app)),
+            "firstmidsecond",
+            "reveal re-presents the whole logged transcript"
+        );
     }
 
     #[test]
