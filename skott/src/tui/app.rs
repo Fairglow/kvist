@@ -1114,10 +1114,12 @@ impl App {
         }
         // The first content row is frame row TRANSCRIPT_FIRST_CONTENT_ROW, so a
         // press maps to the presented row at `row - that + scroll`.
-        let presented_row = usize::from(row)
-            .saturating_sub(usize::from(TRANSCRIPT_FIRST_CONTENT_ROW))
-            .checked_add(usize::from(self.scroll))
-            .unwrap_or(usize::MAX);
+        // The subtraction never underflows (the press is on the transcript, per
+        // the guard above); the addition saturates at usize::MAX on overflow,
+        // which the `presented_row >= presented.len()` guard below treats as off
+        // the presented rows (not on a region).
+        let presented_row = (usize::from(row) - usize::from(TRANSCRIPT_FIRST_CONTENT_ROW))
+            .saturating_add(usize::from(self.scroll));
         // A double-click: the previous press landed at the same position within
         // the short interval.
         let double = match self.last_click {
@@ -2839,7 +2841,6 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// The dim placeholder lines shown where thinking has been collapsed.
-
 fn collapse_placeholder_text() -> &'static str {
     "▸ thinking hidden — press T to reveal"
 }
