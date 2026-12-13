@@ -316,7 +316,8 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("  PageUp / PageDown scroll the transcript"),
         Line::from("  Ctrl+Home / Ctrl+End jump to the beginning / end (also in replay)"),
         Line::from("  Ctrl+L           clear the transcript"),
-        Line::from("  Ctrl+T           collapse/reveal reasoning in the transcript"),
+        Line::from("  Ctrl+T           collapse/reveal the reasoning regions"),
+        Line::from("  Double-click      toggles expand/collapse of a region"),
         Line::from("  Ctrl+S           cycle through all available UI themes"),
         Line::from("  Esc              open the menu (New session / History / Theme / Quit)"),
         Line::from("  Ctrl+H           toggle this help"),
@@ -344,13 +345,26 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("  when the context is flat or was just rolled back by a"),
         Line::from("  compaction, so the number is honest"),
         Line::from(""),
+        Line::from("  Transcript regions (reasoning, tool output) are"),
+        Line::from("  presented by a visibility mode, display-only:"),
+        Line::from("  auto-compact (default) keeps the latest region open"),
+        Line::from("  until a newer one arrives, then collapses any prior"),
+        Line::from("  collapsed (never shown unless expanded), expanded"),
+        Line::from("  (always shown unless collapsed), hidden (never"),
+        Line::from("  presented, not even a placeholder). Everything is"),
+        Line::from("  always logged either way; a region's state can be"),
+        Line::from("  changed at any time. Double-click a region to toggle"),
+        Line::from("  its expand/collapse."),
+        Line::from(""),
         Line::from("  Compaction keeps the model's context bounded by rolling"),
         Line::from("  complete tool groups into a lossy, nonbinding summary."),
         Line::from("  Sandboxed tasks have no default run cutoff. Optional"),
         Line::from("  --max-turns, --max-run-secs and --max-run-tokens bound work."),
         Line::from("  Guidance renews turn allowance, not task time/token caps."),
         Line::from("  Private transcripts are bounded and may contain secrets;"),
-        Line::from("  --no-logs disables them. Ctrl+T only hides reasoning."),
+        Line::from("  --no-logs disables them. Visibility is display-only:"),
+        Line::from("  everything is logged either way; Ctrl+T hides only"),
+        Line::from("  the reasoning in the presentation."),
         Line::from(match app.execution_scope {
             crate::session_log::ExecutionScope::SandboxedWorkspace => {
                 "  Sandboxed tools deny network."
@@ -1103,10 +1117,15 @@ mod tests {
         app.config_path = Some(PathBuf::from(
             "/opt/very/deep/llama/server/path/with/a/long/skott.toml",
         ));
+        // The help content is taller than the first page, so scroll one page
+        // down to reveal the wrapped path tail inside the box.
+        app.scroll_down(1);
         let text = buffer_text(&draw(&app));
         // The path is far longer than the inner width; with soft wrapping its
         // tail stays visible inside the box instead of being truncated.
         assert!(text.contains("skott.toml"), "wrapped tail missing:\n{text}");
+        // Every rendered line stays inside the border width: soft wrapping,
+        // never truncation.
         for line in text.lines() {
             assert!(line.chars().count() <= 40, "line overflows: {line:?}");
         }
@@ -1119,10 +1138,19 @@ mod tests {
         app.config_path = Some(PathBuf::from(
             "/opt/very/deep/llama/server/path/with/a/long/skott.toml",
         ));
-        for _ in 0..20 {
+        // The help content is taller than the transcript box, so scrolling
+        // down must reach its wrapped bottom. Scroll until the bottom line is
+        // visible, robust to any growth of the documented content.
+        let mut reached = false;
+        for _ in 0..80 {
             app.scroll_down(1);
+            if buffer_text(&draw(&app)).contains("Writes: working directory only.") {
+                reached = true;
+                break;
+            }
         }
         let text = buffer_text(&draw(&app));
+        assert!(reached, "wrapped bottom not reachable:\n{text}");
         assert!(app.help_scroll > 0, "help scrolled");
         assert!(
             text.contains("Writes: working directory only."),
