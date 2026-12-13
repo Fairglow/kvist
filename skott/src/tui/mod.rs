@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event as CrosstermEvent, KeyEventKind,
-    MouseEventKind,
+    MouseButton, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -954,6 +954,16 @@ fn run_ui<M: std::io::Write>(
                 }
                 CrosstermEvent::Mouse(mouse) if mouse.kind == MouseEventKind::ScrollDown => {
                     app.scroll_down(3);
+                }
+                // A double-click on a transcript region toggles its
+                // expand/collapse (display-only). Crossterm reports no built-in
+                // double-click, so two left-button presses at the same position
+                // within a short interval are read as one; the app records each
+                // press and toggles on the second at the same spot.
+                CrosstermEvent::Mouse(mouse)
+                    if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
+                {
+                    app.handle_transcript_press(mouse.row, mouse.column);
                 }
                 _ => {}
             }

@@ -133,6 +133,16 @@ pub const REASONING_EDGE_CONT: &str = "\u{2502} ";
 const MAX_LINES: usize = 5000;
 /// The braille spinner frames cycled in the header while a turn generates.
 const SPINNER_FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+/// Milliseconds within which two transcript presses at the same position are
+/// read as a double-click toggling the region under them (see
+/// [`Self::handle_transcript_press`]).
+const DOUBLE_CLICK_MS: u128 = 400;
+/// The frame row of the transcript's first presented content row: the header
+/// (one row), the stats bar (one row), and the transcript box's single top
+/// edge (one row) sit above it, so content starts at row 3. Terminal-relative
+/// coordinates map to presented rows from here (see
+/// [`Self::handle_transcript_press`]).
+const TRANSCRIPT_FIRST_CONTENT_ROW: u16 = 3;
 /// Milliseconds per spinner frame; the loop redraws each tick, so this sets the
 /// visible spin rate.
 const SPINNER_FRAME_MS: u128 = 100;
@@ -354,6 +364,12 @@ pub struct App {
     /// Explicit per-class presentation override for tool output, in the same
     /// manner as reasoning. Strictly display-only; changeable at any time.
     tool_override: Option<bool>,
+    /// The last transcript press (row, column, instant), used to detect a
+    /// double-click on a region and toggle its expand/collapse. Crossterm
+    /// reports no built-in double-click, so two presses at the same position
+    /// within a short interval are read as one. Display-only; the state can be
+    /// changed at any time and everything is always logged either way.
+    last_click: Option<(u16, u16, Instant)>,
     /// The active UI theme. Configuration and the `--theme` flag set it at
     /// startup; Ctrl+S cycles it live. Every colour the render layer (and each
     /// transcript row) reads comes from here, so one switch restyles the UI.
@@ -432,6 +448,7 @@ impl App {
             visibility: VisibilityMode::AutoCompact,
             reasoning_override: None,
             tool_override: None,
+            last_click: None,
             theme,
             pending_osc_52: None,
             last_copied_escape: None,
@@ -1021,6 +1038,64 @@ impl App {
             VisibilityMode::AutoCompact => is_latest,
             VisibilityMode::Expanded => true,
             VisibilityMode::Collapsed | VisibilityMode::Hidden => false,
+        }
+    }
+
+    /// Records one transcript press and toggles the region under the cursor on
+    /// a double-click. Crossterm reports no built-in double-click, so two
+    /// presses at the same position within a short interval are read as one:
+    /// the first press only records its position and time, the second at the
+    /// same spot toggles the class of the region it lands on (reasoning or
+    /// tool output) in the presentation — expanded when collapsed, collapsed
+    /// when open. Toggling the reasoning override and the tool override is
+    /// display-only: everything is always logged either way, the state can be
+    /// changed at any time, and only the presentation changes.
+    ///
+    /// `row`/`column` are terminal-relative. The transcript area starts below
+    /// the header (one row) and stats (one row), and its box's single top edge
+    /// consumes one more row, so the first presented content row is at frame
+    /// row 3; the pressed row maps to the presented row at `row - 3 + scroll`.
+    /// Presses above the transcript (header, stats), on the edge, on ordinary
+    /// output, or beyond the presented rows do not toggle; the position record
+    /// is kept so the next press can form a double-click on a region.
+    pub fn handle_transcript_press(&mut self, row: u16, column: u16) {
+        let presented = self.presented_rows();
+        // Above the transcript's first content row (header, stats, and the box
+        // edge) the press is not on a region: record only.
+        if row <= TRANSCRIPT_FIRST_CONTENT_ROW {
+            self.last_click = Some((row, column, Instant::now()));
+            return;
+        }
+        let presented_row = usize::from(row)
+            .saturating_sub(usize::from(TRANSCRIPT_FIRST_CONTENT_ROW) + 1)
+            .checked_add(usize::from(self.scroll))
+            .unwrap_or(usize::MAX);
+        // A double-click: the previous press landed at the same position within
+        // the short interval.
+        let double = match self.last_click {
+            Some((last_row, last_column, instant)) => {
+                last_row == row
+                    && last_column == column
+                    && instant.elapsed().as_millis() <= DOUBLE_CLICK_MS
+            }
+            None => false,
+        };
+        self.last_click = Some((row, column, Instant::now()));
+        if !double || presented_row >= presented.len() {
+            return;
+        }
+        let kind = presented[presented_row].kind;
+        match kind {
+            LineKind::Reasoning => self.set_collapse_reasoning(!self.can_reveal_reasoning()),
+            LineKind::Tool => {
+                // Toggle the tool override in the same manner: expanded when
+                // collapsed, collapsed when open.
+                let current = self.tool_override.unwrap_or(self.mode_keeps_open(true));
+                self.tool_override = Some(!current);
+                self.clamp_scroll();
+                self.follow();
+            }
+            _ => {}
         }
     }
 
