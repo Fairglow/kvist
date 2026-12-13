@@ -780,7 +780,27 @@ pub(crate) fn render_summary(
                     &action,
                 );
             }
-            _ => {}
+            // A prerequisite blocker is exactly the case the user asked to
+            // explain: dependency-ready tasks exist but nothing can progress,
+            // so nothing is really ready. The summary names the cause and the
+            // remediation instead of silently swallowing it.
+            Some(ExecutionBlocker::Prerequisite(detail)) => {
+                issue(
+                    &mut issues,
+                    &path,
+                    &format!(
+                        "Execution unavailable: {}; task progress: {}. If nothing can progress, nothing is really ready.",
+                        brief(&detail),
+                        progress
+                    ),
+                    &doctor,
+                    "Resolve the reported prerequisite before running; `kvist doctor` names the exact cause.",
+                );
+            }
+            // The guard above reports the Policy blocker once; a second
+            // occurrence within the same summary adds nothing.
+            Some(ExecutionBlocker::Policy { .. }) => {}
+            None => {}
         }
         for (task, reason) in &run.contract_holds {
             issue(
