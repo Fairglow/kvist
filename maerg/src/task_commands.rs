@@ -5601,6 +5601,71 @@ impl<'a> TaskRunMode<'a> {
     }
 }
 
+/// Reconciles the execution prerequisites before any task execution: a `task
+/// run` is taken as approval of any action required to perform the requested
+/// run, so vendoring drift is surfaced, fixed, and stated here instead of
+/// being discovered after authoring.
+///
+/// The sanctioned pass (`kvist vendor` semantics) only invokes acquisition when
+/// the lock catalogue is genuinely missing material: a complete native cache
+/// with a drifted receipt is refreshed silently (no acquisition), and missing
+/// material is provisioned through the configured sandbox (never a host
+/// fallback). Every drift found, every fix applied, and the reconciled state
+/// is stated to the user so a ready-looking task cannot silently stall.
+///
+/// Returns the reconciled [`Readiness`]; a readiness that cannot be reconciled
+/// fails closed with an actionable diagnostic naming the exact cause.
+pub(crate) fn pre_run_reconciliation(
+    project_dir: &Path,
+) -> Result<crate::rust_readiness::Readiness> {
+    // The execution prerequisites are exactly what `rust_readiness::inspect`
+    // reports: the pinned toolchain, the executable Rust quality tools, and the
+    // native Cargo cache catalogue a locked build is enforced against (its
+    // receipt bound to the current lock). A legacy directory-export manifest is
+    // not an execution prerequisite, so it is deliberately not checked here.
+    let readiness = crate::rust_readiness::inspect(project_dir)?;
+    if !matches!(
+        readiness,
+        crate::rust_readiness::Readiness::NeedsOfflineAdmission
+    ) {
+        // Nothing drifted and nothing needs admission: state the reconciled
+        // state and proceed without any corrective pass.
+        blad::diagnostic!(
+            "pre-run reconciliation: vendoring and toolchain prerequisites are current; no updates necessary"
+        );
+        return Ok(readiness);
+    }
+    blad::diagnostic!(
+        "pre-run reconciliation: noncanonical locked dependencies require offline Cargo admission; running the sanctioned vendor pass to reconcile"
+    );
+    let sandbox = crate::vendor_command::configured_sandbox(project_dir)?;
+    let report = crate::vendor_command::vendor_project(
+        project_dir,
+        crate::vendor_command::VendorOptions {
+            vendored_dir: None,
+            populate: true,
+            force: false,
+            sandbox,
+        },
+    )
+    .map_err(|source| KvistError::VendoringUnavailable {
+        path: project_dir.to_string_lossy().into_owned(),
+        reason: format!(
+            "pre-run vendoring reconciliation failed: {source}; the task run cannot proceed until the locked dependencies are reconciled; no host fallback was attempted"
+        ),
+    })?;
+    if !report.ready() {
+        return Err(KvistError::VendoringUnavailable {
+            path: project_dir.to_string_lossy().into_owned(),
+            reason: format!(
+                "pre-run vendoring left the project not ready for offline builds: {report}; reconcile the locked dependencies before retrying; no host fallback was attempted"
+            ),
+        });
+    }
+    blad::diagnostic!("pre-run vendoring reconciled: {report}");
+    crate::rust_readiness::inspect(project_dir)
+}
+
 fn run_task_under_lock(
     project_dir: &Path,
     component_path: &Path,
@@ -5610,7 +5675,7 @@ fn run_task_under_lock(
     inherited_lock: Option<&TaskLock>,
     resources: RunResources<'_>,
 ) -> Result<String> {
-    let readiness = crate::rust_readiness::inspect(project_dir)?;
+    let readiness = pre_run_reconciliation(project_dir)?;
     let started = std::time::Instant::now();
     crate::workspace_feed::boundary(serde_json::json!({
         "type":"workspace_task_start","data":public_id,

@@ -285,7 +285,7 @@ fn run_inner(
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
     let config = crate::config::load(project_dir)?;
-    crate::rust_readiness::inspect(project_dir)?;
+    super::pre_run_reconciliation(project_dir)?;
     task_verification_policy(&config)?;
     check_policy_approved(project_dir, &config)?;
     let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
