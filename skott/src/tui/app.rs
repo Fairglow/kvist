@@ -350,6 +350,14 @@ pub struct App {
     /// `AutoCompact`: the latest region stays open until a newer one arrives,
     /// at which point any prior region of the same class is collapsed.
     pub visibility: VisibilityMode,
+    /// Explicit per-class presentation override for reasoning: `Some(true)`
+    /// forces the reasoning regions expanded, `Some(false)` forces them
+    /// collapsed, `None` follows the visibility mode. Strictly display-only;
+    /// the state can be changed at any time and everything is always logged.
+    reasoning_override: Option<bool>,
+    /// Explicit per-class presentation override for tool output, in the same
+    /// manner as reasoning. Strictly display-only; changeable at any time.
+    tool_override: Option<bool>,
     /// The active UI theme. Configuration and the `--theme` flag set it at
     /// startup; Ctrl+S cycles it live. Every colour the render layer (and each
     /// transcript row) reads comes from here, so one switch restyles the UI.
@@ -428,6 +436,8 @@ impl App {
             collapse_reasoning: false,
             hidden_reasoning: Vec::new(),
             visibility: VisibilityMode::AutoCompact,
+            reasoning_override: None,
+            tool_override: None,
             theme,
             pending_osc_52: None,
             last_copied_escape: None,
@@ -997,6 +1007,102 @@ impl App {
     #[allow(dead_code)]
     pub fn can_reveal_reasoning(&self) -> bool {
         self.collapse_reasoning && !self.hidden_reasoning.is_empty()
+    }
+
+    /// The transcript rows presented for display, applying the visibility mode
+    /// to both reasoning and tool output in the same manner. Visibility is
+    /// strictly display-only: `self.lines` remains the always-logged truth and
+    /// is never mutated here, so everything is logged either way and the state
+    /// of any region can be changed at any time.
+    ///
+    /// - `AutoCompact` (default): each class keeps its latest run open; any
+    ///   prior run of the same class is collapsed to a placeholder row (a run
+    ///   is maximal consecutive rows of one class).
+    /// - `Collapsed`: every run of the class is collapsed to a placeholder.
+    /// - `Expanded`: every run is presented as logged.
+    /// - `Hidden`: every run of the class is not presented at all (no
+    ///   placeholder stands in for it), yet remains fully logged.
+    ///
+    /// An explicit per-class override (`reasoning_override`/`tool_override`)
+    /// forces that class expanded (`Some(true)`) or collapsed (`Some(false)`),
+    /// overriding the mode; `None` follows the mode.
+    pub fn presented_rows(&self) -> Vec<ScreenLine> {
+        let mut presented: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
+        let mut index = 0;
+        while index < self.lines.len() {
+            let kind = self.lines[index].kind;
+            if kind != LineKind::Reasoning && kind != LineKind::Tool {
+                presented.push(self.lines[index].clone());
+                index += 1;
+                continue;
+            }
+            // Collect the maximal run of one class starting at `index`.
+            let mut end = index + 1;
+            while end < self.lines.len() && self.lines[end].kind == kind {
+                end += 1;
+            }
+            // A run is the latest one of its class when no newer run of that
+            // same class follows it anywhere later, regardless of intervening
+            // answer or other rows: auto-compact keeps the latest region of
+            // each class open until a newer one of that class arrives.
+            let is_latest = !self.lines.iter().skip(end).any(|line| line.kind == kind);
+            let open = match kind {
+                LineKind::Reasoning => self
+                    .reasoning_override
+                    .unwrap_or(self.mode_keeps_open(LineKind::Reasoning, is_latest)),
+                LineKind::Tool => self
+                    .tool_override
+                    .unwrap_or(self.mode_keeps_open(LineKind::Tool, is_latest)),
+                _ => true,
+            };
+            if open {
+                presented.extend(self.lines[index..end].iter().cloned());
+            } else {
+                presented.extend(self.collapsed_placeholder_rows(kind, is_latest));
+            }
+            index = end;
+        }
+        presented
+    }
+
+    /// Whether the current visibility mode keeps one class's run open: under
+    /// `AutoCompact` only the latest run of the class stays open (a prior run
+    /// is collapsed once a newer one arrives); under `Expanded` every run stays
+    /// open; under `Collapsed` and `Hidden` none does.
+    fn mode_keeps_open(&self, kind: LineKind, is_latest: bool) -> bool {
+        match self.visibility {
+            VisibilityMode::AutoCompact => is_latest,
+            VisibilityMode::Expanded => true,
+            VisibilityMode::Collapsed | VisibilityMode::Hidden => false,
+        }
+    }
+
+    /// The placeholder rows standing in for one collapsed class run at the
+    /// current width and theme: reasoning keeps its thinking placeholder, tool
+    /// output keeps its own, in the same manner. Display-only — the logged rows
+    /// remain in `self.lines` either way.
+    fn collapsed_placeholder_rows(&self, kind: LineKind, is_latest: bool) -> Vec<ScreenLine> {
+        let text = match kind {
+            LineKind::Reasoning => collapse_placeholder_text(),
+            LineKind::Tool => collapsed_tool_placeholder_text(is_latest),
+            _ => collapse_placeholder_text(),
+        };
+        wrap(text, self.content_width())
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                ScreenLine::plain(
+                    text,
+                    self.theme.reasoning_placeholder,
+                    if index == 0 {
+                        LineKind::Placeholder
+                    } else {
+                        LineKind::PlaceholderContinuation
+                    },
+                    self.theme.reasoning_bg,
+                )
+            })
+            .collect()
     }
 
     /// Renders the live stats bar, or an empty string before any progress.
@@ -1680,8 +1786,13 @@ impl App {
     }
 
     /// The scroll offset that views the newest (last) line, i.e. the bottom.
+    /// The scroll offset that views the newest (last) *presented* line, i.e. the
+    /// bottom of what the visibility mode actually shows. Auto-follow and the
+    /// scroll clamp pin to this, so the latest presented content is always at
+    /// the bottom even when prior regions are collapsed; everything remains
+    /// logged in `self.lines` either way.
     fn bottom_offset(&self) -> u16 {
-        self.lines
+        self.presented_rows()
             .len()
             .saturating_sub(self.visible_rows() as usize) as u16
     }
@@ -2651,6 +2762,19 @@ fn collapse_placeholder_rows(width: usize, theme: &Theme) -> Vec<ScreenLine> {
 
 fn collapse_placeholder_text() -> &'static str {
     "▸ thinking hidden — press T to reveal"
+}
+
+/// The placeholder standing in for a collapsed tool-output run, in the same
+/// manner as the thinking placeholder. `is_latest` distinguishes the newest
+/// tool run (still open under auto-compact, so its placeholder explains that
+/// it is collapsed) from an older one already superseded. Display-only: the
+/// logged tool rows remain in the transcript either way.
+fn collapsed_tool_placeholder_text(is_latest: bool) -> &'static str {
+    if is_latest {
+        "▸ tool output hidden — expand to show it"
+    } else {
+        "▸ older tool output collapsed"
+    }
 }
 
 /// Estimates seconds until the live context reaches `context_limit`, forecast

@@ -201,8 +201,13 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
     // The panel's single top edge consumes no columns; the full width is the
     // inner content every transcript row's background must fill.
     let inner_width = usize::from(area.width.max(1));
-    let lines: Vec<Line> = app
-        .lines
+    // The transcript presents the visibility-mode-filtered rows (reasoning and
+    // tool output collapse/expand per the mode and any per-class override).
+    // Visibility is strictly display-only: `app.lines` stays the always-logged
+    // truth, so everything is logged either way and the title count below is
+    // the honest logged count.
+    let presented = app.presented_rows();
+    let lines: Vec<Line> = presented
         .iter()
         .map(|screen_line| full_width_line(&screen_line.line, screen_line.bg, inner_width))
         .collect();
@@ -231,7 +236,7 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
         &edge,
         Rect::new(area.left(), area.top(), inner_width as u16, 1),
     );
-    render_transcript_scrollbar(f, app, area, app.lines.len(), usize::from(app.scroll));
+    render_transcript_scrollbar(f, app, area, presented.len(), usize::from(app.scroll));
 }
 
 fn render_transcript_scrollbar(
