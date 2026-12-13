@@ -2959,8 +2959,16 @@ fn compiler_crash_cause(result: &ExecutionResult) -> Option<&'static str> {
         if command.split_ascii_whitespace().next() != Some("/rust/runtime/bin/rustc") {
             return None;
         }
+        // A compiler crash is a transient environment failure, not a project
+        // verdict. SIGSEGV is the classic rustc/LLVM stack exhaustion, whose
+        // known remedy is a larger compiler thread stack via RUST_MIN_STACK;
+        // naming it makes the diagnostic actionable rather than merely a signal
+        // report. SIGABRT (for example an OOM abort) is reported as a crash
+        // without that specific remedy.
         match signal {
-            nix::libc::SIGSEGV => Some("rustc terminated by SIGSEGV (compiler crash)"),
+            nix::libc::SIGSEGV => Some(
+                "rustc terminated by SIGSEGV (compiler crash); this usually indicates                  compiler stack exhaustion - retry once from a clean scratch, and if it                  recurs raise the compiler thread stack with RUST_MIN_STACK (e.g. 16777216)",
+            ),
             nix::libc::SIGABRT => Some("rustc terminated by SIGABRT (compiler crash)"),
             _ => None,
         }
@@ -4469,9 +4477,12 @@ mod tests {
                 "/rust/runtime/bin/rustc --crate-name fixture",
             )
             .into_bytes();
-        assert_eq!(
-            compiler_crash_cause(&result),
-            Some("rustc terminated by SIGSEGV (compiler crash)")
+        assert!(
+            compiler_crash_cause(&result).is_some_and(|cause| {
+                cause.contains("rustc terminated by SIGSEGV (compiler crash)")
+                    && cause.contains("RUST_MIN_STACK")
+            }),
+            "the SIGSEGV crash cause names the RUST_MIN_STACK remedy"
         );
         result.timed_out = true;
         assert_eq!(compiler_crash_cause(&result), None);
