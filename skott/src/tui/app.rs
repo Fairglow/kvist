@@ -60,6 +60,17 @@ pub enum VisibilityMode {
     Hidden,
 }
 
+/// The presentation decision for one transcript region run: present the
+/// logged rows (`Open`), present the placeholder standing in for the run
+/// (`Collapsed`), or present nothing at all yet keep the run logged
+/// (`Hidden`). Strictly display-only; everything is always logged either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModeDecision {
+    Open,
+    Collapsed,
+    Hidden,
+}
+
 /// A single pre-wrapped, styled transcript row.
 ///
 /// A row holds one or more styled spans so Markdown inline formatting
@@ -950,10 +961,12 @@ impl App {
     /// way and the state can be changed at any time. The presentation layer
     /// (`presented_rows`) applies it; reveal re-presents the logged reasoning.
     pub fn set_collapse_reasoning(&mut self, collapse: bool) {
-        let current = self
-            .reasoning_override
-            .map(|open| !open)
-            .unwrap_or_else(|| !self.mode_keeps_open(true));
+        // The current presentation state: the override forces it (collapsed
+        // when `Some(false)`), or the mode decides (collapsed when not open).
+        let current = match self.reasoning_override {
+            Some(open) => !open,
+            None => self.mode_decision(true) != ModeDecision::Open,
+        };
         if collapse == current {
             return;
         }
@@ -967,9 +980,10 @@ impl App {
     /// override is set and the mode keeps reasoning collapsed. Display-only —
     /// the logged reasoning is always retained either way.
     pub fn can_reveal_reasoning(&self) -> bool {
-        self.reasoning_override
-            .map(|open| !open)
-            .unwrap_or_else(|| !self.mode_keeps_open(true))
+        match self.reasoning_override {
+            Some(open) => !open,
+            None => self.mode_decision(true) != ModeDecision::Open,
+        }
     }
 
     /// The transcript rows presented for display, applying the visibility mode
@@ -1009,35 +1023,66 @@ impl App {
             // answer or other rows: auto-compact keeps the latest region of
             // each class open until a newer one of that class arrives.
             let is_latest = !self.lines.iter().skip(end).any(|line| line.kind == kind);
-            let open = match kind {
+            // The class's presentation decision: an explicit override forces
+            // open (`Some(true)`) or collapsed (`Some(false)`); otherwise the
+            // mode decides. Open presents the logged rows, collapsed presents
+            // the placeholder standing in for the run, hidden presents nothing
+            // at all (not even a placeholder) yet the run stays logged.
+            let decision = match kind {
                 LineKind::Reasoning => self
                     .reasoning_override
-                    .unwrap_or(self.mode_keeps_open(is_latest)),
+                    .map(|open| {
+                        if open {
+                            ModeDecision::Open
+                        } else {
+                            ModeDecision::Collapsed
+                        }
+                    })
+                    .unwrap_or(self.mode_decision(is_latest)),
                 LineKind::Tool => self
                     .tool_override
-                    .unwrap_or(self.mode_keeps_open(is_latest)),
-                _ => true,
+                    .map(|open| {
+                        if open {
+                            ModeDecision::Open
+                        } else {
+                            ModeDecision::Collapsed
+                        }
+                    })
+                    .unwrap_or(self.mode_decision(is_latest)),
+                _ => ModeDecision::Open,
             };
-            if open {
-                presented.extend(self.lines[index..end].iter().cloned());
-            } else {
-                presented.extend(self.collapsed_placeholder_rows(kind, is_latest));
+            match decision {
+                ModeDecision::Open => presented.extend(self.lines[index..end].iter().cloned()),
+                ModeDecision::Collapsed => {
+                    presented.extend(self.collapsed_placeholder_rows(kind, is_latest));
+                }
+                ModeDecision::Hidden => {}
             }
             index = end;
         }
         presented
     }
 
-    /// Whether the current visibility mode keeps one class's run open: under
-    /// `AutoCompact` only the latest run of the class stays open (a prior run
-    /// is collapsed once a newer one arrives); under `Expanded` every run stays
-    /// open; under `Collapsed` and `Hidden` none does. The semantics are
-    /// identical for reasoning and tool output, in the same manner for both.
-    fn mode_keeps_open(&self, is_latest: bool) -> bool {
+    /// The presentation decision for one class's run under the current
+    /// visibility mode: under `AutoCompact` only the latest run stays open (a
+    /// prior run collapses behind its placeholder once a newer one arrives);
+    /// under `Expanded` every run stays open; under `Collapsed` every run
+    /// collapses behind its placeholder; under `Hidden` every run is not
+    /// presented at all (not even a placeholder), yet remains logged. The
+    /// semantics are identical for reasoning and tool output, in the same
+    /// manner for both.
+    fn mode_decision(&self, is_latest: bool) -> ModeDecision {
         match self.visibility {
-            VisibilityMode::AutoCompact => is_latest,
-            VisibilityMode::Expanded => true,
-            VisibilityMode::Collapsed | VisibilityMode::Hidden => false,
+            VisibilityMode::AutoCompact => {
+                if is_latest {
+                    ModeDecision::Open
+                } else {
+                    ModeDecision::Collapsed
+                }
+            }
+            VisibilityMode::Expanded => ModeDecision::Open,
+            VisibilityMode::Collapsed => ModeDecision::Collapsed,
+            VisibilityMode::Hidden => ModeDecision::Hidden,
         }
     }
 
@@ -1060,14 +1105,17 @@ impl App {
     /// is kept so the next press can form a double-click on a region.
     pub fn handle_transcript_press(&mut self, row: u16, column: u16) {
         let presented = self.presented_rows();
-        // Above the transcript's first content row (header, stats, and the box
-        // edge) the press is not on a region: record only.
-        if row <= TRANSCRIPT_FIRST_CONTENT_ROW {
+        // Above the transcript's first content row (the header row, the stats
+        // row, and the box's single top edge) the press is not on a region:
+        // record only.
+        if row < TRANSCRIPT_FIRST_CONTENT_ROW {
             self.last_click = Some((row, column, Instant::now()));
             return;
         }
+        // The first content row is frame row TRANSCRIPT_FIRST_CONTENT_ROW, so a
+        // press maps to the presented row at `row - that + scroll`.
         let presented_row = usize::from(row)
-            .saturating_sub(usize::from(TRANSCRIPT_FIRST_CONTENT_ROW) + 1)
+            .saturating_sub(usize::from(TRANSCRIPT_FIRST_CONTENT_ROW))
             .checked_add(usize::from(self.scroll))
             .unwrap_or(usize::MAX);
         // A double-click: the previous press landed at the same position within
@@ -1080,7 +1128,14 @@ impl App {
             }
             None => false,
         };
-        self.last_click = Some((row, column, Instant::now()));
+        // A recognized double-click consumes the pair: the next press starts a
+        // fresh single press, so a further double-click on the same spot toggles
+        // the region back, as a double-click always does.
+        self.last_click = if double {
+            None
+        } else {
+            Some((row, column, Instant::now()))
+        };
         if !double || presented_row >= presented.len() {
             return;
         }
@@ -1090,10 +1145,31 @@ impl App {
             LineKind::Tool => {
                 // Toggle the tool override in the same manner: expanded when
                 // collapsed, collapsed when open.
-                let current = self.tool_override.unwrap_or(self.mode_keeps_open(true));
+                let current = match self.tool_override {
+                    Some(open) => open,
+                    None => self.mode_decision(true) == ModeDecision::Open,
+                };
                 self.tool_override = Some(!current);
                 self.clamp_scroll();
                 self.follow();
+            }
+            // A collapsed region is presented as its placeholder row, which
+            // stands in for the region it collapsed. Double-clicking the
+            // placeholder toggles that region back, in the same manner: the
+            // class is read from the placeholder's text.
+            LineKind::Placeholder | LineKind::PlaceholderContinuation => {
+                let text = presented[presented_row].line.to_string();
+                if text.contains("thinking hidden") {
+                    self.set_collapse_reasoning(!self.can_reveal_reasoning());
+                } else if text.contains("tool output") {
+                    let current = match self.tool_override {
+                        Some(open) => open,
+                        None => self.mode_decision(true) == ModeDecision::Open,
+                    };
+                    self.tool_override = Some(!current);
+                    self.clamp_scroll();
+                    self.follow();
+                }
             }
             _ => {}
         }
@@ -2893,7 +2969,7 @@ fn bargraph(fraction: f64, width: u16) -> String {
 mod tests {
     use super::{
         App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, Overlay, REASONING_EDGE_CONT,
-        REASONING_EDGE_FIRST, ScreenLine, Style, format_number, wrap,
+        REASONING_EDGE_FIRST, ScreenLine, Style, VisibilityMode, format_number, wrap,
     };
     use crate::blocks::next_block_end;
     use crate::session::Event;
@@ -2957,6 +3033,216 @@ mod tests {
 
     fn editor_text(app: &App) -> String {
         app.editor.lines().join("\n")
+    }
+
+    #[test]
+    fn auto_compact_keeps_the_latest_reasoning_open_and_collapses_a_prior() {
+        // Two reasoning runs separated by an answer: under the default
+        // auto-compact the latest reasoning stays open, the prior is collapsed.
+        let mut app = clean_app();
+        app.push_event(Event::Reasoning("first reason".to_owned()));
+        // The trailing blank line flushes the answer into the transcript, so
+        // the two reasoning runs are distinct (separated by an answer row).
+        app.push_event(Event::Text("first answer\n\n".to_owned()));
+        app.push_event(Event::Reasoning("second reason".to_owned()));
+        app.push_event(Event::Text("second answer\n\n".to_owned()));
+        let presented = presented_text(&app);
+        assert!(
+            presented.iter().any(|row| row.contains("second reason")),
+            "the latest reasoning stays open: {presented:?}"
+        );
+        assert!(
+            !presented.iter().any(|row| row.contains("first reason")),
+            "a prior reasoning is collapsed: {presented:?}"
+        );
+        assert!(
+            presented.iter().any(|row| row.contains("thinking hidden")),
+            "the prior reasoning collapses behind its placeholder: {presented:?}"
+        );
+        // Answers stay presented; everything is always logged either way.
+        assert!(
+            presented.iter().any(|row| row.contains("first answer"))
+                && presented.iter().any(|row| row.contains("second answer")),
+            "answers stay presented: {presented:?}"
+        );
+        assert!(
+            app.lines.iter().any(|row| row.kind == LineKind::Reasoning
+                && row.line.to_string().contains("first reason")),
+            "visibility is display-only: the prior reasoning is still logged"
+        );
+    }
+
+    #[test]
+    fn auto_compact_collapses_a_prior_tool_run_and_keeps_the_latest_open() {
+        // Tool output is treated in the same manner as reasoning: under the
+        // default auto-compact the latest tool run stays open, a prior is
+        // collapsed, and the logged truth is retained either way.
+        let mut app = clean_app();
+        app.push_event(Event::ToolCall {
+            description: "first tool".to_owned(),
+            name: "shell".to_owned(),
+        });
+        app.push_event(Event::Text("an answer".to_owned()));
+        app.push_event(Event::ToolCall {
+            description: "second tool".to_owned(),
+            name: "shell".to_owned(),
+        });
+        let presented = presented_text(&app);
+        assert!(
+            presented.iter().any(|row| row.contains("second tool")),
+            "the latest tool run stays open: {presented:?}"
+        );
+        assert!(
+            !presented.iter().any(|row| row.contains("first tool")),
+            "a prior tool run is collapsed: {presented:?}"
+        );
+        assert!(
+            presented
+                .iter()
+                .any(|row| row.contains("older tool output collapsed")),
+            "the prior tool run collapses behind its placeholder: {presented:?}"
+        );
+        assert!(
+            app.lines.iter().any(
+                |row| row.kind == LineKind::Tool && row.line.to_string().contains("first tool")
+            ),
+            "visibility is display-only: the prior tool run is still logged"
+        );
+    }
+
+    #[test]
+    fn expanded_and_hidden_modes_apply_to_reasoning_and_tool_in_the_same_manner() {
+        // Under Expanded every region of both classes stays open; under Hidden
+        // neither is presented at all (no placeholder), yet everything is
+        // logged either way.
+        let build = |app: &mut App| {
+            app.push_event(Event::Reasoning("a reason".to_owned()));
+            app.push_event(Event::Text("an answer".to_owned()));
+            app.push_event(Event::ToolCall {
+                description: "a tool".to_owned(),
+                name: "shell".to_owned(),
+            });
+        };
+        let mut expanded = clean_app();
+        expanded.visibility = VisibilityMode::Expanded;
+        build(&mut expanded);
+        let presented = presented_text(&expanded);
+        assert!(
+            presented.iter().any(|row| row.contains("a reason"))
+                && presented.iter().any(|row| row.contains("a tool")),
+            "expanded presents both reasoning and tool: {presented:?}"
+        );
+        assert!(
+            !presented
+                .iter()
+                .any(|row| row.contains("hidden") || row.contains("collapsed")),
+            "expanded shows no placeholder: {presented:?}"
+        );
+
+        let mut hidden = clean_app();
+        hidden.visibility = VisibilityMode::Hidden;
+        build(&mut hidden);
+        let presented = presented_text(&hidden);
+        assert!(
+            !presented
+                .iter()
+                .any(|row| row.contains("a reason") || row.contains("a tool")),
+            "hidden presents neither reasoning nor tool: {presented:?}"
+        );
+        assert!(
+            !presented
+                .iter()
+                .any(|row| row.contains("hidden") || row.contains("collapsed")),
+            "hidden shows not even a placeholder: {presented:?}"
+        );
+        assert!(
+            hidden
+                .lines
+                .iter()
+                .any(|row| row.kind == LineKind::Reasoning)
+                && hidden.lines.iter().any(|row| row.kind == LineKind::Tool),
+            "hidden is display-only: reasoning and tool remain logged"
+        );
+    }
+
+    #[test]
+    fn double_click_on_a_region_toggles_its_expand_collapse() {
+        // A transcript press records its position; the second press at the same
+        // spot within a short interval toggles the region under the cursor. The
+        // first press alone does not toggle.
+        let mut app = clean_app();
+        app.push_event(Event::Reasoning("a reason".to_owned()));
+        // The trailing blank line flushes the reasoning into the transcript
+        // (everything is always logged either way), so the reasoning is the
+        // transcript's first presented content row, at frame row
+        // TRANSCRIPT_FIRST_CONTENT_ROW (the header, stats, and the box's
+        // single top edge sit above it).
+        app.push_event(Event::Text("an answer\n\n".to_owned()));
+        let row = super::TRANSCRIPT_FIRST_CONTENT_ROW;
+        let before = presented_text(&app);
+        // A single press records only; it does not toggle.
+        app.handle_transcript_press(row, 0);
+        assert_eq!(
+            presented_text(&app),
+            before,
+            "a single press does not toggle"
+        );
+        // The second press at the same spot toggles the reasoning region: it
+        // collapses behind its placeholder.
+        app.handle_transcript_press(row, 0);
+        let collapsed = presented_text(&app);
+        assert!(
+            !collapsed.iter().any(|row| row.contains("a reason")),
+            "the double-click collapses the reasoning: {collapsed:?}"
+        );
+        assert!(
+            collapsed.iter().any(|row| row.contains("thinking hidden")),
+            "the reasoning collapses behind its placeholder: {collapsed:?}"
+        );
+        // Everything is always logged either way.
+        assert!(
+            app.lines
+                .iter()
+                .any(|row| row.kind == LineKind::Reasoning
+                    && row.line.to_string().contains("a reason")),
+            "visibility is display-only: the reasoning is still logged"
+        );
+        // A second double-click re-presents (toggles back to expanded).
+        app.handle_transcript_press(row, 0);
+        app.handle_transcript_press(row, 0);
+        assert!(
+            presented_text(&app)
+                .iter()
+                .any(|row| row.contains("a reason")),
+            "a further double-click re-presents the reasoning: {:?}",
+            presented_text(&app)
+        );
+    }
+
+    #[test]
+    fn press_on_a_region_outside_the_transcript_does_not_toggle() {
+        // Presses on the header, stats, the box edge, or ordinary output (no
+        // reasoning/tool region under them) do not toggle; the position record
+        // is kept so a later press can form a double-click on a region.
+        let mut app = clean_app();
+        // A note pushes directly into the transcript as ordinary output, so the
+        // transcript holds one Normal row (not pending streaming text).
+        app.push_event(Event::Note("plain output".into()));
+        let before = presented_text(&app);
+        // The header row (frame row 0), the stats row (frame row 1), and the
+        // box's single top edge (frame row 2) are not on a region.
+        app.handle_transcript_press(0, 0);
+        app.handle_transcript_press(2, 0);
+        // The ordinary output row (frame row TRANSCRIPT_FIRST_CONTENT_ROW) is
+        // not a reasoning or tool region, so a double-click there does not
+        // toggle.
+        app.handle_transcript_press(super::TRANSCRIPT_FIRST_CONTENT_ROW, 0);
+        app.handle_transcript_press(super::TRANSCRIPT_FIRST_CONTENT_ROW, 0);
+        assert_eq!(
+            presented_text(&app),
+            before,
+            "presses outside a region do not toggle"
+        );
     }
 
     #[test]
