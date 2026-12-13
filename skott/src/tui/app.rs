@@ -33,6 +33,31 @@ pub enum LineKind {
     Placeholder,
     /// A wrapped continuation of a placeholder, not a separate hidden run.
     PlaceholderContinuation,
+    /// A tool output row (tool call notice or tool result notice), a
+    /// presentational region like reasoning: it can be collapsed, expanded,
+    /// or hidden by the visibility mode, and everything is always logged
+    /// either way.
+    Tool,
+}
+
+/// The presentation visibility mode of transcript regions (reasoning and
+/// tool output). Visibility is strictly display-only: everything is always
+/// logged either way, and the state of any region can be changed at any time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VisibilityMode {
+    /// Keep the latest region open until there is a newer one, at which
+    /// point any prior region of the same class is collapsed. The default.
+    #[default]
+    AutoCompact,
+    /// A region is never visible unless explicitly expanded (Ctrl+T for
+    /// reasoning, a double-click on the region for any region).
+    Collapsed,
+    /// A region is always visible unless explicitly collapsed.
+    Expanded,
+    /// A region is never presented at all: not even a collapsed placeholder
+    /// stands in for it. It remains fully logged; the mode can still be
+    /// changed at any time, so hidden is display-only, not permanent.
+    Hidden,
 }
 
 /// A single pre-wrapped, styled transcript row.
@@ -319,6 +344,12 @@ pub struct App {
     pub collapse_reasoning: bool,
     /// Reasoning lines removed by a collapse, restored on reveal, in order.
     hidden_reasoning: Vec<Vec<ScreenLine>>,
+    /// The presentation visibility mode of transcript regions (reasoning and
+    /// tool output). Strictly display-only: everything is always logged either
+    /// way, and the state of any region can be changed at any time. Defaults to
+    /// `AutoCompact`: the latest region stays open until a newer one arrives,
+    /// at which point any prior region of the same class is collapsed.
+    pub visibility: VisibilityMode,
     /// The active UI theme. Configuration and the `--theme` flag set it at
     /// startup; Ctrl+S cycles it live. Every colour the render layer (and each
     /// transcript row) reads comes from here, so one switch restyles the UI.
@@ -396,6 +427,7 @@ impl App {
             last_growth: None,
             collapse_reasoning: false,
             hidden_reasoning: Vec::new(),
+            visibility: VisibilityMode::AutoCompact,
             theme,
             pending_osc_52: None,
             last_copied_escape: None,
@@ -613,7 +645,7 @@ impl App {
             Event::ToolCall { description, .. } => {
                 self.flush_pending();
                 self.status = "running tool".to_owned();
-                self.note(self.theme.info, &format!("→ tool: {description}"));
+                self.note_tool(self.theme.info, &format!("→ tool: {description}"));
             }
             Event::ToolResult {
                 description,
@@ -632,7 +664,7 @@ impl App {
                     ("✓", "finished")
                 };
                 self.status = format!("tool {state}");
-                self.note(
+                self.note_tool(
                     style,
                     &format!(
                         "{mark} tool {} {state}",
@@ -1669,6 +1701,21 @@ impl App {
 
     fn note(&mut self, color: Color, text: &str) {
         self.push_wrapped(color, text);
+    }
+
+    /// Pushes one tool-output notice row and classifies it as the tool region.
+    /// Presentation of regions (auto-compact, collapsed, expanded, hidden) is
+    /// applied at render time from `visibility` and the per-region toggles, so
+    /// everything stays logged in the transcript either way — visibility is
+    /// strictly display-only.
+    fn note_tool(&mut self, color: Color, text: &str) {
+        let before = self.lines.len();
+        self.push_wrapped(color, text);
+        // Classify exactly the rows this notice pushed as the tool region;
+        // earlier rows keep their classification.
+        for line in &mut self.lines[before..] {
+            line.kind = LineKind::Tool;
+        }
     }
 
     pub(super) fn push_diagnostic(&mut self, text: &str) {
