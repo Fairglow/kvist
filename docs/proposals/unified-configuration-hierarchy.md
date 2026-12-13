@@ -145,7 +145,8 @@ kind = "auto"
 
 [sandbox]
 schema_version = 1
-runner = "/usr/local/bin/galla-runner"
+# Operator-selected runner; never a system-wide /usr/local/bin path.
+runner = "/home/operator/.kvist/bin/galla"
 backend = "/usr/bin/bwrap"
 network = "deny"
 

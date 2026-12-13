@@ -288,8 +288,23 @@ impl Default for SandboxPaths {
 
 impl SandboxPaths {
     /// The default sandbox runner path when not configured.
-    /// Checks standard installation locations in order.
+    ///
+    /// No hardcoded system installation path is consulted: a system-wide
+    /// `/usr/local/bin/galla` is not an approved location and must not be
+    /// silently selected. Resolution order is the explicit environment
+    /// override (`KVIST_GALLA`), then the user-specific Kvist installation
+    /// location (`$HOME/.kvist/bin/galla`), then the current build's sibling,
+    /// then the local build directories. When none exists the returned path
+    /// does not exist, so the caller fails closed with an actionable error
+    /// instead of executing against an uninstalled runner.
     pub fn default_runner() -> PathBuf {
+        // Explicit operator-selected runner override.
+        if let Some(path) = std::env::var_os("KVIST_GALLA") {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                return path;
+            }
+        }
         // User-specific Kvist installation location
         if let Some(home) = std::env::var_os("HOME") {
             let user_runner = PathBuf::from(home).join(".kvist/bin/galla");
@@ -297,8 +312,32 @@ impl SandboxPaths {
                 return user_runner;
             }
         }
-        // System-wide installation location
-        PathBuf::from("/usr/local/bin/galla")
+        // The current build's sibling installation (same target directory).
+        if let Some(path) = std::env::current_exe().ok().and_then(|executable| {
+            executable
+                .parent()
+                .and_then(Path::parent)
+                .map(|directory| directory.join("galla"))
+        }) && path.is_file()
+        {
+            return path;
+        }
+        // Local build directories, in the documented order.
+        let mut roots = Vec::new();
+        if let Some(path) = std::env::var_os("CARGO_TARGET_DIR") {
+            roots.push(PathBuf::from(path));
+        }
+        roots.push(
+            std::env::var_os("CARGO_MANIFEST_DIR")
+                .map(|dir| PathBuf::from(dir).join("../target"))
+                .unwrap_or_else(|| PathBuf::from("target")),
+        );
+        roots.push(PathBuf::from("/opt/target"));
+        roots
+            .iter()
+            .flat_map(|root| ["debug", "release"].map(|profile| root.join(profile).join("galla")))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| PathBuf::from("galla"))
     }
 
     /// The default Bubblewrap backend path when not configured.

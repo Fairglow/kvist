@@ -156,10 +156,8 @@ fn runner() -> PathBuf {
             return user_runner;
         }
     }
-    let system_runner = PathBuf::from("/usr/local/bin/galla");
-    if system_runner.is_file() {
-        return system_runner;
-    }
+    // No system-wide installation path is consulted: /usr/local/bin is not an
+    // approved location for our binaries (resolution fails closed instead).
     // Fall back to build directories
     let mut roots = Vec::new();
     if let Some(path) = std::env::var_os("CARGO_TARGET_DIR") {

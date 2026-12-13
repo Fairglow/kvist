@@ -150,7 +150,9 @@ Install the binary outside the checkout at the absolute path configured in
 
 ```toml
 [sandbox]
-runner = "/usr/local/bin/galla"
+# Operator-selected absolute path outside the checkout; never a system-wide
+# /usr/local/bin location. The user-specific Kvist installation is the default.
+runner = "/home/stefan/.kvist/bin/galla"
 ```
 
 Maerg validates the installed runner's identity and uses descriptor-bound Linux

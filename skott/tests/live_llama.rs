@@ -30,7 +30,7 @@ fn real_sandbox_confines_native_files_and_denies_host_network() {
         SandboxPaths {
             runner: std::env::var_os("KVIST_LIVE_GALLA_RUNNER")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/usr/local/bin/galla")),
+                .unwrap_or_else(SandboxPaths::default_runner),
             backend: PathBuf::from("/usr/bin/bwrap"),
         },
         workspace.clone(),
@@ -173,7 +173,7 @@ fn live_llama_reads_edits_and_verifies_inside_the_real_sandbox() {
     let sandbox = SandboxPaths {
         runner: std::env::var_os("KVIST_LIVE_GALLA_RUNNER")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/usr/local/bin/galla")),
+            .unwrap_or_else(SandboxPaths::default_runner),
         backend: PathBuf::from("/usr/bin/bwrap"),
     };
     let registry = ToolRegistry::resolve(

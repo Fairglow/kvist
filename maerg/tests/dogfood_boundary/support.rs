@@ -72,7 +72,7 @@ pub fn find_galla_runner() -> Result<PathBuf, String> {
          - PATH: {:?}\n\n\
          Please either:\n\
          1. Build it locally: cd /workspace && cargo build -p galla --bin galla\n\
-         2. Install it: sudo install -D -m 755 target/release/galla /usr/local/bin/galla\n\
+         2. Install it: install -D -m 755 target/release/galla ~/.kvist/bin/galla\n\
          3. Set KVIST_GALLA_TEST_BIN=/path/to/galla",
         debug_path.display(),
         release_path.display(),
