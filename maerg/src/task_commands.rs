@@ -1133,6 +1133,59 @@ impl TaskLock {
         Ok(true)
     }
 
+    /// Quarantine-and-revalidate removal of one non-lock residue file (an
+    /// atomic temporary file or quarantine leftover a crashed task left
+    /// behind). Returns `true` when the file was removed.
+    ///
+    /// This closes the same TOCTOU window as [`Self::remove_stale_lock_for_clean`]:
+    /// the file is quarantined under a unique nonce name, re-read, and only
+    /// then removed. If the quarantined file is now a valid live lock record,
+    /// or its content changed while it was being quarantined (a new task wrote
+    /// it), the quarantine is restored and the removal is refused. Real `.lock`
+    /// files and directories are never handled here; the lock path owns those.
+    pub(crate) fn remove_stale_residue_for_clean(path: &Path) -> Result<bool> {
+        let metadata = fs::symlink_metadata(path).map_err(|source| KvistError::Io {
+            operation: "inspect residue for clean",
+            path: path.to_path_buf(),
+            source,
+        })?;
+        // Only a real non-link regular file; directories and links are never
+        // removed here, and a real `.lock` file is the lock path's concern.
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Ok(false);
+        }
+        if path.extension().and_then(|ext| ext.to_str()) == Some("lock") {
+            return Ok(false);
+        }
+
+        let quarantine = unique_lock_quarantine_path(path)?;
+        fs::rename(path, &quarantine).map_err(|source| KvistError::Io {
+            operation: "quarantine residue for clean",
+            path: path.to_path_buf(),
+            source,
+        })?;
+        sync_lock_directory(path)?;
+
+        // Revalidate: if the quarantined file became a valid live lock record,
+        // refuse removal and restore it. A residue file is not a lock record,
+        // so this protects a live lock that a new task wrote into the slot.
+        let quarantined = fs::read_to_string(&quarantine).unwrap_or_default();
+        if valid_task_lock_record(&quarantined) && lock_owner_appears_live(&quarantined) {
+            return Err(restore_quarantined_lock(
+                path,
+                &quarantine,
+                "clean refused because residue became a live task lock while being quarantined",
+            ));
+        }
+        fs::remove_file(&quarantine).map_err(|source| KvistError::Io {
+            operation: "remove quarantined residue for clean",
+            path: quarantine,
+            source,
+        })?;
+        sync_lock_directory(path)?;
+        Ok(true)
+    }
+
     fn task_lock_path(context: &TaskContext) -> Result<PathBuf> {
         Self::path_for_directories(&context.project_dir, &context.component_dir)
     }

@@ -158,6 +158,38 @@ pub fn clean_stale_dir(dir: &Path) -> Vec<PathBuf> {
             removed.push(entry.path);
         }
     }
+    // A task that crashes between creating its atomic temporary file and
+    // persisting it leaves a `.tmpXXXX`/quarantine residue behind that
+    // `scan_dir` (which only classifies `.lock` files) never sweeps. Clean that
+    // residue too, so the lock directory stays tidy and a leftover temp file is
+    // never mistaken for live lock state. Each residue is removed through the
+    // quarantine-and-revalidate path in
+    // [`crate::task_commands::TaskLock::remove_stale_residue_for_clean`], which
+    // refuses removal if the residue became a live lock while quarantined.
+    removed.extend(clean_residue_dir(dir));
+    removed.sort();
+    removed
+}
+
+/// Removes stale non-lock residue (atomic temporary files and quarantine
+/// leftovers) from one lock directory, returning the removed paths.
+///
+/// A live task's own temporary file is never touched: each candidate is
+/// quarantined and revalidated before removal, and a candidate that is a real
+/// `.lock` file (the lock path's concern), a directory, or a symlink is
+/// skipped. Removal failures are skipped, not fatal.
+pub fn clean_residue_dir(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(true) = crate::task_commands::TaskLock::remove_stale_residue_for_clean(&path) {
+            removed.push(path);
+        }
+    }
+    removed.sort();
     removed
 }
 
@@ -253,11 +285,73 @@ mod tests {
             "stale.lock",
             "schema_version: 1\ntask_id: \"t2\"\npid: 999999\nnonce: bb\n",
         );
+        // A crashed task's atomic temp residue must also be swept.
+        let residue = write_lock(&lock_dir, ".tmpResidue", "partial lock write\n");
 
         let removed = clean_stale_dir(&lock_dir);
 
-        assert_eq!(removed, vec![stale]);
-        assert!(live.exists());
+        assert!(removed.contains(&stale), "stale lock removed: {removed:?}");
+        assert!(
+            removed.contains(&residue),
+            "crashed-task temp residue swept: {removed:?}"
+        );
+        assert!(live.exists(), "live lock never touched");
+        assert!(!residue.exists(), "residue removed");
+    }
+
+    #[test]
+    fn clean_residue_dir_sweeps_temp_and_quarantine_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = lock_dir_in(dir.path());
+
+        // Atomic temp residue and a quarantine leftover from a crashed task.
+        let tmp = write_lock(&lock_dir, ".tmpAbandoned", "partial\n");
+        let quarantine = write_lock(
+            &lock_dir,
+            ".x.lock.clean-quarantine-abc123",
+            "schema_version: 1\nstarted_at: 2026-09-01T00:00:00Z\ntask_id: \"t\"\npid: 999999\nnonce: zz\n",
+        );
+        // A live lock is the lock path's concern and must be skipped by residue clean.
+        let live = write_lock(
+            &lock_dir,
+            "live.lock",
+            &format!(
+                "schema_version: 1\ntask_id: \"t1\"\npid: {}\nnonce: aa\n",
+                std::process::id()
+            ),
+        );
+
+        let removed = clean_residue_dir(&lock_dir);
+
+        assert!(removed.contains(&tmp), "temp residue swept: {removed:?}");
+        assert!(
+            removed.contains(&quarantine),
+            "quarantine leftover swept: {removed:?}"
+        );
+        assert!(live.exists(), "live lock skipped by residue clean");
+        assert!(
+            !removed.contains(&live),
+            "live lock never in residue removal: {removed:?}"
+        );
+    }
+
+    #[test]
+    fn clean_residue_dir_skips_directories_and_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = lock_dir_in(dir.path());
+
+        let sub = lock_dir.join("subdir");
+        fs::create_dir_all(&sub).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&sub, lock_dir.join("link.tmp")).unwrap();
+
+        let removed = clean_residue_dir(&lock_dir);
+
+        assert!(
+            removed.is_empty(),
+            "directories and symlinks never removed: {removed:?}"
+        );
+        assert!(sub.exists());
     }
 
     #[test]
