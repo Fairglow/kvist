@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use skott::file_tools::{FileRequest, execute_file_request};
 use skott::session::ToolExecutor;
+use skott::config::SandboxLimits;
 use skott::{ExecContext, HostExecutor, SandboxExecutor, SandboxPaths, ToolPolicy, ToolRegistry};
 use tempfile::{Builder, TempDir};
 
@@ -79,7 +80,8 @@ fn native_sandbox_discovers_exact_workspace_root_in_an_ordinary_project() {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(SandboxPaths::default_runner),
             backend: SandboxPaths::default_backend(),
-        },
+            limits: SandboxLimits::default(),
+    },
         root,
     );
     for (name, arguments) in [
@@ -133,7 +135,8 @@ fn live_large_files_use_the_actual_sandbox_mutation_and_observation_route() {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(SandboxPaths::default_runner),
             backend: SandboxPaths::default_backend(),
-        },
+            limits: SandboxLimits::default(),
+    },
         root.clone(),
     );
     for (name, arguments, change) in [
@@ -590,7 +593,8 @@ fn executor_rejects_invalid_sandbox_without_writes_and_cancels_before_staging() 
         SandboxPaths {
             runner: root.join("missing-runner"),
             backend: root.join("missing-backend"),
-        },
+            limits: SandboxLimits::default(),
+    },
         root.clone(),
     );
     let intent = ToolIntent {
@@ -920,7 +924,8 @@ fn helper_must_be_regular_nonlink_and_outside_write_scope() {
             SandboxPaths {
                 runner: root.join("missing-runner"),
                 backend: root.join("missing-backend"),
-            },
+                limits: SandboxLimits::default(),
+    },
             root.clone(),
         );
         assert!(
@@ -945,7 +950,9 @@ fn sandbox_build_failure_drops_private_payload_and_rejects_unsupported_read_root
     let backend = infra.join("backend");
     fs::write(&runner, b"fixture runner").unwrap();
     fs::write(&backend, b"fixture backend").unwrap();
-    let sandbox = SandboxPaths { runner, backend };
+    let sandbox = SandboxPaths { runner, backend,
+        limits: SandboxLimits::default(),
+    };
     let policy = ToolPolicy::minimum();
     let argv = vec!["/usr/bin/true".to_owned()];
     for read_root in [infra.clone(), infra.join("missing")] {
@@ -1028,7 +1035,9 @@ fn private_payload_and_helper_are_readonly_hashed_context_files_and_cleaned_afte
     let helper = Path::new(env!("CARGO_BIN_EXE_skott-toerne"));
     let executor = SandboxExecutor::new(
         ToolRegistry::new(ToolPolicy::minimum()).with_file_helper(helper),
-        SandboxPaths { runner, backend },
+        SandboxPaths { runner, backend,
+        limits: SandboxLimits::default(),
+    },
         root.clone(),
     );
     let intent = ToolIntent {
@@ -1080,7 +1089,8 @@ fn failed_spawn_also_removes_private_payload() {
         SandboxPaths {
             runner: infra.join("runner"),
             backend: infra.join("backend"),
-        },
+            limits: SandboxLimits::default(),
+    },
         root.clone(),
     );
     let intent = ToolIntent {
@@ -1611,7 +1621,8 @@ fn partial_search_retains_pages_and_narrowed_sandbox_search_recovers() {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(SandboxPaths::default_runner),
             backend: SandboxPaths::default_backend(),
-        },
+            limits: SandboxLimits::default(),
+    },
         root,
     );
     for (name, arguments, total, limited) in [

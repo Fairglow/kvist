@@ -1,4 +1,5 @@
 use super::*;
+use skott::config::SandboxLimits;
 
 struct MalformedRead;
 impl ToolExecutor for MalformedRead {
@@ -187,7 +188,8 @@ fn assert_runner_prerequisite(runner: PathBuf, root: PathBuf) {
         skott::SandboxPaths {
             runner,
             backend: PathBuf::from("/usr/bin/true"),
-        },
+            limits: SandboxLimits::default(),
+    },
         root,
     );
     let mut session = make_session();

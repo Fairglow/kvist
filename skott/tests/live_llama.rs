@@ -9,6 +9,7 @@ use sav::{
     CancellationToken, ModelMessage, ModelRequest, ModelStreamEvent, ModelTransport,
     ReasoningEffort, ToolChoice, ToolIntent,
 };
+use skott::config::SandboxLimits;
 use skott::{
     AgentSession, ContextManager, Event, EventSink, Model, ModelProvider, RunLimits,
     SandboxExecutor, SandboxPaths, SessionLog, Skott, ToolPolicy, ToolRegistry,
@@ -32,7 +33,8 @@ fn real_sandbox_confines_native_files_and_denies_host_network() {
                 .map(PathBuf::from)
                 .unwrap_or_else(SandboxPaths::default_runner),
             backend: PathBuf::from("/usr/bin/bwrap"),
-        },
+            limits: SandboxLimits::default(),
+    },
         workspace.clone(),
     );
     let invoke = |name: &str, arguments| {
@@ -175,6 +177,7 @@ fn live_llama_reads_edits_and_verifies_inside_the_real_sandbox() {
             .map(PathBuf::from)
             .unwrap_or_else(SandboxPaths::default_runner),
         backend: PathBuf::from("/usr/bin/bwrap"),
+        limits: SandboxLimits::default(),
     };
     let registry = ToolRegistry::resolve(
         ToolPolicy::minimum(),

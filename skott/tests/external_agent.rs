@@ -1,6 +1,7 @@
 use sav::observation::JournalFollower;
 use sav::registry::{Backend, ExternalAgent, ExternalProvider, Profile, ResolvedProfile};
 use skott::external::{ExternalRequest, start};
+use skott::config::SandboxLimits;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -442,6 +443,7 @@ fn copilot_sdk_v4_connects_in_galla_without_inference() {
             .expect("Galla path")
             .into(),
         backend: "/usr/bin/bwrap".into(),
+        limits: SandboxLimits::default(),
     };
     let work = tempfile::tempdir().unwrap();
     let connect = r#"{"jsonrpc":"2.0","id":1,"method":"connect","params":{"supportedTaskKinds":["agent","client","shell"]}}"#;

@@ -275,6 +275,8 @@ pub struct SandboxPaths {
     pub runner: PathBuf,
     /// Path to the Bubblewrap backend executable.
     pub backend: PathBuf,
+    /// The configured per-call execution resource limits.
+    pub limits: SandboxLimits,
 }
 
 impl Default for SandboxPaths {
@@ -282,6 +284,7 @@ impl Default for SandboxPaths {
         SandboxPaths {
             runner: SandboxPaths::default_runner(),
             backend: SandboxPaths::default_backend(),
+            limits: SandboxLimits::default(),
         }
     }
 }
@@ -587,6 +590,68 @@ impl std::ops::Deref for RawModel {
     }
 }
 
+/// The configured per-call execution resource limits.
+///
+/// These carry the exact closed `galla::protocol::Resources` wire shape, so
+/// the configured limits are validated against the runner's safe maxima and
+/// bound into every sandbox request unchanged. Omissions use the built-in
+/// [`crate::sandbox::default_resources`]; an optional field set to `null`
+/// explicitly disables that optional limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxLimits {
+    /// The wall-time bound in milliseconds for one sandbox invocation.
+    pub wall_time_ms: u64,
+    /// The combined stdout/stderr byte bound for one sandbox invocation.
+    pub max_output_bytes: u64,
+    /// The process-count bound observed within one invocation.
+    pub max_processes: u64,
+    /// The open-file descriptor bound (`RLIMIT_NOFILE`) for the sandbox.
+    pub max_files: u64,
+    /// The maximum single-file write size (`RLIMIT_FSIZE`); `None` disables
+    /// the per-file byte bound.
+    pub max_file_bytes: Option<u64>,
+    /// The scratch tmpfs byte bound (`max_scratch_bytes`); always present,
+    /// the wire field is required.
+    pub max_scratch_bytes: u64,
+    /// The native Cargo cache byte bound (`max_cache_bytes`); `None`
+    /// disables the cache size bound.
+    pub max_cache_bytes: Option<u64>,
+}
+
+impl Default for SandboxLimits {
+    fn default() -> Self {
+        SandboxLimits::from(crate::sandbox::default_resources())
+    }
+}
+
+impl From<galla::protocol::Resources> for SandboxLimits {
+    fn from(resources: galla::protocol::Resources) -> Self {
+        SandboxLimits {
+            wall_time_ms: resources.wall_time_ms,
+            max_output_bytes: resources.max_output_bytes,
+            max_processes: resources.max_processes,
+            max_files: resources.max_files,
+            max_file_bytes: resources.max_file_bytes,
+            max_scratch_bytes: resources.max_scratch_bytes,
+            max_cache_bytes: resources.max_cache_bytes,
+        }
+    }
+}
+
+impl From<SandboxLimits> for galla::protocol::Resources {
+    fn from(limits: SandboxLimits) -> Self {
+        galla::protocol::Resources {
+            wall_time_ms: limits.wall_time_ms,
+            max_output_bytes: limits.max_output_bytes,
+            max_processes: limits.max_processes,
+            max_files: limits.max_files,
+            max_file_bytes: limits.max_file_bytes,
+            max_scratch_bytes: limits.max_scratch_bytes,
+            max_cache_bytes: limits.max_cache_bytes,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSandbox {
@@ -594,6 +659,103 @@ struct RawSandbox {
     runner: Option<String>,
     #[serde(default)]
     backend: Option<String>,
+    /// The optional per-call execution limits. Omissions use the built-in
+    /// defaults; a `null` value disables that optional bound. TOML has no
+    /// `null` literal, so omission is the explicit-disable expression for
+    /// the optional fields.
+    #[serde(default)]
+    wall_time_ms: Option<u64>,
+    #[serde(default)]
+    max_output_bytes: Option<u64>,
+    #[serde(default)]
+    max_processes: Option<u64>,
+    #[serde(default)]
+    max_files: Option<u64>,
+    #[serde(default)]
+    max_file_bytes: Option<u64>,
+    #[serde(default)]
+    max_scratch_bytes: Option<u64>,
+    #[serde(default)]
+    max_cache_bytes: Option<u64>,
+}
+
+impl RawSandbox {
+    /// Resolves the configured per-call execution limits, validating each
+    /// configured value against the runner's safe maxima.
+    ///
+    /// Every required limit must be nonzero and no greater than the runner's
+    /// safe maximum; an optional limit may be `null` to explicitly disable
+    /// that bound. The resolution mirrors [`crate::sandbox::default_resources`]
+    /// for omissions, so an unset table is the built-in default.
+    fn limits(&self) -> std::result::Result<SandboxLimits, String> {
+        let defaults = SandboxLimits::default();
+        let mut limits = defaults.clone();
+        for (name, value, maximum, slot) in [
+            (
+                "wall_time_ms",
+                self.wall_time_ms,
+                galla::protocol::MAX_WALL_TIME_MS,
+                &mut limits.wall_time_ms,
+            ),
+            (
+                "max_output_bytes",
+                self.max_output_bytes,
+                galla::protocol::MAX_OUTPUT_BYTES,
+                &mut limits.max_output_bytes,
+            ),
+            (
+                "max_processes",
+                self.max_processes,
+                galla::protocol::MAX_PROCESSES,
+                &mut limits.max_processes,
+            ),
+            (
+                "max_files",
+                self.max_files,
+                galla::protocol::MAX_FILES,
+                &mut limits.max_files,
+            ),
+            (
+                "max_scratch_bytes",
+                self.max_scratch_bytes,
+                galla::protocol::MAX_SCRATCH_BYTES,
+                &mut limits.max_scratch_bytes,
+            ),
+        ] {
+            if let Some(value) = value {
+                if value == 0 || value > maximum {
+                    return Err(format!(
+                        "sandbox limit {name} must be nonzero and no greater than the safe maximum {maximum}"
+                    ));
+                }
+                *slot = value;
+            }
+        }
+        for (name, value, maximum, slot) in [
+            (
+                "max_file_bytes",
+                self.max_file_bytes,
+                galla::protocol::MAX_FILE_BYTES,
+                &mut limits.max_file_bytes,
+            ),
+            (
+                "max_cache_bytes",
+                self.max_cache_bytes,
+                galla::protocol::MAX_CACHE_BYTES,
+                &mut limits.max_cache_bytes,
+            ),
+        ] {
+            if let Some(value) = value {
+                if value == 0 || value > maximum {
+                    return Err(format!(
+                        "sandbox limit {name} must be nonzero and no greater than the safe maximum {maximum}"
+                    ));
+                }
+                *slot = Some(value);
+            }
+        }
+        Ok(limits)
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -937,17 +1099,26 @@ impl Config {
             models,
             tool_policy,
             theme,
-            sandbox: SandboxPaths {
-                runner: raw
-                    .sandbox
-                    .runner
-                    .map(PathBuf::from)
-                    .unwrap_or_else(SandboxPaths::default_runner),
-                backend: raw
-                    .sandbox
-                    .backend
-                    .map(PathBuf::from)
-                    .unwrap_or_else(SandboxPaths::default_backend),
+            sandbox: {
+                let sandbox = &raw.sandbox;
+                SandboxPaths {
+                    runner: sandbox
+                        .runner
+                        .clone()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(SandboxPaths::default_runner),
+                    backend: sandbox
+                        .backend
+                        .clone()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(SandboxPaths::default_backend),
+                    limits: sandbox
+                        .limits()
+                        .map_err(|reason| Error::Config {
+                            path: Some(path.to_string_lossy().into_owned()),
+                            reason,
+                        })?,
+                }
             },
             tool_profiles,
         })
@@ -1369,5 +1540,87 @@ mod input_tests {
             read_configuration_stream(std::io::Cursor::new(bytes), Path::new("config.toml"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn unset_sandbox_table_resolves_the_built_in_default_limits() {
+        let raw = RawSandbox::default();
+        assert_eq!(raw.limits().unwrap(), SandboxLimits::default());
+        assert_eq!(
+            SandboxLimits::default(),
+            SandboxLimits::from(crate::sandbox::default_resources())
+        );
+    }
+
+    #[test]
+    fn configured_limits_are_bounded_and_never_exceed_the_safe_maxima() {
+        let raw = RawSandbox {
+            wall_time_ms: Some(60_000),
+            max_output_bytes: Some(1 << 20),
+            max_processes: Some(512),
+            max_files: Some(256),
+            max_file_bytes: Some(1 << 30),
+            max_scratch_bytes: Some(1 << 31),
+            max_cache_bytes: Some(1 << 32),
+            ..RawSandbox::default()
+        };
+        let limits = raw.limits().unwrap();
+        assert_eq!(limits.wall_time_ms, 60_000);
+        assert_eq!(limits.max_processes, 512);
+        assert_eq!(limits.max_files, 256);
+        assert_eq!(limits.max_file_bytes, Some(1 << 30));
+        assert_eq!(limits.max_cache_bytes, Some(1 << 32));
+        // The wire conversion round-trips exactly.
+        let resources = galla::protocol::Resources::from(limits.clone());
+        assert_eq!(
+            resources,
+            galla::protocol::Resources {
+                wall_time_ms: 60_000,
+                max_output_bytes: 1 << 20,
+                max_processes: 512,
+                max_files: 256,
+                max_file_bytes: Some(1 << 30),
+                max_scratch_bytes: 1 << 31,
+                max_cache_bytes: Some(1 << 32),
+            }
+        );
+    }
+
+    #[test]
+    fn zero_or_oversized_limits_fail_closed_with_an_explicit_reason() {
+        for raw in [
+            RawSandbox {
+                wall_time_ms: Some(0),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_output_bytes: Some(galla::protocol::MAX_OUTPUT_BYTES + 1),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_processes: Some(galla::protocol::MAX_PROCESSES + 1),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_files: Some(galla::protocol::MAX_FILES + 1),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_scratch_bytes: Some(0),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_file_bytes: Some(galla::protocol::MAX_FILE_BYTES + 1),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_cache_bytes: Some(0),
+                ..RawSandbox::default()
+            },
+        ] {
+            let reason = raw.limits().unwrap_err();
+            assert!(reason.contains("must be nonzero"), "{reason}");
+            assert!(reason.contains("safe maximum"), "{reason}");
+        }
     }
 }

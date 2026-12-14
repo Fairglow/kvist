@@ -48,7 +48,9 @@ pub mod tui;
 
 pub use blocks::BlockBuffer;
 pub use cli::{Cli, parse_effort, resolve_config_path};
-pub use config::{Config, DEFAULT_WRITE_ROOT, Model, ModelProvider, SandboxPaths, ToolPolicy};
+pub use config::{
+    Config, DEFAULT_WRITE_ROOT, Model, ModelProvider, SandboxLimits, SandboxPaths, ToolPolicy,
+};
 pub use context::{
     Compaction, ContextManager, DEFAULT_CONTEXT_TOKENS, estimate_messages, estimate_tokens,
 };

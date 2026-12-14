@@ -385,12 +385,15 @@ impl Agent {
                         read_roots: &[],
                         environment: self.launcher.environment.clone(),
                         policy: &self.config.tool_policy,
+                        // The ACP lane keeps its own deliberate output,
+                        // process and file caps for a long session; the
+                        // remaining bounds honor the configured limits.
                         resources: galla::protocol::Resources {
                             wall_time_ms: self.timeout.as_millis() as u64,
                             max_output_bytes: 4 * 1024 * 1024,
                             max_processes: 256,
                             max_files: 512,
-                            ..sandbox::default_resources()
+                            ..galla::protocol::Resources::from(self.config.sandbox.limits.clone())
                         },
                         // The ACP lane launches its own declared executable;
                         // user-installed tool directories are not its concern.

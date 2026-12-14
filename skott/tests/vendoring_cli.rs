@@ -7,6 +7,7 @@ use std::process::{Command, Output, Stdio};
 use sav::{CancellationToken, ToolIntent};
 use serde_json::json;
 use skott::session::ToolExecutor;
+use skott::config::SandboxLimits;
 use skott::{ProfileSetting, SandboxExecutor, SandboxPaths, ToolPolicy, ToolProfile, ToolRegistry};
 
 fn fixture() -> tempfile::TempDir {
@@ -249,7 +250,8 @@ fn local_git_cache_builds_offline_with_private_admin_and_live_roots() {
                     .map(PathBuf::from)
                     .unwrap_or_else(SandboxPaths::default_runner),
                 backend: SandboxPaths::default_backend(),
-            },
+                limits: SandboxLimits::default(),
+    },
             root.clone(),
         );
         let host_admin = fs::read(cache.join(".package-cache")).unwrap();

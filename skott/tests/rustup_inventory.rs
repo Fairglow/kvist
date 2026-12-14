@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use sav::{CancellationToken, ToolIntent};
+use skott::config::SandboxLimits;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use skott::session::ToolExecutor;
@@ -335,7 +336,8 @@ fn skott_discovers_and_uses_all_installed_versions_and_targets_read_only() {
             SandboxPaths {
                 runner: runner(),
                 backend: "/usr/bin/bwrap".into(),
-            },
+                limits: SandboxLimits::default(),
+    },
             workspace.clone(),
         );
         assert_eq!(

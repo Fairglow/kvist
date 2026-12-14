@@ -13,6 +13,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use skott::sandbox;
+use skott::config::SandboxLimits;
 use skott::{
     Config, DEFAULT_WRITE_ROOT, Error, ExecContext, Model, ModelProvider, SandboxExecutor,
     SandboxPaths, ToolExecutor, ToolPolicy, ToolProfile, ToolRegistry, describe_tool_call,
@@ -190,6 +191,59 @@ fn rejects_unknown_top_level_fields() {
     let path = write_config(&dir, &contents);
     let err = Config::load(&path).expect_err("unknown field");
     assert!(matches!(err, Error::Config { .. }));
+}
+
+#[test]
+fn sandbox_limits_table_configures_bounded_limits() {
+    let (_dir, path) = valid_dir(None);
+    let contents = std::fs::read_to_string(&path).unwrap();
+    let contents = contents.replace(
+        "[sandbox]\n# The runner is operator-selected (KVIST_GALLA, $HOME/.kvist/bin/galla, or the\n# local build); no system-wide path is hardcoded in the fixture.\nbackend = \"/usr/bin/bwrap\"",
+        "[sandbox]\nbackend = \"/usr/bin/bwrap\"\nwall_time_ms = 60000\nmax_output_bytes = 4194304\nmax_processes = 512\nmax_files = 256\nmax_file_bytes = 1073741824\nmax_scratch_bytes = 2147483648\nmax_cache_bytes = 4294967296",
+    );
+    write_config(&_dir, &contents);
+    let config = Config::load(&path).expect("config loads");
+    assert_eq!(config.sandbox.limits.wall_time_ms, 60000);
+    assert_eq!(config.sandbox.limits.max_output_bytes, 4194304);
+    assert_eq!(config.sandbox.limits.max_processes, 512);
+    assert_eq!(config.sandbox.limits.max_files, 256);
+    assert_eq!(config.sandbox.limits.max_file_bytes, Some(1073741824));
+    assert_eq!(config.sandbox.limits.max_scratch_bytes, 2147483648);
+    assert_eq!(config.sandbox.limits.max_cache_bytes, Some(4294967296));
+    // Omitted optional fields remain disabled at the built-in default; TOML
+    // has no `null` literal, so omission is the explicit-disable expression.
+    let omitted = contents.replace(
+        "max_file_bytes = 1073741824\nmax_scratch_bytes = 2147483648\nmax_cache_bytes = 4294967296",
+        "",
+    );
+    write_config(&_dir, &omitted);
+    let config = Config::load(&path).expect("config loads");
+    assert_eq!(config.sandbox.limits.max_file_bytes, None);
+    assert_eq!(config.sandbox.limits.max_cache_bytes, None);
+    assert_eq!(config.sandbox.limits.max_scratch_bytes, 1 << 30);
+    assert_eq!(config.sandbox.limits.wall_time_ms, 60000);
+}
+
+#[test]
+fn oversized_or_zero_sandbox_limits_fail_closed_with_a_path_reason() {
+    let (_dir, path) = valid_dir(None);
+    let contents = std::fs::read_to_string(&path).unwrap();
+    for limit in [
+        "wall_time_ms = 0",
+        "max_output_bytes = 268435457",
+        "max_processes = 4097",
+        "max_files = 1048577",
+        "max_file_bytes = 8589934593",
+        "max_cache_bytes = 0",
+    ] {
+        let contents = contents.replace("backend = \"/usr/bin/bwrap\"", &format!("backend = \"/usr/bin/bwrap\"\n{limit}"));
+        write_config(&_dir, &contents);
+        let err = Config::load(&path).expect_err("oversized or zero limit");
+        assert!(matches!(err, Error::Config { .. }), "{err:?}");
+        let described = err.describe();
+        assert!(described.contains("must be nonzero"), "{described}");
+        assert!(described.contains("safe maximum"), "{described}");
+    }
 }
 
 #[test]
@@ -640,7 +694,9 @@ fn fake_sandbox(dir: &tempfile::TempDir) -> SandboxPaths {
     let backend = dir.path().join("backend");
     std::fs::write(&runner, b"runner-bytes").expect("write runner");
     std::fs::write(&backend, b"bwrap-bytes").expect("write backend");
-    SandboxPaths { runner, backend }
+    SandboxPaths { runner, backend,
+        limits: SandboxLimits::default(),
+    }
 }
 
 fn build<'a>(
@@ -916,6 +972,7 @@ fn execute_fails_closed_when_runner_is_missing() {
     let missing = SandboxPaths {
         runner: scope.path().join("does-not-exist-runner"),
         backend: sb.backend.clone(),
+        limits: SandboxLimits::default(),
     };
     let outcome = sandbox::execute(&missing, &req, &CancellationToken::new());
     assert!(
@@ -934,6 +991,7 @@ fn sandbox_executor_fails_closed_without_a_valid_runner() {
     let sb = SandboxPaths {
         runner,
         backend: dir.path().join("backend"),
+        limits: SandboxLimits::default(),
     };
     let exec = SandboxExecutor::new(
         ToolRegistry::new(ToolPolicy::minimum()),

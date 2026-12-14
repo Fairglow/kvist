@@ -773,7 +773,14 @@ mod preflight_tests {
         std::fs::write(&backend, "backend").unwrap();
         let work = root.join("work");
         std::fs::create_dir(&work).unwrap();
-        (SandboxPaths { runner, backend }, work)
+        (
+            SandboxPaths {
+                runner,
+                backend,
+                limits: crate::config::SandboxLimits::default(),
+            },
+            work,
+        )
     }
 
     #[test]

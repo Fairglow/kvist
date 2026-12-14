@@ -6,6 +6,7 @@
 
 use sha2::Digest;
 use skott::file_tools::{FileRequest, canonical_path};
+use skott::config::SandboxLimits;
 use skott::tools::ToolPolicy;
 use std::fs;
 use tempfile::TempDir;
@@ -315,6 +316,7 @@ fn preflight_failures_are_explicit() {
     let sandbox = skott::config::SandboxPaths {
         runner: std::path::PathBuf::from("/nonexistent/runner"),
         backend: std::path::PathBuf::from("/nonexistent/backend"),
+        limits: SandboxLimits::default(),
     };
     let workdir = std::path::PathBuf::from("/tmp");
     let argv = vec![

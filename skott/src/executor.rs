@@ -18,7 +18,7 @@ use sav::{CancellationToken, ToolIntent};
 use crate::config::SandboxPaths;
 use crate::error::{Error, Result, io_error};
 use crate::file_tools::{FileRequest, canonical_path};
-use crate::sandbox::{BuildRequest, ToolOutcome, default_resources, execute};
+use crate::sandbox::{BuildRequest, ToolOutcome, execute};
 use crate::session::ToolExecutor;
 use crate::tools::{ExecContext, ToolRegistry};
 
@@ -224,7 +224,7 @@ impl ToolExecutor for SandboxExecutor {
             read_roots: &read_roots,
             environment: BTreeMap::new(),
             policy: self.registry.policy(),
-            resources: default_resources(),
+            resources: galla::protocol::Resources::from(self.sandbox.limits.clone()),
             user_home: user_home.as_deref(),
         };
         let request = crate::sandbox::build_request_with_rust(
@@ -420,6 +420,7 @@ pub(crate) fn stage_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SandboxLimits;
     use serde_json::json;
 
     struct PreparedSelection {
@@ -446,6 +447,7 @@ mod tests {
         let sandbox = SandboxPaths {
             runner: parent.join("runner"),
             backend: parent.join("backend"),
+            limits: SandboxLimits::default(),
         };
         std::fs::write(&sandbox.runner, "fixture runner").unwrap();
         std::fs::write(&sandbox.backend, "fixture backend").unwrap();
@@ -459,7 +461,7 @@ mod tests {
                 read_roots: &[],
                 environment: BTreeMap::new(),
                 policy: &policy,
-                resources: default_resources(),
+                resources: crate::sandbox::default_resources(),
                 user_home: None,
             },
         )

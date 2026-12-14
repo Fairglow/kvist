@@ -9,6 +9,7 @@ use sav::{CancellationToken, ToolIntent};
 use serde_json::json;
 use serial_test::serial;
 use skott::session::ToolExecutor;
+use skott::config::SandboxLimits;
 use skott::toolchain::HostProbe;
 use skott::{ProfileSetting, SandboxExecutor, SandboxPaths, ToolPolicy, ToolProfile, ToolRegistry};
 
@@ -226,7 +227,8 @@ fn unusable_vendor_nodes_do_not_hide_the_compiler() {
             SandboxPaths {
                 runner: runner(),
                 backend: "/usr/bin/bwrap".into(),
-            },
+                limits: SandboxLimits::default(),
+    },
             directory.path().to_owned(),
         );
         checked_shell(&executor, "rustc --version");
@@ -246,7 +248,8 @@ fn retired_vendor_configuration_is_not_loaded_into_native_cargo_home() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         directory.path().to_owned(),
     );
     checked_shell(
@@ -275,7 +278,8 @@ fn project_cargo_configuration_blocks_cargo_not_the_compiler() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         directory.path().to_owned(),
     );
     checked_shell(&executor, "rustc --version");
@@ -320,7 +324,8 @@ fn auto_rust_recovers_from_initial_unavailability_without_restart() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         directory.path().to_owned(),
     );
     checked_shell(&executor, "printf 'independent work'");
@@ -356,7 +361,8 @@ fn requested_rust_unavailability_keeps_independent_workspace_tools() {
             SandboxPaths {
                 runner: runner(),
                 backend: "/usr/bin/bwrap".into(),
-            },
+                limits: SandboxLimits::default(),
+    },
             directory.path().to_owned(),
         );
         checked_shell(&executor, "printf 'independent work'");
@@ -378,7 +384,8 @@ fn workspace_selector_inside_its_grant_cannot_authorize_another_host_root() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         work.join("selector"),
     );
     let target = outside
@@ -471,7 +478,8 @@ fn repository_cargo_does_not_wait_for_enclosing_target_locks() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let cancellation = CancellationToken::new();
@@ -558,7 +566,8 @@ fn diagnostics_cover_the_chain_without_command_or_output_payloads() {
             SandboxPaths {
                 runner: runner(),
                 backend: "/usr/bin/bwrap".into(),
-            },
+                limits: SandboxLimits::default(),
+    },
             workdir,
         );
         let result = shell(&executor, "printf PRIVATE_COMMAND_OUTPUT_SENTINEL");
@@ -623,7 +632,8 @@ fn native_repository_tests_execute_inside_the_workspace_sandbox() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir,
     );
     let inspection = checked_shell(
@@ -722,7 +732,8 @@ fn native_cache_keeps_missing_sources_offline_and_host_configuration_unexposed()
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let host_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -795,7 +806,8 @@ fn native_registry_compiles_without_copying_sources_or_writing_host_administrati
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let result = checked_shell(
@@ -833,7 +845,8 @@ fn rust_toolchain_is_discoverable_via_path_and_version_commands() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     // Verify toolchain discoverability via PATH and version commands.
@@ -896,7 +909,8 @@ fn cargo_installed_tools_are_available_in_sandbox() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     // Verify that cargo-installed tools are available via PATH inside the sandbox.
@@ -943,7 +957,8 @@ fn home_directory_is_not_accessible_in_sandbox() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let host_home = std::env::var("HOME").unwrap();
@@ -1013,7 +1028,8 @@ fn selected_toolchain_runs_the_complete_native_chain() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let result = checked_shell(
@@ -1077,7 +1093,8 @@ fn installed_minimal_pin_builds_without_optional_components() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let result = checked_shell(
@@ -1098,7 +1115,8 @@ fn installed_minimal_pin_builds_without_optional_components() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     checked_shell(&executor, "rustc --version && cargo check");
@@ -1127,7 +1145,8 @@ fn unavailable_live_project_pin_does_not_block_independent_shell_work() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let result = executor.execute(
@@ -1167,7 +1186,8 @@ fn unavailable_live_rust_diagnostic_preserves_native_write_progress() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let intent = ToolIntent {
@@ -1227,7 +1247,8 @@ fn native_installed_rust_compiles_links_and_documents_offline() {
         SandboxPaths {
             runner: runner(),
             backend: PathBuf::from("/usr/bin/bwrap"),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir,
     );
     let result = executor
@@ -1263,7 +1284,8 @@ fn workspace_cargo_resolves_live_project_locks_offline() {
         SandboxPaths {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
-        },
+            limits: SandboxLimits::default(),
+    },
         workdir.clone(),
     );
     let lock = workdir.join("Cargo.lock");

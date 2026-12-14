@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use galla::protocol::SandboxRequest;
 use sav::{CancellationToken, ToolIntent};
 use serde_json::json;
+use skott::config::SandboxLimits;
 use skott::sandbox::{BuildRequest, build_request, default_resources, execute};
 use skott::{HostExecutor, SandboxPaths, ToolExecutor, ToolOutcome, ToolPolicy, ToolRegistry};
 use tempfile::{Builder, TempDir};
@@ -45,6 +46,7 @@ fn fixture(script: &str, limit: u64) -> (TempDir, SandboxPaths, SandboxRequest) 
     let paths = SandboxPaths {
         runner,
         backend: std::fs::canonicalize("/usr/bin/true").expect("resolve the test backend"),
+        limits: SandboxLimits::default(),
     };
     let policy = ToolPolicy::minimum();
     let argv = vec!["/usr/bin/true".into()];
