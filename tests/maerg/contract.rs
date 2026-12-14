@@ -271,7 +271,11 @@ fn decision_responses_only_offer_current_approvals() {
     let assert_paused = |show: &Value| {
         let details = show["details"].as_object().unwrap();
         assert_eq!(details["title"].as_str(), Some(TITLE), "{show}");
-        assert_eq!(details["status"].as_str(), Some("awaiting-decision"), "{show}");
+        assert_eq!(
+            details["status"].as_str(),
+            Some("awaiting-decision"),
+            "{show}"
+        );
         assert_eq!(details["reason"].as_str(), Some(REASON), "{show}");
     };
 
