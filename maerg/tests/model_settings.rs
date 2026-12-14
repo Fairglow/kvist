@@ -265,7 +265,7 @@ fn role_effort_inherit_is_distinct_from_explicit_none_and_preserves_policy() {
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(
             text.contains(&format!(
-                "- Effective effort: {}",
+                "• Effective effort: {}",
                 expected.unwrap_or("xhigh")
             )),
             "{text}"

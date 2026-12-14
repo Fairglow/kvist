@@ -269,13 +269,10 @@ fn decision_responses_only_offer_current_approvals() {
         action["number"].as_u64().unwrap().to_string()
     };
     let assert_paused = |show: &Value| {
-        let message = show["message"].as_str().unwrap();
-        assert!(
-            message.contains(TITLE)
-                && message.contains("awaiting-decision")
-                && message.contains(REASON),
-            "{message}"
-        );
+        let details = show["details"].as_object().unwrap();
+        assert_eq!(details["title"].as_str(), Some(TITLE), "{show}");
+        assert_eq!(details["status"].as_str(), Some("awaiting-decision"), "{show}");
+        assert_eq!(details["reason"].as_str(), Some(REASON), "{show}");
     };
 
     assert_paused(&decision(&["show", TASK]));

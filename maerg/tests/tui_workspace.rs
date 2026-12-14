@@ -312,7 +312,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 6
     });
-    assert!(transcript(&component).contains("format_version: 1"));
+    assert!(transcript(&component).contains("# Project Status"));
     assert!(
         std::fs::read_to_string(component.join(".kvist/transcript/commands.json"))
             .unwrap()
@@ -324,7 +324,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     write(&pty.master, b"status\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(dir.path()).contains("root_artifacts:")
+        transcript(dir.path()).contains("# Project Status")
     });
     wait_for(&pty.master, &mut output, || {
         transcript(dir.path()).contains("Command finished")

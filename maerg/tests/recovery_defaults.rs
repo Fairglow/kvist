@@ -150,6 +150,8 @@ fn missing_timestamp_metadata_is_repaired_without_changing_task_state_or_authori
             .env("XDG_STATE_HOME", state.path())
             .current_dir(project.path())
             .arg("status")
+            .arg("--format")
+            .arg("text")
             .output()
             .expect("status");
         let guidance = String::from_utf8_lossy(&status.stdout);

@@ -383,7 +383,7 @@ fn contract_protected_rust_projection_fences_before_inference() {
     let diagnostic = String::from_utf8_lossy(&scoped.stderr);
     assert!(!scoped.status.success(), "{diagnostic}");
     assert!(
-        diagnostic.contains("projection")
+        diagnostic.contains("Cargo context")
             && diagnostic.contains(socket_path)
             && diagnostic.contains("Unix socket"),
         "{diagnostic}"

@@ -725,8 +725,8 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                     Some(b"status\r")
                 }
                 39 if commands.contains(&"status")
-                    && fresh.contains("root_artifacts:")
-                    && fresh.contains("guidance:") =>
+                    && fresh.contains("# Project Status")
+                    && fresh.contains("Component") =>
                 {
                     Some(b"cd ./-component\r")
                 }
