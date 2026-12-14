@@ -392,6 +392,9 @@ impl Agent {
                             max_files: 512,
                             ..sandbox::default_resources()
                         },
+                        // The ACP lane launches its own declared executable;
+                        // user-installed tool directories are not its concern.
+                        user_home: None,
                     },
                 )?;
                 let mut launch = serde_json::to_value(&request).map_err(io::Error::other)?;

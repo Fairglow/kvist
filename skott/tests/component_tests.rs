@@ -657,6 +657,9 @@ fn build<'a>(
         environment,
         policy,
         resources: sandbox::default_resources(),
+        // Test scopes carry no user home: the closed-request assertions stay
+        // exact. Production passes the resolved host home.
+        user_home: None,
     }
 }
 

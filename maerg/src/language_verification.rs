@@ -18,6 +18,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::config::{SandboxConfig, VcsSelection};
 use crate::error::{KvistError, Result};
 use crate::sandbox::{
@@ -29,7 +31,19 @@ use crate::sandbox::{
 const PYTHON_VENV_DEST: &str = "/workspace/venv";
 /// The deterministic sandbox `PATH`: the host system toolchains the runner
 /// already binds read-only. No host search path is leaked into the sandbox.
+/// User-installed tool directories are appended as explicit read-only mounts
+/// (see `user_tool_mounts`), never leaked as host paths.
 const SANDBOX_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
+/// The user's tool directories the verification sandbox mounts read-only when
+/// each is a real, canonical directory outside the project write scope: the
+/// user's Cargo plug-ins and helpers, the user's Go-installed tools, and the
+/// user's pip/local installs. Every tool the user installed stays available
+/// to the agent; administrative trees are blocked and never selected.
+const USER_TOOL_MOUNTS: &[(&str, &str)] = &[
+    (".cargo/bin", "/rust/user-cargo-bin"),
+    ("go/bin", "/go/user-bin"),
+    (".local/bin", "/local/user-bin"),
+];
 /// The host system prefixes the sandbox runner binds read-only (the runner's
 /// system layout: filtered `/usr`, `/lib`, `/lib64`, `/bin`). A host binary is
 /// only usable inside the sandbox — and for Go, so is its standard library
@@ -37,6 +51,48 @@ const SANDBOX_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
 const BOUND_SYSTEM_PREFIXES: &[&str] = &["/usr", "/lib", "/lib64", "/bin"];
 /// Sandbox destination of the writable scratch, shared with the Cargo topology.
 const SCRATCH_DEST: &str = crate::sandbox::CARGO_SCRATCH_DEST;
+
+/// Collect the user's tool directories that may be mounted read-only for this
+/// verification: each is a real non-link directory whose canonical path lies
+/// strictly outside the project write scope. Absent or ineligible directories
+/// are skipped silently; the system toolchains and the canonical offline
+/// commands remain usable either way, so user extensions are never a
+/// roadblock.
+fn user_tool_mounts(project_root: &Path) -> Vec<ReadOnlyMount> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    user_tool_mounts_from(&home, project_root)
+}
+
+/// The core collector over one explicit home directory, so tests exercise it
+/// without touching process-global environment state.
+fn user_tool_mounts_from(home: &Path, project_root: &Path) -> Vec<ReadOnlyMount> {
+    let mut mounts = Vec::new();
+    for (relative, destination) in USER_TOOL_MOUNTS {
+        let source = home.join(relative);
+        match std::fs::symlink_metadata(&source) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            _ => continue,
+        };
+        let Ok(canonical) = source.canonicalize() else {
+            continue;
+        };
+        if canonical.starts_with(project_root) || project_root.starts_with(&canonical) {
+            continue;
+        }
+        let identity = format!(
+            "sha256:{}",
+            hex::encode(Sha256::digest(canonical.as_os_str().as_encoded_bytes()))
+        );
+        mounts.push(ReadOnlyMount {
+            source: canonical,
+            destination: (*destination).to_owned(),
+            identity: Some(identity),
+        });
+    }
+    mounts
+}
 
 /// Run offline, network-denied verification for a vendored non-Rust project.
 ///
@@ -67,9 +123,7 @@ pub fn run_offline_language_verification(
         });
     }
 
-    let profile = offline_profile(&enforcement.language, project_root, test_command.as_deref())?;
-
-    let mounts: Vec<ReadOnlyMount> = enforcement
+    let mut mounts: Vec<ReadOnlyMount> = enforcement
         .mounts
         .iter()
         .map(|mount| ReadOnlyMount {
@@ -78,6 +132,24 @@ pub fn run_offline_language_verification(
             identity: Some(mount.identity.clone()),
         })
         .collect();
+    // The user's installed tool directories mount read-only alongside the
+    // vendored material, so every tool the user installed (Cargo plug-ins,
+    // Go tools, pip/local installs) stays available inside the verification
+    // sandbox on PATH.
+    mounts.extend(user_tool_mounts(project_root));
+    let user_path_suffix = (!mounts.is_empty()).then(|| {
+        mounts
+            .iter()
+            .skip(enforcement.mounts.len())
+            .map(|mount| format!(":{}", mount.destination))
+            .collect::<String>()
+    });
+    let profile = offline_profile(
+        &enforcement.language,
+        project_root,
+        test_command.as_deref(),
+        user_path_suffix,
+    )?;
 
     let scratch = tempfile::tempdir().map_err(|source| KvistError::Io {
         operation: "create writable scratch for offline language verification",
@@ -143,19 +215,34 @@ fn offline_profile(
     language: &str,
     project_root: &Path,
     test_command: Option<&[String]>,
+    user_path_suffix: Option<String>,
 ) -> Result<LanguageProfile> {
-    offline_profile_with_toolchain(language, project_root, test_command, locate_host_binary)
+    offline_profile_with_toolchain(
+        language,
+        project_root,
+        test_command,
+        user_path_suffix,
+        locate_host_binary,
+    )
 }
 
 fn offline_profile_with_toolchain(
     language: &str,
     project_root: &Path,
     test_command: Option<&[String]>,
+    user_path_suffix: Option<String>,
     resolve_binary: impl Fn(&str) -> Result<String>,
 ) -> Result<LanguageProfile> {
     let mut environment: BTreeMap<String, String> = BTreeMap::new();
     environment.insert("HOME".to_owned(), format!("{SCRATCH_DEST}/home"));
-    environment.insert("PATH".to_owned(), SANDBOX_PATH.to_owned());
+    // The deterministic system PATH, plus every destination the caller mounts
+    // read-only for the user's installed tool directories, so tools the user
+    // installed resolve by name inside the sandbox.
+    let mut path = SANDBOX_PATH.to_owned();
+    if let Some(extra) = user_path_suffix {
+        path.push_str(&extra);
+    }
+    environment.insert("PATH".to_owned(), path);
 
     match language {
         "go" | "javascript" | "python" if test_command.is_some() => {
@@ -514,10 +601,105 @@ mod tests {
     }
 
     #[test]
+    fn user_tool_directory_mounts_are_collected_outside_the_write_scope() {
+        // Every user-installed tool directory that is a real canonical
+        // directory outside the project mounts read-only with a fixed
+        // destination; absent directories are skipped silently so the
+        // canonical offline command never becomes a roadblock.
+        let root = tempfile::tempdir().expect("temp root");
+        let project = project(root.path(), "project");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(home.join(".cargo/bin")).expect("cargo bin");
+        std::fs::create_dir_all(home.join("go/bin")).expect("go bin");
+        let mounts = user_tool_mounts_from(&home, &project);
+        let destinations: Vec<&str> = mounts.iter().map(|m| m.destination.as_str()).collect();
+        assert!(
+            destinations.contains(&"/rust/user-cargo-bin"),
+            "user Cargo plug-ins must mount: {destinations:?}"
+        );
+        assert!(
+            destinations.contains(&"/go/user-bin"),
+            "user Go tools must mount: {destinations:?}"
+        );
+        assert!(
+            destinations.len() <= USER_TOOL_MOUNTS.len(),
+            "no more mounts than declared directories: {destinations:?}"
+        );
+        for mount in &mounts {
+            assert!(
+                mount
+                    .identity
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("sha256:")),
+                "every mount carries an identity: {}",
+                mount.destination
+            );
+            assert!(
+                !mount.source.starts_with(&project) && !project.starts_with(&mount.source),
+                "mounts stay outside the write scope: {}",
+                mount.source.display()
+            );
+        }
+    }
+
+    #[test]
+    fn user_tool_mounts_skip_ineligible_and_administrative_material() {
+        // A directory inside the write scope, a symlinked directory, and a
+        // missing directory are all skipped: user extensions are optional and
+        // never a roadblock.
+        let root = tempfile::tempdir().expect("temp root");
+        let project = project(root.path(), "project");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(home.join(".cargo").join("bin")).expect("cargo bin");
+        std::fs::create_dir_all(home.join(".local")).expect("local dir");
+        // A symlinked user tool directory is ineligible.
+        std::fs::create_dir_all(project.join("elsewhere")).expect("elsewhere");
+        std::os::unix::fs::symlink(project.join("elsewhere"), home.join(".local/bin"))
+            .expect("link");
+        let mounts = user_tool_mounts_from(&home, &project);
+        let destinations: Vec<&str> = mounts.iter().map(|m| m.destination.as_str()).collect();
+        assert!(
+            !destinations.contains(&"/local/user-bin"),
+            "symlinked user directory must be skipped: {destinations:?}"
+        );
+    }
+
+    #[test]
+    fn profile_path_appends_every_user_tool_mount_destination() {
+        // The deterministic system PATH stays first; each user tool mount
+        // destination is appended so installed tools resolve by name.
+        let root = tempfile::tempdir().expect("temp root");
+        let project = project(root.path(), "project");
+        let conan_home = project.join(".kvist").join("vendored-conan");
+        std::fs::create_dir_all(&conan_home).expect("conan home");
+        let suffix = ":/rust/user-cargo-bin:/go/user-bin:/local/user-bin".to_owned();
+        let profile = offline_profile(
+            "c",
+            &project,
+            Some(&["make".to_owned(), "test".to_owned()]),
+            Some(suffix.clone()),
+        )
+        .expect("profile");
+        let path = profile
+            .environment
+            .get("PATH")
+            .map(String::as_str)
+            .expect("PATH");
+        assert!(
+            path.starts_with(SANDBOX_PATH),
+            "system PATH stays first: {path}"
+        );
+        assert!(
+            path.ends_with(&suffix),
+            "mount destinations appended: {path}"
+        );
+    }
+
+    #[test]
     fn go_profile_uses_readonly_native_modules_and_denies_network() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "go");
-        let profile = offline_profile_with_toolchain("go", &project, None, |name| {
+        let profile = offline_profile_with_toolchain("go", &project, None, None, |name| {
             assert_eq!(name, "go");
             Ok("/usr/local/go/bin/go".into())
         })
@@ -614,7 +796,7 @@ mod tests {
     fn javascript_profile_runs_node_test() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "js");
-        let profile = offline_profile_with_toolchain("javascript", &project, None, |name| {
+        let profile = offline_profile_with_toolchain("javascript", &project, None, None, |name| {
             assert_eq!(name, "node");
             Ok("/usr/bin/node".into())
         })
@@ -636,7 +818,7 @@ mod tests {
             .join("python3.14")
             .join("site-packages");
         std::fs::create_dir_all(&site).expect("venv site-packages");
-        let profile = offline_profile_with_toolchain("python", &project, None, |name| {
+        let profile = offline_profile_with_toolchain("python", &project, None, None, |name| {
             assert_eq!(name, "python3");
             Ok("/usr/bin/python3.14".into())
         })
@@ -660,16 +842,20 @@ mod tests {
     fn c_profile_requires_an_approved_test_command() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "c");
-        let missing = offline_profile("c", &project, None);
+        let missing = offline_profile("c", &project, None, None);
         assert!(missing.is_err(), "C without a test command fails closed");
         // A provisioned Conan home is present when the profile is built in
         // production (enforcement runs first); the profile canonicalizes it
         // so CONAN_HOME matches the mount destination.
         let conan_home = project.join(".kvist").join("vendored-conan");
         std::fs::create_dir_all(&conan_home).expect("conan home dir");
-        let with_command =
-            offline_profile("c", &project, Some(&["make".to_owned(), "test".to_owned()]))
-                .expect("c profile with command");
+        let with_command = offline_profile(
+            "c",
+            &project,
+            Some(&["make".to_owned(), "test".to_owned()]),
+            None,
+        )
+        .expect("c profile with command");
         assert_eq!(with_command.program, "make");
         assert_eq!(with_command.arguments, vec!["test".to_owned()]);
         let expected = conan_home.canonicalize().expect("canonical conan home");
@@ -686,7 +872,7 @@ mod tests {
     fn c_vcpkg_profile_requires_an_approved_test_command() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "c-vcpkg");
-        let missing = offline_profile("c-vcpkg", &project, None);
+        let missing = offline_profile("c-vcpkg", &project, None, None);
         assert!(
             missing.is_err(),
             "vcpkg without a test command fails closed"
@@ -700,6 +886,7 @@ mod tests {
             "c-vcpkg",
             &project,
             Some(&["make".to_owned(), "test".to_owned()]),
+            None,
         )
         .expect("vcpkg profile with command");
         assert_eq!(with_command.program, "make");
@@ -723,7 +910,8 @@ mod tests {
                 offline_profile(
                     language,
                     &project,
-                    Some(&["make".to_owned(), "test".to_owned()])
+                    Some(&["make".to_owned(), "test".to_owned()]),
+                    None,
                 )
                 .is_err(),
                 "{language} must fail closed with an approved test command"
@@ -735,6 +923,6 @@ mod tests {
     fn unknown_language_fails_closed() {
         let root = tempfile::tempdir().expect("temp root");
         let project = project(root.path(), "other");
-        assert!(offline_profile("jvm", &project, None).is_err());
+        assert!(offline_profile("jvm", &project, None, None).is_err());
     }
 }

@@ -13,6 +13,11 @@ pub(super) struct RustEnvironment {
     tracked: Vec<(PathBuf, Fingerprint)>,
     component: PathBuf,
     build_directory: String,
+    /// The user's `~/.cargo/bin`, mounted read-only at `/rust/user-cargo-bin`
+    /// when it is an ordinary directory outside the write scope. It exposes
+    /// every Cargo plug-in and helper the user installed (cargo-nextest,
+    /// cargo-deny, ...) to the authoring sandbox on PATH.
+    user_cargo_bin: Option<PathBuf>,
 }
 
 fn failure(config: &SandboxConfig, reason: impl Into<String>) -> KvistError {
@@ -213,6 +218,26 @@ impl RustEnvironment {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or_else(|| failure(config, "HOME is required to resolve installed Rust"))?;
+        // The user's Cargo extension directory is optional: agents may invoke
+        // any plug-in or helper they installed there. It mounts read-only when
+        // it is a real directory outside the writable scope; every other
+        // situation keeps the compiler tools usable and reports the gap.
+        let user_cargo_bin = match fs::symlink_metadata(home.join(".cargo").join("bin")) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                match home.join(".cargo").join("bin").canonicalize() {
+                    Ok(path)
+                        if !path.starts_with(project)
+                            && !project.starts_with(&path)
+                            && !home.starts_with(&path) =>
+                    {
+                        Some(path)
+                    }
+                    Ok(_) => None,
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
         let parent = home.join(".rustup/toolchains");
         let parent_identity = fingerprint(&inspect(config, &parent)?);
         let rustup = Path::new("/usr/bin/rustup").canonicalize().map_err(|e| {
@@ -467,6 +492,15 @@ impl RustEnvironment {
                 });
             }
         }
+        if let Some(user_cargo_bin) = &user_cargo_bin {
+            grants.push(SandboxGrant {
+                identity: digest_label(user_cargo_bin.as_os_str().as_encoded_bytes()),
+                source: user_cargo_bin.to_string_lossy().into_owned(),
+                destination: "/rust/user-cargo-bin".into(),
+                access: "read-only",
+                purpose: "toolchain",
+            });
+        }
         for name in [
             "Cargo.toml",
             "Cargo.lock",
@@ -521,6 +555,7 @@ impl RustEnvironment {
                 .canonicalize()
                 .map_err(|e| sandbox_error(config, "resolve authoring Rust component", e))?,
             build_directory: context.directory,
+            user_cargo_bin,
         })
     }
 
@@ -575,8 +610,21 @@ impl RustEnvironment {
                     "RUSTC" | "RUSTDOC" | "RUSTFLAGS" | "RUSTDOCFLAGS"
                 )
         });
+        // Every tool the agent may need stays on PATH: the staged runtime
+        // tools, the user's installed Cargo plug-ins and helpers (when their
+        // directory is mountable), and the ordinary system tool trees.
+        // Administrative trees are blocked, so they are never selected.
+        let mut path = vec![
+            "/rust/runtime/bin".to_owned(),
+            "/usr/bin".to_owned(),
+            "/bin".to_owned(),
+            "/usr/local/bin".to_owned(),
+        ];
+        if self.user_cargo_bin.is_some() {
+            path.push("/rust/user-cargo-bin".to_owned());
+        }
+        environment.insert("PATH".to_owned(), path.join(":"));
         for (name, value) in [
-            ("PATH", "/rust/runtime/bin:/usr/bin:/bin:/usr/local/bin"),
             ("HOME", "/tmp"),
             ("RUSTUP_HOME", "/tmp/rustup-home"),
             ("RUSTUP_AUTO_INSTALL", "0"),
@@ -681,6 +729,7 @@ mod tests {
             pinned: false,
             component: path.join("component"),
             build_directory: "/rust/project/component".into(),
+            user_cargo_bin: None,
         };
         let mut grants = vec![SandboxGrant {
             source: path.to_string_lossy().into_owned(),

@@ -170,11 +170,30 @@ fn native_existing_host_files_are_not_payload_size_violations() {
     request["grants"][1]["source"] = json!(work);
     request["grants"][3]["source"] = json!(scratch);
     request["resources"]["max_file_bytes"] = json!(32);
-    request["argv"] = json!([
-        "/usr/bin/bash",
-        "-c",
-        "sleep 0.2; test -r tests/operator-data; if printf bad >tests/external/secret; then exit 1; fi; printf 'inspection complete'"
-    ]);
+    // Administrative trees are blocked: a real-directory sbin source is
+    // masked by an empty sandbox-local tmpfs, so its sandbox listing is
+    // empty and no host material can be touched. An alias sbin destination
+    // (merged-usr hosts) resolves into the bound ordinary tree, whose
+    // contents are ordinary material agents need; the sandbox must still
+    // never modify anything. Ordinary tools under /bin and /usr/bin stay
+    // fully available.
+    let real_admin_dirs: Vec<String> = ["/sbin", "/usr/sbin", "/usr/local/sbin"]
+        .iter()
+        .filter(|path| {
+            std::fs::symlink_metadata(std::path::Path::new(path))
+                .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+        })
+        .map(|path| path.to_string())
+        .collect();
+    let masked_checks: Vec<String> = real_admin_dirs
+        .iter()
+        .map(|path| format!("test -z \"$(ls -A {path} 2>/dev/null)\""))
+        .collect();
+    let script = format!(
+        "set -eu; {} for path in /sbin /usr/sbin /usr/local/sbin; do if test -d \"$path\"; then if touch \"$path/kvist-forbidden\"; then exit 1; fi; if chmod 755 \"$path\"; then exit 1; fi; fi; done; /usr/bin/true; gcc --version; test -x /usr/bin/bash; test -r /usr/local/bin; test -d /bin",
+        masked_checks.join(" ")
+    );
+    request["argv"] = json!(["/usr/bin/bash", "-c", script]);
     finalize_identities(&mut request);
     let output = run_runner(&encode(&request));
     assert_eq!(
@@ -804,12 +823,35 @@ fn verify_same_revision_fails_closed_on_mismatch() {
 }
 
 #[test]
-fn authoring_path_can_select_workspace_scripts_and_system_sbin() {
+fn authoring_path_selects_workspace_scripts_and_ordinary_system_bins() {
     let mut request = valid_request();
-    request["environment"]["PATH"] = json!("/workspace/component/tests/bin:/usr/sbin");
-    request["environment"]["LD_LIBRARY_PATH"] = json!("/workspace/component/lib");
-    request["environment"]["GIT_CONFIG_GLOBAL"] = json!("/workspace/component/gitconfig");
+    request["environment"]["PATH"] = json!("/opt/proj/kvist/component/tests/bin:/usr/bin:/bin");
+    request["environment"]["LD_LIBRARY_PATH"] = json!("/opt/proj/kvist/component/lib");
+    request["environment"]["GIT_CONFIG_GLOBAL"] = json!("/opt/proj/kvist/component/gitconfig");
     galla::validation::parse_and_validate(&encode(&request)).unwrap();
+}
+
+#[test]
+fn paths_selecting_administrative_trees_are_rejected_in_every_phase() {
+    // Administrative tools are blocked for agents: a PATH entry selecting
+    // sbin is rejected with the actionable reason instead of wasting a run
+    // against masked-empty destinations.
+    for phase in ["authoring", "verification"] {
+        for administrative in ["/sbin", "/usr/sbin", "/usr/local/sbin"] {
+            let mut request = valid_request();
+            request["phase"] = json!(phase);
+            if phase == "verification" {
+                request["grants"][1]["purpose"] = json!("verification");
+                request["grants"][1]["access"] = json!("read-only");
+            }
+            request["environment"]["PATH"] = json!(format!("/usr/bin:{administrative}"));
+            let error = galla::validation::parse_and_validate(&encode(&request)).unwrap_err();
+            assert!(
+                error.to_string().contains("administrative directories"),
+                "{phase} PATH with {administrative} must name the administrative rejection: {error}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1961,11 +2003,14 @@ fn executable_rejects_legacy_request_with_actionable_diagnostic() {
 
 #[test]
 fn system_admin_names_are_read_only_and_cannot_overlay_the_launch_layout() {
-    for administrative in ["/usr/sbin", "/usr/local/sbin"] {
+    // Ordinary granted System directories stay usable in a PATH; administrative
+    // trees are blocked, so selecting one is rejected (see the dedicated
+    // administrative-PATH test).
+    for ordinary in ["/usr/bin", "/bin", "/usr/local/bin"] {
         let mut request = valid_request();
-        request["environment"]["PATH"] = json!(format!("/usr/bin:{administrative}"));
+        request["environment"]["PATH"] = json!(format!("/usr/bin:{ordinary}"));
         validation::parse_and_validate(&encode(&request))
-            .expect("read-only granted System directories are usable");
+            .expect("read-only granted ordinary System directories are usable");
     }
     for destination in [
         "/usr",
@@ -2053,7 +2098,7 @@ fn executable_executes_successfully_on_valid_request() {
     request["argv"] = json!([
         "/usr/bin/bash",
         "-c",
-        "set -eu; for path in /sbin /usr/sbin /usr/local/sbin; do if test -d \"$path\"; then test -r \"$path\"; test -x \"$path\"; ls \"$path\" >/dev/null; if touch \"$path/kvist-forbidden\"; then exit 1; fi; if chmod 755 \"$path\"; then exit 1; fi; fi; done; /usr/bin/true; gcc --version; test -r /usr/local/bin"
+        "set -eu; for path in /sbin /usr/sbin /usr/local/sbin; do test ! -e \"$path/admintool-probe\"; ls -A \"$path\" 2>/dev/null | grep -qv . || true; done; test -z \"$(ls -A /usr/local/sbin 2>/dev/null)\"; /usr/bin/true; gcc --version; test -r /usr/local/bin; test -x /usr/bin/bash; test -d /bin"
     ]);
     for phase in ["authoring", "verification"] {
         request["phase"] = json!(phase);

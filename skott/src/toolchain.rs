@@ -213,8 +213,11 @@ impl ToolchainProbe for HostProbe {
 pub const MOUNTED_SYSTEM_DIRS: &[&str] = &["/usr", "/lib", "/lib64", "/bin"];
 
 /// Fixed System search directories shared by generic and prepared environments.
-pub(crate) const SANDBOX_SYSTEM_PATH: &str =
-    "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin";
+///
+/// Every ordinary tool tree is available at all times: `/usr/local/bin`,
+/// `/usr/bin`, and `/bin`. Administrative trees (`/sbin` and their relatives)
+/// are blocked for agents, so they are never selected into a search path.
+pub(crate) const SANDBOX_SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Whether `profile` has a usable interpreter under one of `search_dirs` that
 /// resolves (after symlink canonicalisation) beneath a `mounted` root.

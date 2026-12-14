@@ -64,6 +64,11 @@ pub struct BuildRequest<'a> {
     pub policy: &'a crate::config::ToolPolicy,
     /// Execution resource limits.
     pub resources: Resources,
+    /// The host home whose user-installed tool directories (`.cargo/bin`,
+    /// `go/bin`, `.local/bin`) may mount read-only for the agent. `None`
+    /// mounts none; production passes the resolved host home. User
+    /// extensions are optional and never a roadblock.
+    pub user_home: Option<&'a Path>,
 }
 
 impl Default for BuildRequest<'_> {
@@ -75,6 +80,7 @@ impl Default for BuildRequest<'_> {
             environment: BTreeMap::new(),
             policy: default_policy(),
             resources: default_resources(),
+            user_home: None,
         }
     }
 }
@@ -101,6 +107,45 @@ struct GrantWire {
 }
 
 /// Builds a closed version-one `Authoring` phase request.
+/// The user's tool directories the authoring sandbox mounts read-only when
+/// each is a real canonical directory strictly outside the writable workspace:
+/// the user's Cargo plug-ins and helpers, the user's Go-installed tools, and
+/// the user's pip/local installs. Every tool the user installed stays
+/// available to the agent on PATH; administrative trees are blocked and never
+/// selected. Absent or ineligible directories are skipped silently, so user
+/// extensions are never a roadblock.
+fn user_tool_mounts(home: &Path, workdir: &Path) -> Vec<GrantWire> {
+    let mut wires = Vec::new();
+    for (relative, destination) in [
+        (".cargo/bin", "/rust/user-cargo-bin"),
+        ("go/bin", "/go/user-bin"),
+        (".local/bin", "/local/user-bin"),
+    ] {
+        let source = home.join(relative);
+        match std::fs::symlink_metadata(&source) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            _ => continue,
+        }
+        let Ok(canonical) = source.canonicalize() else {
+            continue;
+        };
+        if roots_overlap(&canonical, workdir) {
+            continue;
+        }
+        wires.push(GrantWire {
+            source: canonical.to_string_lossy().into_owned(),
+            destination: destination.to_owned(),
+            access: Access::ReadOnly,
+            purpose: Purpose::Toolchain,
+            identity: digest(&digest_input(
+                b"user-tool-bin",
+                canonical.to_string_lossy().as_bytes(),
+            )),
+        });
+    }
+    wires
+}
+
 pub fn build_request(sandbox: &SandboxPaths, request: &BuildRequest) -> Result<SandboxRequest> {
     build_request_cancellable(sandbox, request, &CancellationToken::new())
 }
@@ -220,6 +265,33 @@ pub(crate) fn build_request_with_rust(
         }
         wires.push(build_context_grant(&canonical_root, index, &preflight)?);
     }
+    // The user's installed tool directories mount read-only so every tool the
+    // user installed (Cargo plug-ins, Go tools, pip/local installs) stays
+    // available to the agent on PATH. They are optional: absent or ineligible
+    // directories are skipped silently and never a roadblock.
+    let user_tools = match request.user_home {
+        Some(home) => user_tool_mounts(home, &workdir),
+        None => Vec::new(),
+    };
+    for wire in &user_tools {
+        if roots_overlap(std::path::Path::new(&wire.source), &workdir) {
+            return Err(Error::SandboxBuild {
+                reason: "user tool mounts must be outside the writable workspace".into(),
+            });
+        }
+    }
+    // The Rust lane may already mount the user Cargo bin at its own
+    // destination; a duplicate declaration is rejected, so skip a user tool
+    // whose destination any wired grant already declares.
+    for wire in user_tools.iter().cloned() {
+        if wires
+            .iter()
+            .any(|existing| existing.destination == wire.destination)
+        {
+            continue;
+        }
+        wires.push(wire);
+    }
     if wires.is_empty() {
         return Err(Error::SandboxBuild {
             reason: "at least the authoring grant is required".to_owned(),
@@ -245,6 +317,24 @@ pub(crate) fn build_request_with_rust(
     let mut environment = filter_environment(&request.environment);
     if let Some(rust) = rust {
         environment.extend(rust.environment());
+    }
+    // Every user-installed tool destination stays on PATH so tools the user
+    // installed resolve by name inside the sandbox. The Rust lane already
+    // selects its own user Cargo bin; the generic destinations append here for
+    // the other languages and for calls without a resolved Rust environment.
+    {
+        let path_value = environment
+            .get("PATH")
+            .map(String::as_str)
+            .unwrap_or(crate::toolchain::SANDBOX_SYSTEM_PATH);
+        let mut path: Vec<String> = path_value.split(':').map(str::to_owned).collect();
+        for wire in &user_tools {
+            let destination = wire.destination.as_str();
+            if !path.iter().any(|entry| entry == destination) {
+                path.push(destination.to_owned());
+            }
+        }
+        environment.insert("PATH".to_owned(), path.join(":"));
     }
 
     let request = SandboxRequest {
@@ -699,6 +789,7 @@ mod preflight_tests {
             environment: BTreeMap::new(),
             policy: &policy,
             resources: default_resources(),
+            user_home: None,
         };
         build_request(&sandbox, &request).unwrap();
     }
@@ -725,6 +816,7 @@ mod preflight_tests {
             environment: BTreeMap::new(),
             policy: &policy,
             resources: default_resources(),
+            user_home: None,
         };
         ready.wait();
         let result = build_request_cancellable(&sandbox, &request, &cancellation);

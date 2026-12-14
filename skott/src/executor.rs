@@ -215,6 +215,9 @@ impl ToolExecutor for SandboxExecutor {
                 )
             }
         };
+        // The host home supplies the user-installed tool directories the
+        // sandbox mounts read-only; absent or ineligible ones are skipped.
+        let user_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let build = BuildRequest {
             argv: &argv,
             working_directory: &workspace,
@@ -222,6 +225,7 @@ impl ToolExecutor for SandboxExecutor {
             environment: BTreeMap::new(),
             policy: self.registry.policy(),
             resources: default_resources(),
+            user_home: user_home.as_deref(),
         };
         let request = crate::sandbox::build_request_with_rust(
             &self.sandbox,
@@ -456,6 +460,7 @@ mod tests {
                 environment: BTreeMap::new(),
                 policy: &policy,
                 resources: default_resources(),
+                user_home: None,
             },
         )
         .unwrap();

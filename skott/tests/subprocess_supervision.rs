@@ -61,6 +61,7 @@ fn fixture(script: &str, limit: u64) -> (TempDir, SandboxPaths, SandboxRequest) 
                 wall_time_ms: 3000,
                 ..default_resources()
             },
+            user_home: None,
         },
     )
     .unwrap();

@@ -1074,13 +1074,7 @@ mod tests {
                     .user_cargo_bin = Some(directory.path().join("cargo-bin"));
                 expected.push("/rust/user-cargo-bin");
             }
-            expected.extend([
-                "/usr/bin",
-                "/bin",
-                "/usr/local/bin",
-                "/usr/local/sbin",
-                "/usr/sbin",
-            ]);
+            expected.extend(["/usr/bin", "/bin", "/usr/local/bin"]);
             let variables = environment.environment();
             assert_eq!(
                 variables["PATH"].split(':').collect::<Vec<_>>(),

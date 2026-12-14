@@ -960,6 +960,7 @@ fn sandbox_build_failure_drops_private_payload_and_rejects_unsupported_read_root
                     environment: Default::default(),
                     policy: &policy,
                     resources: default_resources(),
+                    user_home: None,
                 }
             )
             .is_err()
@@ -977,6 +978,7 @@ fn sandbox_build_failure_drops_private_payload_and_rejects_unsupported_read_root
             environment: Default::default(),
             policy: &policy,
             resources: default_resources(),
+            user_home: None,
         },
     )
     .unwrap();

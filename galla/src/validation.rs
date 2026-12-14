@@ -280,6 +280,16 @@ fn validate_path_grants(request: &SandboxRequest) -> Result<(), ProtocolError> {
     if path_value.is_empty() {
         return Ok(());
     }
+    // Administrative trees are blocked in every phase: a PATH entry selecting
+    // one would resolve to masked-empty destinations anyway, so the request is
+    // rejected with the actionable reason instead of silently wasting a run.
+    for entry in path_value.split(':') {
+        if is_administrative_path(Path::new(entry)) {
+            return Err(invalid(
+                "PATH must not select administrative directories (/sbin, /usr/sbin, /usr/local/sbin); use /usr/bin, /bin or /usr/local/bin",
+            ));
+        }
+    }
     if request.phase == Phase::Authoring {
         for entry in path_value.split(':') {
             validate_absolute(entry, "authoring PATH entry")?;
@@ -886,16 +896,14 @@ fn grants_by_destination(request: &SandboxRequest) -> BTreeMap<&str, &Grant> {
 /// Whether `value` selects a directory inside one granted read-only
 /// destination. A PATH entry must resolve to authority the request explicitly
 /// granted read-only: it cannot point at writable scratch, an unmounted host
-/// directory, or any destination the grant set does not cover. Standard
-/// bin/sbin directories are part of the read-only System view.
+/// directory, or any destination the grant set does not cover. Standard bin
+/// directories are part of the read-only System view; administrative sbin
+/// trees are blocked, never selectable.
 fn granted_read_only_contains(request: &SandboxRequest, value: &str) -> bool {
-    matches!(
-        value,
-        "/bin" | "/usr/bin" | "/usr/local/bin" | "/sbin" | "/usr/sbin" | "/usr/local/sbin"
-    ) || request
-        .grants
-        .iter()
-        .any(|grant| grant.access == Access::ReadOnly && path_contains(&grant.destination, value))
+    matches!(value, "/bin" | "/usr/bin" | "/usr/local/bin")
+        || request.grants.iter().any(|grant| {
+            grant.access == Access::ReadOnly && path_contains(&grant.destination, value)
+        })
 }
 
 /// Whether every `PATH` entry selects a directory inside one granted
