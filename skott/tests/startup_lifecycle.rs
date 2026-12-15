@@ -348,13 +348,25 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     for text in [
         "ACP request denied: session/request_permission [edit]",
         "ACP request denied: session/request_permission [execute]",
-        "Thinking fixture",
         "Read fixture finished",
         "Fixture answer",
         "1.05k tok",
     ] {
         tui.wait_for(text);
     }
+    // Auto-mode collapses the reasoning run behind its placeholder when
+    // the result arrives, so the streamed reasoning is not presented raw
+    // on the final screen. Wait for the collapsed placeholder (the
+    // reasoning region was logged), then reveal it from the menu to
+    // verify the reasoning content itself reached the transcript.
+    // Display-only: the logged rows remain either way. The menu must be
+    // open and rendered before the hotkey is pressed, so Esc and v are
+    // not parsed as one Alt-chord.
+    tui.wait_for("thinking hidden");
+    tui.type_text(b"\x1b");
+    tui.wait_for("skott menu");
+    tui.type_text(b"v");
+    tui.wait_for("Thinking fixture");
     assert!(!visible_text(&tui.output).contains("Fixturestartupwarning"));
     tui.quit();
     assert_eq!(
