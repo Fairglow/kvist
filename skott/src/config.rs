@@ -1112,12 +1112,10 @@ impl Config {
                         .clone()
                         .map(PathBuf::from)
                         .unwrap_or_else(SandboxPaths::default_backend),
-                    limits: sandbox
-                        .limits()
-                        .map_err(|reason| Error::Config {
-                            path: Some(path.to_string_lossy().into_owned()),
-                            reason,
-                        })?,
+                    limits: sandbox.limits().map_err(|reason| Error::Config {
+                        path: Some(path.to_string_lossy().into_owned()),
+                        reason,
+                    })?,
                 }
             },
             tool_profiles,

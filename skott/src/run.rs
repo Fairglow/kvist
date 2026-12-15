@@ -366,8 +366,10 @@ where
                 }
                 if let Some(recorder) = recorder.as_mut()
                     && let Ok(Some(sequence)) = recorder.message_sequence("user")
-                    && let Err(send_error) =
-                        sink.send(Event::MessageRecorded { sequence, kind: "user" })
+                    && let Err(send_error) = sink.send(Event::MessageRecorded {
+                        sequence,
+                        kind: "user",
+                    })
                 {
                     tracing::debug!(%send_error, "session event receiver closed");
                 }

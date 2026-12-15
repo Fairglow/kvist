@@ -282,7 +282,9 @@ pub const MENU_ITEMS: [&str; 13] = [
     "About",
     "Back",
 ];
-pub const MENU_HOTKEYS: [char; 13] = ['m', 'e', 'n', 'h', 't', 'v', 'x', 'o', 'l', 'c', 'q', 'a', 'b'];
+pub const MENU_HOTKEYS: [char; 13] = [
+    'm', 'e', 'n', 'h', 't', 'v', 'x', 'o', 'l', 'c', 'q', 'a', 'b',
+];
 
 /// The index of the reveal-thinking item.
 pub const MENU_REVEAL_THINKING_INDEX: usize = 5;
@@ -1215,7 +1217,12 @@ impl App {
     /// current width and theme: reasoning keeps its thinking placeholder, tool
     /// output keeps its own, in the same manner. Display-only — the logged rows
     /// remain in `self.lines` either way.
-    fn collapsed_placeholder_rows(&self, kind: LineKind, is_latest: bool, sequence: Option<u64>) -> Vec<ScreenLine> {
+    fn collapsed_placeholder_rows(
+        &self,
+        kind: LineKind,
+        is_latest: bool,
+        sequence: Option<u64>,
+    ) -> Vec<ScreenLine> {
         let text = match kind {
             LineKind::Reasoning => collapse_placeholder_text(sequence),
             LineKind::Tool => collapsed_tool_placeholder_text(is_latest, sequence),
@@ -1959,11 +1966,7 @@ impl App {
         };
         // Find the first row of the latest run of the class: the last row of
         // that kind, then walk back to the run's first row (the block edge).
-        let Some(last_index) = self
-            .lines
-            .iter()
-            .rposition(|line| line.kind == line_kind)
-        else {
+        let Some(last_index) = self.lines.iter().rposition(|line| line.kind == line_kind) else {
             return;
         };
         let mut first_index = last_index;
@@ -3002,7 +3005,9 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
 /// Reveal is a menu action, not a key press.
 fn collapse_placeholder_text(sequence: Option<u64>) -> String {
     match sequence {
-        Some(sequence) => format!("▸ thinking hidden (session log #{sequence}) — reveal from the menu"),
+        Some(sequence) => {
+            format!("▸ thinking hidden (session log #{sequence}) — reveal from the menu")
+        }
         None => "▸ thinking hidden — reveal from the menu".to_owned(),
     }
 }
@@ -3015,7 +3020,9 @@ fn collapse_placeholder_text(sequence: Option<u64>) -> String {
 /// it is collapsed) from an older one already superseded. Display-only: the
 /// logged tool rows remain in the transcript either way.
 fn collapsed_tool_placeholder_text(is_latest: bool, sequence: Option<u64>) -> String {
-    let number = sequence.map_or_else(String::new, |sequence| format!(" (session log #{sequence})"));
+    let number = sequence.map_or_else(String::new, |sequence| {
+        format!(" (session log #{sequence})")
+    });
     if is_latest {
         format!("▸ tool output hidden{number} — reveal from the menu")
     } else {
@@ -4407,7 +4414,9 @@ table_sep = { fg = "gray" }
             "reasoning collapses behind its placeholder: {presented:?}"
         );
         assert!(
-            presented.iter().any(|row| row.contains("tool output hidden")),
+            presented
+                .iter()
+                .any(|row| row.contains("tool output hidden")),
             "tool input collapses behind its placeholder: {presented:?}"
         );
         // The logged truth is retained either way (display-only).
