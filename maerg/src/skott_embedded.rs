@@ -1203,7 +1203,10 @@ pub(crate) mod tests {
             },
             Event::Failed(long.clone()),
             Event::Note(long.clone()),
-            Event::MessageRecorded { sequence: 7, kind: "reasoning" },
+            Event::MessageRecorded {
+                sequence: 7,
+                kind: "reasoning",
+            },
             Event::Progress {
                 token_accounting: Default::default(),
                 input_tokens: 1,
