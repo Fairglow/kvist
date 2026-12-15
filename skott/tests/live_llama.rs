@@ -34,7 +34,7 @@ fn real_sandbox_confines_native_files_and_denies_host_network() {
                 .unwrap_or_else(SandboxPaths::default_runner),
             backend: PathBuf::from("/usr/bin/bwrap"),
             limits: SandboxLimits::default(),
-    },
+        },
         workspace.clone(),
     );
     let invoke = |name: &str, arguments| {

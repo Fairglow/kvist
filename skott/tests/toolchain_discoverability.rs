@@ -10,8 +10,8 @@ use std::process::Command;
 
 use sav::{CancellationToken, ToolIntent};
 use serde_json::json;
-use skott::session::ToolExecutor;
 use skott::config::SandboxLimits;
+use skott::session::ToolExecutor;
 use skott::toolchain::HostProbe;
 use skott::{ProfileSetting, SandboxExecutor, SandboxPaths, ToolPolicy, ToolProfile, ToolRegistry};
 
@@ -147,7 +147,7 @@ fn python_toolchain_is_discoverable_via_path_and_version_commands() {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
             limits: SandboxLimits::default(),
-    },
+        },
         workdir,
     );
     let result = shell(&executor, "which python3 && python3 --version");
@@ -173,7 +173,7 @@ fn javascript_toolchain_is_discoverable_via_path_and_version_commands() {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
             limits: SandboxLimits::default(),
-    },
+        },
         workdir,
     );
     let result = shell(
@@ -205,7 +205,7 @@ fn go_toolchain_is_discoverable_via_path_and_version_commands() {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
             limits: SandboxLimits::default(),
-    },
+        },
         workdir,
     );
     let result = shell(&executor, "which go && go version");
@@ -227,7 +227,7 @@ fn c_toolchain_is_discoverable_via_path_and_version_commands() {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
             limits: SandboxLimits::default(),
-    },
+        },
         workdir,
     );
     let result = shell(&executor, "which gcc && gcc --version");
@@ -266,7 +266,7 @@ fn all_toolchains_are_discoverable_together() {
             runner: runner(),
             backend: "/usr/bin/bwrap".into(),
             limits: SandboxLimits::default(),
-    },
+        },
         workdir,
     );
     let result = shell(

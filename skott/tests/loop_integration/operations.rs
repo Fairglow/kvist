@@ -189,7 +189,7 @@ fn assert_runner_prerequisite(runner: PathBuf, root: PathBuf) {
             runner,
             backend: PathBuf::from("/usr/bin/true"),
             limits: SandboxLimits::default(),
-    },
+        },
         root,
     );
     let mut session = make_session();

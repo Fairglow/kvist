@@ -1,7 +1,7 @@
 use sav::observation::JournalFollower;
 use sav::registry::{Backend, ExternalAgent, ExternalProvider, Profile, ResolvedProfile};
-use skott::external::{ExternalRequest, start};
 use skott::config::SandboxLimits;
+use skott::external::{ExternalRequest, start};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;

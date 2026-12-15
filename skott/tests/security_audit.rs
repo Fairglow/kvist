@@ -5,8 +5,8 @@
 //! prevention, and comparison-output authority.
 
 use sha2::Digest;
-use skott::file_tools::{FileRequest, canonical_path};
 use skott::config::SandboxLimits;
+use skott::file_tools::{FileRequest, canonical_path};
 use skott::tools::ToolPolicy;
 use std::fs;
 use tempfile::TempDir;

@@ -12,8 +12,8 @@ use sav::{CancellationToken, ToolIntent};
 use serde_json::json;
 use tempfile::tempdir;
 
-use skott::sandbox;
 use skott::config::SandboxLimits;
+use skott::sandbox;
 use skott::{
     Config, DEFAULT_WRITE_ROOT, Error, ExecContext, Model, ModelProvider, SandboxExecutor,
     SandboxPaths, ToolExecutor, ToolPolicy, ToolProfile, ToolRegistry, describe_tool_call,
@@ -236,7 +236,10 @@ fn oversized_or_zero_sandbox_limits_fail_closed_with_a_path_reason() {
         "max_file_bytes = 8589934593",
         "max_cache_bytes = 0",
     ] {
-        let contents = contents.replace("backend = \"/usr/bin/bwrap\"", &format!("backend = \"/usr/bin/bwrap\"\n{limit}"));
+        let contents = contents.replace(
+            "backend = \"/usr/bin/bwrap\"",
+            &format!("backend = \"/usr/bin/bwrap\"\n{limit}"),
+        );
         write_config(&_dir, &contents);
         let err = Config::load(&path).expect_err("oversized or zero limit");
         assert!(matches!(err, Error::Config { .. }), "{err:?}");
@@ -694,7 +697,9 @@ fn fake_sandbox(dir: &tempfile::TempDir) -> SandboxPaths {
     let backend = dir.path().join("backend");
     std::fs::write(&runner, b"runner-bytes").expect("write runner");
     std::fs::write(&backend, b"bwrap-bytes").expect("write backend");
-    SandboxPaths { runner, backend,
+    SandboxPaths {
+        runner,
+        backend,
         limits: SandboxLimits::default(),
     }
 }
