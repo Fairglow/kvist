@@ -857,7 +857,11 @@ impl NativeRuntime {
                     if let Some(recorder) = recorder.as_mut() {
                         recorder.tool_dispatch(turn_index, intent)?;
                     }
-                    crate::runtime::session::report_message_sequence(sink, recorder, "tool_dispatch")?;
+                    crate::runtime::session::report_message_sequence(
+                        sink,
+                        recorder,
+                        "tool_dispatch",
+                    )?;
                     // Recording can block; do not dispatch a stale proposal after it.
                     if !controls.dispatch_ready()? || cancellation.is_cancelled() {
                         for remaining in &intents[index..] {
