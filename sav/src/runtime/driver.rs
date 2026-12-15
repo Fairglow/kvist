@@ -127,6 +127,7 @@ fn deliver_guidance<S: EventSink>(
         if let Some(recorder) = recorder.as_mut() {
             recorder.on_prompt(&message.text)?;
         }
+        crate::runtime::session::report_message_sequence(sink, recorder, "user")?;
         let mut delivered = false;
         controls.deliver_if_open(|| {
             if !cancellation.is_cancelled() {
@@ -412,6 +413,7 @@ impl NativeRuntime {
             summary.answer = None;
             session.answer = None;
         }
+        crate::runtime::session::report_message_sequence(sink, &mut recorder, "assistant")?;
         if let Some(recorder) = recorder.as_mut()
             && let Err(error) = recorder.session_finish(&summary)
         {
@@ -855,6 +857,7 @@ impl NativeRuntime {
                     if let Some(recorder) = recorder.as_mut() {
                         recorder.tool_dispatch(turn_index, intent)?;
                     }
+                    crate::runtime::session::report_message_sequence(sink, recorder, "tool_dispatch")?;
                     // Recording can block; do not dispatch a stale proposal after it.
                     if !controls.dispatch_ready()? || cancellation.is_cancelled() {
                         for remaining in &intents[index..] {
@@ -1081,6 +1084,7 @@ impl NativeRuntime {
             recorder.on_prompt(&handoff)?;
             recorder.session_start()?;
         }
+        crate::runtime::session::report_message_sequence(sink, recorder, "user")?;
         record_notice(
             sink,
             recorder,
@@ -1356,6 +1360,7 @@ impl NativeRuntime {
             } else {
                 None
             };
+            crate::runtime::session::report_message_sequence(sink, recorder, "reasoning")?;
             if controls.is_shutdown() {
                 cancellation.cancel();
             }

@@ -518,9 +518,12 @@ mod tests {
             .unwrap();
         assert!(capture(&mut workspace).contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
-        assert!(first.contains("read_file src/lib.rs (lines 2–5)"));
-        assert!(first.contains("edit_file tests/example.rs"));
-        assert_eq!(first.matches("→ tool:").count(), 2);
+        // Under auto-mode a result arrival (the tool result here) collapses all
+        // other blocks — reasoning and tool input — so focus stays on the
+        // result. The result itself is never collapsed. The tool-input
+        // descriptions are logged (display-only) but collapsed in the
+        // presentation behind their placeholders.
+        assert!(first.contains("tool output hidden"), "{first}");
         assert!(first.contains("edit_file (not executed) failed"));
         assert!(first.contains("llama-server: prefill 0.250s (4 tok, 16.0 tok/s)"));
         assert!(first.contains("Context compaction 1: local preparation 0.001s."));

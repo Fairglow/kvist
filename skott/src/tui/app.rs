@@ -33,11 +33,16 @@ pub enum LineKind {
     Placeholder,
     /// A wrapped continuation of a placeholder, not a separate hidden run.
     PlaceholderContinuation,
-    /// A tool output row (tool call notice or tool result notice), a
-    /// presentational region like reasoning: it can be collapsed, expanded,
-    /// or hidden by the visibility mode, and everything is always logged
-    /// either way.
+    /// A tool input row (tool call notice): a presentational region like
+    /// reasoning, it can be collapsed, expanded, or hidden by the visibility
+    /// mode, and everything is always logged either way. Under auto-mode a
+    /// result arrival collapses prior tool-input regions so focus stays on the
+    /// result.
     Tool,
+    /// A tool result row (tool result notice) and the final answer: a result
+    /// region that is never collapsed or hidden — focus stays on the result.
+    /// Everything is always logged either way.
+    ToolResult,
 }
 
 /// The presentation visibility mode of transcript regions (reasoning and
@@ -91,6 +96,12 @@ pub struct ScreenLine {
     /// Whether this reasoning row is the first in its run (block edge) or a
     /// continuation (bar edge). Used when re-styling or re-wrapping.
     pub reasoning_first: bool,
+    /// The exact durable session-log message-file sequence number this row's
+    /// block run was written at, when the runtime reported one. Bound by the
+    /// `MessageRecorded` event so the placeholder and the menu can state the
+    /// number and the file can be opened by it. `None` for a row whose block
+    /// has no reported number.
+    pub sequence: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +119,7 @@ impl ScreenLine {
             md: None,
             bg,
             reasoning_first: false,
+            sequence: None,
         }
     }
 
@@ -131,6 +143,7 @@ impl ScreenLine {
             md: None,
             bg: theme.reasoning_bg,
             reasoning_first: edge == REASONING_EDGE_FIRST,
+            sequence: None,
         }
     }
 }
@@ -253,25 +266,37 @@ pub enum Overlay {
 /// The `Esc` menu actions, in display order, with their single-letter hotkeys.
 /// The cancel item at index 5 is conditionally shown only when running.
 /// Quit is always available at index 6 (or index 5 when not running).
-pub const MENU_ITEMS: [&str; 9] = [
+pub const MENU_ITEMS: [&str; 13] = [
     "Select model",
     "Thinking effort",
     "New session",
     "Session history",
     "Theme",
+    "Reveal thinking",
+    "Collapse thinking",
+    "Reveal tool output",
+    "Collapse tool output",
     "Cancel",
     "Quit",
     "About",
     "Back",
 ];
-pub const MENU_HOTKEYS: [char; 9] = ['m', 'e', 'n', 'h', 't', 'c', 'q', 'a', 'b'];
+pub const MENU_HOTKEYS: [char; 13] = ['m', 'e', 'n', 'h', 't', 'v', 'x', 'o', 'l', 'c', 'q', 'a', 'b'];
 
+/// The index of the reveal-thinking item.
+pub const MENU_REVEAL_THINKING_INDEX: usize = 5;
+/// The index of the collapse-thinking item.
+pub const MENU_COLLAPSE_THINKING_INDEX: usize = 6;
+/// The index of the reveal-tool-output item.
+pub const MENU_REVEAL_TOOL_INDEX: usize = 7;
+/// The index of the collapse-tool-output item.
+pub const MENU_COLLAPSE_TOOL_INDEX: usize = 8;
 /// The index of the cancel item (shown conditionally when running).
-pub const MENU_CANCEL_INDEX: usize = 5;
+pub const MENU_CANCEL_INDEX: usize = 9;
 /// The index of the quit item (always shown).
-pub const MENU_QUIT_INDEX: usize = 6;
+pub const MENU_QUIT_INDEX: usize = 10;
 /// The index of the about item.
-pub const MENU_ABOUT_INDEX: usize = 7;
+pub const MENU_ABOUT_INDEX: usize = 11;
 
 enum EffortMode {
     Selectable,
@@ -685,6 +710,10 @@ impl App {
                 ..
             } => {
                 self.flush_pending();
+                // A result arrival: under auto-mode collapse all other blocks
+                // (reasoning and tool input) so focus stays on the result. The
+                // result itself is never collapsed.
+                self.collapse_other_blocks_on_result();
                 let style = if failed {
                     self.theme.err
                 } else {
@@ -696,7 +725,7 @@ impl App {
                     ("✓", "finished")
                 };
                 self.status = format!("tool {state}");
-                self.note_tool(
+                self.note_result(
                     style,
                     &format!(
                         "{mark} tool {} {state}",
@@ -706,6 +735,10 @@ impl App {
             }
             Event::Finished { message } => {
                 self.flush_pending();
+                // The final answer is the result: under auto-mode collapse all
+                // other blocks (reasoning and tool input) so focus stays on the
+                // result. The result itself is never collapsed.
+                self.collapse_other_blocks_on_result();
                 self.quit_running();
                 self.status = "done".to_owned();
                 self.push_markdown_block(message);
@@ -746,6 +779,13 @@ impl App {
                     "ERROR: {}",
                     crate::operational::failure_text(&description, &failure)
                 ));
+            }
+            // A durable session-log message was written at a known sequence
+            // number. Bind that exact file number to the block run the runtime
+            // just presented for the matching message class, so the placeholder
+            // and the menu can state the number and the file can be opened by it.
+            Event::MessageRecorded { sequence, kind } => {
+                self.attach_sequence(kind, sequence);
             }
             Event::Progress {
                 token_accounting,
@@ -925,6 +965,7 @@ impl App {
                     }),
                     bg: self.theme.reasoning_bg,
                     reasoning_first: index == 0,
+                    sequence: None,
                 }
             })
             .collect()
@@ -1054,7 +1095,13 @@ impl App {
             match decision {
                 ModeDecision::Open => presented.extend(self.lines[index..end].iter().cloned()),
                 ModeDecision::Collapsed => {
-                    presented.extend(self.collapsed_placeholder_rows(kind, is_latest));
+                    // Read the sequence number from the run's first row (the
+                    // block edge), which `attach_sequence` bound it to.
+                    let sequence = self.lines[index..end]
+                        .iter()
+                        .find(|line| line.sequence.is_some())
+                        .and_then(|line| line.sequence);
+                    presented.extend(self.collapsed_placeholder_rows(kind, is_latest, sequence));
                 }
                 ModeDecision::Hidden => {}
             }
@@ -1181,13 +1228,13 @@ impl App {
     /// current width and theme: reasoning keeps its thinking placeholder, tool
     /// output keeps its own, in the same manner. Display-only — the logged rows
     /// remain in `self.lines` either way.
-    fn collapsed_placeholder_rows(&self, kind: LineKind, is_latest: bool) -> Vec<ScreenLine> {
+    fn collapsed_placeholder_rows(&self, kind: LineKind, is_latest: bool, sequence: Option<u64>) -> Vec<ScreenLine> {
         let text = match kind {
-            LineKind::Reasoning => collapse_placeholder_text(),
-            LineKind::Tool => collapsed_tool_placeholder_text(is_latest),
-            _ => collapse_placeholder_text(),
+            LineKind::Reasoning => collapse_placeholder_text(sequence),
+            LineKind::Tool => collapsed_tool_placeholder_text(is_latest, sequence),
+            _ => collapse_placeholder_text(sequence),
         };
-        wrap(text, self.content_width())
+        wrap(&text, self.content_width())
             .into_iter()
             .enumerate()
             .map(|(index, text)| {
@@ -1563,16 +1610,12 @@ impl App {
                 self.clear_screen();
                 KeyAction::Idle
             }
-            (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
-                if self.running {
-                    KeyAction::Idle
-                } else {
-                    // Ctrl+T toggles the reasoning regions in the presentation
-                    // (display-only): reveal when collapsed, collapse when open.
-                    self.set_collapse_reasoning(!self.can_reveal_reasoning());
-                    KeyAction::Idle
-                }
-            }
+            // Reveal/collapse of reasoning and tool output is a menu action
+            // (Esc menu), not a key press: a plain T types into the prompt, so
+            // the reveal choice lives in the menu where it can state the
+            // session-log sequence number and open the file by number.
+            // Ctrl+T is no longer a reasoning toggle.
+            (KeyCode::Char('t'), KeyModifiers::CONTROL) => KeyAction::Idle,
             // Ctrl+Insert copies the transcript to the clipboard via the OSC 52
             // escape (see copy_to_clipboard). Ctrl+C is handled above: a running
             // turn cancels, an idle Ctrl+C quits.
@@ -1848,6 +1891,7 @@ impl App {
                 }),
                 bg,
                 reasoning_first: false,
+                sequence: None,
             });
         }
         // Add a blank line after code blocks.
@@ -1913,18 +1957,82 @@ impl App {
         self.push_wrapped(color, text);
     }
 
-    /// Pushes one tool-output notice row and classifies it as the tool region.
-    /// Presentation of regions (auto-compact, collapsed, expanded, hidden) is
-    /// applied at render time from `visibility` and the per-region toggles, so
-    /// everything stays logged in the transcript either way — visibility is
-    /// strictly display-only.
+    /// Binds the exact durable session-log message-file sequence number to the
+    /// block run the runtime just presented for the matching message class, so
+    /// the placeholder and the menu can state the number and the file can be
+    /// opened by it. The number is attached to the first row of the latest run
+    /// of the class (the block edge), which is the row the placeholder stands
+    /// in for and the row the menu reads the number from.
+    fn attach_sequence(&mut self, kind: &'static str, sequence: u64) {
+        let line_kind = match kind {
+            "reasoning" => LineKind::Reasoning,
+            "tool_dispatch" => LineKind::Tool,
+            "tool_result" => LineKind::ToolResult,
+            _ => return,
+        };
+        // Find the first row of the latest run of the class: the last row of
+        // that kind, then walk back to the run's first row (the block edge).
+        let Some(last_index) = self
+            .lines
+            .iter()
+            .rposition(|line| line.kind == line_kind)
+        else {
+            return;
+        };
+        let mut first_index = last_index;
+        while first_index > 0 && self.lines[first_index - 1].kind == line_kind {
+            first_index -= 1;
+        }
+        self.lines[first_index].sequence = Some(sequence);
+    }
+
+    /// Pushes one tool-input notice row (a tool call) and classifies it as the
+    /// tool-input region. Presentation of regions (auto-compact, collapsed,
+    /// expanded, hidden) is applied at render time from `visibility` and the
+    /// per-region toggles, so everything stays logged in the transcript either
+    /// way — visibility is strictly display-only. Under auto-mode a result
+    /// arrival collapses prior tool-input regions so focus stays on the result.
     fn note_tool(&mut self, color: Color, text: &str) {
         let before = self.lines.len();
         self.push_wrapped(color, text);
-        // Classify exactly the rows this notice pushed as the tool region;
+        // Classify exactly the rows this notice pushed as the tool-input region;
         // earlier rows keep their classification.
         for line in &mut self.lines[before..] {
             line.kind = LineKind::Tool;
+        }
+    }
+
+    /// Pushes one tool-result notice row (a tool result) and classifies it as
+    /// the result region. A result is never collapsed or hidden: focus stays on
+    /// the result. Everything is always logged either way.
+    fn note_result(&mut self, color: Color, text: &str) {
+        let before = self.lines.len();
+        self.push_wrapped(color, text);
+        // Classify exactly the rows this notice pushed as the result region;
+        // earlier rows keep their classification.
+        for line in &mut self.lines[before..] {
+            line.kind = LineKind::ToolResult;
+        }
+    }
+
+    /// Collapses all other blocks (reasoning and tool input) when a result
+    /// arrives, so focus stays on the result only. Under auto-mode this forces
+    /// the reasoning and tool-input regions collapsed; the result rows
+    /// (tool result and final answer) are never collapsed. Under Expanded the
+    /// regions stay open (the user chose to see everything); under Collapsed
+    /// and Hidden they are already collapsed/hidden. Display-only: everything
+    /// is always logged either way.
+    fn collapse_other_blocks_on_result(&mut self) {
+        match self.visibility {
+            VisibilityMode::AutoCompact => {
+                // Force reasoning and tool input collapsed so focus stays on the
+                // result. The result rows stay presented (never collapsed).
+                self.reasoning_override = Some(false);
+                self.tool_override = Some(false);
+                self.clamp_scroll();
+                self.follow();
+            }
+            VisibilityMode::Expanded | VisibilityMode::Collapsed | VisibilityMode::Hidden => {}
         }
     }
 
@@ -2228,6 +2336,36 @@ impl App {
                 self.open_theme_picker();
                 KeyAction::Idle
             }
+            MENU_REVEAL_THINKING_INDEX => {
+                // Reveal thinking: re-present the reasoning regions (open).
+                self.set_collapse_reasoning(false);
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            MENU_COLLAPSE_THINKING_INDEX => {
+                // Collapse thinking: hide the reasoning regions behind their
+                // placeholders (collapsed).
+                self.set_collapse_reasoning(true);
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            MENU_REVEAL_TOOL_INDEX => {
+                // Reveal tool output: re-present the tool regions (open).
+                self.tool_override = Some(true);
+                self.clamp_scroll();
+                self.follow();
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            MENU_COLLAPSE_TOOL_INDEX => {
+                // Collapse tool output: hide the tool regions behind their
+                // placeholders (collapsed).
+                self.tool_override = Some(false);
+                self.clamp_scroll();
+                self.follow();
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
             MENU_CANCEL_INDEX => {
                 // Cancel running turn
                 self.quit_running();
@@ -2282,6 +2420,36 @@ impl App {
             }
             KeyCode::Char('t') => {
                 self.open_theme_picker();
+                KeyAction::Idle
+            }
+            KeyCode::Char('v') => {
+                // Reveal thinking: re-present the reasoning regions (open).
+                self.set_collapse_reasoning(false);
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            KeyCode::Char('x') => {
+                // Collapse thinking: hide the reasoning regions behind their
+                // placeholders (collapsed).
+                self.set_collapse_reasoning(true);
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            KeyCode::Char('o') => {
+                // Reveal tool output: re-present the tool regions (open).
+                self.tool_override = Some(true);
+                self.clamp_scroll();
+                self.follow();
+                self.overlay = Overlay::None;
+                KeyAction::Idle
+            }
+            KeyCode::Char('l') => {
+                // Collapse tool output: hide the tool regions behind their
+                // placeholders (collapsed).
+                self.tool_override = Some(false);
+                self.clamp_scroll();
+                self.follow();
+                self.overlay = Overlay::None;
                 KeyAction::Idle
             }
             KeyCode::Char('a') => {
@@ -2645,6 +2813,7 @@ impl App {
                             }),
                             bg,
                             reasoning_first: false,
+                            sequence: None,
                         });
                     }
                 }
@@ -2840,21 +3009,30 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// The dim placeholder lines shown where thinking has been collapsed.
-fn collapse_placeholder_text() -> &'static str {
-    "▸ thinking hidden — press T to reveal"
+/// The dim placeholder lines shown where thinking has been collapsed. States
+/// the exact durable session-log message-file sequence number the run was
+/// written at, so it can be opened by number from the menu or read from file.
+/// Reveal is a menu action, not a key press.
+fn collapse_placeholder_text(sequence: Option<u64>) -> String {
+    match sequence {
+        Some(sequence) => format!("▸ thinking hidden (session log #{sequence}) — reveal from the menu"),
+        None => "▸ thinking hidden — reveal from the menu".to_owned(),
+    }
 }
 
 /// The placeholder standing in for a collapsed tool-output run, in the same
-/// manner as the thinking placeholder. `is_latest` distinguishes the newest
+/// manner as the thinking placeholder. States the exact durable session-log
+/// message-file sequence number the run was written at, so it can be opened by
+/// number from the menu or read from file. `is_latest` distinguishes the newest
 /// tool run (still open under auto-compact, so its placeholder explains that
 /// it is collapsed) from an older one already superseded. Display-only: the
 /// logged tool rows remain in the transcript either way.
-fn collapsed_tool_placeholder_text(is_latest: bool) -> &'static str {
+fn collapsed_tool_placeholder_text(is_latest: bool, sequence: Option<u64>) -> String {
+    let number = sequence.map_or_else(String::new, |sequence| format!(" (session log #{sequence})"));
     if is_latest {
-        "▸ tool output hidden — expand to show it"
+        format!("▸ tool output hidden{number} — reveal from the menu")
     } else {
-        "▸ older tool output collapsed"
+        format!("▸ older tool output collapsed{number}")
     }
 }
 
@@ -2969,8 +3147,9 @@ fn bargraph(fraction: f64, width: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, Overlay, REASONING_EDGE_CONT,
-        REASONING_EDGE_FIRST, ScreenLine, Style, VisibilityMode, format_number, wrap,
+        App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, MENU_QUIT_INDEX, Overlay,
+        REASONING_EDGE_CONT, REASONING_EDGE_FIRST, ScreenLine, Style, VisibilityMode,
+        format_number, wrap,
     };
     use crate::blocks::next_block_end;
     use crate::session::Event;
@@ -4223,31 +4402,39 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Finished {
             message: "done".into(),
         });
-        // Collapse is display-only: answers, tools, and notices stay presented
-        // while reasoning collapses behind its placeholder; reveal re-presents
-        // everything. The logged truth (`app.lines`) is retained either way.
+        // Under auto-mode a result arrival (the final answer here) collapses all
+        // other blocks — reasoning and tool input — so focus stays on the
+        // result. The result (answer) is never collapsed. Everything is always
+        // logged either way (display-only).
         let logged: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
-        let non_reasoning: Vec<_> = app
-            .presented_rows()
-            .iter()
-            .filter(|row| row.kind != LineKind::Reasoning && row.kind != LineKind::Placeholder)
-            .map(|row| row.line.to_string())
-            .collect();
-        app.set_collapse_reasoning(true);
-        assert_eq!(
-            app.presented_rows()
-                .iter()
-                .filter(|row| row.kind != LineKind::Placeholder)
-                .map(|row| row.line.to_string())
-                .collect::<Vec<_>>(),
-            non_reasoning
+        let presented = presented_text(&app);
+        // The result (answer and final message) stays presented.
+        assert!(
+            presented.iter().any(|row| row.contains("first answer"))
+                && presented.iter().any(|row| row.contains("second answer"))
+                && presented.iter().any(|row| row.contains("done")),
+            "the result stays presented: {presented:?}"
+        );
+        // Reasoning and tool input are collapsed behind their placeholders on
+        // the result arrival.
+        assert!(
+            !presented.iter().any(|row| row.contains("first reason"))
+                && !presented.iter().any(|row| row.contains("second reason")),
+            "reasoning collapses on the result arrival: {presented:?}"
         );
         assert!(
-            app.presented_rows()
-                .iter()
-                .any(|row| row.kind == LineKind::Placeholder),
-            "reasoning collapses behind its placeholder in the presentation"
+            !presented.iter().any(|row| row.contains("inspect a file")),
+            "tool input collapses on the result arrival: {presented:?}"
         );
+        assert!(
+            presented.iter().any(|row| row.contains("thinking hidden")),
+            "reasoning collapses behind its placeholder: {presented:?}"
+        );
+        assert!(
+            presented.iter().any(|row| row.contains("tool output hidden")),
+            "tool input collapses behind its placeholder: {presented:?}"
+        );
+        // The logged truth is retained either way (display-only).
         assert_eq!(
             app.lines
                 .iter()
@@ -4256,11 +4443,18 @@ table_sep = { fg = "gray" }
             logged,
             "the logged truth is unchanged by a display-only collapse"
         );
+        // Reveal thinking re-presents the reasoning; the result stays presented.
         app.set_collapse_reasoning(false);
-        assert_eq!(
-            presented_text(&app),
-            logged,
-            "reveal re-presents the whole logged transcript"
+        let revealed = presented_text(&app);
+        assert!(
+            revealed.iter().any(|row| row.contains("first reason"))
+                && revealed.iter().any(|row| row.contains("second reason")),
+            "reveal re-presents the reasoning: {revealed:?}"
+        );
+        assert!(
+            revealed.iter().any(|row| row.contains("first answer"))
+                && revealed.iter().any(|row| row.contains("done")),
+            "the result stays presented after reveal: {revealed:?}"
         );
     }
 
@@ -5345,11 +5539,14 @@ table_sep = { fg = "gray" }
     fn menu_navigation_clamps_at_both_ends() {
         let mut app = app();
         app.open_menu();
-        for _ in 0..8 {
+        // Navigate down until the selection clamps at the last item (the hidden
+        // Cancel item is skipped when not running, so the count varies with the
+        // menu layout).
+        while app.menu_selection < MENU_ITEMS.len() - 1 {
             app.on_key(ch(KeyCode::Down));
         }
         assert_eq!(app.menu_selection, MENU_ITEMS.len() - 1);
-        for _ in 0..8 {
+        while app.menu_selection > 0 {
             app.on_key(ch(KeyCode::Up));
         }
         assert_eq!(app.menu_selection, 0);
@@ -5397,11 +5594,13 @@ table_sep = { fg = "gray" }
     fn menu_enter_on_quit_selection_quits() {
         let mut app = app();
         app.open_menu();
-        // Move to the Quit action (index 6, after skipping hidden Cancel at index 5).
-        for _ in 0..5 {
+        // Move to the Quit action by navigating down past the reveal/collapse
+        // items and the hidden Cancel item (skipped when not running), landing
+        // on the Quit index.
+        while app.menu_selection != MENU_QUIT_INDEX {
             app.on_key(ch(KeyCode::Down));
         }
-        assert_eq!(app.menu_selection, 6);
+        assert_eq!(app.menu_selection, MENU_QUIT_INDEX);
         app.on_key(ch(KeyCode::Enter));
         assert!(app.should_quit);
     }

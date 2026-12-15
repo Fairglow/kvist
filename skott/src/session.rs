@@ -131,6 +131,13 @@ pub trait Recorder: Send {
     ) -> Result<()>;
     /// Writes the terminal session-finish event with session totals.
     fn session_finish(&mut self, summary: &RunSummary) -> Result<()>;
+    /// Reports the durable session-log message sequence number the recorder
+    /// just wrote for the given message class, when it tracks one. Used so a
+    /// frontend can bind the exact session-log file number to the content it
+    /// is presenting. `None` for a recorder that has no numbered session log.
+    fn message_sequence(&mut self, _kind: &'static str) -> Result<Option<u64>> {
+        Ok(None)
+    }
 }
 
 /// Thin application adapter for the shared bounded native loop.
@@ -417,5 +424,8 @@ impl sav::runtime::Recorder for RecordBridge<'_> {
     }
     fn session_finish(&mut self, summary: &RunSummary) -> sav::runtime::Result<()> {
         self.0.session_finish(summary).map_err(Into::into)
+    }
+    fn message_sequence(&mut self, kind: &'static str) -> sav::runtime::Result<Option<u64>> {
+        self.0.message_sequence(kind).map_err(Into::into)
     }
 }

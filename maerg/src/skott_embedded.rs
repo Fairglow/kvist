@@ -302,6 +302,9 @@ fn describe_event(event: &Event) -> String {
         ),
         Event::Failed(message) => format!("failed: {}", truncate(message, 400)),
         Event::Note(text) => format!("note: {}", truncate(text, 200)),
+        Event::MessageRecorded { sequence, kind } => {
+            format!("session log #{sequence} ({kind}) recorded")
+        }
         Event::Progress {
             input_tokens,
             output_tokens,
@@ -1200,6 +1203,7 @@ pub(crate) mod tests {
             },
             Event::Failed(long.clone()),
             Event::Note(long.clone()),
+            Event::MessageRecorded { sequence: 7, kind: "reasoning" },
             Event::Progress {
                 token_accounting: Default::default(),
                 input_tokens: 1,

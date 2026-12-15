@@ -316,10 +316,10 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("  PageUp / PageDown scroll the transcript"),
         Line::from("  Ctrl+Home / Ctrl+End jump to the beginning / end (also in replay)"),
         Line::from("  Ctrl+L           clear the transcript"),
-        Line::from("  Ctrl+T           collapse/reveal the reasoning regions"),
         Line::from("  Double-click      toggles expand/collapse of a region"),
         Line::from("  Ctrl+S           cycle through all available UI themes"),
-        Line::from("  Esc              open the menu (New session / History / Theme / Quit)"),
+        Line::from("  Esc              open the menu (model / effort / session /"),
+        Line::from("                       history / theme / reveal / collapse / quit)"),
         Line::from("  Ctrl+H           toggle this help"),
         Line::from(""),
         Line::from("  The top bar shows model, thinking effort, and status."),
@@ -363,8 +363,8 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("  Guidance renews turn allowance, not task time/token caps."),
         Line::from("  Private transcripts are bounded and may contain secrets;"),
         Line::from("  --no-logs disables them. Visibility is display-only:"),
-        Line::from("  everything is logged either way; Ctrl+T hides only"),
-        Line::from("  the reasoning in the presentation."),
+        Line::from("  everything is logged either way; the menu's reveal"),
+        Line::from("  and collapse items change the presentation."),
         Line::from(match app.execution_scope {
             crate::session_log::ExecutionScope::SandboxedWorkspace => {
                 "  Sandboxed tools deny network."
@@ -872,6 +872,7 @@ mod tests {
             md: None,
             bg: app.theme.panel_bg,
             reasoning_first: false,
+            sequence: None,
         });
         app
     }

@@ -352,6 +352,16 @@ impl Recorder for SessionTranscript {
         Ok(())
     }
 
+    fn message_sequence(&mut self, _kind: &'static str) -> Result<Option<u64>> {
+        // Report the exact session-log message-file sequence number the
+        // transcript wrote, so a frontend can bind the file number to the
+        // content it is presenting and open it by number. The transcript's
+        // message sequence is one monotonic counter over all message classes,
+        // so the number is kind-agnostic: it is the number of the most recently
+        // written message file.
+        Ok(Some(self.transcript.sequence()))
+    }
+
     fn session_finish(&mut self, summary: &RunSummary) -> Result<()> {
         // Preserve the actual observed cause and completed counts even when a
         // later required write fails and the native run returns only an error.

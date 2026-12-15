@@ -244,6 +244,15 @@ pub enum RedactedEvent {
     Failed,
     /// A non-terminal notice (for example a context compaction).
     Note,
+    /// A durable session-log message was written at a known sequence number.
+    /// Carries only structural facts (the sequence and message class), so it
+    /// survives redaction unchanged.
+    MessageRecorded {
+        /// The session-log message-file sequence number.
+        sequence: u64,
+        /// The message class written at that sequence.
+        kind: &'static str,
+    },
 }
 
 /// Projects a session event into its redacted, recorder-safe form.
@@ -293,6 +302,10 @@ pub fn redact_event(event: &super::Event) -> RedactedEvent {
         },
         Event::Failed(_) => RedactedEvent::Failed,
         Event::Note(_) => RedactedEvent::Note,
+        Event::MessageRecorded { sequence, kind } => RedactedEvent::MessageRecorded {
+            sequence: *sequence,
+            kind,
+        },
         // Control, reasoning, text, tool-failure, and progress events carry
         // untrusted free text or live accounting; they redact to a note so
         // the structural record stays honest without leaking payloads.

@@ -316,6 +316,18 @@ pub enum Event {
     /// A non-terminal notice (for example, a compaction that trimmed the model
     /// context). Rendered as a muted line rather than an error.
     Note(String),
+    /// A durable session-log message was written at a known sequence number.
+    /// Emitted after every recorder message write so a frontend can bind the
+    /// exact session-log file number to the content it is presenting. `kind`
+    /// names the message class (user, assistant, reasoning, tool_dispatch,
+    /// tool_result, notice, ...); `sequence` is the session-log message-file
+    /// number that the content can be opened by.
+    MessageRecorded {
+        /// The session-log message-file sequence number.
+        sequence: u64,
+        /// The message class written at that sequence.
+        kind: &'static str,
+    },
     /// Periodic context/token accounting, emitted after each turn, feeding the
     /// live speed stat, the context bargraph, and the compaction progress bar.
     Progress {
@@ -729,6 +741,13 @@ pub trait Recorder: Send {
     ) -> Result<()>;
     /// Writes the terminal session-finish event with session totals.
     fn session_finish(&mut self, summary: &RunSummary) -> Result<()>;
+    /// Reports the durable session-log message sequence number the recorder
+    /// just wrote for the given message class, when it tracks one. Used so a
+    /// frontend can bind the exact session-log file number to the content it
+    /// is presenting. `None` for a recorder that has no numbered session log.
+    fn message_sequence(&mut self, _kind: &'static str) -> Result<Option<u64>> {
+        Ok(None)
+    }
 }
 
 /// The outcome of running a session loop.
@@ -875,7 +894,26 @@ pub(super) fn record_notice<S: EventSink>(
     if let Some(recorder) = recorder.as_mut() {
         recorder.notice(&message)?;
     }
+    report_message_sequence(sink, recorder, "notice")?;
     sink.send(Event::Note(message))
+}
+
+/// Reports the durable session-log sequence number for one message class, so a
+/// frontend can bind the exact session-log file number to the content it is
+/// presenting. Emitted as [`Event::MessageRecorded`] after the recorder has
+/// written the message. A recorder that tracks no numbered session log reports
+/// `None`, and nothing is emitted. Never authorizes an effect.
+pub(super) fn report_message_sequence<S: EventSink>(
+    sink: &S,
+    recorder: &mut Option<&mut dyn Recorder>,
+    kind: &'static str,
+) -> Result<()> {
+    if let Some(recorder) = recorder.as_deref_mut()
+        && let Some(sequence) = recorder.message_sequence(kind)?
+    {
+        sink.send(Event::MessageRecorded { sequence, kind })?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -900,6 +938,7 @@ pub(super) fn fold_outcome<S: EventSink, E: ToolExecutor>(
                 ),
             })?;
     }
+    report_message_sequence(sink, recorder, "tool_result")?;
     sink.send(Event::ToolResult {
         description: executor.describe(intent),
         name: intent.name.clone(),

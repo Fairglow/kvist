@@ -364,6 +364,13 @@ where
                     }
                     break;
                 }
+                if let Some(recorder) = recorder.as_mut()
+                    && let Ok(Some(sequence)) = recorder.message_sequence("user")
+                    && let Err(send_error) =
+                        sink.send(Event::MessageRecorded { sequence, kind: "user" })
+                {
+                    tracing::debug!(%send_error, "session event receiver closed");
+                }
                 session.begin_task(text);
                 // Skott owns the completion policy. The agent must reach one of
                 // the three accepted outcomes — complete, blocked for a concrete

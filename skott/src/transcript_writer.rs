@@ -276,4 +276,12 @@ impl TranscriptWriter {
     pub fn session_dir(&self) -> &Path {
         &self.base_dir
     }
+
+    /// The current message sequence number: the number the next message write
+    /// will use, and the number of the most recently written message. Used so a
+    /// frontend can bind the exact session-log file number to the content it is
+    /// presenting, and open that file by number.
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
 }
