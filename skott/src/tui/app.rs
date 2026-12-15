@@ -54,8 +54,8 @@ pub enum VisibilityMode {
     /// point any prior region of the same class is collapsed. The default.
     #[default]
     AutoCompact,
-    /// A region is never visible unless explicitly expanded (Ctrl+T for
-    /// reasoning, a double-click on the region for any region).
+    /// A region is never visible unless explicitly expanded (the menu's reveal
+    /// item, or a click on the region for any region).
     Collapsed,
     /// A region is always visible unless explicitly collapsed.
     Expanded,
@@ -157,9 +157,10 @@ pub const REASONING_EDGE_CONT: &str = "\u{2502} ";
 const MAX_LINES: usize = 5000;
 /// The braille spinner frames cycled in the header while a turn generates.
 const SPINNER_FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
-/// Milliseconds within which two transcript presses at the same position are
-/// read as a double-click toggling the region under them (see
-/// [`Self::handle_transcript_press`]).
+// Single-click toggling of a region does not use a click-interval window;
+// the old double-click detection is gone. The last_click record is kept so a
+// future interaction can still read the last click position.
+#[allow(dead_code)]
 const DOUBLE_CLICK_MS: u128 = 400;
 /// The frame row of the transcript's first presented content row: the header
 /// (one row), the stats bar (one row), and the transcript box's single top
@@ -400,11 +401,11 @@ pub struct App {
     /// Explicit per-class presentation override for tool output, in the same
     /// manner as reasoning. Strictly display-only; changeable at any time.
     tool_override: Option<bool>,
-    /// The last transcript press (row, column, instant), used to detect a
-    /// double-click on a region and toggle its expand/collapse. Crossterm
-    /// reports no built-in double-click, so two presses at the same position
-    /// within a short interval are read as one. Display-only; the state can be
-    /// changed at any time and everything is always logged either way.
+    /// The last transcript click (row, column, instant). Single-click toggling
+    /// of a region does not use it, but the record is kept so a future
+    /// interaction can still read the last click position. Display-only; the
+    /// state can be changed at any time and everything is always logged either
+    /// way.
     last_click: Option<(u16, u16, Instant)>,
     /// The active UI theme. Configuration and the `--theme` flag set it at
     /// startup; Ctrl+S cycles it live. Every colour the render layer (and each
@@ -1133,67 +1134,47 @@ impl App {
         }
     }
 
-    /// Records one transcript press and toggles the region under the cursor on
-    /// a double-click. Crossterm reports no built-in double-click, so two
-    /// presses at the same position within a short interval are read as one:
-    /// the first press only records its position and time, the second at the
-    /// same spot toggles the class of the region it lands on (reasoning or
-    /// tool output) in the presentation — expanded when collapsed, collapsed
-    /// when open. Toggling the reasoning override and the tool override is
+    /// Toggles the region under the cursor on a single click. A click on a
+    /// reasoning or tool-input region (or on its collapsed placeholder) toggles
+    /// that region's presentation — expanded when collapsed, collapsed when
+    /// open. Toggling the reasoning override and the tool override is
     /// display-only: everything is always logged either way, the state can be
-    /// changed at any time, and only the presentation changes.
+    /// changed at any time, and only the presentation changes. A click on a
+    /// result region (tool result, final answer) or on ordinary output does not
+    /// toggle: the result is never collapsed or hidden, and ordinary output is
+    /// not a region.
     ///
     /// `row`/`column` are terminal-relative. The transcript area starts below
     /// the header (one row) and stats (one row), and its box's single top edge
     /// consumes one more row, so the first presented content row is at frame
-    /// row 3; the pressed row maps to the presented row at `row - 3 + scroll`.
-    /// Presses above the transcript (header, stats), on the edge, on ordinary
-    /// output, or beyond the presented rows do not toggle; the position record
-    /// is kept so the next press can form a double-click on a region.
+    /// row 3; the clicked row maps to the presented row at `row - 3 + scroll`.
+    /// Clicks above the transcript (header, stats), on the edge, on ordinary
+    /// output, or beyond the presented rows do not toggle.
     pub fn handle_transcript_press(&mut self, row: u16, column: u16) {
         let presented = self.presented_rows();
         // Above the transcript's first content row (the header row, the stats
-        // row, and the box's single top edge) the press is not on a region:
-        // record only.
+        // row, and the box's single top edge) the click is not on a region:
+        // do nothing.
         if row < TRANSCRIPT_FIRST_CONTENT_ROW {
-            self.last_click = Some((row, column, Instant::now()));
             return;
         }
         // The first content row is frame row TRANSCRIPT_FIRST_CONTENT_ROW, so a
-        // press maps to the presented row at `row - that + scroll`.
-        // The subtraction never underflows (the press is on the transcript, per
+        // click maps to the presented row at `row - that + scroll`.
+        // The subtraction never underflows (the click is on the transcript, per
         // the guard above); the addition saturates at usize::MAX on overflow,
         // which the `presented_row >= presented.len()` guard below treats as off
         // the presented rows (not on a region).
         let presented_row = (usize::from(row) - usize::from(TRANSCRIPT_FIRST_CONTENT_ROW))
             .saturating_add(usize::from(self.scroll));
-        // A double-click: the previous press landed at the same position within
-        // the short interval.
-        let double = match self.last_click {
-            Some((last_row, last_column, instant)) => {
-                last_row == row
-                    && last_column == column
-                    && instant.elapsed().as_millis() <= DOUBLE_CLICK_MS
-            }
-            None => false,
-        };
-        // A recognized double-click consumes the pair: the next press starts a
-        // fresh single press, so a further double-click on the same spot toggles
-        // the region back, as a double-click always does.
-        self.last_click = if double {
-            None
-        } else {
-            Some((row, column, Instant::now()))
-        };
-        if !double || presented_row >= presented.len() {
+        if presented_row >= presented.len() {
             return;
         }
         let kind = presented[presented_row].kind;
         match kind {
             LineKind::Reasoning => self.set_collapse_reasoning(!self.can_reveal_reasoning()),
             LineKind::Tool => {
-                // Toggle the tool override in the same manner: expanded when
-                // collapsed, collapsed when open.
+                // Toggle the tool-input override in the same manner: expanded
+                // when collapsed, collapsed when open.
                 let current = match self.tool_override {
                     Some(open) => open,
                     None => self.mode_decision(true) == ModeDecision::Open,
@@ -1203,9 +1184,9 @@ impl App {
                 self.follow();
             }
             // A collapsed region is presented as its placeholder row, which
-            // stands in for the region it collapsed. Double-clicking the
-            // placeholder toggles that region back, in the same manner: the
-            // class is read from the placeholder's text.
+            // stands in for the region it collapsed. Clicking the placeholder
+            // toggles that region back, in the same manner: the class is read
+            // from the placeholder's text.
             LineKind::Placeholder | LineKind::PlaceholderContinuation => {
                 let text = presented[presented_row].line.to_string();
                 if text.contains("thinking hidden") {
@@ -1220,8 +1201,14 @@ impl App {
                     self.follow();
                 }
             }
-            _ => {}
+            // A result region (tool result, final answer) is never collapsed or
+            // hidden: a click on it does nothing. Ordinary output is not a
+            // region: a click on it does nothing.
+            LineKind::ToolResult | LineKind::Normal => {}
         }
+        // Keep the position record so a future interaction can still read the
+        // last click position; single-click toggling does not require it.
+        self.last_click = Some((row, column, Instant::now()));
     }
 
     /// The placeholder rows standing in for one collapsed class run at the
@@ -3346,10 +3333,10 @@ mod tests {
     }
 
     #[test]
-    fn double_click_on_a_region_toggles_its_expand_collapse() {
-        // A transcript press records its position; the second press at the same
-        // spot within a short interval toggles the region under the cursor. The
-        // first press alone does not toggle.
+    fn single_click_on_a_region_toggles_its_expand_collapse() {
+        // A single click on a reasoning region toggles its presentation: it
+        // collapses behind its placeholder when open, and re-presents when
+        // collapsed. Everything is always logged either way (display-only).
         let mut app = clean_app();
         app.push_event(Event::Reasoning("a reason".to_owned()));
         // The trailing blank line flushes the reasoning into the transcript
@@ -3359,21 +3346,13 @@ mod tests {
         // single top edge sit above it).
         app.push_event(Event::Text("an answer\n\n".to_owned()));
         let row = super::TRANSCRIPT_FIRST_CONTENT_ROW;
-        let before = presented_text(&app);
-        // A single press records only; it does not toggle.
-        app.handle_transcript_press(row, 0);
-        assert_eq!(
-            presented_text(&app),
-            before,
-            "a single press does not toggle"
-        );
-        // The second press at the same spot toggles the reasoning region: it
-        // collapses behind its placeholder.
+        // A single click on the reasoning region collapses it behind its
+        // placeholder.
         app.handle_transcript_press(row, 0);
         let collapsed = presented_text(&app);
         assert!(
             !collapsed.iter().any(|row| row.contains("a reason")),
-            "the double-click collapses the reasoning: {collapsed:?}"
+            "the click collapses the reasoning: {collapsed:?}"
         );
         assert!(
             collapsed.iter().any(|row| row.contains("thinking hidden")),
@@ -3387,23 +3366,22 @@ mod tests {
                     && row.line.to_string().contains("a reason")),
             "visibility is display-only: the reasoning is still logged"
         );
-        // A second double-click re-presents (toggles back to expanded).
-        app.handle_transcript_press(row, 0);
+        // A further click re-presents (toggles back to expanded).
         app.handle_transcript_press(row, 0);
         assert!(
             presented_text(&app)
                 .iter()
                 .any(|row| row.contains("a reason")),
-            "a further double-click re-presents the reasoning: {:?}",
+            "a further click re-presents the reasoning: {:?}",
             presented_text(&app)
         );
     }
 
     #[test]
-    fn press_on_a_region_outside_the_transcript_does_not_toggle() {
-        // Presses on the header, stats, the box edge, or ordinary output (no
-        // reasoning/tool region under them) do not toggle; the position record
-        // is kept so a later press can form a double-click on a region.
+    fn click_on_a_region_outside_the_transcript_does_not_toggle() {
+        // Clicks on the header, stats, the box edge, or ordinary output (no
+        // reasoning/tool region under them) do not toggle: the result is never
+        // collapsed and ordinary output is not a region.
         let mut app = clean_app();
         // A note pushes directly into the transcript as ordinary output, so the
         // transcript holds one Normal row (not pending streaming text).
@@ -3414,14 +3392,12 @@ mod tests {
         app.handle_transcript_press(0, 0);
         app.handle_transcript_press(2, 0);
         // The ordinary output row (frame row TRANSCRIPT_FIRST_CONTENT_ROW) is
-        // not a reasoning or tool region, so a double-click there does not
-        // toggle.
-        app.handle_transcript_press(super::TRANSCRIPT_FIRST_CONTENT_ROW, 0);
+        // not a reasoning or tool region, so a click there does not toggle.
         app.handle_transcript_press(super::TRANSCRIPT_FIRST_CONTENT_ROW, 0);
         assert_eq!(
             presented_text(&app),
             before,
-            "presses outside a region do not toggle"
+            "clicks outside a region do not toggle"
         );
     }
 
