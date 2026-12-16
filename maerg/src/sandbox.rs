@@ -2967,7 +2967,7 @@ fn compiler_crash_cause(result: &ExecutionResult) -> Option<&'static str> {
         // without that specific remedy.
         match signal {
             nix::libc::SIGSEGV => Some(
-                "rustc terminated by SIGSEGV (compiler crash); this usually indicates                  compiler stack exhaustion - retry once from a clean scratch, and if it                  recurs raise the compiler thread stack with RUST_MIN_STACK (e.g. 16777216)",
+                "rustc terminated by SIGSEGV (compiler crash); this usually indicates                  compiler stack exhaustion - retry once from a clean scratch, and if it                  recurs raise the compiler thread stack with RUST_MIN_STACK (the sandbox already defaults it to 33554432; set a larger value to override)",
             ),
             nix::libc::SIGABRT => Some("rustc terminated by SIGABRT (compiler crash)"),
             _ => None,

@@ -646,14 +646,14 @@ impl RustEnvironment {
         // The compiler-crash remedy the diagnostic names: a larger compiler
         // thread stack. rustc/LLVM stack exhaustion (SIGSEGV) is the classic
         // cause, and the known remedy is raising RUST_MIN_STACK. The default is
-        // the documented value (16777216) so every in-sandbox task build and
+        // the approved value (33554432) so every in-sandbox task build and
         // test gets the larger stack without the user having to set it; a
         // user-stated RUST_MIN_STACK is honored (it survives the allowlist and
         // the CARGO_/RUSTUP_ retain filter above), so an explicit larger or
         // smaller value overrides the default.
         environment
             .entry("RUST_MIN_STACK".into())
-            .or_insert_with(|| "16777216".to_owned());
+            .or_insert_with(|| "33554432".to_owned());
         if self.pinned {
             environment.insert("RUSTUP_TOOLCHAIN".into(), self.selected.clone());
         }
@@ -795,11 +795,11 @@ mod tests {
         // The remedy default is present.
         assert_eq!(
             variables.get("RUST_MIN_STACK"),
-            Some(&"16777216".to_owned()),
+            Some(&"33554432".to_owned()),
             "the sandbox Rust environment sets the RUST_MIN_STACK compiler-crash remedy default"
         );
         // A user-stated larger value is honored (it survives the retain filter).
-        variables.insert("RUST_MIN_STACK".into(), "33554432".to_owned());
+        variables.insert("RUST_MIN_STACK".into(), "67108864".to_owned());
         let mut grants2 = vec![];
         let mut variables2 = variables.clone();
         let mut argv2 = vec!["/usr/bin/true".into()];
@@ -808,7 +808,7 @@ mod tests {
             .expect("the controlled Rust environment applies cleanly with a user override");
         assert_eq!(
             variables2.get("RUST_MIN_STACK"),
-            Some(&"33554432".to_owned()),
+            Some(&"67108864".to_owned()),
             "a user-stated RUST_MIN_STACK overrides the default (or_insert preserves it)"
         );
     }
