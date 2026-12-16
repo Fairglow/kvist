@@ -497,7 +497,7 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     assert!(
         component_rows(&overview).iter().any(|row| {
             let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-            cells.get(0) == Some(&"beta")
+            cells.first() == Some(&"beta")
                 && cells.get(1) == Some(&"invalid")
                 && cells.get(2) == Some(&"-")
                 && cells.get(3) == Some(&"-")
