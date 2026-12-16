@@ -265,41 +265,38 @@ pub enum Overlay {
 }
 
 /// The `Esc` menu actions, in display order, with their single-letter hotkeys.
-/// The cancel item at index 5 is conditionally shown only when running.
-/// Quit is always available at index 6 (or index 5 when not running).
-pub const MENU_ITEMS: [&str; 13] = [
+/// The cancel item at index 7 is conditionally shown only when running.
+/// Quit is always available at index 8 (or index 7 when not running).
+///
+/// Thinking and tool output are each a single tri-state entry (`show` / `hide` /
+/// `last`); selecting the entry and pressing Enter cycles between the three
+/// states, and the menu label states the current one. This replaces the former
+/// separate reveal/collapse entries so each content class is one entry.
+pub const MENU_ITEMS: [&str; 11] = [
     "Select model",
     "Thinking effort",
     "New session",
     "Session history",
     "Theme",
-    "Reveal thinking",
-    "Collapse thinking",
-    "Reveal tool output",
-    "Collapse tool output",
+    "Thinking",
+    "Tool output",
     "Cancel",
     "Quit",
     "About",
     "Back",
 ];
-pub const MENU_HOTKEYS: [char; 13] = [
-    'm', 'e', 'n', 'h', 't', 'v', 'x', 'o', 'l', 'c', 'q', 'a', 'b',
-];
+pub const MENU_HOTKEYS: [char; 11] = ['m', 'e', 'n', 'h', 't', 'v', 'o', 'c', 'q', 'a', 'b'];
 
-/// The index of the reveal-thinking item.
-pub const MENU_REVEAL_THINKING_INDEX: usize = 5;
-/// The index of the collapse-thinking item.
-pub const MENU_COLLAPSE_THINKING_INDEX: usize = 6;
-/// The index of the reveal-tool-output item.
-pub const MENU_REVEAL_TOOL_INDEX: usize = 7;
-/// The index of the collapse-tool-output item.
-pub const MENU_COLLAPSE_TOOL_INDEX: usize = 8;
+/// The index of the thinking tri-state entry.
+pub const MENU_THINKING_INDEX: usize = 5;
+/// The index of the tool-output tri-state entry.
+pub const MENU_TOOL_INDEX: usize = 6;
 /// The index of the cancel item (shown conditionally when running).
-pub const MENU_CANCEL_INDEX: usize = 9;
+pub const MENU_CANCEL_INDEX: usize = 7;
 /// The index of the quit item (always shown).
-pub const MENU_QUIT_INDEX: usize = 10;
+pub const MENU_QUIT_INDEX: usize = 8;
 /// The index of the about item.
-pub const MENU_ABOUT_INDEX: usize = 11;
+pub const MENU_ABOUT_INDEX: usize = 9;
 
 enum EffortMode {
     Selectable,
@@ -1030,6 +1027,55 @@ impl App {
         }
     }
 
+    /// The tri-state presentation label for one content class (`show` / `hide` /
+    /// `last`), used to state the current setting in the menu's single entry.
+    ///
+    /// - `show`: the override forces the class expanded (every run presented).
+    /// - `hide`: the override forces the class collapsed (every run behind its
+    ///   placeholder).
+    /// - `last`: no override; the visibility mode decides — under `AutoCompact`
+    ///   the latest run stays open and any prior run is collapsed.
+    ///
+    /// Display-only: everything is always logged either way and the state is
+    /// changeable at any time.
+    pub(super) fn content_state_label(&self, reasoning: bool) -> &'static str {
+        let state = if reasoning {
+            self.reasoning_override
+        } else {
+            self.tool_override
+        };
+        match state {
+            Some(true) => "show",
+            Some(false) => "hide",
+            None => "last",
+        }
+    }
+
+    /// Cycles one content class's tri-state presentation: `last` -> `show` ->
+    /// `hide` -> `last`. The override is the state: `show` forces expanded
+    /// (`Some(true)`), `hide` forces collapsed (`Some(false)`), `last` removes
+    /// the override so the visibility mode decides. Display-only: everything is
+    /// always logged either way and the state is changeable at any time.
+    pub(super) fn cycle_content_state(&mut self, reasoning: bool) {
+        let next = match (reasoning, self.reasoning_override, self.tool_override) {
+            // reasoning class
+            (true, None, _) => Some(true),
+            (true, Some(true), _) => Some(false),
+            (true, Some(false), _) => None,
+            // tool class
+            (false, _, None) => Some(true),
+            (false, _, Some(true)) => Some(false),
+            (false, _, Some(false)) => None,
+        };
+        if reasoning {
+            self.reasoning_override = next;
+        } else {
+            self.tool_override = next;
+        }
+        self.clamp_scroll();
+        self.follow();
+    }
+
     /// The transcript rows presented for display, applying the visibility mode
     /// to both reasoning and tool output in the same manner. Visibility is
     /// strictly display-only: `self.lines` remains the always-logged truth and
@@ -1124,10 +1170,22 @@ impl App {
     fn mode_decision(&self, is_latest: bool) -> ModeDecision {
         match self.visibility {
             VisibilityMode::AutoCompact => {
-                if is_latest {
-                    ModeDecision::Open
+                // Auto-compact's retro-collapse (a prior run collapsing behind
+                // its placeholder once a newer one arrives) is a live-follow
+                // behavior: it only reflows the transcript while the view is
+                // following the newest output. When the user has scrolled up to
+                // read historical data (auto-follow unpinned), the presentation
+                // is frozen — every run stays presented as logged so the rows
+                // under the reader do not shift no matter what new data arrives.
+                // Only when following does a newer run collapse a prior one.
+                if self.following {
+                    if is_latest {
+                        ModeDecision::Open
+                    } else {
+                        ModeDecision::Collapsed
+                    }
                 } else {
-                    ModeDecision::Collapsed
+                    ModeDecision::Open
                 }
             }
             VisibilityMode::Expanded => ModeDecision::Open,
@@ -2013,6 +2071,16 @@ impl App {
     /// and Hidden they are already collapsed/hidden. Display-only: everything
     /// is always logged either way.
     fn collapse_other_blocks_on_result(&mut self) {
+        // A result arrival only reflows the transcript while the view is
+        // following the live output. When the user has scrolled up to read
+        // historical data (auto-follow unpinned), collapsing prior blocks would
+        // shift the rows under the reader and make the transcript "move"; the
+        // historical view must stay unchanged no matter what new data arrives.
+        // So the collapse is gated on `following`: it applies only when the user
+        // is watching the newest output, leaving a scrolled-up view stable.
+        if !self.following {
+            return;
+        }
         match self.visibility {
             VisibilityMode::AutoCompact => {
                 // Force reasoning and tool input collapsed so focus stays on the
@@ -2326,34 +2394,16 @@ impl App {
                 self.open_theme_picker();
                 KeyAction::Idle
             }
-            MENU_REVEAL_THINKING_INDEX => {
-                // Reveal thinking: re-present the reasoning regions (open).
-                self.set_collapse_reasoning(false);
-                self.overlay = Overlay::None;
+            MENU_THINKING_INDEX => {
+                // Thinking: cycle the reasoning tri-state (last -> show -> hide
+                // -> last). Each press advances the single entry's state; the
+                // menu label states the current one.
+                self.cycle_content_state(true);
                 KeyAction::Idle
             }
-            MENU_COLLAPSE_THINKING_INDEX => {
-                // Collapse thinking: hide the reasoning regions behind their
-                // placeholders (collapsed).
-                self.set_collapse_reasoning(true);
-                self.overlay = Overlay::None;
-                KeyAction::Idle
-            }
-            MENU_REVEAL_TOOL_INDEX => {
-                // Reveal tool output: re-present the tool regions (open).
-                self.tool_override = Some(true);
-                self.clamp_scroll();
-                self.follow();
-                self.overlay = Overlay::None;
-                KeyAction::Idle
-            }
-            MENU_COLLAPSE_TOOL_INDEX => {
-                // Collapse tool output: hide the tool regions behind their
-                // placeholders (collapsed).
-                self.tool_override = Some(false);
-                self.clamp_scroll();
-                self.follow();
-                self.overlay = Overlay::None;
+            MENU_TOOL_INDEX => {
+                // Tool output: cycle the tool-output tri-state in the same manner.
+                self.cycle_content_state(false);
                 KeyAction::Idle
             }
             MENU_CANCEL_INDEX => {
@@ -2413,33 +2463,14 @@ impl App {
                 KeyAction::Idle
             }
             KeyCode::Char('v') => {
-                // Reveal thinking: re-present the reasoning regions (open).
-                self.set_collapse_reasoning(false);
-                self.overlay = Overlay::None;
-                KeyAction::Idle
-            }
-            KeyCode::Char('x') => {
-                // Collapse thinking: hide the reasoning regions behind their
-                // placeholders (collapsed).
-                self.set_collapse_reasoning(true);
-                self.overlay = Overlay::None;
+                // Thinking: cycle the reasoning tri-state (last -> show -> hide
+                // -> last); the menu label states the current one.
+                self.cycle_content_state(true);
                 KeyAction::Idle
             }
             KeyCode::Char('o') => {
-                // Reveal tool output: re-present the tool regions (open).
-                self.tool_override = Some(true);
-                self.clamp_scroll();
-                self.follow();
-                self.overlay = Overlay::None;
-                KeyAction::Idle
-            }
-            KeyCode::Char('l') => {
-                // Collapse tool output: hide the tool regions behind their
-                // placeholders (collapsed).
-                self.tool_override = Some(false);
-                self.clamp_scroll();
-                self.follow();
-                self.overlay = Overlay::None;
+                // Tool output: cycle the tool-output tri-state in the same manner.
+                self.cycle_content_state(false);
                 KeyAction::Idle
             }
             KeyCode::Char('a') => {
@@ -3141,9 +3172,9 @@ fn bargraph(fraction: f64, width: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, MENU_QUIT_INDEX, Overlay,
-        REASONING_EDGE_CONT, REASONING_EDGE_FIRST, ScreenLine, Style, VisibilityMode,
-        format_number, wrap,
+        App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, MENU_QUIT_INDEX,
+        MENU_THINKING_INDEX, MENU_TOOL_INDEX, Overlay, REASONING_EDGE_CONT, REASONING_EDGE_FIRST,
+        ScreenLine, Style, VisibilityMode, format_number, wrap,
     };
     use crate::blocks::next_block_end;
     use crate::session::Event;
@@ -4892,6 +4923,50 @@ table_sep = { fg = "gray" }
     }
 
     #[test]
+    fn a_scrolled_up_view_stays_stable_when_new_output_arrives() {
+        // The transcript must not "move" while the user is scrolled up reading
+        // historical data. A new result arrival (which under auto-compact would
+        // collapse prior reasoning/tool blocks and reflow rows) must leave a
+        // scrolled-up, non-following view unchanged: the same rows at the same
+        // offset, regardless of incoming data.
+        let mut app = app();
+        app.push_event(Event::Note("start".to_owned()));
+        app.push_event(Event::Reasoning("reason block A".to_owned()));
+        app.push_event(Event::Text("answer A".to_owned()));
+        for i in 0..30 {
+            app.push_event(Event::Note(format!("hist {i}")));
+        }
+        // Scroll up to read older output: auto-follow unpins.
+        app.scroll_up(6);
+        assert!(!app.following);
+        let pinned = app.scroll;
+        let before = presented_text(&app);
+        // New output arrives, including a reasoning block and a final result.
+        app.push_event(Event::Reasoning("reason block B".to_owned()));
+        app.push_event(Event::Text("answer B".to_owned()));
+        app.push_event(Event::Finished {
+            message: "done".to_owned(),
+        });
+        let after = presented_text(&app);
+        // The scroll offset stays put.
+        assert_eq!(app.scroll, pinned, "the view stays at the same offset");
+        // The presented rows the user was reading are unchanged: the prior
+        // reasoning is NOT collapsed out from under a scrolled-up reader, so
+        // the rows at the pinned offset read identically before and after.
+        assert_eq!(
+            before[pinned as usize..(pinned as usize + 6).min(before.len())],
+            after[pinned as usize..(pinned as usize + 6).min(after.len())],
+            "the historical rows under the reader stay unchanged"
+        );
+        // Everything is still logged either way (display-only): the logged truth
+        // grew with the new output.
+        assert!(
+            app.lines.len() > before.len(),
+            "new output is logged regardless"
+        );
+    }
+
+    #[test]
     fn ctrl_end_refollows_to_the_bottom() {
         let mut app = app();
         for i in 0..50 {
@@ -5579,9 +5654,9 @@ table_sep = { fg = "gray" }
     fn menu_enter_on_quit_selection_quits() {
         let mut app = app();
         app.open_menu();
-        // Move to the Quit action by navigating down past the reveal/collapse
-        // items and the hidden Cancel item (skipped when not running), landing
-        // on the Quit index.
+        // Move to the Quit action by navigating down past the thinking and
+        // tool-output tri-state entries and the hidden Cancel item (skipped when
+        // not running), landing on the Quit index.
         while app.menu_selection != MENU_QUIT_INDEX {
             app.on_key(ch(KeyCode::Down));
         }
@@ -5604,6 +5679,75 @@ table_sep = { fg = "gray" }
         app.on_key(ch(KeyCode::Char('h')));
         assert_eq!(app.overlay, Overlay::History);
         assert_eq!(app.history_items.len(), 1);
+    }
+
+    #[test]
+    fn menu_thinking_entry_cycles_the_tri_state() {
+        // Thinking is a single tri-state entry: selecting it and pressing Enter
+        // cycles `last` -> `show` -> `hide` -> `last`. The override is the state.
+        let mut app = app();
+        app.open_menu();
+        // Default: no override, so the reasoning class reads `last`.
+        assert!(app.reasoning_override.is_none());
+        assert_eq!(app.content_state_label(true), "last");
+        // Navigate to the Thinking entry and press Enter to cycle.
+        while app.menu_selection != MENU_THINKING_INDEX {
+            app.on_key(ch(KeyCode::Down));
+        }
+        app.on_key(ch(KeyCode::Enter));
+        assert_eq!(app.reasoning_override, Some(true));
+        assert_eq!(app.content_state_label(true), "show");
+        // A further Enter cycles to `hide`.
+        app.on_key(ch(KeyCode::Enter));
+        assert_eq!(app.reasoning_override, Some(false));
+        assert_eq!(app.content_state_label(true), "hide");
+        // A further Enter cycles back to `last` (override removed).
+        app.on_key(ch(KeyCode::Enter));
+        assert!(app.reasoning_override.is_none());
+        assert_eq!(app.content_state_label(true), "last");
+    }
+
+    #[test]
+    fn menu_tool_output_entry_cycles_the_tri_state_independently() {
+        // Tool output is a single tri-state entry cycling in the same manner,
+        // independent of the thinking class.
+        let mut app = app();
+        app.open_menu();
+        assert!(app.tool_override.is_none());
+        assert_eq!(app.content_state_label(false), "last");
+        while app.menu_selection != MENU_TOOL_INDEX {
+            app.on_key(ch(KeyCode::Down));
+        }
+        app.on_key(ch(KeyCode::Enter));
+        assert_eq!(app.tool_override, Some(true));
+        assert_eq!(app.content_state_label(false), "show");
+        app.on_key(ch(KeyCode::Enter));
+        assert_eq!(app.tool_override, Some(false));
+        assert_eq!(app.content_state_label(false), "hide");
+        app.on_key(ch(KeyCode::Enter));
+        assert!(app.tool_override.is_none());
+        assert_eq!(app.content_state_label(false), "last");
+        // Cycling tool output leaves the thinking class untouched.
+        assert!(app.reasoning_override.is_none());
+    }
+
+    #[test]
+    fn menu_hotkeys_v_and_o_cycle_the_tri_state() {
+        // The `v` hotkey cycles the thinking tri-state and `o` cycles the
+        // tool-output tri-state, each from the menu.
+        let mut app = app();
+        app.open_menu();
+        app.on_key(ch(KeyCode::Char('v')));
+        assert_eq!(app.reasoning_override, Some(true));
+        assert_eq!(app.content_state_label(true), "show");
+        app.on_key(ch(KeyCode::Char('v')));
+        assert_eq!(app.reasoning_override, Some(false));
+        app.on_key(ch(KeyCode::Char('v')));
+        assert!(app.reasoning_override.is_none());
+        app.on_key(ch(KeyCode::Char('o')));
+        assert_eq!(app.tool_override, Some(true));
+        assert_eq!(app.content_state_label(false), "show");
+        // The former `x` / `l` collapse hotkeys are gone (no separate entries).
     }
 
     #[test]

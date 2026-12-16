@@ -54,7 +54,7 @@ fn text(output: Output) -> String {
 
 fn component_rows(text: &str) -> Vec<&str> {
     text.lines()
-        .skip_while(|line| !line.starts_with("Component") || !line.contains("| Next ready"))
+        .skip_while(|line| !line.starts_with("Component") || !line.contains("| Next"))
         .skip(1)
         .take_while(|line| !line.trim().is_empty())
         .collect()
@@ -62,9 +62,17 @@ fn component_rows(text: &str) -> Vec<&str> {
 
 fn has_component(text: &str, path: &str) -> bool {
     component_rows(text).iter().any(|line| {
-        line.rsplitn(4, '|')
-            .nth(3)
-            .is_some_and(|cell| cell.trim() == path)
+        // The compact table has six columns (Component | State | ready | stuck |
+        // ask | Next); the component path is the first cell. Split on the column
+        // separator ` | ` (space-pipe-space) rather than every `|`, so a component
+        // path that itself contains a `|` does not add a spurious split point: the
+        // embedded pipe is escaped by `literal()` as `\|` and carries no surrounding
+        // spaces, so it is not a separator. The first field is unescaped back to the
+        // plain path for comparison.
+        line.split(" | ")
+            .next()
+            .map(|cell| cell.trim().trim_start_matches('|').replace("\\|", "|"))
+            .is_some_and(|cell| cell == path)
     })
 }
 
@@ -340,9 +348,21 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     }
     for args in [&["status"][..], &["status", "."]] {
         let status = text(run(project.path(), args));
+        // The compact status table uses very short columns (ready / stuck /
+        // ask): one ready task, one stuck (blocked), one awaiting a decision.
+        // In-progress is not an overview column — it is not actionable here, so
+        // it stays out of the compact table to save space.
+        // The compact ready/stuck/ask cells read 1 / 1 / 1 for this queue (one
+        // ready, one stuck, one awaiting). Check cell-wise so the table's column
+        // padding does not break a naive substring match.
         assert!(
-            status.contains("1 ready; 1 blocked; 1 awaiting-decision; 1 in-progress"),
-            "{status}"
+            component_rows(&status).iter().any(|row| {
+                let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+                cells.get(2) == Some(&"1")
+                    && cells.get(3) == Some(&"1")
+                    && cells.get(4) == Some(&"1")
+            }),
+            "compact ready/stuck/ask cells 1/1/1: {status}"
         );
         assert!(
             status.contains("pending-work - kvist task run ."),
@@ -393,7 +413,15 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
     );
     let untracked = text(run(project.path(), &["status", "."]));
     assert!(untracked.contains("VISION.md: untracked"), "{untracked}");
-    assert!(untracked.contains("1 dependency-ready"), "{untracked}");
+    // The compact table marks a dependency-ready task as `dep` in the ready
+    // column when execution is gated. Check the ready cell (index 2) cell-wise
+    // so the table's column padding does not break a naive substring match.
+    assert!(
+        component_rows(&untracked)
+            .iter()
+            .any(|row| row.split('|').map(str::trim).nth(2) == Some("dep")),
+        "{untracked}"
+    );
     assert!(!untracked.contains("kvist task run"), "{untracked}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
     let unavailable = text(run(project.path(), &["status", "."]));
@@ -463,13 +491,18 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     .unwrap();
     let before = fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap();
     let overview = text(run(project.path(), &["status"]));
+    // An unreadable queue leaves the task counts unavailable, so the compact
+    // ready/stuck/ask cells are empty (`-`); the component state still reads
+    // `invalid` and the attention section surfaces the queue error.
     assert!(
-        component_rows(&overview)
-            .iter()
-            .any(|row| row
-                .split('|')
-                .map(str::trim)
-                .eq(["beta", "invalid", "Unavailable", ""])),
+        component_rows(&overview).iter().any(|row| {
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            cells.get(0) == Some(&"beta")
+                && cells.get(1) == Some(&"invalid")
+                && cells.get(2) == Some(&"-")
+                && cells.get(3) == Some(&"-")
+                && cells.get(4) == Some(&"-")
+        }),
         "{overview}"
     );
     assert!(

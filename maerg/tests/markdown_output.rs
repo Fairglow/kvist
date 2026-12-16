@@ -362,16 +362,10 @@ tasks:
     let output = run(dir.path(), &["status", "."]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
+    // The compact status table uses very short columns (ready / stuck / ask):
+    // one dependency-ready task, nothing stuck, nothing awaiting a decision.
     assert!(
-        has_row(
-            &text,
-            &[
-                ".",
-                "current",
-                "1 dependency-ready; 0 blocked; 0 awaiting-decision",
-                ""
-            ]
-        ),
+        has_row(&text, &[".", "current", "dep", "0", "0", ""]),
         "{text}"
     );
     assert!(!text.contains("done-implementation"), "{text}");
@@ -387,8 +381,10 @@ tasks:
         let output = run(dir.path(), args);
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
+        // A finished component shows `done` with no counts: it is known to be
+        // all-complete, so the tally is superfluous in the overview.
         assert!(
-            has_row(&text, &[".", "current", "Done (2/2)", ""]),
+            has_row(&text, &[".", "current", "done", "-", "-", ""]),
             "{text}"
         );
         assert!(!text.lines().any(|line| line == "Attention"), "{text}");

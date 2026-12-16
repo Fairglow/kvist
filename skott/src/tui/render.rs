@@ -15,13 +15,11 @@
 use ratatui::layout::{Alignment, Constraint, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{
-    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
-};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use super::app::{
-    App, MENU_CANCEL_INDEX, MENU_HOTKEYS, MENU_ITEMS, Overlay, REPLAY_HINT, prompt_block_title,
-    wrap,
+    App, MENU_CANCEL_INDEX, MENU_HOTKEYS, MENU_ITEMS, MENU_THINKING_INDEX, MENU_TOOL_INDEX,
+    Overlay, REPLAY_HINT, prompt_block_title, wrap,
 };
 
 /// Rows reserved for the multiline prompt editor around the transcript.
@@ -236,35 +234,51 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
         &edge,
         Rect::new(area.left(), area.top(), inner_width as u16, 1),
     );
-    render_transcript_scrollbar(f, app, area, presented.len(), usize::from(app.scroll));
+    // The scroll location rides the top edge's right end (Blad-style), replacing
+    // the right-edge scrollbar: a short `[P%] La-b/t STATE` marker reports where
+    // the view sits without consuming a content column.
+    let viewport = usize::from(area.height.saturating_sub(1));
+    if area.width > 0 && viewport > 0 {
+        let location = location_indicator(
+            presented.len(),
+            usize::from(app.scroll),
+            viewport,
+            app.theme.scrollbar,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(location)).alignment(Alignment::Right),
+            Rect::new(area.left(), area.top(), inner_width as u16, 1),
+        );
+    }
 }
 
-fn render_transcript_scrollbar(
-    f: &mut ratatui::Frame,
-    app: &App,
-    area: Rect,
-    rows: usize,
-    offset: usize,
-) {
-    let viewport = area.height.saturating_sub(1);
-    if area.width == 0 || viewport == 0 {
-        return;
-    }
-    let content_length = rows.max(usize::from(viewport));
-    let offset = offset.min(rows.saturating_sub(usize::from(viewport)));
-    let mut state = ScrollbarState::new(content_length)
-        .position(offset)
-        .viewport_content_length(usize::from(viewport));
-    let bar_area = Rect::new(area.right().saturating_sub(1), area.top() + 1, 1, viewport);
-    f.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(Some("▲"))
-            .end_symbol(Some("▼"))
-            .track_symbol(Some("│"))
-            .style(app.theme.scrollbar),
-        bar_area,
-        &mut state,
-    );
+/// The compact scroll location indicator, in the manner Blad shows position:
+/// a percentage plus the visible line range and a top/scroll/bottom state. The
+/// scrollbar is no longer drawn on the right edge by default; instead this short
+/// location rides the panel's top edge, so the view reports where it sits without
+/// occupying a content column. `[P%] La-b/t STATE`.
+fn location_indicator(rows: usize, offset: usize, viewport: usize, style: Style) -> Span<'static> {
+    let total = rows;
+    let visible = viewport;
+    let start = offset.min(total.saturating_sub(visible));
+    let end = start.saturating_add(visible).min(total);
+    let percentage = if total > visible {
+        (start as f64 / (total - visible) as f64) * 100.0
+    } else {
+        100.0
+    };
+    let state = if start == 0 {
+        "TOP"
+    } else if end >= total {
+        "BOTTOM"
+    } else {
+        "SCROLL"
+    };
+    let start_1 = if total == 0 { 0 } else { start + 1 };
+    Span::styled(
+        format!("[{percentage:5.1}%] L{start_1}-{end}/{total} {state} "),
+        style,
+    )
 }
 
 fn render_input(f: &mut ratatui::Frame, app: &App, area: Rect, cursor: bool) {
@@ -439,8 +453,17 @@ fn render_menu(f: &mut ratatui::Frame, app: &App, area: Rect) {
         };
         let marker = if selected { "> " } else { "  " };
         let hotkey = MENU_HOTKEYS[index];
+        // The thinking and tool-output entries are tri-state (`show` / `hide` /
+        // `last`); each entry states its current setting so the single entry
+        // communicates the present choice. Selecting it and pressing Enter (or
+        // its hotkey) cycles between the three states.
+        let label = match index {
+            MENU_THINKING_INDEX => format!(" {item}: {} ", app.content_state_label(true)),
+            MENU_TOOL_INDEX => format!(" {item}: {} ", app.content_state_label(false)),
+            _ => format!(" {item} "),
+        };
         lines.push(Line::from(Span::styled(
-            format!("  {marker}{item} ({hotkey})"),
+            format!("  {marker}{label}({hotkey})"),
             style,
         )));
     }
@@ -809,7 +832,21 @@ fn render_replay(f: &mut ratatui::Frame, app: &App, area: Rect) {
         usize::from(area.width),
     );
     f.render_widget(&edge, Rect::new(area.left(), area.top(), area.width, 1));
-    render_transcript_scrollbar(f, app, area, app.replay_row_count(), app.replay_scroll);
+    // The scroll location rides the replay top edge's right end (Blad-style),
+    // replacing the right-edge scrollbar: a short `[P%] La-b/t STATE` marker.
+    let viewport = usize::from(area.height.saturating_sub(1));
+    if area.width > 0 && viewport > 0 {
+        let location = location_indicator(
+            app.replay_row_count(),
+            app.replay_scroll,
+            viewport,
+            theme.scrollbar,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(location)).alignment(Alignment::Right),
+            Rect::new(area.left(), area.top(), area.width, 1),
+        );
+    }
 }
 
 fn visible_overlay_rows<'a>(
@@ -875,6 +912,57 @@ mod tests {
             sequence: None,
         });
         app
+    }
+
+    #[test]
+    fn menu_states_the_thinking_and_tool_tri_state_labels() {
+        // Thinking and tool output are each a single tri-state entry; the menu
+        // states the current `show` / `hide` / `last` setting so the one entry
+        // communicates the present choice.
+        // A tall frame so every menu item (including Tool output) is within the
+        // centered menu box's visible window.
+        let mut app = app_with_row(60, 30);
+        app.overlay = Overlay::Menu;
+        // Default: no override, so both classes read `last`.
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("Thinking: last") && text.contains("Tool output: last"),
+            "menu states the default `last` tri-state:\n{text}"
+        );
+        // The former separate reveal/collapse entries are gone: one entry each.
+        assert!(
+            !text.contains("Reveal thinking")
+                && !text.contains("Collapse thinking")
+                && !text.contains("Reveal tool output")
+                && !text.contains("Collapse tool output"),
+            "no separate reveal/collapse entries:\n{text}"
+        );
+        // Cycling to `show` then `hide` updates the stated label.
+        app.cycle_content_state(true);
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("Thinking: show"),
+            "thinking cycled to `show`:\n{text}"
+        );
+        app.cycle_content_state(true);
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("Thinking: hide"),
+            "thinking cycled to `hide`:\n{text}"
+        );
+        app.cycle_content_state(true);
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("Thinking: last"),
+            "thinking cycled back to `last`:\n{text}"
+        );
+        // Tool output cycles independently in the same manner.
+        app.cycle_content_state(false);
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("Tool output: show"),
+            "tool output cycled to `show`:\n{text}"
+        );
     }
 
     fn new_app(width: u16, height: u16) -> App {
@@ -974,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn panels_use_only_a_top_edge_and_the_scrollbar_is_always_present() {
+    fn panels_use_only_a_top_edge_and_the_location_indicator_rides_the_edge() {
         let app = app_with_row(40, 12);
         let text = buffer_text(&draw(&app));
         let lines: Vec<&str> = text.lines().collect();
@@ -990,9 +1078,12 @@ mod tests {
             40,
             "transcript top row:\n{text}"
         );
+        // The edge leads with a run of horizontal-line cells; the trailing border
+        // run is now occupied by the scroll location indicator on the right end,
+        // so a two-cell run (the lead) still reads as a border line.
         assert!(
-            transcript_top.contains("────"),
-            "transcript top edge:\n{text}"
+            transcript_top.contains("──"),
+            "transcript top edge leads with horizontal-line cells:\n{text}"
         );
         // The edge opens with a run of horizontal-line cells before the title,
         // so it reads as a border line rather than starting with the title.
@@ -1022,20 +1113,26 @@ mod tests {
             prompt_top.starts_with("──"),
             "prompt top edge must lead with horizontal-line cells:\n{text}"
         );
-        // The transcript's last column carries the scrollbar on every content
-        // row (the adaptive thumb plus its track symbols); row 2 is the top
-        // edge itself.
+        // The scrollbar is no longer drawn on the right edge by default. Instead
+        // the compact scroll location indicator (Blad-style) rides the top edge's
+        // right end, and the transcript content rows carry no scrollbar symbols.
+        assert!(
+            transcript_top.contains("[100.0%]")
+                && transcript_top.contains("L1-4/4")
+                && transcript_top.contains("TOP"),
+            "location indicator on the top edge:\n{text}"
+        );
         for row in lines[3..=7].iter() {
             let last = row.chars().last().expect("row has a last cell");
             assert!(
-                matches!(last, '▼' | '▲' | '│' | '█'),
-                "scrollbar on the right edge (got {last:?}):\n{text}"
+                !matches!(last, '▼' | '▲' | '│' | '█'),
+                "no scrollbar on the content rows (got {last:?}):\n{text}"
             );
         }
     }
 
     #[test]
-    fn replay_uses_themed_scrollbar_without_covering_the_wrapped_tail() {
+    fn replay_shows_location_and_does_not_cover_the_wrapped_tail() {
         use crossterm::event::{KeyEvent, KeyModifiers};
         for theme in [Theme::dark(), Theme::light()] {
             let mut app = new_app(20, 14);
@@ -1047,14 +1144,23 @@ mod tests {
             app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
             let backend = draw(&app);
             let buffer = backend.buffer();
+            // The scrollbar is no longer drawn on the right edge; the compact
+            // scroll location indicator (Blad-style) rides the replay top edge's
+            // right end (frame row 2), themed with the scrollbar colour.
+            let top_text = buffer_text(&backend);
+            let top_row = top_text.lines().nth(2).expect("top edge row");
+            assert!(
+                top_row.contains('%'),
+                "location indicator on the replay top edge:\n{top_text}"
+            );
+            // The content rows carry no scrollbar symbols.
             for y in 3..10 {
-                let cell = buffer.cell((19, y)).expect("scrollbar cell");
+                let cell = buffer.cell((19, y)).expect("content cell");
                 assert!(
-                    matches!(cell.symbol(), "▲" | "▼" | "│" | "█"),
-                    "replay scrollbar at row {y}:\n{}",
+                    !matches!(cell.symbol(), "▲" | "▼" | "│" | "█"),
+                    "no scrollbar on the replay content rows at row {y}:\n{}",
                     buffer_text(&backend)
                 );
-                assert_eq!(cell.fg, app.theme.scrollbar.fg.unwrap());
             }
             let visible_content: String = (3..10)
                 .map(|y| {
@@ -1081,14 +1187,22 @@ mod tests {
     }
 
     #[test]
-    fn replay_scrollbar_handles_empty_short_and_one_column_views() {
+    fn replay_location_handles_empty_short_and_one_column_views() {
         for width in [1, 2, 40] {
             for lines in [Vec::new(), vec!["short".to_owned()]] {
                 let mut app = new_app(width, 14);
                 app.overlay = Overlay::Replay;
                 app.replay_lines = lines;
                 let backend = draw(&app);
-                assert_eq!(backend.buffer().cell((width - 1, 3)).unwrap().symbol(), "▲");
+                // No scrollbar on the content rows; the location indicator rides
+                // the top edge (frame row 2) and degrades gracefully on short and
+                // one-column views without panicking.
+                let cell = backend.buffer().cell((width.saturating_sub(1), 3)).unwrap();
+                assert!(
+                    !matches!(cell.symbol(), "▲" | "▼" | "│" | "█"),
+                    "no scrollbar on a short/one-column replay view at width {width}:\n{}",
+                    buffer_text(&backend)
+                );
             }
         }
     }

@@ -535,7 +535,12 @@ pub(crate) fn render_summary(
             action,
         );
     }
-    output.push_str("| Component | State | Tasks | Next ready |\n| --- | --- | --- | --- |\n");
+    // Compact, very short columns to save space and make the overview easy to
+    // digest: `ready` (dispatchable count), `stuck` (blocked count), `ask`
+    // (awaiting-decision count), and the next ready task. A finished component
+    // shows `done` (all work complete, so no count is needed) rather than a
+    // redundant "2/2" tally — the count is superfluous once everything is done.
+    output.push_str("| Component | State | ready | stuck | ask | Next |\n| --- | --- | --- | --- | --- | --- |\n");
     let mut count = 0;
     let execution_policy = std::cell::OnceCell::new();
     let mut policy_reported = false;
@@ -635,7 +640,13 @@ pub(crate) fn render_summary(
                 &accept,
             );
         }
-        let progress = match &queue {
+        // Compact status cells for the overview table: `ready` (dispatchable
+        // count), `stuck` (blocked count), and `ask` (awaiting-decision count).
+        // Each is a very short value to save space and make the overview easy to
+        // digest. A finished component (`done`) needs no counts: it is known to
+        // be all-complete, so the tally is superfluous and only meaningful in the
+        // component's detailed status.
+        let (ready_cell, stuck_cell, ask_cell, ready_count_cell) = match &queue {
             Ok(queue) => {
                 let QueueTaskFacts {
                     total,
@@ -685,11 +696,27 @@ pub(crate) fn render_summary(
                     }
                 }
                 if total == 0 {
-                    "No tasks".to_owned()
+                    // No tasks: the ready cell carries the "No tasks" signal so
+                    // the overview still communicates that this component has no
+                    // work, while stuck/ask are empty (nothing to count).
+                    (
+                        "No tasks".to_owned(),
+                        "-".to_owned(),
+                        "-".to_owned(),
+                        "-".to_owned(),
+                    )
                 } else if completed == total {
-                    format!("Done ({completed}/{total})")
+                    // Done: all work is complete, so no counts are needed. The
+                    // tally is superfluous here (it is known to be "all"); the
+                    // count belongs only in the component's detailed status.
+                    (
+                        "done".to_owned(),
+                        "-".to_owned(),
+                        "-".to_owned(),
+                        "-".to_owned(),
+                    )
                 } else {
-                    let ready_label = if ready_count > 0
+                    let ready_cell = if ready_count > 0
                         && (execution.is_some()
                             || !run.contract_holds.is_empty()
                             || !run.handoff_holds.is_empty()
@@ -698,18 +725,12 @@ pub(crate) fn render_summary(
                                 .as_ref()
                                 .is_some_and(CheckpointBlocker::blocks_run))
                     {
-                        "dependency-ready"
+                        "dep".to_string()
                     } else {
-                        "ready"
+                        format!("{ready_count}")
                     };
-                    let mut progress = format!(
-                        "{ready_count} {ready_label}; {} blocked; {} awaiting-decision",
-                        blocked.len(),
-                        awaiting.len()
-                    );
-                    if in_progress > 0 {
-                        let _ = write!(progress, "; {in_progress} in-progress");
-                    }
+                    let stuck_cell = format!("{}", blocked.len());
+                    let ask_cell = format!("{}", awaiting.len());
                     if ready_count == 0
                         && blocked.is_empty()
                         && awaiting.is_empty()
@@ -723,7 +744,7 @@ pub(crate) fn render_summary(
                             "Review task dependencies.",
                         );
                     }
-                    progress
+                    (ready_cell, stuck_cell, ask_cell, ready_count.to_string())
                 }
             }
             Err(error) => {
@@ -738,7 +759,12 @@ pub(crate) fn render_summary(
                         "Check that the task queue is readable.",
                     );
                 }
-                "Unavailable".to_owned()
+                (
+                    "-".to_owned(),
+                    "-".to_owned(),
+                    "-".to_owned(),
+                    "-".to_owned(),
+                )
             }
         };
         match execution {
@@ -789,9 +815,9 @@ pub(crate) fn render_summary(
                     &mut issues,
                     &path,
                     &format!(
-                        "Execution unavailable: {}; task progress: {}. If nothing can progress, nothing is really ready.",
+                        "Execution unavailable: {}; {} tasks ready but nothing can progress. If nothing can progress, nothing is really ready.",
                         brief(&detail),
-                        progress
+                        ready_count_cell
                     ),
                     &doctor,
                     "Resolve the reported prerequisite before running; `kvist doctor` names the exact cause.",
@@ -842,10 +868,12 @@ pub(crate) fn render_summary(
         }
         let _ = writeln!(
             output,
-            "| {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} |",
             literal(&path),
             component.state.name(),
-            literal(&progress),
+            literal(&ready_cell),
+            literal(&stuck_cell),
+            literal(&ask_cell),
             literal(&next),
         );
     }
