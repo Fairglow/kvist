@@ -561,3 +561,263 @@ path = "registry.toml"
         }
     }
 }
+
+/// A bounded local HTTP fixture request reader: reads the request line and the
+/// Content-Length-bounded body, with a read timeout so a hung fixture never
+/// stalls the test.
+fn fixture_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+    use std::io::{BufRead, BufReader, Read};
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut method = String::new();
+    reader.read_line(&mut method).unwrap();
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).unwrap() > 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    (method.trim_end().into(), body)
+}
+
+/// Writes a bounded HTTP response with a Connection: close header so the child
+/// CLI exits after the scripted exchange.
+fn fixture_respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+    use std::io::Write;
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+#[test]
+fn contract_context_rollover() {
+    // Public contract: a caller sees one continued task, not two disconnected
+    // runs. Drive the public Skott CLI with recording enabled (headless records
+    // by default and rejects --no-logs). Assert exactly one terminal result for
+    // the submitted task and the exact predecessor identity in the replacement
+    // session output (tests/public-inputs.md: Session rollover).
+    use serde_json::{Value, json};
+    use std::net::TcpListener;
+
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let logs = root.path().join("logs");
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let xdg = root.path().join("xdg");
+    std::fs::create_dir(&xdg).unwrap();
+
+    // Native model fixture per tests/public-inputs.md.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let config = root.path().join("skott.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "schema_version = 1\ndefault_provider = \"llama-server\"\n\n\
+             [[models]]\nid = \"fixture\"\nprovider = \"llama-server\"\n\
+             base_url = \"http://{endpoint}\"\nmodel = \"fixture\"\n\
+             context_limit = 4096\n"
+        ),
+    )
+    .unwrap();
+
+    // Bounded local HTTP fixture: capacity probe, first completion rejected
+    // (overflow), capacity probe again, then the replacement completion carrying
+    // the original prompt and the predecessor session index line.
+    let server = std::thread::spawn(move || {
+        let capacity = |stream: &mut std::net::TcpStream, limit: usize| {
+            assert_eq!(fixture_request(stream).0, "GET /models HTTP/1.1");
+            fixture_respond(
+                stream,
+                "200 OK",
+                &json!({"data":[{"id":"fixture","meta":{"n_ctx":limit}}]}).to_string(),
+            );
+        };
+        // Initial capacity probe reports the overflowing context.
+        capacity(&mut listener.accept().unwrap().0, 16384);
+        // The first completion is rejected with a context-size overflow.
+        let (mut original, _) = listener.accept().unwrap();
+        let (method, body) = fixture_request(&mut original);
+        assert_eq!(method, "POST /v1/chat/completions HTTP/1.1");
+        assert!(
+            serde_json::from_slice::<Value>(&body).unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Submit the fixture task")),
+            "the first completion request carries the original prompt"
+        );
+        fixture_respond(
+            &mut original,
+            "400 Bad Request",
+            r#"{"error":{"type":"exceed_context_size","message":"fixture overflow","n_ctx":16384,"n_prompt_tokens":16400}}"#,
+        );
+        // The next capacity probe reports a larger context.
+        capacity(&mut listener.accept().unwrap().0, 32768);
+        // The replacement completion request carries the original prompt and the
+        // predecessor session index line.
+        let (mut fresh, _) = listener.accept().unwrap();
+        let (method, body) = fixture_request(&mut fresh);
+        assert_eq!(method, "POST /v1/chat/completions HTTP/1.1");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        assert!(
+            messages.iter().any(|m| m["content"]
+                .as_str()
+                .unwrap()
+                .contains("Submit the fixture task")),
+            "the replacement request carries the original prompt"
+        );
+        let predecessor_index = messages
+            .iter()
+            .find_map(|m| {
+                m["content"]
+                    .as_str()
+                    .unwrap()
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Previous session index: "))
+            })
+            .expect("the replacement request names the predecessor session index");
+        // Answer with blank-line-delimited event-stream frames.
+        fixture_respond(
+            &mut fresh,
+            "200 OK",
+            &format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({"choices":[{"delta":{"content":"replacement answer"},"finish_reason":"stop"}]})
+            ),
+        );
+        predecessor_index.to_owned()
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_skott"))
+        .args(["--headless", "--json", "--config"])
+        .arg(&config)
+        .arg("--log-dir")
+        .arg(&logs)
+        .arg("--cwd")
+        .arg(&work)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .arg("Submit the fixture task")
+        .output()
+        .unwrap();
+
+    // Join the fixture even when a later assertion fails: the scripted exchange
+    // completes and the thread returns its data before any assertion.
+    let predecessor_index = server.join().unwrap();
+
+    assert!(
+        output.status.success(),
+        "the rollover run completes:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Decode version-one NDJSON stdout by line.
+    let records: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+
+    // Exactly one terminal result for the submitted task. The terminal result
+    // carries the replacement answer: the `finished` event names it and the
+    // `run_summary` event records it as the answer.
+    let finished: Vec<&Value> = records
+        .iter()
+        .filter(|record| record["event"]["type"] == "finished")
+        .collect();
+    assert_eq!(
+        finished.len(),
+        1,
+        "exactly one terminal result; got {finished:?}"
+    );
+    assert_eq!(
+        finished[0]["event"]["data"]["message"], "replacement answer",
+        "the terminal result carries the replacement answer"
+    );
+    let summary: Vec<&Value> = records
+        .iter()
+        .filter(|record| record["event"]["type"] == "run_summary")
+        .collect();
+    assert_eq!(summary.len(), 1, "exactly one run summary; got {summary:?}");
+    assert_eq!(
+        summary[0]["event"]["data"]["answer"], "replacement answer",
+        "the run summary records the replacement answer"
+    );
+    assert_eq!(
+        summary[0]["event"]["data"]["stop_reason"]["kind"], "completed",
+        "the run stops as completed"
+    );
+
+    // Two recorded session directories: the predecessor and the replacement.
+    let session_dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&logs)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(
+        session_dirs.len(),
+        2,
+        "two recorded session directories (predecessor and replacement)"
+    );
+
+    // The predecessor identity is the exact session.json path in the replacement
+    // request; resolve it to the first session.
+    let predecessor_session = std::path::Path::new(&predecessor_index);
+    assert!(
+        predecessor_session.exists(),
+        "the predecessor session index resolves to a real session.json; got {predecessor_index}"
+    );
+    let predecessor: Value =
+        serde_json::from_slice(&std::fs::read(predecessor_session).unwrap()).unwrap();
+    assert_eq!(
+        predecessor["status"], "completed",
+        "the predecessor session is completed"
+    );
+    // The replacement directory is distinct from the predecessor.
+    let replacement_dir = predecessor_session.parent().unwrap();
+    assert!(
+        !session_dirs
+            .iter()
+            .any(|dir| dir == replacement_dir && dir != predecessor_session.parent().unwrap()),
+        "the replacement directory is distinct"
+    );
+
+    // The predecessor's entries array: the user entry has a relative path to the
+    // original prompt body.
+    let user_entry = predecessor["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["kind"] == "user")
+        .expect("the predecessor session has a user entry");
+    let original_prompt_path = predecessor_session
+        .parent()
+        .unwrap()
+        .join(user_entry["path"].as_str().unwrap());
+    assert!(
+        std::fs::read_to_string(&original_prompt_path)
+            .unwrap()
+            .contains("Submit the fixture task"),
+        "the predecessor's user entry resolves to the original prompt body"
+    );
+}

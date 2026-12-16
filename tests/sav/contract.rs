@@ -1470,3 +1470,149 @@ fn contract_sa_10() {
         );
     }
 }
+
+#[test]
+fn contract_sa_11() {
+    // Public contract: the selected external-agent tier fails closed when its
+    // required enforcement capability is unavailable, and records bounded
+    // launch evidence for a successful fixture. The fixture does not spawn an
+    // agent; capability flags describe host-supplied evidence, not a request to
+    // execute anything (tests/public-inputs.md: ExternalAgentLaunch).
+    use sav::CancellationToken;
+    use sav::runtime::{ExternalAgentLaunch, ExternalAgentTier, LaunchEvidence};
+
+    // Classification: the Sandboxed tier requires sandbox, credential and
+    // network exclusion; the HostAcknowledged tier requires credential and
+    // network exclusion but no sandbox.
+    assert!(ExternalAgentTier::Sandboxed.requires_sandbox());
+    assert!(ExternalAgentTier::Sandboxed.requires_credential_exclusion());
+    assert!(ExternalAgentTier::Sandboxed.requires_network_exclusion());
+    assert!(ExternalAgentTier::HostAcknowledged.requires_credential_exclusion());
+    assert!(ExternalAgentTier::HostAcknowledged.requires_network_exclusion());
+    assert!(!ExternalAgentTier::HostAcknowledged.requires_sandbox());
+
+    let executable = "/usr/bin/fixture-agent".to_owned();
+    let version = Some("1.0".to_owned());
+    let arguments = vec!["--run".to_owned(), "fixture-task".to_owned()];
+    let workspace = "/workspace/fixture".to_owned();
+    let artifacts = vec!["artifact-1.txt".to_owned(), "artifact-2.txt".to_owned()];
+    let vcs_diff = Some("diff-1".to_owned());
+
+    // Capability refusal: a Sandboxed tier without a sandbox fails closed.
+    let no_sandbox = ExternalAgentLaunch::new(
+        ExternalAgentTier::Sandboxed,
+        executable.clone(),
+        version.clone(),
+        arguments.clone(),
+        workspace.clone(),
+        false,
+        true,
+        true,
+        artifacts.clone(),
+        vcs_diff.clone(),
+    );
+    let token = CancellationToken::new();
+    let refusal = no_sandbox
+        .launch(&token)
+        .expect_err("Sandboxed without a sandbox must refuse");
+    assert!(
+        refusal.contains("requires a sandbox") && refusal.contains("no sandbox is available"),
+        "the Sandboxed tier refuses when no sandbox is available; got {refusal}"
+    );
+
+    // Capability refusal: a Sandboxed tier without credential exclusion fails
+    // closed.
+    let no_credentials = ExternalAgentLaunch::new(
+        ExternalAgentTier::Sandboxed,
+        executable.clone(),
+        version.clone(),
+        arguments.clone(),
+        workspace.clone(),
+        true,
+        false,
+        true,
+        artifacts.clone(),
+        vcs_diff.clone(),
+    );
+    let refusal = no_credentials
+        .launch(&token)
+        .expect_err("Sandboxed without credential exclusion must refuse");
+    assert!(
+        refusal.contains("requires credential exclusion"),
+        "the tier refuses when credentials are not excluded; got {refusal}"
+    );
+
+    // Capability refusal: a HostAcknowledged tier without network exclusion
+    // fails closed.
+    let no_network = ExternalAgentLaunch::new(
+        ExternalAgentTier::HostAcknowledged,
+        executable.clone(),
+        version.clone(),
+        arguments.clone(),
+        workspace.clone(),
+        false,
+        true,
+        false,
+        artifacts.clone(),
+        vcs_diff.clone(),
+    );
+    let refusal = no_network
+        .launch(&token)
+        .expect_err("HostAcknowledged without network exclusion must refuse");
+    assert!(
+        refusal.contains("requires network exclusion"),
+        "the tier refuses when network is not excluded; got {refusal}"
+    );
+
+    // Cancellation: a cancelled run never reaches the capability checks.
+    let cancelled_token = CancellationToken::new();
+    cancelled_token.cancel();
+    assert!(cancelled_token.is_cancelled());
+    let sandboxed = ExternalAgentLaunch::new(
+        ExternalAgentTier::Sandboxed,
+        executable.clone(),
+        version.clone(),
+        arguments.clone(),
+        workspace.clone(),
+        true,
+        true,
+        true,
+        artifacts.clone(),
+        vcs_diff.clone(),
+    );
+    let refusal = sandboxed
+        .launch(&cancelled_token)
+        .expect_err("a cancelled run must refuse before the capability checks");
+    assert!(
+        refusal.contains("cancelled before launch"),
+        "cancellation is checked first; got {refusal}"
+    );
+
+    // Successful fixture: a Sandboxed tier with all three capabilities records
+    // bounded launch evidence echoing the exact inputs.
+    let evidence: LaunchEvidence = sandboxed
+        .launch(&CancellationToken::new())
+        .expect("a Sandboxed tier with all capabilities launches and records evidence");
+    assert_eq!(evidence.executable, executable);
+    assert_eq!(evidence.version, version);
+    assert_eq!(evidence.arguments, arguments);
+    assert_eq!(evidence.tier, ExternalAgentTier::Sandboxed);
+    assert_eq!(evidence.workspace, workspace);
+    assert!(evidence.credentials_excluded);
+    assert!(evidence.network_excluded);
+    assert_eq!(evidence.artifacts, artifacts);
+    assert_eq!(evidence.vcs_diff, vcs_diff);
+    // The default sandboxed-tier policy is the conservative baseline name, not
+    // an approval.
+    assert_eq!(evidence.policy, "kvist-external-sandboxed");
+
+    // An explicitly stated policy is recorded instead of the default.
+    let with_policy = sandboxed
+        .with_policy("kvist-external-custom-policy")
+        .expect("a non-blank bounded policy is accepted");
+    let evidence = with_policy
+        .launch(&CancellationToken::new())
+        .expect("the explicit-policy run records evidence");
+    assert_eq!(evidence.policy, "kvist-external-custom-policy");
+    assert_eq!(evidence.tier, ExternalAgentTier::Sandboxed);
+}
