@@ -893,6 +893,19 @@ impl Drop for ChatCompletionFixture {
     }
 }
 
+/// REQUIREMENTS.md#AR-REQ-MODEL-TIMINGS through the public transport: a
+/// completed llama-server SSE response (fixture recipe in
+/// tests/public-inputs.md, "Provider timings and FIFO admission") must retain
+/// provider evaluation durations and evaluated prompt/generation/cached token
+/// counts independently of total usage. The fixture reports deliberately
+/// distinct usage (`prompt_tokens 53`, `completion_tokens 11`) and measured
+/// timings (`prompt_n 29`, `predicted_n 7`, `prompt_ms 1250`,
+/// `predicted_ms 500`, `cache_n 24`): `ModelTurn.usage` carries the usage
+/// verbatim, `ModelTurn.timings` carries the measured counts and converts the
+/// phase milliseconds to seconds (1250 ms -> 1.25 s, 500 ms -> 0.5 s) without
+/// overwriting usage. The same stream without the optional `timings` object
+/// must leave phase timings absent (`None`) rather than estimating them as
+/// zero.
 #[test]
 fn contract_provider_timings() {
     use sav::{
