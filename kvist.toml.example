@@ -35,7 +35,7 @@ runner = "/usr/local/bin/galla"
 backend = "/usr/bin/bwrap"
 network = "deny"
 mount = "component"
-environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "TERM"]
+environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "RUST_MIN_STACK", "TERM"]
 
 # Optional component-intent review policy. Standalone task plans always retain
 # an advisory review or an explicit plan exception.
@@ -53,7 +53,7 @@ commit = "item"
 [test_policy]
 schema_version = 1
 working_directory = "component"
-environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "TERM"]
+environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "RUST_MIN_STACK", "TERM"]
 timeout_seconds = 1800
 max_output_bytes = 1048576
 
