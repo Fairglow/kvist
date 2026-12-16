@@ -2081,17 +2081,21 @@ impl App {
         if !self.following {
             return;
         }
-        match self.visibility {
-            VisibilityMode::AutoCompact => {
-                // Force reasoning and tool input collapsed so focus stays on the
-                // result. The result rows stay presented (never collapsed).
-                self.reasoning_override = Some(false);
-                self.tool_override = Some(false);
-                self.clamp_scroll();
-                self.follow();
-            }
-            VisibilityMode::Expanded | VisibilityMode::Collapsed | VisibilityMode::Hidden => {}
-        }
+        // The user's per-class presentation choice (the tri-state `show`/`hide`/
+        // `last` override) is the durable state and sticks until the user picks
+        // another choice or the session terminates. Nothing else changes it: a
+        // result arrival must NOT force the override, because doing so would
+        // silently revert the user's pick to `hide` every few minutes, which is
+        // neither useful nor how the setting is intended to work. So the result
+        // arrival only reflows the transcript; the override is left exactly as
+        // the user set it. Under AutoCompact the mode already keeps each class's
+        // latest run open and collapses any prior run (see `mode_decision`), so
+        // focus on the newest result is achieved by the mode without touching
+        // the user's override. Under the other modes the result rows are always
+        // presented and the class presentation follows the mode/override.
+        // Everything is always logged either way (display-only).
+        self.clamp_scroll();
+        self.follow();
     }
 
     pub(super) fn push_diagnostic(&mut self, text: &str) {
@@ -2343,13 +2347,19 @@ impl App {
     /// Starts a fresh slate: clears the transcript and returns to idle while
     /// keeping the selected model and effort. The runner restarts the model
     /// conversation for the new session (reported as [`KeyAction::NewSession`]).
+    ///
+    /// The user's per-class presentation choice (the thinking/tool-output
+    /// tri-state override) sticks across a new session: it is durable state that
+    /// changes only when the user picks another choice or the session is
+    /// terminated, never because a new session started. So the override is
+    /// preserved here, not reset.
     fn new_session(&mut self) {
         self.quit_running();
         self.pending_prompt = None;
         self.pending_text.clear();
         self.pending_reasoning.clear();
-        self.reasoning_override = None;
-        self.tool_override = None;
+        // The presentation override is preserved across the new session; only
+        // the transcript, stats and pending state are cleared.
         self.reset_stats();
         self.pending_osc_52 = None;
         self.last_copied_escape = None;
@@ -4416,10 +4426,12 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Finished {
             message: "done".into(),
         });
-        // Under auto-mode a result arrival (the final answer here) collapses all
-        // other blocks — reasoning and tool input — so focus stays on the
-        // result. The result (answer) is never collapsed. Everything is always
-        // logged either way (display-only).
+        // The default presentation mode is AutoCompact: each class keeps its
+        // latest run open and collapses any prior run, so focus stays on the
+        // newest result. A result arrival does NOT force the per-class override
+        // — the user's tri-state choice is the durable state and sticks until
+        // the user picks another choice or the session terminates. Everything is
+        // always logged either way (display-only).
         let logged: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
         let presented = presented_text(&app);
         // The result (answer and final message) stays presented.
@@ -4429,26 +4441,26 @@ table_sep = { fg = "gray" }
                 && presented.iter().any(|row| row.contains("done")),
             "the result stays presented: {presented:?}"
         );
-        // Reasoning and tool input are collapsed behind their placeholders on
-        // the result arrival.
+        // The user's override is untouched by the result arrival (no forced
+        // revert to hide): it stays `last` (None) — the durable default.
         assert!(
-            !presented.iter().any(|row| row.contains("first reason"))
-                && !presented.iter().any(|row| row.contains("second reason")),
-            "reasoning collapses on the result arrival: {presented:?}"
+            app.reasoning_override.is_none() && app.tool_override.is_none(),
+            "a result arrival does not change the user's presentation choice"
+        );
+        // Under AutoCompact (no override) the latest reasoning run stays open
+        // and the prior is collapsed behind its placeholder; the latest tool
+        // run stays open and the prior is collapsed. The result stays presented.
+        assert!(
+            presented.iter().any(|row| row.contains("second reason")),
+            "the latest reasoning stays open under auto-compact: {presented:?}"
         );
         assert!(
-            !presented.iter().any(|row| row.contains("inspect a file")),
-            "tool input collapses on the result arrival: {presented:?}"
+            !presented.iter().any(|row| row.contains("first reason")),
+            "the prior reasoning collapses under auto-compact: {presented:?}"
         );
         assert!(
             presented.iter().any(|row| row.contains("thinking hidden")),
-            "reasoning collapses behind its placeholder: {presented:?}"
-        );
-        assert!(
-            presented
-                .iter()
-                .any(|row| row.contains("tool output hidden")),
-            "tool input collapses behind its placeholder: {presented:?}"
+            "the prior reasoning collapses behind its placeholder: {presented:?}"
         );
         // The logged truth is retained either way (display-only).
         assert_eq!(
@@ -4457,21 +4469,70 @@ table_sep = { fg = "gray" }
                 .map(|row| row.line.to_string())
                 .collect::<Vec<_>>(),
             logged,
-            "the logged truth is unchanged by a display-only collapse"
+            "the logged truth is unchanged by display-only presentation"
         );
-        // Reveal thinking re-presents the reasoning; the result stays presented.
-        app.set_collapse_reasoning(false);
-        let revealed = presented_text(&app);
+        // The user picks `show` for thinking (the menu `v` hotkey): last ->
+        // show. The override sticks and every reasoning run is presented as
+        // logged.
+        app.open_menu();
+        app.on_key(ch(KeyCode::Char('v')));
+        assert_eq!(app.reasoning_override, Some(true));
+        assert_eq!(app.content_state_label(true), "show");
+        app.on_key(ch(KeyCode::Esc));
+        let shown = presented_text(&app);
         assert!(
-            revealed.iter().any(|row| row.contains("first reason"))
-                && revealed.iter().any(|row| row.contains("second reason")),
-            "reveal re-presents the reasoning: {revealed:?}"
+            shown.iter().any(|row| row.contains("first reason"))
+                && shown.iter().any(|row| row.contains("second reason")),
+            "show presents every reasoning run: {shown:?}"
         );
         assert!(
-            revealed.iter().any(|row| row.contains("first answer"))
-                && revealed.iter().any(|row| row.contains("done")),
-            "the result stays presented after reveal: {revealed:?}"
+            !shown.iter().any(|row| row.contains("thinking hidden")),
+            "show presents no reasoning placeholder: {shown:?}"
         );
+        // The user picks `hide` for thinking (the menu `v` hotkey): show ->
+        // hide. The override sticks and every reasoning run collapses behind
+        // its placeholder, including the latest.
+        app.open_menu();
+        app.on_key(ch(KeyCode::Char('v')));
+        assert_eq!(app.reasoning_override, Some(false));
+        assert_eq!(app.content_state_label(true), "hide");
+        app.on_key(ch(KeyCode::Esc));
+        let hidden = presented_text(&app);
+        assert!(
+            !hidden.iter().any(|row| row.contains("first reason"))
+                && !hidden.iter().any(|row| row.contains("second reason")),
+            "hide collapses every reasoning run: {hidden:?}"
+        );
+        assert!(
+            hidden.iter().any(|row| row.contains("thinking hidden")),
+            "hide presents the reasoning placeholder: {hidden:?}"
+        );
+        // The user picks `last` for thinking (the menu `v` hotkey): hide ->
+        // last. The override is removed so the mode decides; the choice sticks
+        // here too (it is the user's pick, not a forced revert).
+        app.open_menu();
+        app.on_key(ch(KeyCode::Char('v')));
+        assert!(app.reasoning_override.is_none());
+        assert_eq!(app.content_state_label(true), "last");
+        app.on_key(ch(KeyCode::Esc));
+        // The choice survived a new session: it is durable state, not reset by
+        // a new session starting. Re-pick `show`, start a new session, and the
+        // `show` choice persists.
+        app.open_menu();
+        app.on_key(ch(KeyCode::Char('v')));
+        assert_eq!(app.reasoning_override, Some(true));
+        app.on_key(ch(KeyCode::Esc));
+        assert_eq!(app.on_key(ctrl(KeyCode::Char('n'))), KeyAction::NewSession);
+        assert!(
+            !app.lines.is_empty() || app.status == "idle",
+            "the new session started"
+        );
+        assert_eq!(
+            app.reasoning_override,
+            Some(true),
+            "the user's `show` choice persists across a new session"
+        );
+        assert_eq!(app.content_state_label(true), "show");
     }
 
     #[test]
