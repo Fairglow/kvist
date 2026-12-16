@@ -99,11 +99,14 @@ fn verification_projects_only_the_registered_external_suite_read_only() {
         .iter()
         .filter(|grant| grant.destination.contains("/tests/"))
         .collect();
+    // The registered external suite is mounted as its whole directory (one
+    // read-only grant), so a descendant module the entry resolves as
+    // `mod ...;` is mounted too and the suite builds in-sandbox.
     assert_eq!(external.len(), 1);
     assert!(
-        external[0]
-            .destination
-            .ends_with("/tests/member/contract.rs")
+        external[0].destination.ends_with("/tests/member"),
+        "the suite directory is the external grant: {:?}",
+        external[0].destination
     );
     assert_eq!(external[0].access, "read-only");
     assert_eq!(verification.directory, "/rust/project/member");

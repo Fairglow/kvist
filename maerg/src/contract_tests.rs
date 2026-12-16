@@ -68,34 +68,6 @@ pub(crate) fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-pub(crate) fn registered_files(suite: &Path) -> Result<Vec<PathBuf>> {
-    let io = |source| KvistError::Io {
-        operation: "list public-contract suite files",
-        path: suite.to_owned(),
-        source,
-    };
-    let mut files = Vec::new();
-    for (index, entry) in fs::read_dir(suite).map_err(io)?.enumerate() {
-        if index >= 4096 {
-            return Err(invalid(
-                suite,
-                "suite directory exceeds the 4096-entry scan bound",
-            ));
-        }
-        let entry = entry.map_err(io)?;
-        let kind = entry.file_type().map_err(io)?;
-        if kind.is_file() {
-            files.push(entry.path());
-        } else if !kind.is_dir() {
-            return Err(invalid(
-                &entry.path(),
-                "suite entries must be regular files or descendant directories",
-            ));
-        }
-    }
-    Ok(files)
-}
-
 pub(crate) fn registered(
     project: &Path,
     component: &Path,

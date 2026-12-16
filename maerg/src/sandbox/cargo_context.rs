@@ -758,7 +758,13 @@ fn prepare_with_policy(
         if local_verification
             && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
         {
-            candidates.extend(crate::contract_tests::registered_files(&suite)?);
+            // The registered external suite is mounted as its whole directory,
+            // not just its top-level files. `track` recurses into a directory
+            // candidate, so a descendant module the entry `contract.rs` resolves
+            // as `mod ...;` (for example the shared `common/` support a suite
+            // loads) is mounted too and the suite builds in-sandbox. A single
+            // read-only grant covers the directory and all its descendants.
+            candidates.insert(suite);
         }
         for entry in fs::read_dir(root)
             .map_err(|e| sandbox_path_error(config, "select Cargo build resources", root, e))?
