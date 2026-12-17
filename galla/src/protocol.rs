@@ -75,6 +75,10 @@ pub const SERIAL_CARGO_ENV: [(&str, &str); 2] =
     [("CARGO_BUILD_JOBS", "1"), ("RUST_TEST_THREADS", "1")];
 /// Maximum open files.
 pub const MAX_FILES: u64 = 1 << 20;
+/// Maximum payload stack size (`RLIMIT_STACK`, 16 GiB). A compiler thread
+/// stack remedy (for example a raised `RUST_MIN_STACK`) is enforceable only
+/// when the rlimit admits it, so the ceiling is generous but bounded.
+pub const MAX_STACK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// Maximum individual file size (8 GiB).
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// Maximum scratch storage (64 GiB).
@@ -236,6 +240,12 @@ pub struct Resources {
     /// at [`MAX_FILE_BYTES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_file_bytes: Option<u64>,
+    /// Optional payload stack size (`RLIMIT_STACK`, the `ulimit -s` knob).
+    /// The compiler thread-stack remedy `RUST_MIN_STACK` only works when the
+    /// rlimit admits it, so the default is generous. Capped at
+    /// [`MAX_STACK_BYTES`]; omission means no explicit stack cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_stack_bytes: Option<u64>,
     /// Bounded RAM budget enforced by the private `/tmp` and `/run` tmpfs
     /// mounts. Capped at [`MAX_SCRATCH_BYTES`].
     pub max_scratch_bytes: u64,

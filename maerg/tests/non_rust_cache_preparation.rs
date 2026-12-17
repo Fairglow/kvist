@@ -75,6 +75,7 @@ fn offline_verification_missing_store_child() {
         runner: "/missing/native-runner".into(),
         backend: "/usr/bin/bwrap".into(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     };
     let probe = SandboxProbe {

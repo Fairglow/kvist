@@ -140,6 +140,10 @@ edits are legitimate inputs; executable names do not grant host privileges.
 Namespace, capability, Landlock socket isolation, and network grant enforcement
 are authoritative. `Resources.max_file_bytes` is an optional positive integer;
 omission means no payload file-size cap. Explicit caps restrict payload writes only.
+`Resources.max_stack_bytes` is an optional positive integer bounded by
+`MAX_STACK_BYTES`; an explicit value applies `RLIMIT_STACK` before the
+supervisor forks, making the payload stack rlimit (and the `RUST_MIN_STACK`
+remedy) effective. Omission means no explicit payload stack cap.
 
 Granted ordinary source nodes are opened through no-follow descriptor traversal
 and bound using Bubblewrap `--bind-fd` and `--ro-bind-fd`. Descriptors are consumed

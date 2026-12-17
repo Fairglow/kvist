@@ -249,6 +249,7 @@ impl Request<'_> {
                 max_files: DEFAULT_MAX_FILES,
                 // RLIMIT_FSIZE would also cap sparse fixtures and Cargo outputs.
                 max_file_bytes: None,
+                max_stack_bytes: self.config.max_stack_bytes.or(Some(DEFAULT_MAX_STACK_BYTES)),
                 max_scratch_bytes: galla::protocol::MAX_SCRATCH_BYTES,
                 max_cache_bytes: None,
             },

@@ -253,6 +253,7 @@ fn native_language_child() {
                     .into_owned(),
                 backend: "/usr/bin/bwrap".into(),
                 environment_allowlist: Vec::new(),
+                max_stack_bytes: None,
                 acquisition: Default::default(),
             };
             let error = enforce_vendoring(&root, false, Some(&sandbox))

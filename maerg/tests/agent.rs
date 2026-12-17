@@ -209,6 +209,7 @@ fn execute_agent_runs_the_model_turn_on_the_host_and_captures_the_response() {
         runner: "/usr/bin/true".to_owned(),
         backend: "/usr/bin/true".to_owned(),
         environment_allowlist: vec![],
+        max_stack_bytes: None,
         acquisition: maerg::config::AcquisitionConfig::default(),
     };
 
@@ -299,6 +300,7 @@ fn execute_agent_surfaces_a_proposed_decision_and_pauses() {
         runner: "/usr/bin/true".to_owned(),
         backend: "/usr/bin/true".to_owned(),
         environment_allowlist: vec![],
+        max_stack_bytes: None,
         acquisition: maerg::config::AcquisitionConfig::default(),
     };
 
@@ -441,6 +443,7 @@ fn execute_agent_redacts_the_decision_patch_in_the_recorded_evidence() {
         runner: "/usr/bin/true".to_owned(),
         backend: "/usr/bin/true".to_owned(),
         environment_allowlist: vec![],
+        max_stack_bytes: None,
         acquisition: maerg::config::AcquisitionConfig::default(),
     };
 
@@ -528,6 +531,7 @@ fn probe_test_workspace(probe_body: &str) -> (TempDir, TempDir, SandboxConfig) {
             .display()
             .to_string(),
         environment_allowlist: vec![],
+        max_stack_bytes: None,
         acquisition: maerg::config::AcquisitionConfig::default(),
     };
     (workspace, runner_workspace, sandbox)

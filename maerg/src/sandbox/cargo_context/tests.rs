@@ -5,6 +5,7 @@ pub(super) fn config() -> SandboxConfig {
         runner: "/not-invoked".into(),
         backend: "/not-invoked".into(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: crate::config::AcquisitionConfig::default(),
     }
 }
@@ -258,6 +259,7 @@ fn declared_sources_cannot_escape_use_links_or_hidden_roots() {
         runner: "/not-invoked".into(),
         backend: "/not-invoked".into(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: crate::config::AcquisitionConfig::default(),
     };
     let parent = tempfile::tempdir().unwrap();

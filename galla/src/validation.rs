@@ -30,8 +30,9 @@ use crate::protocol::{
     Access, AllowedSource, Cache, CacheEndpoint, CachePromotion, Grant, LockfileWorkspace,
     MAX_ARGV_ENTRIES, MAX_CACHE_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_FILE_BYTES, MAX_FILES,
     MAX_GRANTS, MAX_NETWORK_SOURCES, MAX_OUTPUT_BYTES, MAX_PROCESSES, MAX_REQUEST_BYTES,
-    MAX_SCRATCH_BYTES, MAX_VALUE_BYTES, MAX_WALL_TIME_MS, NetworkMode, PROTOCOL_VERSION, Phase,
-    Purpose, REQUEST_PROTOCOL, Resources, SandboxRequest, Scratch, Toolchain,
+    MAX_SCRATCH_BYTES, MAX_STACK_BYTES, MAX_VALUE_BYTES, MAX_WALL_TIME_MS, NetworkMode,
+    PROTOCOL_VERSION, Phase, Purpose, REQUEST_PROTOCOL, Resources, SandboxRequest, Scratch,
+    Toolchain,
 };
 
 /// A precise, non-secret reason a request is refused.
@@ -357,6 +358,13 @@ fn validate_resources(resources: &Resources) -> Result<(), ProtocolError> {
     {
         return Err(invalid(format!(
             "resource max_file_bytes must be nonzero and no greater than the safe maximum {MAX_FILE_BYTES}"
+        )));
+    }
+    if let Some(value) = resources.max_stack_bytes
+        && (value == 0 || value > MAX_STACK_BYTES)
+    {
+        return Err(invalid(format!(
+            "resource max_stack_bytes must be nonzero and no greater than the safe maximum {MAX_STACK_BYTES}"
         )));
     }
     if let Some(value) = resources.max_cache_bytes
@@ -1456,6 +1464,7 @@ mod identity_binding_tests {
             "max_processes": 16,
             "max_files": 256,
             "max_file_bytes": 1048576,
+            "max_stack_bytes": 1048576,
             "max_scratch_bytes": 1048576,
             "max_cache_bytes": 1048576
         });

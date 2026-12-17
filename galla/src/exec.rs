@@ -71,6 +71,7 @@ pub const fn default_resources() -> Resources {
         max_processes: 256,
         max_files: 1 << 12,
         max_file_bytes: None,
+        max_stack_bytes: Some(1 << 25),
         max_scratch_bytes: 1 << 30,
         max_cache_bytes: None,
     }

@@ -28,6 +28,7 @@ fn absent_runner_config() -> SandboxConfig {
         runner: "/nonexistent/galla-install-policy-runner".to_owned(),
         backend: "/usr/bin/bwrap".to_owned(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     }
 }

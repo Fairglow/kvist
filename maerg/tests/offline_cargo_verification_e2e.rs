@@ -213,6 +213,7 @@ fn offline_cargo_verification_builds_tested_project_denied_network() {
             "RUSTC".to_owned(),
             "TERM".to_owned(),
         ],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     };
 
@@ -312,6 +313,7 @@ fn configured_native_preparation_reuses_registry_before_offline_verification() {
             "RUSTC".to_owned(),
             "TERM".to_owned(),
         ],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     };
 
@@ -517,6 +519,7 @@ fn native_cargo_can_create_a_terabyte_sparse_fixture() {
             "RUSTC".to_owned(),
             "TERM".to_owned(),
         ],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     };
 
@@ -724,6 +727,7 @@ fn offline_cargo_verification_uses_pinned_nightly_toolchain() {
             "RUSTC".to_owned(),
             "TERM".to_owned(),
         ],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     };
 

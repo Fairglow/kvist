@@ -1637,6 +1637,7 @@ fn rejects_resource_limits_exceeding_safe_maxima() {
         ("max_processes", json!(4096_u64 + 1)),
         ("max_files", json!(1_048_576_u64 + 1)),
         ("max_file_bytes", json!(8_589_934_592_u64 + 1)),
+        ("max_stack_bytes", json!(17_179_869_184_u64 + 1)),
         ("max_scratch_bytes", json!(68_719_476_736_u64 + 1)),
     ];
     for (field, value) in cases {
@@ -1666,6 +1667,7 @@ fn accepts_resource_limits_at_the_safe_maxima() {
     request["resources"]["max_processes"] = json!(4096_u64);
     request["resources"]["max_files"] = json!(1_048_576_u64);
     request["resources"]["max_file_bytes"] = json!(8_589_934_592_u64);
+    request["resources"]["max_stack_bytes"] = json!(17_179_869_184_u64);
     request["resources"]["max_scratch_bytes"] = json!(68_719_476_736_u64);
     validation::parse_and_validate(&encode(&request))
         .expect("resource limits exactly at the safe maxima must be accepted");

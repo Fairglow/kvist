@@ -620,6 +620,18 @@ fn run_with_io(request: SandboxRequest, mut io: IoMode) -> ExitCode {
         eprintln!("galla: failed to set RLIMIT_FSIZE: {error}");
         return ExitCode::from(3);
     }
+    // RLIMIT_STACK is the `ulimit -s` knob: the inherited host default can be
+    // tiny (8 MiB on many hosts), which is exactly the mismatch that makes the
+    // RUST_MIN_STACK compiler-stack remedy useless. An explicit request value
+    // raises the payload stack before the supervisor forks, so rlimits are
+    // inherited by the sandboxed payload; a failure is a refusal, never a
+    // fallback.
+    if let Some(max_stack_bytes) = limits.max_stack_bytes
+        && let Err(error) = setrlimit(Resource::RLIMIT_STACK, max_stack_bytes, max_stack_bytes)
+    {
+        eprintln!("galla: failed to set RLIMIT_STACK: {error}");
+        return ExitCode::from(3);
+    }
 
     let (mut output, mut diagnostics) = if session {
         match session_output(1).and_then(|stdout| Ok((stdout, session_output(2)?))) {

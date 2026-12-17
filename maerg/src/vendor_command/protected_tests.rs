@@ -252,6 +252,7 @@ impl Fixture {
                 .into(),
             backend: "/usr/bin/true".into(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let runner = crate::sandbox::runner_identity(&sandbox, &project, VcsSelection::Git)
@@ -712,6 +713,7 @@ fn protected_vendor_refusal_child() {
         runner: std::env::var("KVIST_PROTECTED_VENDOR_RUNNER").expect("runner"),
         backend: "/usr/bin/true".into(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: crate::config::AcquisitionConfig::default(),
     };
     let runner = crate::sandbox::runner_identity(&sandbox, &project, VcsSelection::Git)

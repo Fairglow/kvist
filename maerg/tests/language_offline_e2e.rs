@@ -147,6 +147,7 @@ fn sandbox_config(runner: &Path, bwrap: &Path) -> SandboxConfig {
         runner: runner.to_string_lossy().into_owned(),
         backend: bwrap.to_string_lossy().into_owned(),
         environment_allowlist: vec!["PATH".to_owned(), "TERM".to_owned()],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     }
 }

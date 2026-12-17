@@ -150,6 +150,7 @@ fn resolve_sandbox_config(runner: &Path, backend: &Path) -> SandboxConfig {
             "RUSTC".to_owned(),
             "TERM".to_owned(),
         ],
+        max_stack_bytes: None,
         acquisition: AcquisitionConfig::default(),
     }
 }

@@ -43,6 +43,10 @@ pub const fn default_resources() -> Resources {
         max_processes: 4096,
         max_files: 1 << 12,
         max_file_bytes: None,
+        // RLIMIT_STACK: the `ulimit -s` knob. A generous explicit default so
+        // the compiler thread-stack remedy (`RUST_MIN_STACK`) is effective;
+        // bounded by the runner's safe maximum.
+        max_stack_bytes: Some(1 << 25),
         max_scratch_bytes: 1 << 30,
         max_cache_bytes: None,
     }

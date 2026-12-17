@@ -167,6 +167,51 @@ fn inherited_hard_limit_failure_is_reported() {
     assert!(stderr.contains("failed to set RLIMIT_NOFILE"), "{stderr}");
 }
 
+/// Test that an explicit payload stack limit (`RLIMIT_STACK`, the `ulimit -s`
+/// equivalent) is enforced and a hard inherited outer cap failure is reported.
+/// The runner MUST set `RLIMIT_STACK` before the supervisor forks so the
+/// payload inherits it; when an outer hard cap denies the raise, the runner
+/// MUST fail closed with an explicit diagnostic, never fall back.
+#[test]
+#[ignore = "requires an outer Linux host with Bubblewrap"]
+fn stack_limit_is_enforced_and_hard_limit_failure_is_reported() {
+    support::require_outer_host();
+    let temp = tempfile::tempdir().unwrap();
+    let req_file = temp.path().join("REQUIREMENTS.md");
+    std::fs::write(&req_file, "intent").unwrap();
+    let tests_dir = temp.path().join("tests");
+    std::fs::create_dir(&tests_dir).unwrap();
+    let scratch_dir = temp.path().join("scratch");
+    std::fs::create_dir(&scratch_dir).unwrap();
+
+    let mut request = valid_request();
+    request["grants"][0]["source"] = json!(req_file.to_string_lossy());
+    request["grants"][1]["source"] = json!(tests_dir.to_string_lossy());
+    request["grants"][3]["source"] = json!(scratch_dir.to_string_lossy());
+    // An explicit generous stack request: `ulimit -s` equivalent, 64 MiB.
+    request["resources"]["max_stack_bytes"] = json!(64 * 1024 * 1024);
+
+    // With an outer hard cap below the request, setrlimit fails: fail closed.
+    let mut runner = Command::new("/usr/bin/prlimit");
+    runner.args(["--stack=1048576:1048576", "--", env!("CARGO_BIN_EXE_galla")]);
+    let output = run_runner_with(&encode(&request), runner);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(output.stdout.is_empty());
+    assert!(stderr.contains("failed to set RLIMIT_STACK"), "{stderr}");
+
+    // Without the outer cap, the runner applies the request and the payload
+    // reports its inherited stack rlimit, proving enforcement is live.
+    request["argv"] = json!(["/bin/sh", "-c", "ulimit -s"]);
+    let output = run_runner(&encode(&request));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("65536"),
+        "payload must report its inherited RLIMIT_STACK: stdout={stdout}"
+    );
+}
+
 /// Test that file size limits are enforced via prlimit --fsize.
 /// When max_file_bytes is set, the runner should pass --fsize to prlimit.
 /// A write exceeding the limit should fail with EFBIG (signal 7).

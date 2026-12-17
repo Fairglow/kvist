@@ -610,6 +610,11 @@ pub struct SandboxLimits {
     /// The maximum single-file write size (`RLIMIT_FSIZE`); `None` disables
     /// the per-file byte bound.
     pub max_file_bytes: Option<u64>,
+    /// The payload stack size (`RLIMIT_STACK`, the `ulimit -s` knob); `None`
+    /// disables the explicit stack bound. The compiler thread-stack remedy
+    /// `RUST_MIN_STACK` only works when the rlimit admits it, so the default
+    /// is generous; an explicit value never exceeds the runner's safe maximum.
+    pub max_stack_bytes: Option<u64>,
     /// The scratch tmpfs byte bound (`max_scratch_bytes`); always present,
     /// the wire field is required.
     pub max_scratch_bytes: u64,
@@ -632,6 +637,7 @@ impl From<galla::protocol::Resources> for SandboxLimits {
             max_processes: resources.max_processes,
             max_files: resources.max_files,
             max_file_bytes: resources.max_file_bytes,
+            max_stack_bytes: resources.max_stack_bytes,
             max_scratch_bytes: resources.max_scratch_bytes,
             max_cache_bytes: resources.max_cache_bytes,
         }
@@ -646,6 +652,7 @@ impl From<SandboxLimits> for galla::protocol::Resources {
             max_processes: limits.max_processes,
             max_files: limits.max_files,
             max_file_bytes: limits.max_file_bytes,
+            max_stack_bytes: limits.max_stack_bytes,
             max_scratch_bytes: limits.max_scratch_bytes,
             max_cache_bytes: limits.max_cache_bytes,
         }
@@ -673,6 +680,11 @@ struct RawSandbox {
     max_files: Option<u64>,
     #[serde(default)]
     max_file_bytes: Option<u64>,
+    /// The payload stack size (`RLIMIT_STACK`, the `ulimit -s` knob). Absent
+    /// resolves to the built-in default; an explicit value is bounded by the
+    /// runner's safe maximum.
+    #[serde(default)]
+    max_stack_bytes: Option<u64>,
     #[serde(default)]
     max_scratch_bytes: Option<u64>,
     #[serde(default)]
@@ -737,6 +749,12 @@ impl RawSandbox {
                 self.max_file_bytes,
                 galla::protocol::MAX_FILE_BYTES,
                 &mut limits.max_file_bytes,
+            ),
+            (
+                "max_stack_bytes",
+                self.max_stack_bytes,
+                galla::protocol::MAX_STACK_BYTES,
+                &mut limits.max_stack_bytes,
             ),
             (
                 "max_cache_bytes",
@@ -1558,6 +1576,7 @@ mod input_tests {
             max_processes: Some(512),
             max_files: Some(256),
             max_file_bytes: Some(1 << 30),
+            max_stack_bytes: Some(1 << 24),
             max_scratch_bytes: Some(1 << 31),
             max_cache_bytes: Some(1 << 32),
             ..RawSandbox::default()
@@ -1567,6 +1586,7 @@ mod input_tests {
         assert_eq!(limits.max_processes, 512);
         assert_eq!(limits.max_files, 256);
         assert_eq!(limits.max_file_bytes, Some(1 << 30));
+        assert_eq!(limits.max_stack_bytes, Some(1 << 24));
         assert_eq!(limits.max_cache_bytes, Some(1 << 32));
         // The wire conversion round-trips exactly.
         let resources = galla::protocol::Resources::from(limits.clone());
@@ -1578,6 +1598,7 @@ mod input_tests {
                 max_processes: 512,
                 max_files: 256,
                 max_file_bytes: Some(1 << 30),
+                max_stack_bytes: Some(1 << 24),
                 max_scratch_bytes: 1 << 31,
                 max_cache_bytes: Some(1 << 32),
             }
@@ -1609,6 +1630,14 @@ mod input_tests {
             },
             RawSandbox {
                 max_file_bytes: Some(galla::protocol::MAX_FILE_BYTES + 1),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_stack_bytes: Some(0),
+                ..RawSandbox::default()
+            },
+            RawSandbox {
+                max_stack_bytes: Some(galla::protocol::MAX_STACK_BYTES + 1),
                 ..RawSandbox::default()
             },
             RawSandbox {

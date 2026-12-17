@@ -87,6 +87,7 @@ tasks:
             runner: "/usr/bin/true".into(),
             backend: "/usr/bin/true".into(),
             environment_allowlist: vec![],
+            max_stack_bytes: None,
             acquisition: Default::default(),
         },
         None,

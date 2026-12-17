@@ -678,6 +678,7 @@ mod tests {
             runner: "/runner-not-invoked".into(),
             backend: "/backend-not-invoked".into(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         }
     }

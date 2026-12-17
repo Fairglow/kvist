@@ -1335,6 +1335,7 @@ mod tests {
             runner: "/nonexistent/runner".to_owned(),
             backend: "/nonexistent/bwrap".to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let error = provision_rust_via_acquisition_sandbox(&sandbox)

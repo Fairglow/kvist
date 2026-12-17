@@ -64,6 +64,10 @@ const STREAM_DRAIN_BUDGET: usize = 64 * 1024;
 const DEFAULT_MAX_PROCESSES: u64 = galla::protocol::MAX_PROCESSES;
 const DEFAULT_MAX_FILES: u64 = 4096;
 const DEFAULT_MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Default payload stack size (32 MiB, `RLIMIT_STACK`). Mirrors the runner's
+/// exec default: generous enough for compiler thread stacks (`RUST_MIN_STACK`)
+/// yet bounded, so the mismatch is fixed rather than silently inherited.
+const DEFAULT_MAX_STACK_BYTES: u64 = 32 * 1024 * 1024;
 const DEFAULT_MAX_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 const DEFAULT_WALL_TIME_MS: u64 = 15 * 60 * 1000;
 const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
@@ -76,6 +80,7 @@ const MAX_WALL_TIME_MS: u64 = 24 * 60 * 60 * 1000;
 const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILES: u64 = 1 << 20;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_STACK_BYTES: u64 = galla::protocol::MAX_STACK_BYTES;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// A fixed, short deadline applied to the capability probe so a hostile or
@@ -87,6 +92,7 @@ const _: () = {
     assert!(DEFAULT_MAX_OUTPUT_BYTES <= MAX_OUTPUT_BYTES);
     assert!(DEFAULT_MAX_FILES <= MAX_FILES);
     assert!(DEFAULT_MAX_FILE_BYTES <= MAX_FILE_BYTES);
+    assert!(DEFAULT_MAX_STACK_BYTES <= MAX_STACK_BYTES);
     assert!(DEFAULT_MAX_SCRATCH_BYTES <= MAX_SCRATCH_BYTES);
 };
 
@@ -508,6 +514,11 @@ struct SandboxResources {
     max_files: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_file_bytes: Option<u64>,
+    /// Payload stack size (`RLIMIT_STACK`, the `ulimit -s` knob) that the
+    /// runner sets before the supervisor forks. Absent means no explicit
+    /// stack cap; the value never exceeds the runner's safe maximum.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_stack_bytes: Option<u64>,
     max_scratch_bytes: u64,
     /// Bound for a staged approved Cargo home, not read-only native data.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1649,6 +1660,7 @@ fn build_execution_request(
         max_processes: DEFAULT_MAX_PROCESSES,
         max_files: DEFAULT_MAX_FILES,
         max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
+        max_stack_bytes: config.max_stack_bytes.or(Some(DEFAULT_MAX_STACK_BYTES)),
         max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
         // The generic system-toolchain path never mounts a Cargo home, so no
         // cache bound is declared; this preserves the established wire shape.
@@ -2006,6 +2018,7 @@ fn build_offline_cargo_verification_request(
         max_processes: DEFAULT_MAX_PROCESSES,
         max_files: DEFAULT_MAX_FILES,
         max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
+        max_stack_bytes: config.max_stack_bytes.or(Some(DEFAULT_MAX_STACK_BYTES)),
         max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
         max_cache_bytes: Some(DEFAULT_MAX_CARGO_CACHE_BYTES),
     };
@@ -4542,6 +4555,7 @@ mod tests {
             max_processes: DEFAULT_MAX_PROCESSES,
             max_files: DEFAULT_MAX_FILES,
             max_file_bytes: Some(DEFAULT_MAX_FILE_BYTES),
+            max_stack_bytes: Some(DEFAULT_MAX_STACK_BYTES),
             max_scratch_bytes: DEFAULT_MAX_SCRATCH_BYTES,
             max_cache_bytes: None,
         };
@@ -4617,6 +4631,7 @@ mod tests {
             runner: "/runner-not-invoked".into(),
             backend: "/backend-not-invoked".into(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let runner = RunnerIdentity {
@@ -4674,6 +4689,7 @@ mod tests {
             runner: "/runner-not-invoked".into(),
             backend: "/backend-not-invoked".into(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let mut grants = Vec::new();
@@ -4723,6 +4739,7 @@ mod tests {
             runner: "/runner-not-invoked".into(),
             backend: "/backend-not-invoked".into(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let runner = RunnerIdentity {
@@ -4842,6 +4859,7 @@ mod tests {
             runner: "/runner".to_owned(),
             backend: "/usr/bin/true".to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         assert!(
@@ -4860,6 +4878,7 @@ mod tests {
             runner: "/runner-not-started".to_owned(),
             backend: "/backend-not-started".to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         assert!(
@@ -4926,6 +4945,7 @@ mod tests {
             runner: runner.to_string_lossy().into_owned(),
             backend: "/usr/bin/true".to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let launch = VerifiedRunnerLaunch::create(&identity, directory.path())
@@ -5090,6 +5110,7 @@ mod tests {
             runner: "/usr/bin/bwrap".to_owned(),
             backend: "/usr/bin/true".to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let backend = sample_backend();
@@ -5241,6 +5262,7 @@ mod tests {
             runner: runner.to_str().unwrap().to_owned(),
             backend: runner.to_str().unwrap().to_owned(),
             environment_allowlist: Vec::new(),
+            max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let runner = runner_identity(&config, project.path(), VcsSelection::Git).unwrap();

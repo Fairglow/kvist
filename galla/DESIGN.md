@@ -42,8 +42,9 @@ across Krona tabs and Bark.
   validation), and `security-reviewer` (boundary qualification).
 
 A core library validates version-one protocol types and bounds; `src/enforcement.rs`
-constructs isolated Bubblewrap namespaces, applies `prlimit` resource limits, and
-supervises processes. Standard system trees (`/usr`, `/bin`, `/sbin`) are bound
+constructs isolated Bubblewrap namespaces, applies `prlimit` resource limits
+(including the optional `RLIMIT_STACK`, the `ulimit -s` equivalent, set before
+the supervisor forks), and supervises processes. Standard system trees (`/usr`, `/bin`, `/sbin`) are bound
 live read-only. Ordinary grant nodes are walked with `openat(O_PATH | O_DIRECTORY | O_NOFOLLOW)`
 and bound from file descriptors via `--bind-fd` and `--ro-bind-fd`, consuming
 descriptors before payload launch.

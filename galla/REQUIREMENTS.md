@@ -139,7 +139,11 @@ MUST be read-only and usable without host modification. Namespace/capability,
 network, and explicit grant enforcement remain authoritative.
 `Resources.max_file_bytes` MUST be optional; absence means no payload file-size
 quota. An explicit cap MUST apply to payload writes, never host files present
-in writable grants. Enforcement MUST NOT scan or delete operator files. Host
+in writable grants. `Resources.max_stack_bytes` MUST be optional and bounded by
+`MAX_STACK_BYTES`; an explicit value MUST apply as `RLIMIT_STACK` (the `ulimit -s`
+equivalent) before the supervisor forks, so the rlimit is inherited by the
+payload and the `RUST_MIN_STACK` compiler thread-stack remedy is effective.
+Enforcement MUST NOT scan or delete operator files. Host
 edits to read-only mounted material MUST be live and visible.
 
 Source-origin protection MUST remain independent of content stability. Ordinary
@@ -187,8 +191,8 @@ and strictly parse and independently validate the bounded version-one
 `kvist-sandbox-request-v1` request: exact protocol identifier and version, typed
 phase (`authoring`, `verification`, or `dependency-acquisition`), bounded argument
 vector, canonical absolute working directory, typed environment, network capability
-(`deny` with no sources), resource limits (including optional `max_cache_bytes`
-and `max_file_bytes`), approval-bound identities, typed path grants, a `system`
+(`deny` with no sources), resource limits (including optional `max_cache_bytes`,
+`max_file_bytes`, and `max_stack_bytes`), approval-bound identities, typed path grants, a `system`
 or `cargo` toolchain, and explicit dependency cache and scratch descriptors.
 Every path field and `argv[0]` MUST be canonical (no duplicate `/` separators, no
 trailing `/` except root, and no `.`/`..` components). The runner MUST reject

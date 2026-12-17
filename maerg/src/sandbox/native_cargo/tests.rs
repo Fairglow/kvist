@@ -13,6 +13,7 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         runner: "/usr/bin/true".into(),
         backend: "/usr/bin/bwrap".into(),
         environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
         acquisition: crate::config::AcquisitionConfig::default(),
     };
     let backend = BackendIdentity {
@@ -206,6 +207,7 @@ fn native_repair_requires_writes_to_match_private_scratch() {
         runner: "/usr/bin/true".into(),
         backend: "/usr/bin/bwrap".into(),
         environment_allowlist: vec![],
+        max_stack_bytes: None,
         acquisition: Default::default(),
     };
     let backend = BackendIdentity {

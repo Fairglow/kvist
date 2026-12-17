@@ -663,6 +663,12 @@ pub struct SandboxConfig {
     pub backend: String,
     /// Environment names inherited by the runner and declared for its child.
     pub environment_allowlist: Vec<String>,
+    /// Optional payload stack size (`ulimit -s` equivalent, `RLIMIT_STACK`).
+    /// The compiler thread-stack remedy `RUST_MIN_STACK` only works when the
+    /// rlimit admits it, so this is a bounded, explicit knob. Omission means
+    /// the runner's built-in default; a value never exceeds the runner's safe
+    /// maximum [`galla::protocol::MAX_STACK_BYTES`].
+    pub max_stack_bytes: Option<u64>,
     /// Mediated Cargo dependency-acquisition policy. Canonical crates.io is
     /// always available; additional registries and Git sources are explicit.
     pub acquisition: AcquisitionConfig,
@@ -1102,11 +1108,32 @@ fn parse_sandbox_config(
         }
         environment_allowlist.push(name.to_owned());
     }
+    // `sandbox.max_stack_bytes` is the `ulimit -s` knob. Absent or omitted
+    // resolves to the runner's built-in default (no explicit payload stack
+    // cap); an explicit value is bounded by the runner's safe maximum so the
+    // wire request never exceeds it.
+    let max_stack_bytes = match sandbox.get("max_stack_bytes") {
+        None => None,
+        Some(value) => {
+            let value = parse_bounded_unsigned(config_path, value, "`sandbox.max_stack_bytes`")?;
+            if value > galla::protocol::MAX_STACK_BYTES {
+                return Err(invalid_configuration(
+                    config_path,
+                    &format!(
+                        "`sandbox.max_stack_bytes` must not exceed the runner safe maximum of {}",
+                        galla::protocol::MAX_STACK_BYTES
+                    ),
+                ));
+            }
+            Some(value)
+        }
+    };
     let acquisition = parse_acquisition_config(config_path, sandbox)?;
     Ok(Some(SandboxConfig {
         runner: runner.to_owned(),
         backend: backend.to_owned(),
         environment_allowlist,
+        max_stack_bytes,
         acquisition,
     }))
 }
