@@ -1389,7 +1389,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.11.3",
  "subtle",
- "syn 2.0.119",
+ "syn 3.0.10",
  "tempfile",
  "terminal_size",
  "thiserror 2.0.21",
