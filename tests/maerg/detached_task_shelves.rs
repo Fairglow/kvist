@@ -1085,6 +1085,16 @@ context_limit = 131072
     fn provision_rust_resources(&self) {
         // Authoring checks the system Rustup inventory, but the fake runner
         // never invokes Cargo. Supply an installed layout without host state.
+        //
+        // kvist's `task run` resolves the toolchain by invoking `rustup`
+        // (`rustup which cargo --toolchain <channel>`, `rustup default`,
+        // `rustup toolchain list`, `rustup component list/add`). A fixture
+        // without a `rustup` executable and a wired `RUSTUP_HOME` fails with
+        // "cannot invoke rustup: No such file or directory (os error 2)",
+        // blocking every detached shelf case before inference. So the fixture
+        // supplies a `rustup` executable at the Rustup home's bin and a
+        // self-contained script that answers the forms kvist invokes, mirroring
+        // the working protected-authoring fixture.
         let toolchain = "1.95.0-x86_64-unknown-linux-gnu";
         let rustup = self.scratch.path().join(".rustup");
         let installation = rustup.join("toolchains").join(toolchain);
@@ -1100,18 +1110,72 @@ context_limit = 131072
         )
         .unwrap();
         fs::create_dir(self.scratch.path().join(".cargo")).unwrap();
+        // A `rustup` executable at the Rustup home's bin, answering the forms
+        // kvist invokes: `default` (the pinned/default channel),
+        // `which <tool> --toolchain <channel>` (the toolchain bin path),
+        // `toolchain list` (installed channels), and `component
+        // list/add`/`toolchain install` (no-op success, already installed).
+        let rustup_bin = rustup.join("bin");
+        fs::create_dir_all(&rustup_bin).unwrap();
+        let rustup_path = rustup_bin.join("rustup");
+        fs::write(
+            &rustup_path,
+            r##"#!/bin/sh
+# Fixture rustup: answers the toolchain-resolution forms kvist invokes,
+# without host state or network. The default channel is the fixture
+# toolchain; `which <tool> --toolchain <channel>` returns the toolchain
+# bin path; `toolchain list` lists installed channels; component add and
+# toolchain install are no-op success (the fixture is already installed).
+case "$*" in
+    'default')
+        printf '%s\n' '1.95.0-x86_64-unknown-linux-gnu' ;;
+    'which cargo --toolchain 1.95.0-x86_64-unknown-linux-gnu'|'which rustc --toolchain 1.95.0-x86_64-unknown-linux-gnu')
+        printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$2" ;;
+    'which cargo'|'which rustc')
+        printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$1" ;;
+    'toolchain list')
+        printf '%s\n' '1.95.0-x86_64-unknown-linux-gnu (default)' ;;
+    'component list --installed --toolchain 1.95.0-x86_64-unknown-linux-gnu'|'component list --toolchain 1.95.0-x86_64-unknown-linux-gnu --installed')
+        printf '%s\n' 'clippy-x86_64-unknown-linux-gnu' 'rustfmt-x86_64-unknown-linux-gnu' ;;
+    'component add rustfmt clippy --toolchain 1.95.0-x86_64-unknown-linux-gnu'|'component add rustfmt clippy --toolchain 1.95.0')
+        exit 0 ;;
+    'toolchain install '*)
+        exit 0 ;;
+    *)
+        printf 'unexpected fixture rustup arguments: %s\n' "$*" >&2
+        exit 1 ;;
+esac
+"##,
+        )
+        .unwrap();
+        fs::set_permissions(&rustup_path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn command(&self, executable: &str) -> Command {
         let mut command = Command::new(executable);
+        // The fixture Rustup home and its bin are wired so kvist's toolchain
+        // resolution finds the fixture `rustup` and reads the fixture
+        // toolchain layout, without host state. The fixture bin is prepended
+        // to the ambient PATH so `rustup` resolves; RUSTUP_HOME points at the
+        // fixture Rustup home so `rustup` reads the fixture settings and
+        // toolchain. This mirrors the working protected-authoring fixture and
+        // unblocks the detached shelf cases that previously failed with
+        // "cannot invoke rustup: No such file or directory (os error 2)".
+        let rustup_home = self.scratch.path().join(".rustup");
+        let rustup_bin = rustup_home.join("bin");
+        let path = std::env::join_paths(std::iter::once(rustup_bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
         command
             .current_dir(&self.root)
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", &path)
             .env("HOME", self.scratch.path())
             .env("XDG_CONFIG_HOME", self.scratch.path().join("config"))
             .env("XDG_STATE_HOME", self.scratch.path().join("state"))
             .env("TMPDIR", self.scratch.path())
+            .env("RUSTUP_HOME", &rustup_home)
             .env("RUSTUP_AUTO_INSTALL", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
