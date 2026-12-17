@@ -25,8 +25,8 @@ pub(super) struct Observations {
 }
 
 struct Usage {
-    input: u64,
-    output: u64,
+    input: Option<u64>,
+    output: Option<u64>,
     total: u64,
     cached_input: Option<u64>,
 }
@@ -198,8 +198,9 @@ impl Observations {
             } else {
                 TokenAccounting::Unavailable
             },
-            input_tokens: usage.map_or(0, |usage| usage.input),
-            output_tokens: usage.map_or(0, |usage| usage.output),
+            // Unreported counters show zero because nothing was reported, never an estimate.
+            input_tokens: usage.map_or(0, |usage| usage.input.unwrap_or(0)),
+            output_tokens: usage.map_or(0, |usage| usage.output.unwrap_or(0)),
             context_tokens: used,
             context_limit: size,
             context_utilization: if size > 0 {

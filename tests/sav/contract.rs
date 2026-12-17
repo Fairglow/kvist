@@ -629,7 +629,8 @@ fn contract_acp_session() {
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"reasoning"}}}}
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"usage_update","used":10,"size":512}}}
-{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"token_usage","usage":{"totalTokens":12,"inputTokens":10,"outputTokens":2}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
 "#;
     let mut reader = Cursor::new(script);
     let mut writer: Vec<u8> = Vec::new();
@@ -708,9 +709,13 @@ fn contract_acp_session() {
             cached_input_tokens,
         } => {
             assert_eq!(
-                (*input_tokens, *output_tokens, *total_tokens),
-                (10, 2, 12),
-                "the reported usage must be mapped verbatim"
+                (*input_tokens, *output_tokens),
+                (Some(10), Some(2)),
+                "the reported usage counts must be mapped verbatim"
+            );
+            assert_eq!(
+                *total_tokens, 12,
+                "the reported total usage must be mapped verbatim"
             );
             assert_eq!(
                 *cached_input_tokens, None,

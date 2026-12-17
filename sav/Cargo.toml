@@ -23,7 +23,7 @@ name = "sav"
 path = "src/main.rs"
 
 [dependencies]
-agent-client-protocol-schema = { version = "=1.24.0", default-features = false, features = ["unstable_end_turn_token_usage"] }
+agent-client-protocol-schema = { version = "=1.26.0", default-features = false, features = ["unstable_token_usage"] }
 blad = { package = "kvist-blad", version = "0.4", path = "../blad" }
 clap = { version = "4.6", features = ["derive"] }
 hex = { version = "0.4" }

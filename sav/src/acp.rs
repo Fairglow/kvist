@@ -74,8 +74,8 @@ pub enum AcpEvent {
     Context { used: u64, size: u64 },
     #[serde(rename = "acp_usage")]
     Usage {
-        input_tokens: u64,
-        output_tokens: u64,
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
         total_tokens: u64,
         cached_input_tokens: Option<u64>,
     },
@@ -177,7 +177,12 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         self.send(
             1,
             "initialize",
-            wire::InitializeRequest::new(ProtocolVersion::V1),
+            wire::InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+                wire::ClientCapabilities::new().session(
+                    wire::ClientSessionCapabilities::new()
+                        .token_usage(wire::TokenUsageCapabilities::new()),
+                ),
+            ),
         )?;
         let initialized: wire::InitializeResponse = self.receive(1, Updates::Reject, sink)?;
         if initialized.protocol_version != ProtocolVersion::V1 {
@@ -220,17 +225,6 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 wire::StopReason::Cancelled => AcpStopReason::Cancelled,
                 _ => return Err(invalid("unsupported ACP stop reason")),
             };
-            if let Some(usage) = done.usage {
-                self.emit(
-                    sink,
-                    AcpEvent::Usage {
-                        input_tokens: usage.input_tokens,
-                        output_tokens: usage.output_tokens,
-                        total_tokens: usage.total_tokens,
-                        cached_input_tokens: usage.cached_read_tokens,
-                    },
-                )?;
-            }
             self.emit(sink, AcpEvent::Stop { reason })?;
             if reason != AcpStopReason::EndTurn {
                 return Ok(reason);
@@ -651,6 +645,12 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             wire::SessionUpdate::UsageUpdate(usage) => AcpEvent::Context {
                 used: usage.used,
                 size: usage.size,
+            },
+            wire::SessionUpdate::TokenUsage(token) => AcpEvent::Usage {
+                input_tokens: token.usage.input_tokens,
+                output_tokens: token.usage.output_tokens,
+                total_tokens: token.usage.total_tokens,
+                cached_input_tokens: token.usage.cached_read_tokens,
             },
             wire::SessionUpdate::UserMessageChunk(_)
             | wire::SessionUpdate::AvailableCommandsUpdate(_)

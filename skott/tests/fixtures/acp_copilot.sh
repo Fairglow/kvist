@@ -59,4 +59,5 @@ printf '%s\n' \
     '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed"}}}' \
     '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"usage_update","used":1024,"size":8192}}}' \
     '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fixture answer"}}}}' \
-    '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":1000,"outputTokens":51,"totalTokens":1051}}}'
+    '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"token_usage","usage":{"totalTokens":1051,"inputTokens":1000,"outputTokens":51}}}}' \
+    '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'

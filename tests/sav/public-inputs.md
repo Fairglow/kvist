@@ -41,7 +41,8 @@ notification before `session/new` returns:
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"reasoning"}}}}
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"usage_update","used":10,"size":512}}}
-{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2,"totalTokens":12}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"token_usage","usage":{"totalTokens":12,"inputTokens":10,"outputTokens":2}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
 ```
 
 Call `run_session(reader, writer, request, record, cleanup)` in that order.
@@ -52,12 +53,12 @@ For this fixture, require the events below in order and a returned
 Output { text: "answer" }
 Reasoning { text: "reasoning" }
 Context { used: 10, size: 512 }
-Usage { input_tokens: 10, output_tokens: 2, total_tokens: 12, cached_input_tokens: None }
+Usage { input_tokens: Some(10), output_tokens: Some(2), total_tokens: 12, cached_input_tokens: None }
 Stop { reason: AcpStopReason::EndTurn }
 ```
 
-The text fields are `String`; the counters are `u64` and the optional
-counter is `Option<u64>`. Other stop reasons are `MaxTokens`,
+The text fields are `String`; the total is `u64` and the input, output, and
+cached counters are `Option<u64>` because the protocol reports them optionally. Other stop reasons are `MaxTokens`,
 `MaxTurnRequests`, `Refusal`, and `Cancelled`. Check outbound
 `protocolVersion`, `cwd`, empty `mcpServers`, and the absence of granted
 client capabilities.

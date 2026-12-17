@@ -123,10 +123,15 @@ fn observes_reasoning_context_and_optional_prompt_usage_without_extension_data()
     frames.insert(6, update(json!({
         "sessionUpdate":"usage_update","used":400,"size":8192,"cost":{"amount":1,"currency":"credits"}
     })));
-    frames.last_mut().unwrap()["receive"]["result"]["usage"] = json!({
-         "inputTokens":500,"outputTokens":40,"totalTokens":550,"cachedReadTokens":250,
-         "_meta":{"private":"not projected"}
-    });
+    frames.insert(
+        11,
+        update(json!({
+            "sessionUpdate":"token_usage","usage":{
+                "totalTokens":550,"inputTokens":500,"outputTokens":40,"cachedReadTokens":250,
+                "_meta":{"private":"not projected"}
+            }
+        })),
+    );
     let (result, _, observations) = drive(&peer_frames(&frames), &[PROMPT]);
     assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
     let events = serde_json::to_value(observations).unwrap();
