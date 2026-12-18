@@ -743,8 +743,9 @@ impl Workspace {
             if status.success() && label.as_deref() == Some("theme set") {
                 self.theme = crate::bark::Theme::resolve(&self.project);
             }
-            let command =
-                label.as_deref().map_or_else(String::new, |label| format!(": `{label}`"));
+            let command = label
+                .as_deref()
+                .map_or_else(String::new, |label| format!(": `{label}`"));
             let detail = if self.capture_failed {
                 " Output capture was incomplete; inspect the retained evidence."
             } else if self.task_progress.is_some() {
@@ -766,10 +767,10 @@ impl Workspace {
             if !self.capture_failed {
                 self.notice.clear();
             }
-            if self.overlay.is_none() {
-                if let Some(overlay) = self.recover_preview_confirm(label.as_deref()) {
-                    self.overlay = Some(overlay);
-                }
+            if self.overlay.is_none()
+                && let Some(overlay) = self.recover_preview_confirm(label.as_deref())
+            {
+                self.overlay = Some(overlay);
             }
             if !self.quit
                 && let Some(page) = self.pending_page.take()

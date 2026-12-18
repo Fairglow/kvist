@@ -183,16 +183,17 @@ impl Workspace {
     /// When a `recover` preview just finished (it shows an approval command but
     /// changed nothing), offer to apply it through the confirm overlay: the
     /// original arguments rerun with `--yes`, which approves the exact preview.
-    pub(super) fn recover_preview_confirm(
-        &self,
-        label: Option<&str>,
-    ) -> Option<Overlay> {
+    pub(super) fn recover_preview_confirm(&self, label: Option<&str>) -> Option<Overlay> {
         let label = label?;
         if !label.starts_with("recover") {
             return None;
         }
         // Already applying, not previewing.
-        if self.last_arguments.iter().any(|argument| argument == "--yes" || argument == "--approve") {
+        if self
+            .last_arguments
+            .iter()
+            .any(|argument| argument == "--yes" || argument == "--approve")
+        {
             return None;
         }
         let segment = self.transcript.latest();

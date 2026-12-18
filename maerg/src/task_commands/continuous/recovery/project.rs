@@ -15,8 +15,8 @@
 //! contract fixture, an interrupted batch) are reported separately with their
 //! exact command and are never changed.
 
-use super::{retry_all, recover_run, RecoveryReport, RecoveryState};
 use super::*;
+use super::{RecoveryReport, RecoveryState, recover_run, retry_all};
 use crate::project_state::{self, ProjectState};
 
 use std::{collections::BTreeMap, fmt::Write as _};
@@ -78,16 +78,14 @@ fn recover_project_with(
 
     for (component, directory) in crate::context::task_directories(&inspection)? {
         let label = decisions::component_argument(&component);
-        let step = steps
-            .entry(component.clone())
-            .or_insert(Step {
-                component: component.clone(),
-                label: label.clone(),
-                run: None,
-                run_message: None,
-                task: None,
-                task_message: None,
-            });
+        let step = steps.entry(component.clone()).or_insert(Step {
+            component: component.clone(),
+            label: label.clone(),
+            run: None,
+            run_message: None,
+            task: None,
+            task_message: None,
+        });
 
         // A dead owner's operation lock is garbage that blocks this component's
         // recovery. Release it (the same quarantine-and-revalidate path `kvist
@@ -294,10 +292,7 @@ fn render_skipped(skipped: &[String]) -> String {
     if skipped.is_empty() {
         String::new()
     } else {
-        format!(
-            "\n\n**Needs separate recovery:**\n\n{}",
-            skipped.join("\n")
-        )
+        format!("\n\n**Needs separate recovery:**\n\n{}", skipped.join("\n"))
     }
 }
 
@@ -305,7 +300,7 @@ fn render_skipped(skipped: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::task_commands::continuous::tests::recovery_fixture;
-    use crate::task_queue::{parse, serialize, TaskStatus};
+    use crate::task_queue::{TaskStatus, parse, serialize};
 
     /// The run step used by these tests authenticates the fixture ledger with
     /// the known fixture secret (the batch itself never supplies secrets).
@@ -330,17 +325,20 @@ mod tests {
         context: &TaskContext,
         ledger: &mut Ledger,
     ) -> Result<Vec<String>> {
-        fs::create_dir_all(context.component_dir.join(".kvist-attempts")).map_err(|source| KvistError::Io {
-            operation: "create fixture attempt directory",
-            path: context.component_dir.clone(),
-            source,
+        fs::create_dir_all(context.component_dir.join(".kvist-attempts")).map_err(|source| {
+            KvistError::Io {
+                operation: "create fixture attempt directory",
+                path: context.component_dir.clone(),
+                source,
+            }
         })?;
         let queue_path = context.component_dir.join("TODOS.yaml");
-        let mut queue = parse(include_str!("../../../../TODOS.yaml"))
-            .map_err(|error| KvistError::TaskQueueUnavailable {
+        let mut queue = parse(include_str!("../../../../TODOS.yaml")).map_err(|error| {
+            KvistError::TaskQueueUnavailable {
                 path: context.component_dir.to_path_buf(),
                 reason: format!("fixture queue: {error}"),
-            })?;
+            }
+        })?;
         queue.tasks.truncate(2);
         for task in &mut queue.tasks {
             task.item = None;
@@ -436,7 +434,9 @@ mod tests {
         for id in &ids {
             assert!(preview.message.contains(id), "preview must list `{id}`");
         }
-        let token = preview.approval.expect("batch preview must produce an approval");
+        let token = preview
+            .approval
+            .expect("batch preview must produce an approval");
         assert_eq!(
             preview.apply_command,
             Some(format!("{COMMAND} --approve {token}"))
@@ -502,8 +502,11 @@ mod tests {
             retry_all::recover(project, component, approval)
         };
         let preview =
-            recover_project_with(project.path(), None, fixture_run_component, &task).unwrap();
-        assert!(!lock_path.exists(), "stale lock must be released by the preview");
+            recover_project_with(project.path(), None, fixture_run_component, task).unwrap();
+        assert!(
+            !lock_path.exists(),
+            "stale lock must be released by the preview"
+        );
         assert!(
             preview.message.contains("Stale locks released"),
             "the preview must report the released lock: {}",
@@ -524,7 +527,7 @@ mod tests {
         let lock_path = write_component_lock(&context, live_pid);
         assert!(lock_path.exists());
         let preview =
-            recover_project_with(project.path(), None, fixture_run_component, &task).unwrap();
+            recover_project_with(project.path(), None, fixture_run_component, task).unwrap();
         assert!(lock_path.exists(), "a live lock must never be released");
         assert!(
             preview.message.contains("Needs separate recovery"),
@@ -552,9 +555,8 @@ mod tests {
         let task = |project: &Path, component: &Path, approval: Option<&str>| {
             retry_all::recover(project, component, approval)
         };
-        let batch = |token: Option<&str>| {
-            recover_project_with(project.path(), token, failing_run, task)
-        };
+        let batch =
+            |token: Option<&str>| recover_project_with(project.path(), token, failing_run, task);
 
         let preview = batch(None).unwrap();
         assert!(

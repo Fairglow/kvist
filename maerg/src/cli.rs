@@ -255,28 +255,49 @@ fn recover_request(
             let component = component.clone();
             let task_id = task_id.clone();
             confirm_recovery_preview(
-                task_commands::recover_task_retry(&project_dir, &component, &task_id, approve.as_deref()),
+                task_commands::recover_task_retry(
+                    &project_dir,
+                    &component,
+                    &task_id,
+                    approve.as_deref(),
+                ),
                 *yes,
                 &format!(
                     "kvist recover {} task {task_id}",
                     crate::task_commands::decisions::component_argument(&component)
                 ),
-                move |token| task_commands::recover_task_retry(&project_dir, &component, &task_id, Some(token)),
+                move |token| {
+                    task_commands::recover_task_retry(
+                        &project_dir,
+                        &component,
+                        &task_id,
+                        Some(token),
+                    )
+                },
             )
         }
         RecoveryCommand::Task {
-            all: true, approve, yes, ..
+            all: true,
+            approve,
+            yes,
+            ..
         } => {
             let project_dir = project.project_dir.clone();
             let component = component.clone();
             confirm_recovery_preview(
-                task_commands::recover_all_task_retries(&project_dir, &component, approve.as_deref()),
+                task_commands::recover_all_task_retries(
+                    &project_dir,
+                    &component,
+                    approve.as_deref(),
+                ),
                 *yes,
                 &format!(
                     "kvist recover {} task --all",
                     crate::task_commands::decisions::component_argument(&component)
                 ),
-                move |token| task_commands::recover_all_task_retries(&project_dir, &component, Some(token)),
+                move |token| {
+                    task_commands::recover_all_task_retries(&project_dir, &component, Some(token))
+                },
             )
         }
         RecoveryCommand::Task { .. } => Err(KvistError::TaskQueueUnavailable {
