@@ -37,6 +37,8 @@ enum RecoveryState {
     NoRetainedRun,
     NoRetiredAttempts,
     CleanBaseline,
+    /// Nothing in the project's batchable scope needed recovery.
+    NothingToRecover,
 }
 
 impl RecoveryReport {
@@ -104,6 +106,7 @@ impl RecoveryReport {
             RecoveryState::NoRetainedRun => "No retained run",
             RecoveryState::NoRetiredAttempts => "No unmatched attempt journals",
             RecoveryState::CleanBaseline => "Clean baseline",
+            RecoveryState::NothingToRecover => "Nothing to recover",
         };
         let mut body = self.message.clone();
         if let Some(command) = &self.apply_command {

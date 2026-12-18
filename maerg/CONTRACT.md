@@ -107,13 +107,17 @@ surfaces below describe the same authority boundaries for operators and tools.
   status. Defaults to the current component; from the project root, it
   lists the root component if present, or groups tasks by component
   otherwise. `--json` returns the same selection as structured data.
-- **`kvist recover --all [--approve SHA256]`**: Previews ordinary retained-run
-  recovery across the project under one exact approval. It may finish an
+- **`kvist recover --all [--approve SHA256]`**: Previews batch recovery
+  across the project under one exact approval. It may finish an
   already-prepared checkpoint or archive an authenticated, reconciled run,
-  but never resets, runs, or accepts tasks, and never manipulates shelves.
-  Unsafe runs are listed with their scoped recovery guidance. Changed plans
-  require a fresh preview; independently locked component operations that
-  fail during apply are reported as incomplete.
+  and it returns every unfinished task in each affected component to
+  `pending` (ready) without accepting results, rolling back files, or
+  starting work. It never runs or accepts tasks, dismisses decisions, or
+  manipulates shelves. Runs or tasks that need explicit archive, keep-work,
+  or other reconciliation, and components that cannot be inspected, are
+  listed with their scoped recovery guidance and are not changed. Changed
+  plans require a fresh preview; independently locked component operations
+  that fail during apply are reported as incomplete.
 - **`kvist repair [PROJECT_DIR] [--dry-run]`**: Repairs managed artifacts with
   backups, preserving every queue entry. Repairs that require human judgment
   are previewed for exact approval.

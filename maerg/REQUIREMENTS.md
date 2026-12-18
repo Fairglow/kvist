@@ -102,12 +102,13 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
 4. **Deterministic Scripting**: Bark MUST execute idempotently in headless
    environments, returning standard POSIX exit codes (0 for success, non-zero
    for failure).
-5. **Project Recovery**: Operators MUST be able to preview recoverable retained
-   runs across the project and explicitly approve the exact plan. Recovery
-   MUST preserve tasks, decisions, and attempt evidence, and MUST NOT require
-   manual handling of disposable shelves. Verify a clean preview, a successful
-   recovery, a stale approval, and equivalent prefixed and unprefixed shell
-   commands.
+5. **Project Recovery**: Operators MUST be able to preview batch recovery
+   across the project — reconciling each retained run and returning every
+   unfinished task to ready — and explicitly approve the exact plan. Recovery
+   MUST preserve tasks, decisions, and attempt evidence, MUST NOT run or
+   accept tasks, and MUST NOT require manual handling of disposable shelves.
+   Verify a clean preview, a successful recovery, a stale approval, and
+   equivalent prefixed and unprefixed shell commands.
 
 ### REQ-OUTPUT-PRESENTATION
 

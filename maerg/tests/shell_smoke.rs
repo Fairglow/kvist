@@ -451,7 +451,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
     let tasks = direct(&absolute_component, &["tasks", "--all", "--json"]);
     assert!(tasks.contains("dash-prefill-test"), "{tasks}");
     let recovery = direct(dir.path(), &["recover", "--all", "--json"]);
-    assert!(recovery.contains("no_retained_run"), "{recovery}");
+    assert!(recovery.contains("nothing_to_recover"), "{recovery}");
 
     // A real window size so the height-aware pager never engages: the test
     // drives the shell programmatically and cannot press `q`.
@@ -740,12 +740,12 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                     Some(b"recover --all --json\r")
                 }
                 42 if commands.contains(&"recover --all --json")
-                    && fresh.contains("state: no_retained_run") =>
+                    && fresh.contains("state: nothing_to_recover") =>
                 {
                     Some(b"kvist --json recover --all\r")
                 }
                 43 if commands.contains(&"kvist --json recover --all")
-                    && fresh.contains("state: no_retained_run") =>
+                    && fresh.contains("state: nothing_to_recover") =>
                 {
                     Some(b"kvist quit\r")
                 }

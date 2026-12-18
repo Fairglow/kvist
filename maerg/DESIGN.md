@@ -1689,11 +1689,14 @@ typed `cd` and `exit` commands. Explicit `prompt --task TASK_ID` preserves
 seeded authoring without reinterpreting the CLI's positional prompt text.
 
 Project recovery creates a sorted plan from the ordinary per-component
-retained-run previews. The project approval binds the canonical project
-and the exact ordered component approvals. Application rebuilds and checks
-that plan, then delegates to the same locked component recovery operation,
-which revalidates each approval. Unsafe components get their own diagnostics;
-the batch does not infer decisions, reset task state, or inspect shelf caches.
+retained-run previews and the per-component task-to-ready previews. The
+project approval binds the canonical project and the exact ordered
+component approvals for both kinds. Application rebuilds and checks that
+plan, then delegates to the same locked component recovery operations,
+which revalidate each approval. The batch returns unfinished tasks to
+`pending` (ready) without accepting results or rolling files back, and it
+never runs or accepts a task. Unsafe components get their own diagnostics;
+the batch does not infer decisions or inspect shelf caches.
 
 Dynamic values are snapshotted into `shell/state.rs` after every command:
 component paths, queue tasks, attempt journals, model profiles, and the active

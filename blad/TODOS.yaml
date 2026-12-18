@@ -36,7 +36,7 @@ tasks:
     purpose: "Pin opt-in, literal-field preservation and inert output."
     expected_outcome: "Independent tests cover nested fields, Markdown and literal text in the same response."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "yaml-prose-implementation"
     requirements:
@@ -45,9 +45,9 @@ tasks:
       - "yaml_prose_requires_opt_in_and_does_not_change_literal_fields"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-16T17:07:10Z"
+      updated_at: "2026-12-18T11:44:22Z"
       completed_at: null
-    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n\n\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "yaml-prose-source-review"
@@ -4232,7 +4232,7 @@ tasks:
     purpose: "Confirm the replacement for the copied Rust declarations retains meaningful guarantees."
     expected_outcome: "The linked contract explains embedding without duplicating signatures and the public embedding case passes."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "blad-viewport-location-correction"
     requirements:
@@ -4241,9 +4241,9 @@ tasks:
       - "test_document_viewer_library_embedding"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-16T17:14:38Z"
+      updated_at: "2026-12-18T11:44:22Z"
       completed_at: null
-    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo fmt', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n\n\ntest-command verification failed. Command: 'cargo fmt --check', Exit code: Some(1).\n---\nStdout:\n\n---\nStderr:\nError writing files: failed to resolve mod `common`: /rust/project/tests/blad/common.rs does not exist\n"
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "public-api-reference-source-review"

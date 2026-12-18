@@ -194,17 +194,22 @@ worktree.
 
 ### Recover across the project
 
-Run `kvist recover --all` to preview ordinary retained-run recovery for
-every component. Review the plan, then copy the exact
-`kvist recover --all --approve SHA256` command to apply it. Either command can
-be pasted into `kvist shell` as printed.
+Run `kvist recover --all` to preview batch recovery for every component:
+reconcile each retained continuous run and return every unfinished task to
+`pending` (ready), so you can start work on any, or all, of them. Review the
+plan, then copy the exact `kvist recover --all --approve SHA256` command to
+apply it. Either command can be pasted into `kvist shell` as printed.
 
-The batch can finish an exact prepared checkpoint or archive an authenticated,
-reconciled run. It never resets, runs, or accepts tasks, dismisses decisions,
-or manually handles disposable shelves. Runs needing explicit archive,
-keep-work, or other reconciliation are listed separately with their scoped
-commands. If the preview changes or only part of an application succeeds,
-run `kvist recover --all` again to inspect what's left.
+The batch can finish an exact prepared checkpoint or archive an
+authenticated, reconciled run, and it can return blocked, in-progress, and
+awaiting-decision tasks to `pending` without accepting results, rolling back
+files, or starting work. It never runs or accepts tasks, dismisses decisions,
+or manually handles disposable shelves; a task that was awaiting a decision
+re-pauses if its evidence is unchanged. Runs and tasks needing explicit
+archive, keep-work, or other reconciliation are listed separately with their
+scoped commands, along with components that cannot be inspected (for example
+a held operation lock). If the preview changes or only part of an application
+succeeds, run `kvist recover --all` again to inspect what's left.
 
 ## Detached task shelves
 

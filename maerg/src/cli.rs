@@ -357,7 +357,8 @@ pub enum Command {
             conflicts_with = "all"
         )]
         component_dir: Option<PathBuf>,
-        /// Preview recoverable retained runs across the project.
+        /// Preview batch recovery across the project: reconcile each
+        /// retained run and return unfinished tasks to ready.
         #[arg(long)]
         all: bool,
         /// Apply the exact project-wide recovery preview.
