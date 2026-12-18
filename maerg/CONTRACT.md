@@ -107,17 +107,25 @@ surfaces below describe the same authority boundaries for operators and tools.
   status. Defaults to the current component; from the project root, it
   lists the root component if present, or groups tasks by component
   otherwise. `--json` returns the same selection as structured data.
-- **`kvist recover --all [--approve SHA256]`**: Previews batch recovery
-  across the project under one exact approval. It may finish an
+- **`kvist recover --all [--approve SHA256] [--yes]`**: Previews batch
+  recovery across the project under one exact approval. It may finish an
   already-prepared checkpoint or archive an authenticated, reconciled run,
   and it returns every unfinished task in each affected component to
   `pending` (ready) without accepting results, rolling back files, or
-  starting work. It never runs or accepts tasks, dismisses decisions, or
-  manipulates shelves. Runs or tasks that need explicit archive, keep-work,
-  or other reconciliation, and components that cannot be inspected, are
-  listed with their scoped recovery guidance and are not changed. Changed
-  plans require a fresh preview; independently locked component operations
-  that fail during apply are reported as incomplete.
+  starting work. Stale component operation locks (dead owners) are released
+  automatically as part of the preview; live locks are never touched and are
+  reported under "Needs separate recovery". It never runs or accepts tasks,
+  dismisses decisions, or manipulates shelves. Runs or tasks that need
+  explicit archive, keep-work, or other reconciliation, and components that
+  cannot be inspected, are listed with their scoped recovery guidance and
+  are not changed. The preview itself changes nothing: in an interactive
+  terminal a y/N question confirms the shown plan, `--yes` approves the
+  just-shown plan without asking (it revalidates the plan before writing),
+  and `--approve SHA256` applies the exact displayed preview; without any of
+  them, non-interactive invocations return the preview only. Changed plans
+  require a fresh preview; independently locked component operations that
+  fail during apply are reported as incomplete. The scoped task recovery
+  (`kvist recover COMPONENT task [--all]`) supports the same confirmation.
 - **`kvist repair [PROJECT_DIR] [--dry-run]`**: Repairs managed artifacts with
   backups, preserving every queue entry. Repairs that require human judgment
   are previewed for exact approval.

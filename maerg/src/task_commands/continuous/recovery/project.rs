@@ -74,6 +74,7 @@ fn recover_project_with(
 
     let mut steps: BTreeMap<PathBuf, Step> = BTreeMap::new();
     let mut skipped: Vec<String> = Vec::new();
+    let mut released_locks: Vec<String> = Vec::new();
 
     for (component, directory) in crate::context::task_directories(&inspection)? {
         let label = decisions::component_argument(&component);
@@ -87,6 +88,26 @@ fn recover_project_with(
                 task: None,
                 task_message: None,
             });
+
+        // A dead owner's operation lock is garbage that blocks this component's
+        // recovery. Release it (the same quarantine-and-revalidate path `kvist
+        // locks clean` uses; a lock that becomes live is never removed) so the
+        // run/task previews below can compute. A live lock is left alone.
+        if let Ok(context) = validate_inspection_context(project_dir, &component)
+            && let Ok(lock_path) = TaskLock::task_lock_path(&context)
+            && fs::symlink_metadata(&lock_path).is_ok()
+        {
+            match TaskLock::remove_stale_lock_for_clean(&lock_path) {
+                Ok(true) => released_locks.push(format!(
+                    "- `{label}`: released a stale operation lock (its owner is no longer running)"
+                )),
+                Ok(false) => {}
+                Err(error) => skipped.push(format!(
+                    "- `{label}`: could not inspect the operation lock: {}",
+                    crate::presentation::literal(&error.to_string())
+                )),
+            }
+        }
 
         // Retained continuous run: only when a ledger is present.
         let ledger = directory.join(LEDGER_PATH);
@@ -202,7 +223,8 @@ fn recover_project_with(
             results.push(section);
         }
         let message = format!(
-            "{}{}No task was started or accepted.",
+            "{}{}{}No task was started or accepted.",
+            render_released(&released_locks),
             results.join("\n\n"),
             render_skipped(&skipped),
         );
@@ -217,7 +239,8 @@ fn recover_project_with(
         return Ok(RecoveryReport {
             state: RecoveryState::NothingToRecover,
             message: format!(
-                "No retained run or unfinished task needs recovery in this batch.{}",
+                "{}No retained run or unfinished task needs recovery in this batch.{}",
+                render_released(&released_locks),
                 render_skipped(&skipped)
             ),
             approval: None,
@@ -235,6 +258,7 @@ fn recover_project_with(
          without accepting results, rolling back files, or starting work.\n\n",
     );
     previews.push_str("Components with nothing to recover are not changed.\n\n");
+    let locks = render_released(&released_locks);
     for step in &plan_steps {
         previews.push_str(&format!("### `{}`\n", step.label));
         if let Some(message) = &step.run_message {
@@ -249,10 +273,21 @@ fn recover_project_with(
         }
     }
     Ok(RecoveryReport::preview(
-        format!("{previews}{}", render_skipped(&skipped)),
+        format!("{locks}{previews}{}", render_skipped(&skipped)),
         token,
         COMMAND,
     ))
+}
+
+fn render_released(released: &[String]) -> String {
+    if released.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "**Stale locks released (their owner is no longer running):**\n\n{}\n\n",
+            released.join("\n")
+        )
+    }
 }
 
 fn render_skipped(skipped: &[String]) -> String {
@@ -436,6 +471,67 @@ mod tests {
         let again = batch(None).unwrap();
         assert!(matches!(again.state, RecoveryState::NothingToRecover));
         assert!(again.approval.is_none());
+    }
+
+    fn write_component_lock(context: &TaskContext, pid: u32) -> PathBuf {
+        let path = TaskLock::task_lock_path(context).unwrap();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(
+            &path,
+            format!(
+                "schema_version: 1\nstarted_at: \"2026-12-17T21:55:00Z\"\ntask_id: \"fixture\"\npid: {pid}\nnonce: 0123456789abcdef0123456789abcdef\n"
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn project_batch_releases_stale_component_locks_and_leaves_live_ones_alone() {
+        let (project, context, mut ledger) = recovery_fixture();
+        let ids = seed_unfinished_tasks(project.path(), &context, &mut ledger).unwrap();
+
+        // A dead owner: the batch must release the lock and recover the
+        // component in the same preview.
+        let stale_pid = 4194300;
+        let lock_path = write_component_lock(&context, stale_pid);
+        assert!(lock_path.exists());
+        let task = |project: &Path, component: &Path, approval: Option<&str>| {
+            retry_all::recover(project, component, approval)
+        };
+        let preview =
+            recover_project_with(project.path(), None, fixture_run_component, &task).unwrap();
+        assert!(!lock_path.exists(), "stale lock must be released by the preview");
+        assert!(
+            preview.message.contains("Stale locks released"),
+            "the preview must report the released lock: {}",
+            preview.message
+        );
+        assert!(
+            !preview.message.contains("Needs separate recovery"),
+            "the released component must not be fenced: {}",
+            preview.message
+        );
+        for id in &ids {
+            assert!(preview.message.contains(id), "preview must list `{id}`");
+        }
+
+        // A live owner: the batch must leave the lock in place and report the
+        // component under "Needs separate recovery".
+        let live_pid = std::process::id();
+        let lock_path = write_component_lock(&context, live_pid);
+        assert!(lock_path.exists());
+        let preview =
+            recover_project_with(project.path(), None, fixture_run_component, &task).unwrap();
+        assert!(lock_path.exists(), "a live lock must never be released");
+        assert!(
+            preview.message.contains("Needs separate recovery"),
+            "the locked component must be reported: {}",
+            preview.message
+        );
+        fs::remove_file(&lock_path).unwrap();
     }
 
     #[test]

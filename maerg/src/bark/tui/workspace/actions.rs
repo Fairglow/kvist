@@ -64,6 +64,7 @@ impl Workspace {
                 return self.append_response(crate::KvistError::from(error).response());
             }
         };
+        self.last_arguments = arguments.clone();
         let json = parsed.json;
         let command = parsed.command.map(cli::normalize_run_alias);
         match &command {
@@ -177,6 +178,35 @@ impl Workspace {
             return Ok(());
         }
         self.start(arguments)
+    }
+
+    /// When a `recover` preview just finished (it shows an approval command but
+    /// changed nothing), offer to apply it through the confirm overlay: the
+    /// original arguments rerun with `--yes`, which approves the exact preview.
+    pub(super) fn recover_preview_confirm(
+        &self,
+        label: Option<&str>,
+    ) -> Option<Overlay> {
+        let label = label?;
+        if !label.starts_with("recover") {
+            return None;
+        }
+        // Already applying, not previewing.
+        if self.last_arguments.iter().any(|argument| argument == "--yes" || argument == "--approve") {
+            return None;
+        }
+        let segment = self.transcript.latest();
+        let output = self.transcript.read(segment).ok()?;
+        if !output.contains("To apply this recovery, run:") {
+            return None;
+        }
+        let mut arguments = self.last_arguments.clone();
+        arguments.push("--yes".to_owned());
+        Some(Overlay::Confirm {
+            prompt: format!("Apply the `{label}` recovery just shown? [y/N]"),
+            arguments,
+            scroll: 0,
+        })
     }
 
     fn foreground(&mut self, arguments: &[String], terminal: &mut Screen) -> io::Result<()> {

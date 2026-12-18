@@ -173,6 +173,9 @@ pub enum RecoveryCommand {
         /// Apply the exact displayed retry preview.
         #[arg(long, value_name = "SHA256")]
         approve: Option<String>,
+        /// Approve the recovery just shown, without asking (scripts).
+        #[arg(long, short = 'y', alias = "assume-yes", conflicts_with = "approve")]
+        yes: bool,
     },
 }
 
@@ -182,10 +185,17 @@ fn recover_request(
     command: Option<&RecoveryCommand>,
     all: bool,
     approve: Option<&str>,
+    yes: bool,
 ) -> Result<task_commands::RecoveryReport> {
     let (component_dir, command) = match (component_dir, command, all, approve) {
         (None, None, true, approve) => {
-            return task_commands::recover_project(&project.project_dir, approve);
+            let project_dir = project.project_dir.clone();
+            return confirm_recovery_preview(
+                task_commands::recover_project(&project_dir, approve),
+                yes,
+                "kvist recover --all",
+                move |token| task_commands::recover_project(&project_dir, Some(token)),
+            );
         }
         (Some(component_dir), Some(command), false, None) => (component_dir, command),
         _ => return Err(usage_error(
@@ -238,25 +248,80 @@ fn recover_request(
         RecoveryCommand::Task {
             task_id: Some(task_id),
             approve,
+            yes,
             ..
-        } => task_commands::recover_task_retry(
-            &project.project_dir,
-            &component,
-            task_id,
-            approve.as_deref(),
-        ),
+        } => {
+            let project_dir = project.project_dir.clone();
+            let component = component.clone();
+            let task_id = task_id.clone();
+            confirm_recovery_preview(
+                task_commands::recover_task_retry(&project_dir, &component, &task_id, approve.as_deref()),
+                *yes,
+                &format!(
+                    "kvist recover {} task {task_id}",
+                    crate::task_commands::decisions::component_argument(&component)
+                ),
+                move |token| task_commands::recover_task_retry(&project_dir, &component, &task_id, Some(token)),
+            )
+        }
         RecoveryCommand::Task {
-            all: true, approve, ..
-        } => task_commands::recover_all_task_retries(
-            &project.project_dir,
-            &component,
-            approve.as_deref(),
-        ),
+            all: true, approve, yes, ..
+        } => {
+            let project_dir = project.project_dir.clone();
+            let component = component.clone();
+            confirm_recovery_preview(
+                task_commands::recover_all_task_retries(&project_dir, &component, approve.as_deref()),
+                *yes,
+                &format!(
+                    "kvist recover {} task --all",
+                    crate::task_commands::decisions::component_argument(&component)
+                ),
+                move |token| task_commands::recover_all_task_retries(&project_dir, &component, Some(token)),
+            )
+        }
         RecoveryCommand::Task { .. } => Err(KvistError::TaskQueueUnavailable {
             path: component,
             reason: "task recovery requires TASK_ID or --all".into(),
         }),
     }
+}
+
+/// Confirms a recovery preview before applying it.
+///
+/// A preview that carries no approval (nothing to recover, already pending,
+/// a no-op baseline) is returned as-is. Otherwise: `--yes` approves the shown
+/// plan; on an interactive terminal the operator answers a y/N question and a
+/// "no" is a clean cancellation; in a non-interactive context (a script, or a
+/// shell child with piped stdin) the preview is returned unchanged so nothing
+/// is applied without an explicit `--yes` answer or `--approve SHA256`.
+///
+/// Applying always re-runs the same locked operation that produced the
+/// preview, with the exact approval, so the plan is revalidated against the
+/// live state before anything is written.
+fn confirm_recovery_preview(
+    preview: Result<task_commands::RecoveryReport>,
+    yes: bool,
+    command: &str,
+    reapply: impl FnOnce(&str) -> Result<task_commands::RecoveryReport>,
+) -> Result<task_commands::RecoveryReport> {
+    let preview = preview?;
+    let Some(token) = preview.approval.clone() else {
+        return Ok(preview);
+    };
+    if yes {
+        return reapply(&token);
+    }
+    if io::stdin().is_terminal() && io::stderr().is_terminal() {
+        if !crate::bark::confirm(&format!(
+            "Apply the `{command}` recovery just shown? [y/N] "
+        )) {
+            return Ok(task_commands::RecoveryReport::cancelled(
+                "Recovery was not applied; nothing changed. Rerun with `--yes` (or answer `y`) to apply the preview.".into(),
+            ));
+        }
+        return reapply(&token);
+    }
+    Ok(preview)
 }
 
 /// Commands that form Kvist's public CLI contract.
@@ -358,7 +423,9 @@ pub enum Command {
         )]
         component_dir: Option<PathBuf>,
         /// Preview batch recovery across the project: reconcile each
-        /// retained run and return unfinished tasks to ready.
+        /// retained run and return unfinished tasks to ready. Stale
+        /// component operation locks (dead owners) are released
+        /// automatically; live locks are left alone.
         #[arg(long)]
         all: bool,
         /// Apply the exact project-wide recovery preview.
@@ -369,6 +436,9 @@ pub enum Command {
             conflicts_with = "component_dir"
         )]
         approve: Option<String>,
+        /// Approve the recovery just shown, without asking (scripts).
+        #[arg(long, short = 'y', alias = "assume-yes", conflicts_with = "approve")]
+        yes: bool,
         #[command(subcommand)]
         command: Option<RecoveryCommand>,
     },
@@ -1439,9 +1509,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     "component_dir": component.to_string_lossy(), "result":result.response(),
                 }).to_string()))
             }
-            Command::Recover { component_dir, command, all, approve } => {
+            Command::Recover { component_dir, command, all, approve, yes } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref()).map_err(|error| {
+                let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref(), yes).map_err(|error| {
                     KvistError::JsonCommandFailure {
                         output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
                     }
@@ -1854,6 +1924,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 command,
                 all,
                 approve,
+                yes,
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let report = recover_request(
@@ -1862,6 +1933,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     command.as_ref(),
                     all,
                     approve.as_deref(),
+                    yes,
                 )?;
                 if report.is_partial() {
                     Err(KvistError::VcsCommitFailed {
@@ -3690,7 +3762,8 @@ mod tests {
                 component_dir: None,
                 command: None,
                 all: true,
-                approve: Some(_)
+                approve: Some(_),
+                yes: false,
             })
         ));
         assert!(Cli::try_parse_from(["kvist", "recover", "--all", "src"]).is_err());

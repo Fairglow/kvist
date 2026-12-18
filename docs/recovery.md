@@ -194,7 +194,11 @@ worktree.
 
 ### Recover across the project
 
-Run `kvist recover --all` to preview batch recovery for every component:
+Run `kvist recover --all` to preview batch recovery for every component.
+Stale component operation locks (a lock whose owning process is no longer
+running) are released automatically as part of the preview, so a component
+fenced by a crashed owner can be recovered in the same batch; a live lock is
+never touched and is reported under "Needs separate recovery".
 reconcile each retained continuous run and return every unfinished task to
 `pending` (ready), so you can start work on any, or all, of them. Review the
 plan, then copy the exact `kvist recover --all --approve SHA256` command to
@@ -207,9 +211,22 @@ files, or starting work. It never runs or accepts tasks, dismisses decisions,
 or manually handles disposable shelves; a task that was awaiting a decision
 re-pauses if its evidence is unchanged. Runs and tasks needing explicit
 archive, keep-work, or other reconciliation are listed separately with their
-scoped commands, along with components that cannot be inspected (for example
-a held operation lock). If the preview changes or only part of an application
-succeeds, run `kvist recover --all` again to inspect what's left.
+scoped commands, along with components that cannot be inspected. If the
+preview changes or only part of an application succeeds, run
+`kvist recover --all` again to inspect what's left.
+
+The preview never changes the queue or the ledgers. To apply it:
+
+- In the shell, an interactive `y/N` question confirms the shown plan
+  (a "no" cancels cleanly).
+- `kvist recover --all --yes` approves the just-shown plan without asking,
+  for scripts and non-interactive use; it revalidates the plan before
+  writing, so a changed state still refuses.
+- `kvist recover --all --approve SHA256` applies the exact displayed
+  preview.
+
+The same confirmation applies to the scoped task recovery, for example
+`kvist recover maerg task --all` (also with `--yes`).
 
 ## Detached task shelves
 

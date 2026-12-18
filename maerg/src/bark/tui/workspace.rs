@@ -103,6 +103,7 @@ pub(super) struct Workspace {
     pending_page: Option<menus::Page>,
     preferences: preferences::Preferences,
     running: Option<Running>,
+    last_arguments: Vec<String>,
     task_progress: Option<RunProgress>,
     commit_frequency: Option<CommitFrequency>,
     streams: [Stream; 2],
@@ -392,6 +393,7 @@ impl Workspace {
             pending_page: None,
             preferences,
             running: None,
+            last_arguments: Vec::new(),
             task_progress: None,
             commit_frequency: None,
             streams: Default::default(),
@@ -736,11 +738,13 @@ impl Workspace {
             let label = self
                 .running
                 .as_ref()
-                .and_then(|run| run.command_label.as_deref());
-            if status.success() && label == Some("theme set") {
+                .and_then(|run| run.command_label.as_deref())
+                .map(str::to_owned);
+            if status.success() && label.as_deref() == Some("theme set") {
                 self.theme = crate::bark::Theme::resolve(&self.project);
             }
-            let command = label.map_or_else(String::new, |label| format!(": `{label}`"));
+            let command =
+                label.as_deref().map_or_else(String::new, |label| format!(": `{label}`"));
             let detail = if self.capture_failed {
                 " Output capture was incomplete; inspect the retained evidence."
             } else if self.task_progress.is_some() {
@@ -761,6 +765,11 @@ impl Workspace {
             self.refresh();
             if !self.capture_failed {
                 self.notice.clear();
+            }
+            if self.overlay.is_none() {
+                if let Some(overlay) = self.recover_preview_confirm(label.as_deref()) {
+                    self.overlay = Some(overlay);
+                }
             }
             if !self.quit
                 && let Some(page) = self.pending_page.take()

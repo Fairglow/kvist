@@ -104,11 +104,15 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
    for failure).
 5. **Project Recovery**: Operators MUST be able to preview batch recovery
    across the project — reconciling each retained run and returning every
-   unfinished task to ready — and explicitly approve the exact plan. Recovery
-   MUST preserve tasks, decisions, and attempt evidence, MUST NOT run or
-   accept tasks, and MUST NOT require manual handling of disposable shelves.
-   Verify a clean preview, a successful recovery, a stale approval, and
-   equivalent prefixed and unprefixed shell commands.
+   unfinished task to ready — and explicitly approve the exact plan, either
+   interactively (y/N in the shell), with `--yes` for non-interactive use,
+   or with `--approve SHA256`. Stale component operation locks (dead owners)
+   MUST be released automatically by the batch; live locks MUST NOT be
+   touched. Recovery MUST preserve tasks, decisions, and attempt evidence,
+   MUST NOT run or accept tasks, and MUST NOT require manual handling of
+   disposable shelves. Verify a clean preview, a successful recovery, a
+   cancelled confirmation, a stale approval, and equivalent prefixed and
+   unprefixed shell commands.
 
 ### REQ-OUTPUT-PRESENTATION
 

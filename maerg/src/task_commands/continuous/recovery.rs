@@ -39,9 +39,20 @@ enum RecoveryState {
     CleanBaseline,
     /// Nothing in the project's batchable scope needed recovery.
     NothingToRecover,
+    /// The interactive recovery confirmation was declined; nothing changed.
+    Cancelled,
 }
 
 impl RecoveryReport {
+    pub(crate) fn cancelled(message: String) -> Self {
+        Self {
+            state: RecoveryState::Cancelled,
+            message,
+            approval: None,
+            apply_command: None,
+        }
+    }
+
     pub(in crate::task_commands) fn partial(message: String) -> Self {
         Self {
             state: RecoveryState::Partial,
@@ -53,6 +64,14 @@ impl RecoveryReport {
 
     pub(crate) fn is_partial(&self) -> bool {
         matches!(self.state, RecoveryState::Partial)
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        matches!(self.state, RecoveryState::Cancelled)
+    }
+
+    pub(crate) fn approval_token(&self) -> Option<&str> {
+        self.approval.as_deref()
     }
 
     pub(in crate::task_commands) fn preview(
@@ -107,6 +126,7 @@ impl RecoveryReport {
             RecoveryState::NoRetiredAttempts => "No unmatched attempt journals",
             RecoveryState::CleanBaseline => "Clean baseline",
             RecoveryState::NothingToRecover => "Nothing to recover",
+            RecoveryState::Cancelled => "Recovery cancelled",
         };
         let mut body = self.message.clone();
         if let Some(command) = &self.apply_command {
