@@ -143,20 +143,15 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
 }
 
 #[test]
-fn mandatory_ordered_rust_verification_runs_format_lint_build_before_test() {
-    // REQ-TASK-RUN-FEEDBACK-AND-QUALITY: Rust test and implementation tasks
-    // MUST pass a formatter check, strict linter, build, and test in that
-    // order before recording completion. A failure at any pre-test stage
-    // prevents the test stage from running.
+fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_fmt() {
+    // Rust formatting is enforced upfront via `cargo fmt` (FormatFix) rather
+    // than checked with `--check`; the read-only pre-test verification stages
+    // then run strict clippy and build before test in order.
     assert_eq!(
         OfflineCommand::PRE_TEST_CHECKS,
-        [
-            OfflineCommand::Format,
-            OfflineCommand::Lint,
-            OfflineCommand::Build,
-        ]
+        [OfflineCommand::Lint, OfflineCommand::Build]
     );
-    assert_eq!(OfflineCommand::Format.arguments(), &["fmt", "--check"]);
+    assert_eq!(OfflineCommand::FormatFix.arguments(), &["fmt"]);
     assert_eq!(
         OfflineCommand::Lint.arguments(),
         &[

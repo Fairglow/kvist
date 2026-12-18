@@ -518,12 +518,16 @@ mod tests {
             .unwrap();
         assert!(capture(&mut workspace).contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
-        // Under auto-mode a result arrival (the tool result here) collapses all
-        // other blocks — reasoning and tool input — so focus stays on the
-        // result. The result itself is never collapsed. The tool-input
-        // descriptions are logged (display-only) but collapsed in the
-        // presentation behind their placeholders.
-        assert!(first.contains("tool output hidden"), "{first}");
+        // The landed auto-compact semantics (622aeea onward): under AutoCompact
+        // each class's latest run stays open, a prior run collapses behind its
+        // placeholder, and a result arrival only reflows the transcript while
+        // the view is following — it never forces the user's per-class choice.
+        // So the tool-input rows (both calls here form the latest tool run of
+        // the transcript) stay presented open, the result stays open, and no
+        // placeholder appears; everything is display-only over the logged rows.
+        assert!(first.contains("read_file src/lib.rs"), "{first}");
+        assert!(first.contains("edit_file tests/example.rs"), "{first}");
+        assert!(!first.contains("tool output hidden"), "{first}");
         assert!(first.contains("edit_file (not executed) failed"));
         assert!(first.contains("llama-server: prefill 0.250s (4 tok, 16.0 tok/s)"));
         assert!(first.contains("Context compaction 1: local preparation 0.001s."));

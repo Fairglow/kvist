@@ -2192,28 +2192,61 @@ fn ensure_task_attempt_recovered(
     Ok(())
 }
 
+fn attempt_component_argument(path: &Path) -> String {
+    let Some(dir) = path.parent().and_then(Path::parent) else {
+        return "<component>".to_owned();
+    };
+    let clean_dir: PathBuf = dir
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect();
+    let dir_for_check = if clean_dir.as_os_str().is_empty() {
+        dir
+    } else {
+        clean_dir.as_path()
+    };
+    if dir_for_check
+        .file_name()
+        .is_some_and(|name| name == crate::conversion_state::CONVERSION_METADATA_DIRECTORY)
+        && dir_for_check
+            .parent()
+            .is_some_and(|parent| parent.join("kvist.toml").is_file())
+    {
+        return ".".to_owned();
+    }
+    if !dir_for_check.is_absolute() {
+        return decisions::component_argument(dir_for_check);
+    }
+    if let Ok(project_dir) = context::ProjectContext::find_root(dir_for_check) {
+        let component_root = crate::config::load(&project_dir)
+            .map(|config| config.component_root)
+            .unwrap_or_else(|_| PathBuf::from("."));
+        if let Ok(component) =
+            context::normalize_component_argument(dir_for_check, &project_dir, &component_root)
+        {
+            return decisions::component_argument(&component);
+        }
+        if let Ok(relative) = dir_for_check.strip_prefix(&project_dir) {
+            return if relative.as_os_str().is_empty() {
+                ".".to_owned()
+            } else {
+                decisions::component_argument(relative)
+            };
+        }
+    }
+    dir_for_check
+        .file_name()
+        .map(|name| decisions::component_argument(Path::new(name)))
+        .unwrap_or_else(|| decisions::component_argument(dir_for_check))
+}
+
 fn unresolved_attempt_error(
     path: &Path,
     task_id: &str,
     attempt_ids: &[String],
     status: TaskStatus,
 ) -> KvistError {
-    let component =
-        path.parent()
-            .and_then(Path::parent)
-            .map(|dir| {
-                if dir.file_name().is_some_and(|name| {
-                    name == crate::conversion_state::CONVERSION_METADATA_DIRECTORY
-                }) && dir
-                    .parent()
-                    .is_some_and(|parent| parent.join("kvist.toml").is_file())
-                {
-                    ".".to_owned()
-                } else {
-                    decisions::component_argument(dir)
-                }
-            })
-            .unwrap_or_else(|| "<component>".to_owned());
+    let component = attempt_component_argument(path);
     let attempts = attempt_ids.join(", ");
     let attempt_ref = if attempt_ids.len() == 1 {
         attempt_ids[0].clone()
@@ -6756,11 +6789,18 @@ fn execute_task_under_lock(
                     } else {
                         None
                     };
-                    let go_failure = if go_format
-                        && tried_fixes.insert(QualityFix::Gofmt)
+                    let upfront_format = if rust_verification && existing_scopes.is_none() {
+                        Some((QualityFix::Rustfmt, "Rust"))
+                    } else if go_format {
+                        Some((QualityFix::Gofmt, "Go"))
+                    } else {
+                        None
+                    };
+                    let format_failure = if let Some((fix, language)) = upfront_format
+                        && tried_fixes.insert(fix)
                         && let Ok(scopes) = &scopes_before
                     {
-                        match fixer.run(QualityFix::Gofmt, scopes, sequence) {
+                        match fixer.run(fix, scopes, sequence) {
                             Ok(quality_fix::Outcome::Applied) => {
                                 scopes_before = verification_source_scopes(source);
                                 None
@@ -6770,7 +6810,9 @@ fn execute_task_under_lock(
                             }
                             Ok(quality_fix::Outcome::Observed(_)) => None,
                             Ok(quality_fix::Outcome::Unavailable(reason)) => {
-                                blad::diagnostic!("Automatic Go formatting unavailable: {reason}");
+                                blad::diagnostic!(
+                                    "Automatic {language} formatting unavailable: {reason}"
+                                );
                                 None
                             }
                             Err(error) => Some(Err(error)),
@@ -6778,7 +6820,7 @@ fn execute_task_under_lock(
                     } else {
                         None
                     };
-                    let res = go_failure.unwrap_or_else(|| {
+                    let res = format_failure.unwrap_or_else(|| {
                         verify_task_controlled(
                             component_path,
                             task,
@@ -6888,7 +6930,10 @@ fn execute_task_under_lock(
                             && !contract_compile_repair_started
                             && !verify_res.tests_failed
                             && (verify_res.command.starts_with("cargo clippy ")
-                                || verify_res.command == "cargo fmt --check")
+                                || matches!(
+                                    verify_res.command.as_str(),
+                                    "cargo fmt" | "cargo fmt --check"
+                                ))
                         {
                             contract_compile_error =
                                 sites.suite_compile_diagnostic(&verify_res.command, &write_scope);
@@ -10221,8 +10266,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        ATTEMPT_SCHEMA_VERSION, MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES,
-        MAX_SCOPE_FILE_BYTES, TaskContext, TaskLock, Timestamp, agent_outcome,
+        ATTEMPT_SCHEMA_VERSION, KvistError, MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH,
+        MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, TaskContext, TaskLock, Timestamp, agent_outcome,
         append_encoded_attempt, append_json_attempt, attempt_path, digest, digest_path_tree,
         is_rust_verification, next_attempt_id, public_attempt_phase, read_attempt_journal,
         read_queue, resolve_task_spec, unresolved_attempt_error, verification_pause,
@@ -10746,6 +10791,77 @@ mod tests {
         assert!(
             message.contains("kvist task finalize maerg some-task <ATTEMPT_ID> reset"),
             "reset command must be provided: {message}"
+        );
+    }
+
+    #[test]
+    fn unresolved_attempt_error_uses_component_name_not_full_path() {
+        let project = TempDir::new().expect("create project");
+        fs::write(
+            project.path().join("kvist.toml"),
+            "schema_version = 1\ncomponent_root = \".\"\n",
+        )
+        .expect("write kvist.toml");
+        let journal = project
+            .path()
+            .join(".")
+            .join("maerg")
+            .join(".kvist-attempts")
+            .join("task-run-quality-implement-code.jsonl");
+        let KvistError::TaskQueueUnavailable { reason, .. } = unresolved_attempt_error(
+            &journal,
+            "task-run-quality-implement-code",
+            &["attempt-0008".to_owned()],
+            TaskStatus::InProgress,
+        ) else {
+            panic!("expected TaskQueueUnavailable");
+        };
+        assert!(
+            reason.contains("kvist recover maerg task task-run-quality-implement-code"),
+            "recover hint must use component name: {reason}"
+        );
+        assert!(
+            reason.contains(
+                "kvist task finalize maerg task-run-quality-implement-code attempt-0008 reset"
+            ),
+            "finalize hint must use component name: {reason}"
+        );
+        assert!(
+            !reason.contains(&project.path().display().to_string()),
+            "hints must not expose full project path: {reason}"
+        );
+
+        let nested = TempDir::new().expect("create nested-root project");
+        fs::write(
+            nested.path().join("kvist.toml"),
+            "schema_version = 1\ncomponent_root = \"src\"\n",
+        )
+        .expect("write nested kvist.toml");
+        let nested_journal = nested
+            .path()
+            .join("src")
+            .join("api")
+            .join(".kvist-attempts")
+            .join("some-task.jsonl");
+        let KvistError::TaskQueueUnavailable {
+            reason: nested_reason,
+            ..
+        } = unresolved_attempt_error(
+            &nested_journal,
+            "some-task",
+            &["attempt-0001".to_owned()],
+            TaskStatus::Pending,
+        )
+        else {
+            panic!("expected TaskQueueUnavailable");
+        };
+        assert!(
+            nested_reason.contains("kvist task finalize api some-task attempt-0001 reset"),
+            "component_root prefix must be stripped from CLI hints: {nested_reason}"
+        );
+        assert!(
+            !nested_reason.contains(&nested.path().display().to_string()),
+            "nested hints must not expose full project path: {nested_reason}"
         );
     }
 

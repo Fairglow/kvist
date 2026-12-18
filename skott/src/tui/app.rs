@@ -400,6 +400,12 @@ pub struct App {
     /// Explicit per-class presentation override for tool output, in the same
     /// manner as reasoning. Strictly display-only; changeable at any time.
     tool_override: Option<bool>,
+    /// Under `AutoCompact`, the logged line count (`self.lines.len()`) captured
+    /// when auto-follow unpinned. Runs within `0..len` keep the exact
+    /// open/collapsed decision they had at unpin time (no jump on scroll-up,
+    /// and incoming output never collapses open rows out from under a reader).
+    /// Cleared whenever auto-follow re-pins or the transcript is cleared.
+    auto_compact_freeze_len: Option<usize>,
     /// The last transcript click (row, column, instant). Single-click toggling
     /// of a region does not use it, but the record is kept so a future
     /// interaction can still read the last click position. Display-only; the
@@ -484,6 +490,7 @@ impl App {
             visibility: VisibilityMode::AutoCompact,
             reasoning_override: None,
             tool_override: None,
+            auto_compact_freeze_len: None,
             last_click: None,
             theme,
             pending_osc_52: None,
@@ -1096,6 +1103,16 @@ impl App {
     pub fn presented_rows(&self) -> Vec<ScreenLine> {
         let mut presented: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
         let mut index = 0;
+        // Under AutoCompact, when unpinned we freeze the prefix length at the
+        // unpin boundary so prior collapsed runs stay collapsed (preventing a
+        // sudden upward jump) and the run that was open at unpin time stays
+        // open even if newer runs arrive below it.
+        let freeze_horizon = if self.following {
+            None
+        } else {
+            self.auto_compact_freeze_len
+                .map(|len| len.min(self.lines.len()))
+        };
         while index < self.lines.len() {
             let kind = self.lines[index].kind;
             if kind != LineKind::Reasoning && kind != LineKind::Tool {
@@ -1109,10 +1126,16 @@ impl App {
                 end += 1;
             }
             // A run is the latest one of its class when no newer run of that
-            // same class follows it anywhere later, regardless of intervening
-            // answer or other rows: auto-compact keeps the latest region of
-            // each class open until a newer one of that class arrives.
-            let is_latest = !self.lines.iter().skip(end).any(|line| line.kind == kind);
+            // same class follows it within the active evaluation horizon
+            // (frozen prefix while scrolled up, or the full transcript when
+            // following or past the freeze boundary).
+            let search_end = match freeze_horizon {
+                Some(horizon) if index < horizon => horizon,
+                _ => self.lines.len(),
+            };
+            let is_latest = !self.lines[end.min(search_end)..search_end]
+                .iter()
+                .any(|line| line.kind == kind);
             // The class's presentation decision: an explicit override forces
             // open (`Some(true)`) or collapsed (`Some(false)`); otherwise the
             // mode decides. Open presents the logged rows, collapsed presents
@@ -1170,22 +1193,10 @@ impl App {
     fn mode_decision(&self, is_latest: bool) -> ModeDecision {
         match self.visibility {
             VisibilityMode::AutoCompact => {
-                // Auto-compact's retro-collapse (a prior run collapsing behind
-                // its placeholder once a newer one arrives) is a live-follow
-                // behavior: it only reflows the transcript while the view is
-                // following the newest output. When the user has scrolled up to
-                // read historical data (auto-follow unpinned), the presentation
-                // is frozen — every run stays presented as logged so the rows
-                // under the reader do not shift no matter what new data arrives.
-                // Only when following does a newer run collapse a prior one.
-                if self.following {
-                    if is_latest {
-                        ModeDecision::Open
-                    } else {
-                        ModeDecision::Collapsed
-                    }
-                } else {
+                if is_latest {
                     ModeDecision::Open
+                } else {
+                    ModeDecision::Collapsed
                 }
             }
             VisibilityMode::Expanded => ModeDecision::Open,
@@ -1221,11 +1232,14 @@ impl App {
         // The first content row is frame row TRANSCRIPT_FIRST_CONTENT_ROW, so a
         // click maps to the presented row at `row - that + scroll`.
         // The subtraction never underflows (the click is on the transcript, per
-        // the guard above); the addition saturates at usize::MAX on overflow,
-        // which the `presented_row >= presented.len()` guard below treats as off
-        // the presented rows (not on a region).
+        // the guard above); clamp the scroll to the rendered window and saturate
+        // on addition so off-screen clicks are ignored.
+        let max_scroll = presented
+            .len()
+            .saturating_sub(usize::from(self.visible_rows()));
+        let effective_scroll = usize::from(self.scroll).min(max_scroll);
         let presented_row = (usize::from(row) - usize::from(TRANSCRIPT_FIRST_CONTENT_ROW))
-            .saturating_add(usize::from(self.scroll));
+            .saturating_add(effective_scroll);
         if presented_row >= presented.len() {
             return;
         }
@@ -1634,28 +1648,23 @@ impl App {
                 KeyAction::Idle
             }
             (KeyCode::PageUp, _) => {
-                self.following = false;
+                self.unpin_follow();
                 self.scroll_back(self.visible_rows());
                 KeyAction::Idle
             }
             (KeyCode::PageDown, _) => {
-                self.scroll_forward(self.visible_rows());
-                self.clamp_scroll();
-                if self.scroll == self.bottom_offset() {
-                    self.following = true;
-                }
+                self.scroll_transcript_down(self.visible_rows());
                 KeyAction::Idle
             }
             // Ctrl+End jumps to the newest output and resumes auto-follow;
             // plain End stays with the editor for cursor motions.
             (KeyCode::Home, KeyModifiers::CONTROL) => {
+                self.unpin_follow();
                 self.scroll = 0;
-                self.following = false;
                 KeyAction::Idle
             }
             (KeyCode::End, KeyModifiers::CONTROL) => {
-                self.scroll = self.bottom_offset();
-                self.following = true;
+                self.pin_follow();
                 KeyAction::Idle
             }
             (KeyCode::Char('l'), KeyModifiers::CONTROL) => {
@@ -1976,7 +1985,13 @@ impl App {
         if self.lines.len() > MAX_LINES {
             let overflow = self.lines.len() - MAX_LINES;
             self.lines.drain(0..overflow);
-            self.scroll = self.scroll.saturating_sub(overflow as u16);
+            if let Some(freeze) = &mut self.auto_compact_freeze_len {
+                *freeze = freeze.saturating_sub(overflow);
+            }
+            self.scroll = self
+                .scroll
+                .saturating_sub(overflow.min(usize::from(u16::MAX)) as u16);
+            self.clamp_scroll();
         }
     }
 
@@ -1989,7 +2004,8 @@ impl App {
     fn bottom_offset(&self) -> u16 {
         self.presented_rows()
             .len()
-            .saturating_sub(self.visible_rows() as usize) as u16
+            .saturating_sub(self.visible_rows() as usize)
+            .min(usize::from(u16::MAX)) as u16
     }
 
     /// While the view is pinned to the bottom (auto-follow), keep it pinned as
@@ -2000,9 +2016,41 @@ impl App {
         }
     }
 
+    /// Unpins auto-follow while keeping the current presentation stable:
+    /// syncs `scroll` to the live bottom first and captures the current
+    /// `self.lines.len()` as the `AutoCompact` freeze horizon so scrolling up
+    /// never expands prior collapsed blocks or jumps the viewport.
+    fn unpin_follow(&mut self) {
+        if self.following {
+            self.scroll = self.bottom_offset();
+            self.following = false;
+            self.auto_compact_freeze_len = Some(self.lines.len());
+        }
+    }
+
+    /// Re-pins auto-follow to the live bottom: clears any frozen `AutoCompact`
+    /// horizon and sets `following = true` *before* computing `bottom_offset()`
+    /// so `scroll` always matches the live presented row count.
+    fn pin_follow(&mut self) {
+        self.following = true;
+        self.auto_compact_freeze_len = None;
+        self.scroll = self.bottom_offset();
+    }
+
+    /// Advances the transcript scroll downward by `amount`, re-pinning to the
+    /// live bottom as soon as the viewport reaches or passes the current end.
+    fn scroll_transcript_down(&mut self, amount: u16) {
+        self.scroll_forward(amount);
+        let bottom = self.bottom_offset();
+        if self.scroll >= bottom {
+            self.pin_follow();
+        }
+    }
+
     fn clear_screen(&mut self) {
         self.lines.clear();
         self.scroll = 0;
+        self.auto_compact_freeze_len = None;
     }
 
     fn note(&mut self, color: Color, text: &str) {
@@ -2162,7 +2210,7 @@ impl App {
         match self.overlay {
             Overlay::History => self.history_scroll_up(),
             Overlay::Replay => {
-                self.following = false;
+                self.unpin_follow();
                 let bottom = self.replay_bottom();
                 self.replay_scroll = self
                     .replay_scroll
@@ -2173,7 +2221,7 @@ impl App {
                 if self.show_help {
                     self.help_scroll = self.help_scroll.saturating_sub(self.help_visible_rows());
                 } else {
-                    self.following = false;
+                    self.unpin_follow();
                     self.scroll_back(amount);
                 }
             }
@@ -2188,7 +2236,7 @@ impl App {
         match self.overlay {
             Overlay::History => self.history_scroll_down(),
             Overlay::Replay => {
-                self.following = false;
+                self.unpin_follow();
                 let bottom = self.replay_bottom();
                 self.replay_scroll = self
                     .replay_scroll
@@ -2197,13 +2245,9 @@ impl App {
             }
             _ => {
                 if self.show_help {
-                    self.help_scroll += self.help_visible_rows();
+                    self.help_scroll = self.help_scroll.saturating_add(self.help_visible_rows());
                 } else {
-                    self.scroll_forward(amount);
-                    self.clamp_scroll();
-                    if self.scroll == self.bottom_offset() {
-                        self.following = true;
-                    }
+                    self.scroll_transcript_down(amount);
                 }
             }
         }
@@ -2221,7 +2265,7 @@ impl App {
     }
 
     fn scroll_forward(&mut self, amount: u16) {
-        self.scroll += amount;
+        self.scroll = self.scroll.saturating_add(amount);
     }
 
     /// The transcript's inner character width, subtracting the box's top edge
@@ -2332,7 +2376,7 @@ impl App {
                 self.replay_lines = lines;
                 self.replay_title = entry.id.clone();
                 self.replay_scroll = self.replay_bottom();
-                self.following = false;
+                self.unpin_follow();
                 self.overlay = Overlay::Replay;
             }
             Err(error) => {
@@ -2797,8 +2841,16 @@ impl App {
         self.height = height;
         let target = self.content_width();
         let mut wrapped: Vec<ScreenLine> = Vec::new();
+        let mut remapped_freeze = None;
         let mut index = 0;
         while index < self.lines.len() {
+            if remapped_freeze.is_none()
+                && self
+                    .auto_compact_freeze_len
+                    .is_some_and(|freeze| index >= freeze)
+            {
+                remapped_freeze = Some(wrapped.len());
+            }
             if let Some(MarkdownRow::Start(source)) = self.lines[index].md.clone() {
                 let mut next = index + 1;
                 while next < self.lines.len()
@@ -2881,9 +2933,13 @@ impl App {
                 index += 1;
             }
         }
+        if self.auto_compact_freeze_len.is_some() {
+            self.auto_compact_freeze_len = Some(remapped_freeze.unwrap_or(wrapped.len()));
+        }
         self.lines = wrapped;
         self.maybe_truncate();
         self.clamp_scroll();
+        self.follow();
         self.replay_scroll = self.replay_scroll.min(self.replay_bottom());
     }
 }
@@ -5041,6 +5097,108 @@ table_sep = { fg = "gray" }
         app.on_key(ctrl(KeyCode::End));
         assert_eq!(app.scroll, app.bottom_offset());
         assert!(app.following);
+    }
+
+    #[test]
+    fn scrolling_up_from_bottom_under_auto_compact_moves_exact_lines_without_jumping() {
+        let mut app = app();
+        for turn in 0..10 {
+            app.push_event(Event::Reasoning(format!(
+                "turn {turn} reasoning A\nturn {turn} reasoning B\nturn {turn} reasoning C\nturn {turn} reasoning D\n"
+            )));
+            app.push_event(Event::ToolCall {
+                name: "shell".to_owned(),
+                description: format!("command {turn}"),
+            });
+            app.push_event(Event::ToolResult {
+                name: "shell".to_owned(),
+                description: format!("output {turn}"),
+                failed: false,
+            });
+            app.push_event(Event::Text(format!("answer {turn}\n\n")));
+        }
+        for i in 0..10 {
+            app.push_event(Event::Note(format!("tail {i}")));
+        }
+        assert!(app.following);
+        let before_rows = presented_text(&app);
+        let bottom = app.scroll;
+        assert_eq!(bottom, app.bottom_offset());
+        assert!(bottom >= 6, "expected scrollable transcript: {bottom}");
+
+        // Scrolling up by 3 lines must keep the exact presented rows and step
+        // back by exactly 3 lines — never exploding prior collapsed runs.
+        app.scroll_up(3);
+        assert!(!app.following);
+        let after_up_rows = presented_text(&app);
+        assert_eq!(
+            after_up_rows, before_rows,
+            "unpinning by scrolling up must not expand prior collapsed runs"
+        );
+        assert_eq!(
+            app.scroll,
+            bottom - 3,
+            "scrolling up from bottom must move by the exact delta"
+        );
+
+        // Ctrl+End re-pins and lands at the live bottom (never past the end).
+        app.on_key(ctrl(KeyCode::End));
+        assert!(app.following);
+        assert_eq!(app.scroll, app.bottom_offset());
+        assert!(usize::from(app.scroll) <= app.presented_rows().len());
+
+        // Scroll up again, then scroll back down to the end, then up again:
+        // neither Ctrl+End nor scroll_down may leave a stale offset or jump.
+        app.scroll_up(3);
+        assert_eq!(app.scroll, bottom - 3);
+        app.scroll_down(3);
+        assert!(app.following);
+        assert_eq!(app.scroll, app.bottom_offset());
+        app.scroll_up(2);
+        assert!(!app.following);
+        assert_eq!(app.scroll, bottom - 2);
+        assert_eq!(presented_text(&app), before_rows);
+    }
+
+    #[test]
+    fn ctrl_end_and_scroll_down_recompute_bottom_after_re_pinning_frozen_runs() {
+        let mut app = app();
+        app.push_event(Event::Reasoning(
+            "first block line 1\nfirst block line 2\nfirst block line 3\nfirst block line 4\n"
+                .to_owned(),
+        ));
+        for i in 0..30 {
+            app.push_event(Event::Note(format!("row {i}")));
+        }
+        // Unpin while the first reasoning block is still the latest (open).
+        app.scroll_up(4);
+        assert!(!app.following);
+        let frozen_len = app.presented_rows().len();
+
+        // A newer reasoning block arrives while scrolled up; the first block
+        // remains open so the scrolled-up view stays stable. The paragraph
+        // boundary is the blank line: streaming semantics flush a completed
+        // block only when it ends at a blank line, so the second run reaches
+        // the transcript as a logged block with its terminating blank line.
+        app.push_event(Event::Reasoning(
+            "second block line 1\nsecond block line 2\n\n".to_owned(),
+        ));
+        assert!(app.presented_rows().len() > frozen_len);
+
+        // Pressing Ctrl+End re-pins, collapses the first reasoning block, and
+        // computes the bottom offset against the collapsed live presentation.
+        app.on_key(ctrl(KeyCode::End));
+        assert!(app.following);
+        assert_eq!(app.scroll, app.bottom_offset());
+
+        // Same when reaching the bottom via scroll_down from a frozen state.
+        app.scroll_up(5);
+        app.push_event(Event::Reasoning(
+            "third block line 1\nthird block line 2\n".to_owned(),
+        ));
+        app.scroll_down(u16::MAX);
+        assert!(app.following);
+        assert_eq!(app.scroll, app.bottom_offset());
     }
 
     #[test]

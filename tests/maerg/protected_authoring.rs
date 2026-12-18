@@ -863,7 +863,7 @@ if [ "$1" = "--kvist-sandbox-request-v1" ]; then
 "#,
                 include_str!("public_rustdoc.sh"),
                 r#"
-        *'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"test","--offline","--locked"'*) exit 0 ;;
+        *'"fmt"]'*|*'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"test","--offline","--locked"'*) exit 0 ;;
     esac
 fi
 "#,

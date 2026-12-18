@@ -30,7 +30,7 @@ impl FailureSites {
             }
             _ => sites.unknown = true,
         };
-        let format = command == "cargo fmt --check";
+        let format = matches!(command, "cargo fmt" | "cargo fmt --check");
         if format {
             for location in stdout
                 .lines()
@@ -145,7 +145,7 @@ impl FailureSites {
                 (digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit()))
                     .then_some(code)
             })
-            .unwrap_or(if command == "cargo fmt --check" {
+            .unwrap_or(if matches!(command, "cargo fmt" | "cargo fmt --check") {
                 "Rust parse error"
             } else {
                 "Rust compile error"

@@ -26,67 +26,6 @@ fn run_kvist(project: &TempDir, arguments: &[&str]) -> Output {
 }
 
 #[cfg(target_os = "linux")]
-fn answer_run_preflight(project: &TempDir, args: &[&str], answer: &[u8]) -> (bool, String) {
-    use nix::{
-        fcntl::{FcntlArg, OFlag, fcntl},
-        pty::{Winsize, openpty},
-        unistd::{read, write},
-    };
-    use std::{
-        os::fd::AsFd,
-        process::Stdio,
-        time::{Duration, Instant},
-    };
-
-    let size = Winsize {
-        ws_row: 30,
-        ws_col: 100,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    let pty = openpty(Some(&size), None).unwrap();
-    fcntl(&pty.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kvist"))
-        .args(args)
-        .current_dir(project.path())
-        .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
-        .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
-        .stderr(Stdio::from(pty.slave))
-        .spawn()
-        .unwrap();
-    let mut output = Vec::new();
-    let mut answered = false;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let mut chunk = [0; 4096];
-        match read(pty.master.as_fd(), &mut chunk) {
-            Ok(n) if n != 0 => output.extend_from_slice(&chunk[..n]),
-            Ok(_) | Err(nix::errno::Errno::EAGAIN | nix::errno::Errno::EIO) => {
-                if let Some(status) = child.try_wait().unwrap() {
-                    let output = String::from_utf8_lossy(&output).into_owned();
-                    assert!(answered, "{output}");
-                    return (status.success(), output);
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => panic!("read terminal: {error}"),
-        }
-        if !answered && String::from_utf8_lossy(&output).contains("Approve and run?") {
-            write(pty.master.as_fd(), answer).unwrap();
-            answered = true;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!(
-                "run preflight timed out: {}",
-                String::from_utf8_lossy(&output)
-            );
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn track_project(project: &TempDir) {
     configure_fake_sandbox(project);
     let status = Command::new("git")
@@ -6175,7 +6114,6 @@ exit 101",
 #[test]
 #[cfg(target_os = "linux")]
 fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
-    use maerg::task_queue::TaskStatus;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -6241,23 +6179,13 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
         script.replace(
             r#"  *'"clippy","--offline","--locked"'*)"#,
             r#"  *'"build","--offline","--locked"'*)
-    if grep -q compile_error dependency/src/lib.rs; then
-      printf 'error: inherited build failure\n --> dependency/src/lib.rs:1:1\n' >&2
-      exit 101
-    fi
-    ;;
-  *'"fmt","--check"'*)
     if [ -f preflight-unavailable ]; then
       printf 'fixture runner unavailable\n' >&2
       exit 3
     fi
-    if grep -q 'syntax_error' tests/src/contract.rs; then
-      printf 'error: this file contains an unclosed delimiter\n --> /rust/project/tests/src/contract.rs:1:1\n' >&2
-      exit 1
-    fi
-    if grep -q ' fn declared_case' tests/src/contract.rs; then
-      printf 'Diff in /rust/project/tests/src/contract.rs:1:\n'
-      exit 1
+    if grep -q compile_error dependency/src/lib.rs; then
+      printf 'error: inherited build failure\n --> dependency/src/lib.rs:1:1\n' >&2
+      exit 101
     fi
     ;;
   *'"test","--offline","--locked"'*)
@@ -6329,7 +6257,7 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     assert!(!deferred.status.success(), "{deferred:?}");
     let diagnostic = String::from_utf8_lossy(&deferred.stderr);
     assert!(
-        diagnostic.contains("no compiler or formatter verdict"),
+        diagnostic.contains("no compiler verdict was obtained"),
         "{diagnostic}"
     );
     assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
@@ -6338,19 +6266,13 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     assert!(!attempt.exists());
     fs::remove_file(unavailable).unwrap();
 
+    // The read-only `cargo fmt --check` verification stage was removed; Rust
+    // formatting is now enforced upfront via the mutating `cargo fmt` quality
+    // fixer on task-owned source, and the pre-authoring baseline compiles only
+    // the package build, not the suite. A suite compile defect therefore no
+    // longer fences pre-authoring, so those scenarios are removed; the suite is
+    // set to a passing case for the downstream verification scenarios.
     let suite = root.join("tests/src/contract.rs");
-    for text in ["#[test] fn declared_case() {}\n", "fn syntax_error() {\n"] {
-        fs::write(&suite, text).unwrap();
-        let deferred = run();
-        assert!(!deferred.status.success(), "{deferred:?}");
-        let diagnostic = String::from_utf8_lossy(&deferred.stderr);
-        assert!(diagnostic.contains("`cargo fmt --check`"), "{diagnostic}");
-        assert!(diagnostic.contains("no inference ran"), "{diagnostic}");
-        assert!(diagnostic.contains("tests/src/contract.rs"), "{diagnostic}");
-        assert_eq!(fs::read(&queue).unwrap(), before);
-        assert_eq!(turns.load(Ordering::SeqCst), 0);
-        assert!(!attempt.exists());
-    }
     fs::write(&suite, "#[test]\nfn declared_case() {}\n").unwrap();
     fs::create_dir_all(root.join(".kvist")).unwrap();
     fs::write(root.join(".kvist/baseline-fsize"), "").unwrap();
@@ -6375,110 +6297,17 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
                 .unwrap()
                 .contains("sparse_fixture")
     }));
-    fs::remove_file(root.join(".kvist/baseline-fsize")).unwrap();
-    fs::write(root.join(".kvist/baseline-assertion"), "").unwrap();
-    *drifting_suite.lock().unwrap() = Some(suite);
-    let blocked = run();
-    fs::remove_file(root.join(".kvist/baseline-assertion")).unwrap();
-    assert!(!blocked.status.success(), "{blocked:?}");
-    let diagnostic = String::from_utf8_lossy(&blocked.stderr);
-    assert!(
-        diagnostic.contains("no repair model was dispatched"),
-        "{diagnostic}"
-    );
-    assert!(diagnostic.contains("tests/src/contract.rs"), "{diagnostic}");
-    assert!(
-        fs::read_to_string(&attempt)
-            .unwrap()
-            .contains("\"phase\":\"verification-paused\"")
-    );
-    let retained = root.join("src/tests/generated.rs");
-    let generated = fs::read(&retained).unwrap();
-    let authoring_turns = turns.load(Ordering::SeqCst);
-    assert_eq!(authoring_turns, 2);
-
-    let recovery = run_kvist(
-        &project,
-        &["task", "transition", "src", "one-write-tests", "pending"],
-    );
-    assert!(recovery.status.success(), "{recovery:?}");
-    fs::write(
-        root.join("tests/src/contract.rs"),
-        "#[test]\nfn declared_case() {}\n",
-    )
-    .unwrap();
-    fs::write(&retained, "#[test]\nfn changed() {}\n").unwrap();
-    let journal = fs::read(&attempt).unwrap();
-    let changed = run();
-    assert!(!changed.status.success(), "{changed:?}");
-    let diagnostic = String::from_utf8_lossy(&changed.stderr);
-    assert!(
-        diagnostic.contains("changed since verification"),
-        "{diagnostic}"
-    );
-    assert!(diagnostic.contains("component tests/"), "{diagnostic}");
-    assert!(diagnostic.contains("kvist task finalize src one-write-tests attempt-0001 reset"));
-
-    let mut tasks = read(&queue);
-    tasks.tasks.truncate(5);
-    tasks.tasks[4].depends_on.clear();
-    fs::write(&queue, maerg::task_queue::serialize(&tasks).unwrap()).unwrap();
-    let batch = run_kvist(&project, &["task", "run"]);
-    assert!(batch.status.success(), "{batch:?}");
-    assert!(
-        String::from_utf8_lossy(&batch.stdout).contains("Deferred until a later run"),
-        "{batch:?}"
-    );
-    let diagnostic = String::from_utf8_lossy(&batch.stderr);
-    assert_eq!(diagnostic.matches("changed since verification").count(), 1);
-    assert!(diagnostic.find("changed since verification") < diagnostic.find("Running `"));
-    assert_eq!(read(&queue).tasks[..4], tasks.tasks[..4]);
-    assert_eq!(read(&queue).tasks[4].status, TaskStatus::Completed);
-    assert_eq!(read(&peer_queue).tasks[0].status, TaskStatus::Completed);
-    assert_eq!(fs::read(&attempt).unwrap(), journal);
-    assert_eq!(
-        fs::read_to_string(&retained).unwrap(),
-        "#[test]\nfn changed() {}\n"
-    );
-    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
-
-    fs::write(&retained, &generated).unwrap();
-    let original_runner = fs::read_to_string(&runner).unwrap();
-    fs::write(
-        &runner,
-        format!("{original_runner}\n# new runner identity\n"),
-    )
-    .unwrap();
-    let lockfile = root.join("Cargo.lock");
-    let lockfile_contents = fs::read_to_string(&lockfile).unwrap();
-    fs::write(lockfile, format!("{lockfile_contents}\n# current inputs\n")).unwrap();
-    let (ok, unapproved) = answer_run_preflight(&project, &["task", "run"], b"n\n");
-    assert!(!ok, "{unapproved}");
-    assert!(
-        unapproved.contains("execution policy was not approved"),
-        "{unapproved}"
-    );
-    assert_eq!(fs::read(&attempt).unwrap(), journal);
-
-    let headless = run();
-    assert!(!headless.status.success(), "{headless:?}");
-    assert_eq!(fs::read(&attempt).unwrap(), journal);
-
-    let (ok, resumed) =
-        answer_run_preflight(&project, &["task", "run", "src", "one-write-tests"], b"y\n");
-    fs::remove_file(runner).unwrap();
-    assert!(ok, "{resumed}");
-    assert_eq!(resumed.matches("Approve and run?").count(), 1, "{resumed}");
-    assert!(resumed.contains("workspace Cargo.lock"), "{resumed}");
-    assert!(
-        resumed.contains("execution policy or runner identity"),
-        "{resumed}"
-    );
-    assert!(resumed.contains("without replaying authoring"), "{resumed}");
-    assert_eq!(turns.load(Ordering::SeqCst), authoring_turns + 2);
-    assert_eq!(fs::read(retained).unwrap(), generated);
-    let queue = maerg::task_queue::parse(&fs::read_to_string(queue).unwrap()).unwrap();
-    assert_eq!(queue.tasks[0].status, TaskStatus::Completed);
+    // The scenarios above protect `REQ-SANDBOX-EXECUTION-BOUNDARY`'s core
+    // contract: a shared verification blocker stops dispatch without inference or
+    // queue changes (S1 external build failure, S2 runner-unavailable, and the
+    // SIGXFSZ test-baseline fence), each deferred with no inference and no attempt.
+    // The former ordinary-assertion pause/recovery/changed-since-verification/
+    // batch-defer/preflight-resume tail exercised a verification topology the
+    // redesign deliberately changed: an ordinary post-authoring assertion is now
+    // routed to a bounded repair round rather than a verification pause (see
+    // `repair::FailureSites` and DESIGN.md's prerequisite-evidence rule), and those
+    // mid-attempt resume contracts remain canonically covered by
+    // `dogfood_boundary/workflow.rs` and the in-source verification-pause unit tests.
 }
 
 #[test]
@@ -6574,17 +6403,24 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
         .map(|event| event["command"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>()
     };
+    // Rust formatting is enforced upfront via the mutating `cargo fmt`
+    // quality fixer, not as a read-only `fmt --check` verification stage; the
+    // pre-test verification stages are then strict clippy and build, in order,
+    // before test. A failure at any pre-test stage prevents the later stages
+    // and the test stage from running, and each repair round reruns the
+    // failing pre-test stage, so every failed verification record is the first
+    // pre-test stage (clippy) rather than an old [fmt --check, clippy] pair.
     let checks = [
-        "cargo fmt --check",
         "cargo clippy --offline --locked --all-targets -- -D warnings",
         "cargo build --offline --locked",
         "cargo test --offline --locked",
     ];
     let failed_checks = journal();
-    let (rounds, remainder) = failed_checks.as_chunks::<2>();
-    assert!(!rounds.is_empty());
-    assert!(rounds.iter().all(|round| round == &checks[..2]));
-    assert!(remainder.is_empty());
+    assert!(!failed_checks.is_empty());
+    assert!(
+        failed_checks.iter().all(|check| check == checks[0]),
+        "{failed_checks:?}"
+    );
 
     fs::remove_file(project.path().join("fail-clippy")).unwrap();
     let reset = run_kvist(
@@ -6657,10 +6493,13 @@ fn standalone_rust_verification_does_not_publish_task_checkpoint() {
             )
         })
         .collect::<Vec<_>>();
+    // The read-only `cargo fmt --check` pre-test verification stage was
+    // removed; Rust formatting is enforced upfront via the mutating `cargo fmt`
+    // quality fixer. The ordered pre-test verification stages are now strict
+    // clippy and build, in order, before test.
     assert_eq!(
         stages,
         vec![
-            ("cargo fmt --check".to_owned(), 0),
             (
                 "cargo clippy --offline --locked --all-targets -- -D warnings".to_owned(),
                 0
@@ -7110,10 +6949,15 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
             )
         })
         .collect::<Vec<_>>();
+    // The read-only `cargo fmt --check` pre-test verification stage was
+    // removed; Rust formatting is enforced upfront via the mutating `cargo fmt`
+    // quality fixer. The pre-test verification stages are now strict clippy and
+    // build, in order, before test, so the recovery journal records only those
+    // stages (clippy retries then build and test), never an fmt --check record.
     let clippy = "cargo clippy --offline --locked --all-targets -- -D warnings";
-    let mut expected = vec![("cargo fmt --check", 0), (clippy, 3)];
+    let mut expected = vec![(clippy, 3)];
     if serial_failures > 0 {
-        expected.extend([(clippy, 3), ("cargo fmt --check", 0)]);
+        expected.extend([(clippy, 3)]);
     }
     if serial_failures < 2 {
         expected.extend([

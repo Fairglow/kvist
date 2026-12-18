@@ -216,9 +216,15 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
             format!(" transcript [{}] ", app.lines.len()),
             Style::default().fg(app.theme.dim),
         ));
+    let viewport = usize::from(area.height.saturating_sub(1));
+    let max_scroll = presented
+        .len()
+        .saturating_sub(viewport)
+        .min(usize::from(u16::MAX));
+    let scroll = usize::from(app.scroll).min(max_scroll);
     let paragraph = Paragraph::new(Text::from(lines))
         .block(block)
-        .scroll((app.scroll, 0));
+        .scroll((scroll as u16, 0));
     f.render_widget(paragraph, area);
     // Ratatui draws the left-aligned title over the border's opening cells,
     // erasing the edge's start. Overlay the full edge so it reads as a border
@@ -237,14 +243,8 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
     // The scroll location rides the top edge's right end (Blad-style), replacing
     // the right-edge scrollbar: a short `[P%] La-b/t STATE` marker reports where
     // the view sits without consuming a content column.
-    let viewport = usize::from(area.height.saturating_sub(1));
     if area.width > 0 && viewport > 0 {
-        let location = location_indicator(
-            presented.len(),
-            usize::from(app.scroll),
-            viewport,
-            app.theme.scrollbar,
-        );
+        let location = location_indicator(presented.len(), scroll, viewport, app.theme.scrollbar);
         f.render_widget(
             Paragraph::new(Line::from(location)).alignment(Alignment::Right),
             Rect::new(area.left(), area.top(), inner_width as u16, 1),
@@ -1472,5 +1472,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ctrl_end_with_collapsed_runs_renders_latest_output_never_blank() {
+        let mut app = App::new(
+            &["demo".to_owned()],
+            Some("demo"),
+            ReasoningEffort::Medium,
+            None,
+            80,
+            24,
+            Theme::dark(),
+        );
+        for turn in 0..8 {
+            app.push_event(Event::Reasoning(format!(
+                "turn {turn} reasoning line 1\nturn {turn} reasoning line 2\nturn {turn} reasoning line 3\nturn {turn} reasoning line 4\n"
+            )));
+            app.push_event(Event::ToolCall {
+                name: "shell".to_owned(),
+                description: format!("run command {turn}"),
+            });
+            app.push_event(Event::ToolResult {
+                name: "shell".to_owned(),
+                description: format!("result {turn}"),
+                failed: false,
+            });
+            app.push_event(Event::Text(format!("answer for turn {turn}\n\n")));
+        }
+        app.push_event(Event::Note("final visible tail marker".to_owned()));
+        app.scroll_up(3);
+        app.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::End,
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        let text = buffer_text(&draw(&app));
+        assert!(
+            text.contains("final visible tail marker"),
+            "Ctrl+End must render the latest transcript output rather than a blank screen:\n{text}"
+        );
     }
 }

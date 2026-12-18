@@ -2702,7 +2702,7 @@ pub fn run_offline_cargo_verification(
 
 #[derive(Default)]
 pub(crate) struct RustBaselineCache {
-    observed: Option<(BaselineInputs, [Option<ExecutionResult>; 2])>,
+    observed: Option<(BaselineInputs, ExecutionResult)>,
     test: Option<(BaselineInputs, Option<String>)>,
 }
 
@@ -3037,6 +3037,9 @@ pub(crate) fn check_rust_verification_baseline(
 ) -> Result<()> {
     let check_build = contract_writer
         || cargo_context::has_local_dependencies(config, source.project_dir, source.component_dir)?;
+    if !check_build {
+        return Ok(());
+    }
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
@@ -3049,99 +3052,75 @@ pub(crate) fn check_rust_verification_baseline(
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
-            let started = Instant::now();
-            let checks = [
-                (native_cargo::OfflineCommand::Format, "cargo fmt --check", 1),
-                (
-                    native_cargo::OfflineCommand::Build,
-                    "cargo build --offline --locked",
-                    101,
-                ),
-            ];
-            for (index, (stage, command, failure_code)) in checks
-                .into_iter()
-                .take(1 + usize::from(check_build))
-                .enumerate()
+            let stage = native_cargo::OfflineCommand::Build;
+            let command = "cargo build --offline --locked";
+            let failure_code = 101;
+            if let Some((previous, result)) = &cache.observed
+                && inputs.as_ref() == Some(previous)
             {
-                if let Some((previous, results)) = &cache.observed
-                    && inputs.as_ref() == Some(previous)
-                    && let Some(result) = &results[index]
-                {
-                    if result.output.status.code() == Some(failure_code) {
-                        inspect(command, result)?;
-                    }
-                    continue;
+                if result.output.status.code() == Some(failure_code) {
+                    inspect(command, result)?;
                 }
-                let remaining = timeout.saturating_sub(started.elapsed());
-                if remaining.is_zero() {
-                    return Err(KvistError::SandboxUnavailable {
-                        runner: config.runner.clone(),
-                        reason: format!(
-                            "Rust verification preflight exhausted its deadline before `{command}`"
-                        ),
-                    });
-                }
-                if index > 0 {
-                    reset_cargo_home_mountpoint(request.scratch_host_dir)?;
-                }
-                let result = execute_offline_cargo_request(
-                    config,
-                    request,
-                    ExecutionOptions {
-                        timeout: Some(remaining),
-                        output_limit: Some(output_limit),
-                        live_stdout: None,
-                    },
-                    stage,
-                    projection,
-                    CargoParallelism::Normal,
-                    Some(&cancellation),
-                )?;
-                if result.cancelled {
-                    return Err(KvistError::Sav(sav::Error::Cancelled));
-                }
-                let exit = result.output.status.code();
-                if let Some(reason) = cargo_storage_exhaustion(&result) {
-                    if exit == Some(failure_code) {
-                        tracing::warn!(command, %reason, "Rust baseline could not obtain a compiler verdict");
-                    }
-                    return Err(storage_blocker(config, request.scratch_host_dir, reason));
-                }
-                let unavailable = if result.timed_out {
-                    Some("stage timed out")
-                } else if result.output_limit_exceeded {
-                    Some("stage exceeded the output limit")
-                } else if result.process_limit_exceeded() {
-                    Some("stage exceeded the sandbox process/thread limit")
-                } else if exit != Some(0) && exit != Some(failure_code) {
-                    Some("no compiler or formatter verdict was obtained")
-                } else {
-                    None
-                };
-                if let Some(reason) = unavailable {
-                    return Err(KvistError::SandboxUnavailable {
-                        runner: config.runner.clone(),
-                        reason: format!(
-                            "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
-                             no inference ran. Repair the approved verification lane and retry."
-                        ),
-                    });
-                }
-                if let Some(inputs) = &inputs
-                    && inputs.is_current()
-                {
-                    let (previous, results) = cache
-                        .observed
-                        .get_or_insert_with(|| (inputs.clone(), [None, None]));
-                    if previous != inputs {
-                        *previous = inputs.clone();
-                        *results = [None, None];
-                    }
-                    results[index] = Some(result.clone());
-                }
+                return Ok(());
+            }
+            if timeout.is_zero() {
+                return Err(KvistError::SandboxUnavailable {
+                    runner: config.runner.clone(),
+                    reason: format!(
+                        "Rust verification preflight exhausted its deadline before `{command}`"
+                    ),
+                });
+            }
+            let result = execute_offline_cargo_request(
+                config,
+                request,
+                ExecutionOptions {
+                    timeout: Some(timeout),
+                    output_limit: Some(output_limit),
+                    live_stdout: None,
+                },
+                stage,
+                projection,
+                CargoParallelism::Normal,
+                Some(&cancellation),
+            )?;
+            if result.cancelled {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            let exit = result.output.status.code();
+            if let Some(reason) = cargo_storage_exhaustion(&result) {
                 if exit == Some(failure_code) {
-                    inspect(command, &result)?;
+                    tracing::warn!(command, %reason, "Rust baseline could not obtain a compiler verdict");
                 }
+                return Err(storage_blocker(config, request.scratch_host_dir, reason));
+            }
+            let unavailable = if result.timed_out {
+                Some("stage timed out")
+            } else if result.output_limit_exceeded {
+                Some("stage exceeded the output limit")
+            } else if result.process_limit_exceeded() {
+                Some("stage exceeded the sandbox process/thread limit")
+            } else if exit != Some(0) && exit != Some(failure_code) {
+                Some("no compiler verdict was obtained")
+            } else {
+                None
+            };
+            if let Some(reason) = unavailable {
+                return Err(KvistError::SandboxUnavailable {
+                    runner: config.runner.clone(),
+                    reason: format!(
+                        "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
+                         no inference ran. Repair the approved verification lane and retry."
+                    ),
+                });
+            }
+            if let Some(inputs) = &inputs
+                && inputs.is_current()
+            {
+                cache.observed = Some((inputs.clone(), result.clone()));
+            }
+            if exit == Some(failure_code) {
+                inspect(command, &result)?;
             }
             Ok(())
         },

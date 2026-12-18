@@ -1131,8 +1131,10 @@ case "$*" in
         printf '%s\n' '1.95.0-x86_64-unknown-linux-gnu' ;;
     'which cargo --toolchain 1.95.0-x86_64-unknown-linux-gnu'|'which rustc --toolchain 1.95.0-x86_64-unknown-linux-gnu')
         printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$2" ;;
+    'which --toolchain 1.95.0-x86_64-unknown-linux-gnu cargo'|'which --toolchain 1.95.0-x86_64-unknown-linux-gnu rustc')
+        printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$4" ;;
     'which cargo'|'which rustc')
-        printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$1" ;;
+        printf '%s\n' "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/$2" ;;
     'toolchain list')
         printf '%s\n' '1.95.0-x86_64-unknown-linux-gnu (default)' ;;
     'component list --installed --toolchain 1.95.0-x86_64-unknown-linux-gnu'|'component list --toolchain 1.95.0-x86_64-unknown-linux-gnu --installed')
@@ -1425,7 +1427,12 @@ contract_result() {
             *"\"${name}\""*) ;;
             *'"first_shelf_public_case"'*|*'"second_shelf_public_case"'*) continue ;;
         esac
-        case_file=$(fixture_path "$(source_for "/rust/project/tests/src/$name.rs")")
+        # The registered external suite (tests/src for the src component) is
+        # mounted as its whole directory (f56d1d4 onward), so the case file
+        # resolves directly inside the suite directory grant, not as its own
+        # per-file destination grant.
+        suite_dir=$(fixture_path "$(source_for "/rust/project/tests/src")")
+        case_file=$(fixture_path "$suite_dir/$name.rs")
         if grep -Fq "fn $name()" "$case_file"; then
             set -- "$@" "$name"
         fi
@@ -1489,6 +1496,8 @@ case "$request" in
                 cp -- "$mirror/tests/$case_file" "$suite/$case_file"
             fi
         done
+        ;;
+    *'"fmt"]'*)
         ;;
     *'fixture-shelf-check'*|*'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"clippy","--offline","--locked"'*)
         source=$(source_dir)

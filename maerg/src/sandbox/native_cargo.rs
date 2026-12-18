@@ -18,7 +18,6 @@ const METADATA_ARGS: [&str; 6] = [
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
-    Format,
     FormatFix,
     Lint,
     LintFix,
@@ -30,11 +29,10 @@ pub(super) enum OfflineCommand {
 }
 
 impl OfflineCommand {
-    pub(super) const PRE_TEST_CHECKS: [Self; 3] = [Self::Format, Self::Lint, Self::Build];
+    pub(super) const PRE_TEST_CHECKS: [Self; 2] = [Self::Lint, Self::Build];
 
     pub(super) fn arguments(self) -> &'static [&'static str] {
         match self {
-            Self::Format => &["fmt", "--check"],
             Self::FormatFix => &galla::protocol::CARGO_FMT_FIX_ARGS,
             Self::Lint => &[
                 "clippy",
@@ -249,7 +247,10 @@ impl Request<'_> {
                 max_files: DEFAULT_MAX_FILES,
                 // RLIMIT_FSIZE would also cap sparse fixtures and Cargo outputs.
                 max_file_bytes: None,
-                max_stack_bytes: self.config.max_stack_bytes.or(Some(DEFAULT_MAX_STACK_BYTES)),
+                max_stack_bytes: self
+                    .config
+                    .max_stack_bytes
+                    .or(Some(DEFAULT_MAX_STACK_BYTES)),
                 max_scratch_bytes: galla::protocol::MAX_SCRATCH_BYTES,
                 max_cache_bytes: None,
             },
