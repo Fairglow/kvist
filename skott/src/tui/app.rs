@@ -43,6 +43,10 @@ pub enum LineKind {
     /// region that is never collapsed or hidden — focus stays on the result.
     /// Everything is always logged either way.
     ToolResult,
+    /// A row of the user's own prompt, echoed into the transcript: rendered
+    /// as Markdown with the prompt voice, never collapsed or hidden, so the
+    /// user's input stays readable and distinct from the agent output.
+    Prompt,
 }
 
 /// The presentation visibility mode of transcript regions (reasoning and
@@ -452,6 +456,9 @@ impl App {
         // The cursor line is underlined by default; disable it because the
         // underline looks odd and is unnecessary in a short prompt box.
         editor.set_cursor_line_style(Style::default());
+        // The typed prompt text carries the theme's prompt foreground so the
+        // user's input reads distinct from the agent output.
+        editor.set_style(theme.prompt);
         editor.set_block(prompt_block(&theme));
         let mut app = App {
             lines: Vec::new(),
@@ -562,6 +569,7 @@ impl App {
     /// because the reasoning foreground and tint are part of the block's
     /// appearance rather than a row-level patch.
     fn apply_theme(&mut self, theme: Theme) {
+        self.editor.set_style(theme.prompt);
         self.editor.set_block(prompt_block(&theme));
         self.theme = theme;
         let mut next: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
@@ -666,9 +674,10 @@ impl App {
             self.theme.prompt.fg.unwrap_or_default(),
             "You: (auto-started)",
         );
-        // Render the user's prompt with markdown support
+        // Render the user's prompt with Markdown support, preserving the
+        // line structure the user wrote and carrying the prompt voice.
         if !text.trim().is_empty() {
-            self.push_markdown_block(text.clone());
+            self.push_prompt_markdown_block(text.clone());
         }
         self.pending_prompt = Some(text);
         self.status = "queued".to_owned();
@@ -1299,8 +1308,9 @@ impl App {
             }
             // A result region (tool result, final answer) is never collapsed or
             // hidden: a click on it does nothing. Ordinary output is not a
-            // region: a click on it does nothing.
-            LineKind::ToolResult | LineKind::Normal => {}
+            // region: a click on it does nothing. The user's prompt rows are
+            // likewise never collapsed: a click on them does nothing.
+            LineKind::ToolResult | LineKind::Normal | LineKind::Prompt => {}
         }
         // Keep the position record so a future interaction can still read the
         // last click position; single-click toggling does not require it.
@@ -1806,9 +1816,11 @@ impl App {
         self.history.push(text.clone());
         self.history_index = None;
         self.note(self.theme.prompt.fg.unwrap_or_default(), "You:");
-        // Render the user's prompt with markdown support
+        // Render the user's prompt with Markdown support, preserving the
+        // line structure the user wrote (single newlines become hard breaks)
+        // and carrying the prompt voice so it reads distinct from the agent.
         if !text.trim().is_empty() {
-            self.push_markdown_block(text.clone());
+            self.push_prompt_markdown_block(text.clone());
         }
         self.editor.clear();
         if self.running {
@@ -2013,6 +2025,80 @@ impl App {
             });
         }
         // Add a blank line after code blocks.
+        if is_code_block {
+            self.lines.push(ScreenLine::plain(
+                "",
+                Style::default(),
+                LineKind::Normal,
+                self.theme.panel_bg,
+            ));
+        }
+        self.maybe_truncate();
+        self.follow();
+    }
+
+    /// Renders the user's prompt as a Markdown block in the prompt voice,
+    /// preserving the line structure the user wrote: every single newline
+    /// becomes a Markdown hard break ([`preserve_prompt_breaks`]), so the
+    /// rendered prompt keeps the lines the user typed instead of folding them
+    /// into paragraphs. The rows carry [`LineKind::Prompt`], so a theme
+    /// switch recolours them with the new prompt voice and a resize
+    /// re-renders them at the new width with the voice intact.
+    fn push_prompt_markdown_block(&mut self, md: String) {
+        if md.trim().is_empty() {
+            return;
+        }
+        let md = preserve_prompt_breaks(&md);
+        let mut renderer = MarkdownRenderer::new();
+        renderer.set_width(self.content_width());
+        renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
+        renderer.set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
+        let rows = renderer.render(&md);
+        let is_code_block = rows.first().is_some_and(|row| row.is_code);
+        if is_code_block && !self.lines.is_empty() {
+            let last = &self.lines[self.lines.len() - 1];
+            if !last.line.to_string().is_empty() {
+                self.lines.push(ScreenLine::plain(
+                    "",
+                    Style::default(),
+                    LineKind::Normal,
+                    self.theme.panel_bg,
+                ));
+            }
+        }
+        for (index, row) in rows.into_iter().enumerate() {
+            let bg = if row.is_code {
+                self.theme
+                    .markdown
+                    .code_bg
+                    .bg
+                    .unwrap_or(self.theme.panel_bg)
+            } else {
+                self.theme.panel_bg
+            };
+            // The prompt voice rides on the row's line style: ratatui paints
+            // it onto every cell a span does not already colour, so plain
+            // prose renders in the prompt voice while Markdown constructs
+            // (headings, links, bullets, code) keep their own colors.
+            let mut line = row.line;
+            if !row.is_code {
+                line.style = Style::default()
+                    .fg(self.theme.prompt.fg.unwrap_or_default())
+                    .bg(self.theme.panel_bg);
+            }
+            self.lines.push(ScreenLine {
+                line,
+                kind: LineKind::Prompt,
+                md: Some(if index == 0 {
+                    MarkdownRow::Start(md.clone())
+                } else {
+                    MarkdownRow::Continuation
+                }),
+                bg,
+                reasoning_first: false,
+                sequence: None,
+            });
+        }
         if is_code_block {
             self.lines.push(ScreenLine::plain(
                 "",
@@ -3000,13 +3086,20 @@ impl App {
                 } else {
                     // Re-render a whole answer Markdown block at the new width,
                     // preserving its block marker on the first row for any
-                    // later resize.
+                    // later resize. A prompt block carries the prompt voice
+                    // and its kind so the voice survives the resize too.
+                    let is_prompt = self.lines[index].kind == LineKind::Prompt;
                     let mut renderer = MarkdownRenderer::new();
                     renderer.set_width(target);
                     renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
                     renderer
                         .set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
                     let rows = renderer.render(&source);
+                    let kind = if is_prompt {
+                        LineKind::Prompt
+                    } else {
+                        LineKind::Normal
+                    };
                     for (offset, row) in rows.into_iter().enumerate() {
                         let bg = if row.is_code {
                             self.theme
@@ -3017,9 +3110,17 @@ impl App {
                         } else {
                             self.theme.panel_bg
                         };
+                        // A prompt block's rows carry the prompt voice on the
+                        // line style, so the voice survives the resize.
+                        let mut line = row.line;
+                        if is_prompt && !row.is_code {
+                            line.style = Style::default()
+                                .fg(self.theme.prompt.fg.unwrap_or_default())
+                                .bg(self.theme.panel_bg);
+                        }
                         wrapped.push(ScreenLine {
-                            line: row.line,
-                            kind: LineKind::Normal,
+                            line,
+                            kind,
                             md: Some(if offset == 0 {
                                 MarkdownRow::Start(source.clone())
                             } else {
@@ -3076,7 +3177,7 @@ impl App {
 }
 
 /// Recolours one transcript row for `theme` in place, preserving its text,
-/// kind, and Markdown marker: prompt rows take the prompt style, plain
+/// kind, and Markdown marker: prompt rows take the prompt voice, plain
 /// reasoning rows (no Markdown source) are rebuilt with the theme's edge and
 /// tint, and every other row (agent output, notices) keeps its foreground but
 /// gains the panel background. Reasoning rows that retain a Markdown source
@@ -3096,22 +3197,29 @@ fn restyle_row(line: &mut ScreenLine, theme: &Theme) {
             };
             *line = ScreenLine::reasoning(edge, text.to_owned(), theme);
         }
+        LineKind::Prompt => {
+            // The prompt voice rides on the row's line style, so a theme
+            // switch simply swaps it: ratatui paints the line style onto every
+            // cell a span does not already colour, so plain prose takes the
+            // new voice while Markdown constructs keep their own colors.
+            line.line.style = Style::default()
+                .fg(theme.prompt.fg.unwrap_or_default())
+                .bg(theme.panel_bg);
+            line.bg = theme.panel_bg;
+        }
         _ => {
-            let is_prompt = line.line.to_string().starts_with("You: ");
-            let mut style = line
+            // The row's own foreground (from its first span) is the base;
+            // spans with their own foreground (Markdown, code, notes) keep
+            // it, and only the row-level foreground is replaced.
+            let base = line
                 .line
                 .spans
                 .first()
                 .map(|span| span.style)
                 .unwrap_or_default();
-            if is_prompt {
-                style = theme.prompt;
-            }
             for span in &mut line.line.spans {
-                // Spans with their own foreground (Markdown, code, notes)
-                // keep it; only the row-level foreground is replaced.
                 if span.style.fg.is_none() {
-                    span.style = span.style.patch(style);
+                    span.style = span.style.patch(base);
                 }
             }
             line.line.style = Style::default().bg(theme.panel_bg);
@@ -3143,6 +3251,34 @@ fn prompt_block(theme: &Theme) -> ratatui::widgets::Block<'static> {
 /// overlay edge never drift apart. Theme colours are applied at the call site.
 pub(crate) fn prompt_block_title() -> String {
     " prompt · Enter send · Esc menu · Ctrl+H help ".to_owned()
+}
+
+/// Preserves the user's line structure in a prompt: every non-empty line that
+/// does not already end in a Markdown hard break (two or more trailing
+/// spaces, or a trailing backslash) gains two trailing spaces, so a single
+/// newline — which Markdown renders as a soft break (a space) — becomes a
+/// genuine hard break and the rendered prompt keeps the lines the user wrote.
+/// Lines that already carry a hard break (including the backslash form) and
+/// blank lines are left untouched, so a double Enter, an authored hard break,
+/// or a paragraph separation is preserved exactly. Fenced code blocks and
+/// tables are unaffected: their interior lines keep the spaces (Blad trims
+/// them in code output), and fence closers with trailing spaces still close
+/// the block.
+pub(crate) fn preserve_prompt_breaks(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.trim_end().is_empty() {
+                return line.to_owned();
+            }
+            let trailing = line.len() - line.trim_end().len();
+            if trailing >= 2 || line.trim_end().ends_with('\\') {
+                line.to_owned()
+            } else {
+                format!("{line}  ")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Writes the OSC 52 clipboard escape to stdout. Called by the event loop after
@@ -6182,6 +6318,156 @@ table_sep = { fg = "gray" }
                 .iter()
                 .any(|line| line.line.to_string().contains("no past sessions found")),
             "a helpful note appears when history is empty"
+        );
+    }
+
+    #[test]
+    fn submitted_prompt_keeps_the_user_line_structure() {
+        // A multi-line prompt the user wrote with single newlines: Markdown
+        // renders those as soft breaks (one folded paragraph), so the
+        // transcript loses the line structure. The submission converts each
+        // single newline into a hard break, so the rendered prompt keeps the
+        // lines exactly as the user wrote them.
+        let mut app = clean_app();
+        app.editor.insert_str("first line");
+        app.on_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.editor.insert_str("second line");
+        assert_eq!(editor_text(&app), "first line\nsecond line");
+        app.on_key(ctrl(KeyCode::Enter));
+        let rows = rendered_text(&app);
+        assert!(
+            rows.iter().any(|row| row == "first line")
+                && rows.iter().any(|row| row == "second line"),
+            "each authored line renders as its own row: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn authored_hard_breaks_and_blank_paragraphs_survive_submission() {
+        // A prompt that already carries a hard break (two trailing spaces)
+        // and a blank paragraph separation: both must be preserved exactly,
+        // not doubled or folded.
+        let mut app = clean_app();
+        app.editor.insert_str("hard break line  ");
+        app.on_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.on_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.editor.insert_str("after the gap");
+        app.on_key(ctrl(KeyCode::Enter));
+        let rows = rendered_text(&app);
+        assert!(
+            rows.iter().any(|row| row == "hard break line"),
+            "the authored hard break renders as its own row: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row == "after the gap"),
+            "the paragraph after the gap renders: {rows:?}"
+        );
+        // The pending prompt keeps the user's original text (history too).
+        assert_eq!(
+            app.take_pending_prompt().as_deref(),
+            Some("hard break line  \n\nafter the gap"),
+            "the dispatched prompt is the user's text, not the rendered form"
+        );
+    }
+
+    #[test]
+    fn prompt_rows_carry_the_prompt_voice_and_kind() {
+        let mut app = clean_app();
+        app.editor.insert_str("hello world");
+        app.on_key(ctrl(KeyCode::Enter));
+        let prompt_rows: Vec<&ScreenLine> = app
+            .lines
+            .iter()
+            .filter(|line| line.kind == LineKind::Prompt)
+            .collect();
+        assert!(
+            !prompt_rows.is_empty(),
+            "the prompt block is logged as prompt rows: {:?}",
+            rendered_text(&app)
+        );
+        for row in &prompt_rows {
+            // The prompt voice rides on the row's line style, so plain prose
+            // renders in it; the "You:" cue carries the voice on its span.
+            assert_eq!(
+                row.line.style.fg,
+                Some(app.theme.prompt.fg.unwrap_or_default()),
+                "prompt rows carry the prompt voice: {:?}",
+                row.line.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn theme_switch_recolours_prompt_rows_with_the_new_voice() {
+        let mut app = clean_app();
+        app.editor.insert_str("keep this prompt");
+        app.on_key(ctrl(KeyCode::Enter));
+        let before: Vec<String> = rendered_text(&app);
+        let voice = app.theme.prompt.fg.unwrap_or_default();
+        assert!(
+            app.lines.iter().any(|line| line.kind == LineKind::Prompt),
+            "prompt rows exist before the switch"
+        );
+        app.apply_theme(Theme::light());
+        let new_voice = app.theme.prompt.fg.unwrap_or_default();
+        assert_ne!(
+            voice, new_voice,
+            "the two themes declare different prompt voices"
+        );
+        let rows = rendered_text(&app);
+        assert_eq!(
+            before, rows,
+            "a theme switch does not change the prompt text"
+        );
+        assert!(
+            app.lines
+                .iter()
+                .filter(|line| line.kind == LineKind::Prompt)
+                .all(|line| line.line.style.fg == Some(new_voice)),
+            "prompt rows take the new theme's voice: {:?}",
+            app.lines
+                .iter()
+                .map(|line| line.line.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn prompt_resize_rerenders_with_the_voice_and_structure() {
+        let mut app = clean_app();
+        app.editor.insert_str("first line");
+        app.on_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.editor.insert_str("second line");
+        app.on_key(ctrl(KeyCode::Enter));
+        let before = rendered_text(&app);
+        assert!(
+            before.iter().any(|row| row == "first line")
+                && before.iter().any(|row| row == "second line"),
+            "the structure survives before the resize: {before:?}"
+        );
+        app.resize(40, 24);
+        let after = rendered_text(&app);
+        assert!(
+            after.iter().any(|row| row == "first line")
+                && after.iter().any(|row| row == "second line"),
+            "the structure survives the resize: {after:?}"
+        );
+        assert!(
+            app.lines
+                .iter()
+                .filter(|line| line.kind == LineKind::Prompt)
+                .all(|line| line.line.style.fg == Some(app.theme.prompt.fg.unwrap_or_default())),
+            "the prompt voice survives the resize"
+        );
+    }
+
+    #[test]
+    fn editor_typed_text_carries_the_prompt_style() {
+        let app = app();
+        assert_eq!(
+            app.editor.style(),
+            app.theme.prompt,
+            "typed prompt text carries the theme's prompt style"
         );
     }
 }

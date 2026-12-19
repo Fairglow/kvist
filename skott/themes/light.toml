@@ -35,7 +35,7 @@ dim = true
 fg = "#6c707a"
 
 [prompt]
-fg = "#141646"
+fg = "#8c5a00"
 bold = true
 
 [scrollbar]

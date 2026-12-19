@@ -50,7 +50,7 @@ dim = true
 fg = "dimgray"
 
 [prompt]
-fg = "white"
+fg = "yellow"
 bold = true
 
 [scrollbar]
