@@ -1134,9 +1134,21 @@ pub(crate) fn validate_task(
                 task.id
             )));
         };
+        if requirement.matches('#').count() != 1 {
+            return Err(TaskQueueError::invalid(format!(
+                "task `{}` requirement `{requirement}` must contain exactly one `#` locator separator",
+                task.id
+            )));
+        }
         if source.trim().is_empty() || locator.trim().is_empty() {
             return Err(TaskQueueError::invalid(format!(
                 "task `{}` requirement `{requirement}` must have nonblank source and locator",
+                task.id
+            )));
+        }
+        if !valid_requirement_locator(locator) {
+            return Err(TaskQueueError::invalid(format!(
+                "task `{}` requirement `{requirement}` locator must be canonical kebab-case: alphanumeric words joined by single hyphens, matching the referenced clause's heading slug exactly; punctuation and glued aliases are rejected so resolution stays unique",
                 task.id
             )));
         }
@@ -1355,6 +1367,20 @@ fn valid_regression_name(name: &str) -> bool {
                 .next()
                 .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
                 && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
+/// A requirement locator is canonical kebab-case: every hyphen-joined segment
+/// is nonempty and pure ASCII alphanumeric. This is exactly the shape the
+/// heading/label slug of a referenced clause produces, so a valid locator
+/// resolves to its clause slug without punctuation-stripping or alias
+/// collapsing; glued aliases and empty segments would change the slug and are
+/// rejected to preserve uniqueness.
+fn valid_requirement_locator(value: &str) -> bool {
+    !value.is_empty()
+        && !value.chars().any(char::is_control)
+        && value.split('-').all(|segment| {
+            !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
 }
 
@@ -1664,6 +1690,54 @@ mod tests {
             task("b", TaskStatus::Pending, &[]),
         ];
         assert_eq!(next_ready_task_id(&tasks), Some("b".to_owned()));
+    }
+
+    #[test]
+    fn requirement_locators_keep_hyphens_canonical_and_resolve_exactly() {
+        // Queue admission enforces the canonical kebab-case locator shape:
+        // alphanumeric words joined by single hyphens.
+        let mut task = task_with_status("a", TaskStatus::Pending, None);
+        task.requirements = vec!["CONTRACT.md#2-library-embedding-api-blad-library-v1".to_owned()];
+        assert!(validate_task(&task, true).is_ok());
+        task.requirements = vec!["CONTRACT.md#-a".to_owned()];
+        assert!(
+            validate_task(&task, true).is_err(),
+            "empty segment rejected"
+        );
+        task.requirements = vec!["CONTRACT.md#a-".to_owned()];
+        assert!(
+            validate_task(&task, true).is_err(),
+            "empty segment rejected"
+        );
+        task.requirements = vec!["CONTRACT.md#a\u{1}".to_owned()];
+        assert!(
+            validate_task(&task, true).is_err(),
+            "control character rejected"
+        );
+        task.requirements = vec!["CONTRACT.md#Behavioral-guarantees#extra".to_owned()];
+        assert!(
+            validate_task(&task, true).is_err(),
+            "a second `#` separator rejected"
+        );
+
+        // Resolution keeps hyphens: the heading slug preserves every hyphen
+        // as a segment separator, never stripping or collapsing them, so the
+        // canonical locator resolves to its clause exactly and uniquely.
+        let text = "# Contract\n\n### 2. Library Embedding API (`blad.library/v1`)\n\nHost-owned sub-viewport rendering.\n";
+        let index = crate::task_commands::task_brief::LocatorIndex::new([("CONTRACT.md", text)]);
+        assert_eq!(
+            index.resolve("CONTRACT.md#2-library-embedding-api-blad-library-v1"),
+            Some(3)
+        );
+        // A punctuation-glued alias is not the heading slug: it does not
+        // resolve, so uniqueness is not loosened by alias matching.
+        assert_eq!(
+            index.resolve("CONTRACT.md#2-library-embedding-api-bladlibraryv1"),
+            None
+        );
+        // Ordinary kebab-case labels and headings remain valid and resolve.
+        task.requirements = vec!["REQUIREMENTS.md#REQ-TEST".to_owned()];
+        assert!(validate_task(&task, true).is_ok());
     }
 
     #[test]
