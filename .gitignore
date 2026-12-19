@@ -7,35 +7,30 @@
 !/.config/nextest.toml
 /.idea
 .kvist
+.kvist-attempts
 # Shared vendor policy and repository-authored proposals may be version controlled.
 !/.kvist/
 /.kvist/*
 !/.kvist/vendor.toml
 !/.kvist/proposals/
-/.kvist/proposals/*
-!/.kvist/proposals/RFC-0001-task-shelving.md
-!/.kvist/proposals/RFC-0002-verification-baselines.md
-# Ignore skott runtime data (session journals + transcripts)
-.skott/
 /.vscode
 /.zed
-skott.toml
-kvist.toml
+/skott.toml
+/kvist.toml
+# Ignore skott runtime data (session journals + transcripts)
+/.skott/
 
 # Ignore temporal files
 /*.txt
 /*.log
 /_*.md
-.kvist-attempts
-.review-scratch
-.vendor-stage-*/
-.vendor-write-*
-.skott-rust-*/
-.maerg-rust-*/
-.go-offline-native-*/
+/.review-scratch
+/.go-offline-native-cache
+/skott/.rust-inventory-*
+/skott/.skott-rust-*
 
 # Work documents: one-off findings, evaluations, reviews, and plans that are
 # not part of the Kvist durable set. Kept on disk for reference, excluded from
 # the committed project.
 .work-docs/
-/sav/acp/skott/.rust-inventory-*
+/sav/acp
