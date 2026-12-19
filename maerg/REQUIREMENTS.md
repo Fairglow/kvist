@@ -268,6 +268,24 @@ The system MUST enforce four explicit, bounded roles for all model interactions:
    in operator diagnostics rather than refocus guidance. Never require an
    uninformed edit.
 
+### REQ-CONSTRUCTIVE-STEERING
+
+Every instruction, steering, guidance, brief, or environment description the
+system delivers to an agent MUST be purely constructive: it MUST describe only
+what exists, where it is, and how to achieve things the right way. Guidance
+MUST NOT describe what is absent, what an agent cannot do, or what it must
+avoid; an absence description confuses rather than helps. Where a restriction
+applies, guidance MUST state the reason and rationale behind it and the agent's
+positive responsibilities instead of a prohibition. Environment and toolchain
+guidance MUST be written for the agent running inside the Galla sandbox and
+MUST cite the sandbox paths (with the host provisioning path alongside where
+useful); a host-only path is never the sole citation. Toolchain guarantees MUST
+match the project's detected language and configured needs: a project that
+needs no Rust MUST not be forced to install or provide it, and each language's
+required tools are guaranteed only when that language's project needs them.
+Commonly used utilities (`sed`, `tail`, `awk`, `grep`, and friends) are
+optional conveniences, not guarantees.
+
 ### REQ-ARTIFACT-MODEL
 
 The system MUST manage project and component intent documents according to
@@ -639,3 +657,4 @@ retain authored work for reverification without another model edit.
 | `REQ-DETACHED-TASK-SHELVES`       | Isolated Task Effects  | Task Execution and Checkpoints               | `contract_detached_task_shelves` (planned) |
 | `REQ-SANDBOX-EXECUTION-BOUNDARY`  | Isolation Boundary     | Galla Connector (`src/sandbox/`)              | `tests/maerg/sandbox_test.rs`           |
 | `REQ-OFFLINE-LANGUAGE-SUPPORT`    | Reproducibility        | Language vendoring and protected authoring   | Language and broker unit tests, `tests/task_commands.rs`, `tests/language_offline_e2e.rs`, and `roetter/tests/cache.rs` |
+| `REQ-CONSTRUCTIVE-STEERING`       | Constructive Guidance  | Agent guidance, briefs and environment descriptions (`src/agent/context.rs`, `AGENTS.md`, `.kvist/templates/`) | Guidance and template tests, `tests/task_commands.rs` |

@@ -1876,6 +1876,7 @@ pub(super) fn execute_review(
             timed_out: false,
             output_limit_exceeded: false,
             halt_scheduling: false,
+            surfaced_decisions: Vec::new(),
         })
     })();
     let cancelled = outcome.as_ref().is_err_and(|error| {
@@ -1929,6 +1930,7 @@ pub(super) fn execute_review(
                 timed_out: false,
                 output_limit_exceeded: false,
                 halt_scheduling: false,
+                surfaced_decisions: Vec::new(),
             })
         }
         (Ok(result), Ok(())) => Ok(result),

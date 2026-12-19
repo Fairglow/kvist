@@ -91,6 +91,10 @@ pub struct AgentRunResult {
     pub(crate) verify_existing: bool,
     /// An explicit safety fence prevents the scheduler from continuing.
     pub(crate) halt_scheduling: bool,
+    /// The decisions surfaced for the human this run, when a decision paused it.
+    /// Persisted as raw proposal evidence; the closed auto-close policy reads
+    /// them to close an "already implemented" pause without human intervention.
+    pub(crate) surfaced_decisions: Vec<super::authoring::ProposedDecision>,
 }
 
 /// Inputs for one sandboxed agent task.
@@ -3478,11 +3482,15 @@ fn execute_agent_inner(
     let effect_cancelled = history.cancelled;
     let effect_timed_out = history.timed_out;
     let had_effects = history.edits != 0;
+    let surfaced = current_turn
+        .as_ref()
+        .map_or_else(Vec::new, |turn| turn.surfaced_decisions.clone());
     let recorded = final_turn
         .and_then(|()| history.finish(&log_path, &mut log_file, failure.as_ref(), tokens))
         .map(|mut run| {
             run.information_blocked = information_blocked;
             run.verify_existing = verify_existing;
+            run.surfaced_decisions = surfaced;
             run
         });
     let outcome = match outcome {
@@ -3501,14 +3509,26 @@ fn execute_agent_inner(
     sequence.information_blocked = outcome
         .as_ref()
         .is_ok_and(|run| run.information_blocked && !run.halt_scheduling);
+    // A wall-clock overrun is a clear indication the task is too wide for the
+    // allotted time, so it also defers to the architect for divide-and-conquer
+    // refinement (the operator-approved policy): the architect divides the task
+    // into smaller parts achievable within the budget before another attempt.
+    let wall_time_overrun = outcome.as_ref().is_ok_and(|run| {
+        !run.success
+            && !run.halt_scheduling
+            && run.timed_out
+            && sequence.last_stop
+                == sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
+    });
     sequence.needs_refinement = repair
         .as_ref()
         .is_none_or(|repair| repair.allow_clean_referral)
-        && stalled_authoring
-        && !had_effects
-        && outcome.as_ref().is_ok_and(|run| {
-            !run.success && !run.halt_scheduling && !run.timed_out && !run.output_limit_exceeded
-        });
+        && ((stalled_authoring
+            && !had_effects
+            && outcome.as_ref().is_ok_and(|run| {
+                !run.success && !run.halt_scheduling && !run.timed_out && !run.output_limit_exceeded
+            }))
+            || wall_time_overrun);
     sequence.last_stop = if effect_cancelled {
         sav::runtime::StopReason::Cancelled
     } else if effect_timed_out {

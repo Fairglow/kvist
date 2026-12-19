@@ -379,6 +379,7 @@ impl<'a> RunHistory<'a> {
             halt_scheduling: failure.is_some_and(|failure| failure.halt_scheduling)
                 || self.unapplied
                 || self.cancelled,
+            surfaced_decisions: Vec::new(),
         })
     }
 }

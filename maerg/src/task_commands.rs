@@ -5701,9 +5701,35 @@ impl<'a> TaskRunMode<'a> {
 ///
 /// Returns the reconciled [`Readiness`]; a readiness that cannot be reconciled
 /// fails closed with an actionable diagnostic naming the exact cause.
+///
+/// The toolchain preflight runs first and unconditionally: the tools this
+/// project's detected language needs (plus the always-needed utilities) must
+/// be real executables before any task is dispatched. This is a prerequisite
+/// of all tasks, not a task of its own, so no inference token is spent unless
+/// it passes; a missing tool fails closed naming the exact gaps instead of
+/// stalling after authoring. The guaranteed set is language-aware: a project
+/// that needs no Rust is never forced to install or provide it.
 pub(crate) fn pre_run_reconciliation(
     project_dir: &Path,
 ) -> Result<crate::rust_readiness::Readiness> {
+    let preflight_sandbox = crate::vendor_command::configured_sandbox(project_dir)?;
+    let runner = preflight_sandbox
+        .as_ref()
+        .ok_or_else(|| KvistError::SandboxUnavailable {
+            runner: "<unconfigured>".to_owned(),
+            reason: "sandbox configuration is absent; the toolchain preflight cannot verify the tools this project needs".to_owned(),
+        })?
+        .runner
+        .clone();
+    let verified = crate::sandbox::toolchain_preflight(project_dir, &runner).map_err(|error| {
+        KvistError::RustVerificationNotReady {
+            source: Box::new(error),
+        }
+    })?;
+    blad::diagnostic!(
+        "toolchain preflight: the guaranteed tools are verified on the sandbox PATH: {}",
+        verified.join(", ")
+    );
     // The execution prerequisites are exactly what `rust_readiness::inspect`
     // reports: the pinned toolchain, the executable Rust quality tools, and the
     // native Cargo cache catalogue a locked build is enforced against (its
@@ -5761,7 +5787,21 @@ fn run_task_under_lock(
     inherited_lock: Option<&TaskLock>,
     resources: RunResources<'_>,
 ) -> Result<String> {
-    let readiness = pre_run_reconciliation(project_dir)?;
+    let readiness = pre_run_reconciliation(project_dir).map_err(|error| {
+        // A toolchain preflight failure still writes the host diagnostic brief
+        // before any transition, so the refusal is inspectable evidence.
+        if matches!(error, KvistError::TaskRunCancelled { .. }) {
+            return error;
+        }
+        attention::failure(
+            project_dir,
+            component_path,
+            Some(task_id),
+            error,
+            None,
+            None,
+        )
+    })?;
     let started = std::time::Instant::now();
     crate::workspace_feed::boundary(serde_json::json!({
         "type":"workspace_task_start","data":public_id,
@@ -6789,9 +6829,12 @@ fn execute_task_under_lock(
                     } else {
                         None
                     };
-                    let upfront_format = if rust_verification && existing_scopes.is_none() {
-                        Some((QualityFix::Rustfmt, "Rust"))
-                    } else if go_format {
+                    // Rust formatting runs after the Clippy lint fixes (Clippy
+                    // fixes commonly shift formatting), so no upfront Rust fmt
+                    // pass runs and formatting is never executed twice. Go has
+                    // no lint fixer, so its gofmt pass runs upfront before the
+                    // build.
+                    let upfront_format = if go_format {
                         Some((QualityFix::Gofmt, "Go"))
                     } else {
                         None
@@ -6983,7 +7026,21 @@ fn execute_task_under_lock(
                         && tried_fixes.insert(fix)
                     {
                         fixer_diagnostic = match fixer.run(fix, &scopes, sequence) {
-                            Ok(quality_fix::Outcome::Applied) => continue,
+                            Ok(quality_fix::Outcome::Applied) => {
+                                // Clippy fixes commonly shift formatting, so a
+                                // successfully applied Clippy fix is followed
+                                // by one automatic reformatting pass before
+                                // reverification; the tried-fixes guard keeps
+                                // formatting from running twice for the same
+                                // source state.
+                                if matches!(fix, QualityFix::Clippy)
+                                    && tried_fixes.insert(QualityFix::Rustfmt)
+                                    && let Ok(scopes_after) = verification_source_scopes(source)
+                                {
+                                    let _ = fixer.run(QualityFix::Rustfmt, &scopes_after, sequence);
+                                }
+                                continue;
+                            }
                             Ok(quality_fix::Outcome::Unavailable(reason)) => Some(format!(
                                 "Automatic `{}` unavailable: {reason}",
                                 fix.command()

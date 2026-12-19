@@ -67,7 +67,7 @@ impl TaskContext {
              then `list_files`, `read_file`, or `search_files` on paths returned there. \
              Use `prefix` on large dependency listings to find a named package. \
              For large source files, use `read_file` with `start_byte: 0` and the returned continuations. \
-             Choose the version from the project's lockfile. Do not fetch dependencies or use host paths."
+             Choose the version from the project's lockfile; the local offline installation is the source of truth for the exact pinned versions, so inspect it as the authoritative reference."
         ));
         for alias in aliases {
             let layout = match alias {
@@ -104,7 +104,7 @@ impl TaskContext {
                  public Rustdoc HTML for the workspace and its dependencies. Start at \
                  `<crate>/index.html`; use byte paging for large pages. Rustdoc provides \
                  signatures and item-level usage; CONTRACT.md describes workflows and guarantees. \
-                 Source links do not resolve. When implementing Rust APIs, document new and \
+                 Your responsibility is to document new and \
                  changed public items, including applicable errors, panics, and safety requirements."
             ));
             self.message_bytes = check_message_size(&self.system, prompt)?;
@@ -156,9 +156,8 @@ impl TaskContext {
              For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
              isolated temporary working directory and controlled inputs; assert exit status, output \
              and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \
-             commands and fixture inputs. This view cannot read \
-             component source, internal tests, or the manifest. If a fixture is not described, request that input \
-             rather than guessing or searching implementation."
+             commands and fixture inputs. This view is the clean-slate reference: it carries the behavioral guarantees and the brief's commands and fixture inputs, so your responsibility is to satisfy them from the described guarantees. If a fixture is not described, request that input \
+             so the described fixture matches the intended behavior."
         ));
         self.message_bytes = check_message_size(&self.system, prompt)?;
         Ok(())
@@ -172,8 +171,7 @@ impl TaskContext {
             "\n`{VERIFICATION_DIAGNOSTICS}` is a virtual broker artifact, not a file on disk. \
              Call `read_file` directly with {{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
              \"start_line\":1,\"end_line\":30}} for the available failure details, or use \
-             `read_file` with `search` for an exact test name. `list_files` and `search_files` \
-             do not include virtual artifacts."
+             `read_file` with `search` for an exact test name; this artifact is read through `read_file`, the channel that carries it."
         ));
         self.documents
             .insert(VERIFICATION_DIAGNOSTICS, repair.diagnostics.to_owned());

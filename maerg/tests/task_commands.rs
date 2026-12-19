@@ -6267,9 +6267,9 @@ fn inherited_rust_failures_defer_or_resume_verification_without_inference() {
     fs::remove_file(unavailable).unwrap();
 
     // The read-only `cargo fmt --check` verification stage was removed; Rust
-    // formatting is now enforced upfront via the mutating `cargo fmt` quality
-    // fixer on task-owned source, and the pre-authoring baseline compiles only
-    // the package build, not the suite. A suite compile defect therefore no
+    // formatting is now enforced after the Clippy lint fixes via the mutating
+    // `cargo fmt` quality fixer on task-owned source, and the pre-authoring
+    // baseline compiles only the package build, not the suite. A suite compile defect therefore no
     // longer fences pre-authoring, so those scenarios are removed; the suite is
     // set to a passing case for the downstream verification scenarios.
     let suite = root.join("tests/src/contract.rs");
@@ -6403,10 +6403,10 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
         .map(|event| event["command"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>()
     };
-    // Rust formatting is enforced upfront via the mutating `cargo fmt`
-    // quality fixer, not as a read-only `fmt --check` verification stage; the
-    // pre-test verification stages are then strict clippy and build, in order,
-    // before test. A failure at any pre-test stage prevents the later stages
+    // Rust formatting is enforced after the Clippy lint fixes via the mutating
+    // `cargo fmt` quality fixer, not as a read-only `fmt --check` verification
+    // stage or an upfront pass; the pre-test verification stages are then
+    // strict clippy and build, in order, before test. A failure at any pre-test stage prevents the later stages
     // and the test stage from running, and each repair round reruns the
     // failing pre-test stage, so every failed verification record is the first
     // pre-test stage (clippy) rather than an old [fmt --check, clippy] pair.
@@ -6559,7 +6559,11 @@ fn rust_quality_repair_applies_fixes_or_continues_after_agent_repair() {
     candidate=$(printf '%s' "$request" | sed -n 's|.*"source":"\([^"]*/quality/src/src\)","destination":"/rust/project/src/src".*|\1|p')
     [ -n "$candidate" ] || exit 3
     case "$request" in
-      *'"fmt"]'*) printf 'pub fn fixture() {{}}\n' > "$candidate/lib.rs" ;;
+      *'"fmt"]'*) if grep -q 'fn fixed' "$candidate/lib.rs"; then
+           printf 'no formatting change needed\n' >&2
+           exit 1
+         fi
+         printf 'pub fn fixture() {{}}\n' > "$candidate/lib.rs" ;;
       *) if [ -f unresolved ]; then
            printf 'failed to apply a Clippy suggestion\n' >&2
            exit 101
@@ -6628,10 +6632,14 @@ fn rust_quality_repair_applies_fixes_or_continues_after_agent_repair() {
             "{output:?}"
         );
         assert_eq!(repair_turns.load(Ordering::Relaxed) > 0, unresolved);
+        // The unresolved flow leaves the source untouched: the Clippy fix is
+        // observed (no edits applied) and no reformatting pass runs, so no
+        // fmt pass ever mutates the source in that flow. The resolved flow
+        // ends formatted after the applied Clippy fix and its reformatting pass.
         assert_eq!(
             fs::read_to_string(source).unwrap(),
             if unresolved {
-                "pub fn fixture() {}\n"
+                "pub fn fixture( ){ }\n"
             } else {
                 "pub fn fixed() {}\n"
             }
@@ -6642,12 +6650,30 @@ fn rust_quality_repair_applies_fixes_or_continues_after_agent_repair() {
                 .join("src/.kvist-attempts/one-write-tests.jsonl"),
         )
         .unwrap();
-        assert!(journal.contains(r#""command":"cargo fmt""#));
+        // Rust formatting runs after the Clippy lint fixes, never upfront:
+        // reformatting follows an *applied* Clippy fix (that is when formatting
+        // shifts), guarded so it never runs twice. In the resolved flow the
+        // Clippy fix applies the edit and one reformatting pass follows it
+        // (observed, nothing left to format); in the unresolved flow the
+        // Clippy fix is observed (no edits applied, formatting unchanged) and
+        // no reformatting pass runs.
         assert!(journal.contains(r#""command":"cargo clippy --fix "#));
         assert!(journal.contains(r#""phase":"quality-fix-observed""#));
+        let fmt_events: Vec<serde_json::Value> = journal
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["command"].as_str() == Some("cargo fmt"))
+            .collect();
+        let fmt_count = fmt_events.len();
+        assert_eq!(
+            fmt_count,
+            if unresolved { 0 } else { 1 },
+            "reformatting runs once after an applied Clippy fix only, never twice: {fmt_events:?}"
+        );
         assert_eq!(
             journal.matches(r#""phase":"quality-fix-applied""#).count(),
-            if unresolved { 1 } else { 2 }
+            if unresolved { 0 } else { 1 },
+            "exactly one fix applies in the resolved flow (the Clippy fix); the unresolved flow applies no fix"
         );
     }
 }
@@ -10917,4 +10943,101 @@ command = "/usr/bin/bash -c : 'mocking verify'"
             before
         );
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn decision_that_declares_work_already_implemented_is_auto_closed_with_evidence() {
+    // The operator-approved auto-close policy: a surfaced decision declaring
+    // every element of the required work already implemented, with no proposed
+    // draft patch, does not hold the task back. The task is auto-closed with
+    // the proposal evidence retained, no human pause, and no awaiting-decision
+    // state.
+    let decision = serde_json::json!({
+        "summary":"The process-limit recovery path required by REQ-TASK-LIFECYCLE is already implemented and covered by a scripted white-box regression, so no behavior edit is warranted; the choice is how to close this task.",
+        "intent_reference":"REQUIREMENTS.md#REQ-TASK-LIFECYCLE",
+        "why":"Focused inspection confirms every element of the selected requirement already exists and is covered, so work cannot continue only because the close itself is undecided.",
+        "alternatives":[
+            {"action":"Report existing-work verification as-is","consequence":"No write; verification completes the task."},
+            {"action":"Make a documentation-only edit","consequence":"The invariant becomes explicit in documentation."}
+        ],
+        "recommendation":"Report existing-work verification as-is; no behavior edit is warranted."
+    });
+    let first = serde_json::json!({
+        "model":"kvist-test-mock",
+        "choices":[{"finish_reason":"tool_calls","index":0,"message":{
+            "role":"assistant","content":"","tool_calls":[{
+                "id":"call_1","type":"function","function":{
+                    "name":"propose_decision",
+                    "arguments":decision.to_string()
+                }
+            }]
+        }}]
+    })
+    .to_string();
+    let gateway = MockGateway::serve(move |_| first.clone(), std::time::Duration::ZERO);
+    let project = continuous_project(&gateway.endpoint, "manual");
+    let output = run_kvist(&project, &["task", "run", ".", "one-write-tests"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Auto-closed with evidence"),
+        "stdout was: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let queue = maerg::task_queue::parse(
+        &fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap(),
+    )
+    .unwrap();
+    let task = queue
+        .tasks
+        .iter()
+        .find(|task| task.id == "one-write-tests")
+        .expect("selected task");
+    assert_eq!(
+        task.status,
+        maerg::task_queue::TaskStatus::Completed,
+        "the already-implemented pause must be auto-closed to completed"
+    );
+    assert!(task.timestamps.completed_at.is_some());
+    // The proposal evidence is retained, never discarded.
+    let proposals = project.path().join("src/.kvist/authoring/proposals");
+    assert!(proposals.exists(), "proposals directory should exist");
+    let files = fs::read_dir(&proposals)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        files.len(),
+        2,
+        "one JSON proposal and one Markdown companion"
+    );
+    let markdown = files
+        .iter()
+        .find(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .expect("retained Markdown proposal");
+    let evidence = fs::read_to_string(markdown).unwrap();
+    assert!(
+        evidence.contains("already implemented"),
+        "proposal evidence was: {evidence}"
+    );
+    // No attention decision brief was written: the pause was never held.
+    let attention = project.path().join("src/.kvist/attention");
+    let briefs = match fs::read_dir(&attention) {
+        Ok(entries) => entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains("one-write-tests"))
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => Vec::new(),
+    };
+    assert!(
+        briefs.is_empty(),
+        "no decision brief must be retained for an auto-closed task: {briefs:?}"
+    );
 }

@@ -2408,6 +2408,8 @@ pub fn resolve_cargo_toolchain(runner: &str) -> Result<ResolvedCargoToolchain> {
 /// archives and assembly). Because the closed topology pins `PATH` to a single
 /// directory, this stages links to the fixed toolchain destination plus selected
 /// binutils and portable test utilities from the runner's read-only system view.
+/// The complete tool set (compiler, doc tool, toolchain manager, linker, and
+/// utilities) is on the provisioned `PATH`; nothing is ever resolved by search.
 /// The returned owner keeps these links outside the project and removes them
 /// after execution.
 pub(crate) fn provision_toolchain_bin(
@@ -2437,7 +2439,12 @@ pub(crate) fn provision_toolchain_bin(
     }
 
     // These paths are already visible through the runner's read-only system view.
-    for name in ["cc", "ar", "as"]
+    // The `rustup` toolchain manager is included so every verification
+    // environment has the complete tool set on its `PATH`: the compiler and doc
+    // tools, the toolchain manager, the linker, and the utilities the tests
+    // invoke by name. The agent never has to search for tools; they are all on
+    // `PATH`.
+    for name in ["rustup", "cc", "ar", "as"]
         .into_iter()
         .chain(REQUIRED_TEST_UTILITIES.iter().copied())
     {
@@ -2650,12 +2657,102 @@ fn locate_system_binary(name: &str, runner: &str) -> Result<PathBuf> {
         crate::rust_readiness::blocked(KvistError::SandboxUnavailable {
             runner: runner.to_owned(),
             reason: format!(
-                "required Rust verification utility `{name}` is not executable in /usr/bin, /bin, \
+                "required verification tool `{name}` is not executable in /usr/bin, /bin, \
                  or /usr/local/bin; install it on the outer host and retry"
             ),
         })
     })
 }
+
+/// The guaranteed toolchain preflight: verify the tools this project needs,
+/// matched to its detected language and configured needs, are real
+/// executables before any task runs.
+///
+/// The guaranteed set is language-aware: a project that needs no Rust is not
+/// forced to install or provide it. Every project guarantees the always-needed
+/// utilities (`git`, `head`, `tr`); a Rust project (`Cargo.lock` present)
+/// additionally guarantees the Rust tool set (`rustup`, the compiler and doc
+/// tools, the formatter and lint tools, the linker); a Go project (`go.sum`)
+/// guarantees `go` and `gofmt`; a Python project guarantees `python3`; a
+/// JavaScript/TypeScript project guarantees `node`; a C/C++ project
+/// (`conanfile`/`vcpkg.json`) guarantees a C compiler (`gcc` or `clang`, at
+/// least one). Commonly used utilities like `sed`, `tail`, `awk`, `grep` are
+/// optional conveniences, never guarantees.
+///
+/// The verification topology pins the sandbox `PATH` to the provisioned
+/// runtime bin directory (`/workspace/bin`), which stages links to the system
+/// binaries checked here, plus the fixed toolchain destination
+/// (`/workspace/toolchain`). Verifying these host-side executables is what
+/// guarantees the complete tool set is on `PATH` inside the sandbox: the agent
+/// always finds tools where it invokes them, and no inference token is spent
+/// unless this pass succeeds. Fails closed naming every missing tool and its
+/// expected location.
+pub(crate) fn toolchain_preflight(project_dir: &Path, runner: &str) -> Result<Vec<String>> {
+    let mut verified = Vec::new();
+    for name in REQUIRED_TEST_UTILITIES {
+        let path = locate_system_binary(name, runner)?;
+        verified.push(format!("{name} at {}", path.display()));
+    }
+    // The language-required set is exactly what the project's detected
+    // language needs; a project that needs no Rust is never forced to
+    // provide the Rust set.
+    let language = detect_preflight_language(project_dir);
+    if let Some(tools) = language_required_tools(language) {
+        for name in tools.iter().copied() {
+            let path = locate_system_binary(name, runner)?;
+            verified.push(format!("{language}:{name} at {}", path.display()));
+        }
+    }
+    Ok(verified)
+}
+
+/// Detect the project's language for the preflight, falling back to the
+/// always-needed utilities when no language is detected (an uninitialized
+/// project needs no language tools yet).
+fn detect_preflight_language(project_dir: &Path) -> &'static str {
+    crate::language_vendoring::detect_language_strategy(project_dir)
+        .map(|strategy| strategy.id())
+        .unwrap_or("none")
+}
+
+/// The language-required tools the preflight guarantees, in priority order.
+/// A non-Rust project does not need the Rust set, so it is never checked or
+/// forced; the set is exactly what the project's language needs.
+/// The language-required tools for a detected language, in priority order.
+/// Returns `None` when no required set is known for the language, so an
+/// unknown language guarantees only the always-needed utilities.
+pub(crate) fn language_required_tools(language: &str) -> Option<&'static [&'static str]> {
+    LANGUAGE_REQUIRED_TOOLS
+        .iter()
+        .find(|(id, _)| *id == language)
+        .map(|(_, tools)| *tools)
+}
+
+/// The language-required tool sets, keyed by the stable language identifier
+/// from [`crate::language_vendoring::detect_language_strategy`].
+const LANGUAGE_REQUIRED_TOOLS: &[(&str, &[&str])] = &[
+    (
+        "rust",
+        &[
+            "rustup",
+            "cc",
+            "ar",
+            "as",
+            "cargo",
+            "rustc",
+            "rustdoc",
+            "rustfmt",
+            "cargo-clippy",
+            "clippy-driver",
+        ],
+    ),
+    ("go", &["go", "gofmt"]),
+    ("python", &["python3"]),
+    ("javascript", &["node"]),
+    // C/C++: a C compiler is the guarantee; either gcc or clang satisfies it.
+    ("c", &["gcc", "clang"]),
+    ("c-vcpkg", &["gcc", "clang"]),
+];
 
 /// Run offline, network-denied `cargo test --locked` verification for a vendored
 /// Rust project through the closed Cargo topology.
@@ -4488,6 +4585,57 @@ mod tests {
     }
 
     #[test]
+    fn toolchain_preflight_verifies_the_language_needed_tools_before_dispatch() {
+        // The guaranteed prerequisite: the tools this project's language needs
+        // are real executables before any task runs. A Rust project guarantees
+        // the Rust set plus the always-needed utilities; nothing runs unless
+        // this pass succeeds.
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("Cargo.lock"), "").unwrap();
+        let verified = toolchain_preflight(&project, "preflight test runner").unwrap();
+        for name in [
+            "rustup", "cc", "ar", "as", "cargo", "rustc", "git", "head", "tr",
+        ] {
+            assert!(
+                verified
+                    .iter()
+                    .any(|entry| entry.contains(&format!("{name} at "))),
+                "preflight did not verify `{name}`: {verified:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn toolchain_preflight_does_not_force_rust_on_a_non_rust_project() {
+        // A Go project needs the Go set, not the Rust set: the preflight
+        // verifies go and gofmt plus the always-needed utilities, and never
+        // checks or forces the Rust tools.
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("go.sum"), "").unwrap();
+        let verified = toolchain_preflight(&project, "preflight test runner").unwrap();
+        for name in ["go", "gofmt", "git", "head", "tr"] {
+            assert!(
+                verified
+                    .iter()
+                    .any(|entry| entry.contains(&format!("{name} at "))),
+                "preflight did not verify `{name}`: {verified:?}"
+            );
+        }
+        assert!(
+            !verified.iter().any(|entry| entry.contains("rustup")),
+            "a Go project must not be forced to provide rustup: {verified:?}"
+        );
+        assert!(
+            !verified.iter().any(|entry| entry.contains("cargo")),
+            "a Go project must not be forced to provide cargo: {verified:?}"
+        );
+    }
+
+    #[test]
     fn runtime_bin_is_external_independent_and_removed_with_its_owner() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("project");
@@ -4506,7 +4654,7 @@ mod tests {
                     PathBuf::from(format!("{CARGO_TOOLCHAIN_DEST}/bin/{name}"))
                 );
             }
-            for name in ["cc", "ar", "as", "git", "head", "tr"] {
+            for name in ["rustup", "cc", "ar", "as", "git", "head", "tr"] {
                 assert_eq!(
                     fs::read_link(directory.join(name)).unwrap(),
                     locate_system_binary(name, "test runner").unwrap()

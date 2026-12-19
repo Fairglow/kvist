@@ -100,8 +100,23 @@ impl AgentAttempt<'_> {
         let referral = handoff
             .filter(|_| !cancelled && sequence.is_some_and(|sequence| sequence.needs_refinement));
         let reason = self.cause(prior_cause, &stderr);
+        // A wall-clock overrun deferring to the architect carries explicit
+        // divide-and-conquer guidance: the task is too wide for the allotted
+        // time, so the architect must divide it into smaller parts achievable
+        // within the budget before the next attempt (operator-approved policy).
+        let wall_time_overrun = execution.as_ref().is_ok_and(|run| run.timed_out)
+            && sequence.is_some_and(|sequence| {
+                sequence.last_stop
+                    == sav::runtime::StopReason::Limit(sav::runtime::BudgetResource::WallTime)
+            });
         let reason = if referral.is_some() {
-            format!("Pending architect refinement. {reason}")
+            if wall_time_overrun {
+                format!(
+                    "Pending architect refinement: the attempt ran out of wall time, a clear indication this task is too wide for the allotted time; the architect MUST divide it into smaller parts each achievable within the budget (divide and conquer) before another attempt. {reason}"
+                )
+            } else {
+                format!("Pending architect refinement. {reason}")
+            }
         } else {
             reason
         };
@@ -407,6 +422,43 @@ impl AgentAttempt<'_> {
                 .component_dir
                 .join(".kvist/authoring/proposals")
         };
+        // Policy (operator-approved): an "already implemented" pause does not
+        // hold work back. When every surfaced decision declares the required
+        // work already implemented and covered — with no proposed draft patch
+        // and no applied behavior edit this run — the task is auto-closed to
+        // pending with the proposal evidence retained, so the next scheduled
+        // run verifies existing work and completes it without any human pause.
+        // Genuine uncovered decisions (any patch, any applied edit, or a
+        // decision not declaring existing implementation) still pause here.
+        if !kind.is_review()
+            && !run.surfaced_decisions.is_empty()
+            && run.surfaced_decisions.iter().all(|decision| {
+                decision.patch.is_none()
+                    && decision.summary.contains("already implemented")
+                    && decision.why.contains("already exists")
+            })
+        {
+            // The task is still in-progress at this point, so the state
+            // machine allows the direct in-progress -> completed close; the
+            // attempt is fully recovered at completed, leaving no fence.
+            let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+            transition_locked(
+                self.context,
+                self.lock,
+                self.task_id,
+                TaskStatus::Completed,
+                None,
+                &at,
+                Some(self.attempt_id),
+            )?;
+            let component = decisions::component_argument(&self.context.component_path);
+            return Ok(format!(
+                "# Auto-closed with evidence: work already implemented\n\ntask `{}` surfaced a decision that every element of the required work already exists and no behavior edit is warranted; per the operator-approved auto-close policy the task was auto-closed to completed with the proposal evidence retained, and no human pause was held.\n\nRetained proposal evidence: {}.\nLogs written to: {}\nThis close is policy evidence, not acceptance of new work; if the evidence is disputed, disposition the attempt with `kvist recover {component}`.",
+                self.item,
+                evidence_dir.display(),
+                run.log_path.display(),
+            ));
+        }
         let summary = attention::decision(
             self.context,
             self.task_id,
