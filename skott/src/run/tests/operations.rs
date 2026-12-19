@@ -141,6 +141,8 @@ fn phase4_cancel_active_unblocks_full_channel_without_shutdown_or_drain() {
         30,
         crate::tui::Theme::dark(),
     );
+    // Test fixtures never touch the real per-user settings store.
+    app.settings_path = None;
     for event in terminal {
         app.push_event(event);
     }

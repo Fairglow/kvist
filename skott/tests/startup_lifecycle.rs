@@ -302,9 +302,21 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     assert!(setup.status.success(), "{setup:?}");
 
     let launches = work.join("launches");
+    // An isolated settings store per launch: the settings file lives in its
+    // own temp dir (--settings), while the registry store stays shared under
+    // the fixture HOME. Each TUI scenario therefore starts from a clean
+    // settings slate (the persistence feature is verified separately).
+    let settings_store = tempfile::tempdir().unwrap();
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
         configure(command);
-        command.args(["--no-logs", "--effort", "high"]);
+        command.args(["--no-logs", "--effort", "high"]).args([
+            "--settings",
+            settings_store
+                .path()
+                .join("settings.toml")
+                .to_str()
+                .unwrap(),
+        ]);
     });
     tui.wait_for("skott ready");
     tui.type_text(b"\x1b");
@@ -318,6 +330,8 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
     tui.quit();
     assert!(!launches.exists(), "selection did not authorize execution");
 
+    let settings_store = tempfile::tempdir().unwrap();
+    let store_path = settings_store.path().join("settings.toml");
     let mut tui = Tui::launch(tempfile::tempdir().unwrap(), None, |command| {
         configure(command);
         command
@@ -329,6 +343,7 @@ fn setup_external_profile_opens_the_normal_picker_and_streams_progress() {
                 "--max-results",
                 "2",
             ])
+            .args(["--settings", store_path.to_str().unwrap()])
             .arg("--log-dir")
             .arg(&logs);
     });
@@ -1121,4 +1136,241 @@ fn explicit_selection_skips_active_probe_and_capacity_wait_is_cancellable() {
     tui.type_text(b"editable-during-capacity");
     tui.wait_for("editable-during-capacity");
     tui.quit();
+}
+
+#[test]
+fn settings_persist_per_user_across_projects_and_invocations() {
+    // The per-user settings store: one store for the user, shared across
+    // projects and working directories. The fixture gives both launches the
+    // same XDG config home (the per-user store) while each has its own
+    // project config and working directory.
+    let root = tempfile::tempdir().unwrap();
+    let user_home = root.path().join("user");
+    std::fs::create_dir(&user_home).unwrap();
+    // With XDG_CONFIG_HOME set to the fixture user home, the per-user store
+    // lives at $XDG_CONFIG_HOME/skott/settings.toml.
+    let settings_path = user_home.join("skott").join("settings.toml");
+    let store = settings_path.parent().unwrap().to_owned();
+    std::fs::create_dir_all(&store).unwrap();
+    let path = std::env::join_paths([std::path::Path::new("/usr/bin")]).unwrap();
+
+    let project_one = root.path().join("project-one");
+    std::fs::create_dir_all(project_one.join("work")).unwrap();
+    std::fs::write(
+        project_one.join("skott.toml"),
+        format!(
+            "schema_version=1\nworking_directory={:?}\ndefault_provider='llama-server'\n\
+             default_thinking_effort='none'\n[[models]]\nid='a'\nprovider='llama-server'\n\
+             model='Model-A'\nbase_url='http://127.0.0.1:1'\ncontext_limit=4096\n\
+             [[models]]\nid='b'\nprovider='llama-server'\nmodel='Model-B'\n\
+             base_url='http://127.0.0.1:1'\ncontext_limit=4096\n",
+            project_one.join("work"),
+        ),
+    )
+    .unwrap();
+    let project_two = root.path().join("project-two");
+    std::fs::create_dir_all(project_two.join("work")).unwrap();
+    std::fs::write(
+        project_two.join("skott.toml"),
+        format!(
+            "schema_version=1\nworking_directory={:?}\ndefault_provider='llama-server'\n\
+             default_thinking_effort='none'\n[[models]]\nid='a'\nprovider='llama-server'\n\
+             model='Model-A'\nbase_url='http://127.0.0.1:1'\ncontext_limit=4096\n\
+             [[models]]\nid='b'\nprovider='llama-server'\nmodel='Model-B'\n\
+             base_url='http://127.0.0.1:1'\ncontext_limit=4096\n",
+            project_two.join("work"),
+        ),
+    )
+    .unwrap();
+
+    // First invocation in project one: select model b, raise the thinking
+    // effort to high, cycle the theme. Every change is retained per user.
+    let mut first = Command::new("setsid");
+    first.args(["--ctty", "--wait", env!("CARGO_BIN_EXE_skott")]);
+    let first_pty = openpty(
+        Some(&Winsize {
+            ws_row: TERMINAL_ROWS,
+            ws_col: TERMINAL_COLUMNS,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        }),
+        None,
+    )
+    .unwrap();
+    let mut first_master = File::from(first_pty.master);
+    let first_slave = File::from(first_pty.slave);
+    fcntl(&first_master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+    let mut first = first
+        .current_dir(&project_one)
+        .env("TERM", "xterm-256color")
+        .env("HOME", &user_home)
+        .env("XDG_CONFIG_HOME", &user_home)
+        .env("PATH", &path)
+        .env("SKOTT_LOG", "warn")
+        .arg("--config")
+        .arg(project_one.join("skott.toml"))
+        .arg("--no-logs")
+        .stdin(Stdio::from(first_slave.try_clone().unwrap()))
+        .stdout(Stdio::from(first_slave.try_clone().unwrap()))
+        .stderr(Stdio::from(first_slave))
+        .spawn()
+        .unwrap();
+
+    // Wait for the first TUI to become ready and drive its settings changes:
+    // Tab selects model b, Shift+Tab raises the effort, Ctrl+S cycles the
+    // theme. Each change persists immediately to the per-user store.
+    let mut output = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let mut bytes = [0; 32768];
+        match first_master.read(&mut bytes) {
+            Ok(count) => output.extend_from_slice(&bytes[..count]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("first TUI read: {error}"),
+        }
+        if visible_text(&output).contains("skottready") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "first TUI never became ready");
+        assert!(
+            first.try_wait().unwrap().is_none(),
+            "first TUI exited early: {}",
+            String::from_utf8_lossy(&output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Tab -> model b; Shift+Tab -> effort up from none to minimal; another
+    // Shift+Tab -> low; Ctrl+S -> theme cycle.
+    first_master.write_all(b"\t\x1b[Z\x1b[Z\x13").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let mut bytes = [0; 32768];
+        match first_master.read(&mut bytes) {
+            Ok(count) => output.extend_from_slice(&bytes[..count]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("first TUI read: {error}"),
+        }
+        if visible_text(&output).contains("model:b")
+            && visible_text(&output).contains("thinking:low")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "first TUI changes never rendered: {}",
+            String::from_utf8_lossy(&output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    first_master.write_all(b"\x11").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        if let Some(status) = first.try_wait().unwrap() {
+            assert!(status.success(), "first TUI exited with {status:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "first TUI did not quit promptly: {}",
+            String::from_utf8_lossy(&output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut bytes = [0; 32768];
+    while let Ok(count) = first_master.read(&mut bytes) {
+        if count == 0 {
+            break;
+        }
+        output.extend_from_slice(&bytes[..count]);
+    }
+
+    // The store now holds the retained settings: the selected model, the
+    // effort preference for agent a (the selected model was b, so the
+    // preference is keyed to b), and the cycled theme.
+    let retained = std::fs::read_to_string(&settings_path)
+        .expect("the per-user settings store must exist after the first run");
+    assert!(retained.contains("model"), "{retained}");
+    assert!(retained.contains("effort_by_model"), "{retained}");
+    assert!(retained.contains("theme"), "{retained}");
+
+    // Second invocation in project two — a different project and working
+    // directory, same user: the retained settings are restored automatically.
+    let mut second = Command::new("setsid");
+    second.args(["--ctty", "--wait", env!("CARGO_BIN_EXE_skott")]);
+    let second_pty = openpty(
+        Some(&Winsize {
+            ws_row: TERMINAL_ROWS,
+            ws_col: TERMINAL_COLUMNS,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        }),
+        None,
+    )
+    .unwrap();
+    let mut second_master = File::from(second_pty.master);
+    let second_slave = File::from(second_pty.slave);
+    fcntl(&second_master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+    let mut second = second
+        .current_dir(&project_two)
+        .env("TERM", "xterm-256color")
+        .env("HOME", &user_home)
+        .env("XDG_CONFIG_HOME", &user_home)
+        .env("PATH", &path)
+        .env("SKOTT_LOG", "warn")
+        .arg("--config")
+        .arg(project_two.join("skott.toml"))
+        .arg("--no-logs")
+        .stdin(Stdio::from(second_slave.try_clone().unwrap()))
+        .stdout(Stdio::from(second_slave.try_clone().unwrap()))
+        .stderr(Stdio::from(second_slave))
+        .spawn()
+        .unwrap();
+
+    // The second TUI restores the retained model selection (b) automatically
+    // — the header shows it selected without any explicit flag.
+    let mut output = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let mut bytes = [0; 32768];
+        match second_master.read(&mut bytes) {
+            Ok(count) => output.extend_from_slice(&bytes[..count]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("second TUI read: {error}"),
+        }
+        if visible_text(&output).contains("skottready") && visible_text(&output).contains("model:b")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second TUI never restored settings"
+        );
+        assert!(
+            second.try_wait().unwrap().is_none(),
+            "second TUI exited early: {}",
+            String::from_utf8_lossy(&output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    second_master.write_all(b"\x11").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        if let Some(status) = second.try_wait().unwrap() {
+            assert!(status.success(), "second TUI exited with {status:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second TUI did not quit promptly: {}",
+            String::from_utf8_lossy(&output)
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut bytes = [0; 32768];
+    while let Ok(count) = second_master.read(&mut bytes) {
+        if count == 0 {
+            break;
+        }
+        output.extend_from_slice(&bytes[..count]);
+    }
 }

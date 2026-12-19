@@ -381,6 +381,13 @@ pub struct App {
     pending_reasoning: BlockBuffer,
     /// The resolved configuration path, shown in the help overlay.
     pub config_path: Option<PathBuf>,
+    /// The per-user persistent settings file path, when the user's XDG
+    /// configuration directory is usable. Every user-facing change (theme,
+    /// reasoning/tool presentation state, selected model, thinking effort)
+    /// is written back here immediately, so the settings are retained across
+    /// projects, working directories, and invocations of Skott. `None` means
+    /// the store is unavailable and settings persist only within this run.
+    pub settings_path: Option<PathBuf>,
     /// Latest stats, when the loop has reported any.
     pub stats: Option<Stats>,
     /// Most recent `(elapsed_secs, context_tokens)` progress sample, used to
@@ -485,6 +492,7 @@ impl App {
             pending_text: BlockBuffer::new(),
             pending_reasoning: BlockBuffer::new(),
             config_path,
+            settings_path: crate::settings::Settings::path(),
             stats: None,
             last_growth: None,
             visibility: VisibilityMode::AutoCompact,
@@ -538,7 +546,12 @@ impl App {
             return;
         };
         match theme::file::load(&name, self.themes_dir.as_deref()) {
-            Ok(theme) => self.apply_theme(theme),
+            Ok(theme) => {
+                self.apply_theme(theme);
+                // The theme is a user-facing setting: retain it per user so
+                // the next invocation restores it.
+                self.persist_settings();
+            }
             Err(reason) => self.note(self.theme.err, &format!("theme `{name}`: {reason}")),
         }
     }
@@ -1021,6 +1034,8 @@ impl App {
         self.reasoning_override = Some(!collapse);
         self.clamp_scroll();
         self.follow();
+        // The presentation state is retained per user across invocations.
+        self.persist_settings();
     }
 
     /// Whether any reasoning region is currently collapsed in the presentation
@@ -1081,6 +1096,9 @@ impl App {
         }
         self.clamp_scroll();
         self.follow();
+        // The presentation state is a user-facing setting: retain it per user
+        // so the next invocation restores it.
+        self.persist_settings();
     }
 
     /// The transcript rows presented for display, applying the visibility mode
@@ -1256,6 +1274,8 @@ impl App {
                 self.tool_override = Some(!current);
                 self.clamp_scroll();
                 self.follow();
+                // The presentation state is retained per user across invocations.
+                self.persist_settings();
             }
             // A collapsed region is presented as its placeholder row, which
             // stands in for the region it collapsed. Clicking the placeholder
@@ -1273,6 +1293,8 @@ impl App {
                     self.tool_override = Some(!current);
                     self.clamp_scroll();
                     self.follow();
+                    // The presentation state is retained per user across invocations.
+                    self.persist_settings();
                 }
             }
             // A result region (tool result, final answer) is never collapsed or
@@ -1839,6 +1861,9 @@ impl App {
             }
         };
         self.model = Some(self.models[next].clone());
+        // Selecting an agent restores its retained preferred thinking effort
+        // automatically (the per-agent preference from the per-user store).
+        self.apply_retained_effort();
         self.note(
             self.theme.dim,
             &format!(
@@ -1846,6 +1871,39 @@ impl App {
                 self.model.as_deref().unwrap_or("?")
             ),
         );
+        self.persist_settings();
+    }
+
+    /// Applies the retained per-agent thinking effort for the currently
+    /// selected model, when the effort is locally selectable and the per-user
+    /// store holds a preference for it. Selecting the same agent again — in
+    /// this run or the next invocation — gets its preferred effort
+    /// automatically and reliably.
+    pub(super) fn apply_retained_effort(&mut self) {
+        if matches!(self.effort_mode, EffortMode::Observed(_)) {
+            return;
+        }
+        let Some(id) = self.model.as_deref() else {
+            return;
+        };
+        let Some(path) = self.settings_path.as_deref() else {
+            return;
+        };
+        if let Ok(retained) = crate::settings::Settings::load(path)
+            && let Some(effort) = retained.effort_for(id)
+            && effort != self.effort
+        {
+            self.effort = effort;
+            self.effort_selection = EFFORTS.iter().position(|e| *e == effort).unwrap_or(3);
+            self.note(
+                self.theme.dim,
+                &format!(
+                    "thinking effort → {} (retained preference for {})",
+                    effort.as_str(),
+                    id
+                ),
+            );
+        }
     }
 
     /// Cycles the thinking effort through the valid enum values (Shift+Tab).
@@ -1874,6 +1932,9 @@ impl App {
                 self.effort.as_str()
             ),
         );
+        // The effort is a per-user setting, retained per agent (model id):
+        // selecting this agent again next time restores its preferred effort.
+        self.persist_settings();
     }
 
     /// Flushes accumulated streamed text into the transcript. Whatever remains
@@ -2580,10 +2641,14 @@ impl App {
             KeyCode::Enter => {
                 if let Some(model) = self.models.get(self.model_selection).cloned() {
                     self.model = Some(model.clone());
+                    // Selecting an agent restores its retained preferred
+                    // thinking effort automatically.
+                    self.apply_retained_effort();
                     self.note(
                         self.theme.accent,
                         &format!("model changed to {model}; applies to the next idle task"),
                     );
+                    self.persist_settings();
                 }
                 self.overlay = Overlay::Menu;
                 KeyAction::Idle
@@ -2621,6 +2686,8 @@ impl App {
                             effort.as_str()
                         ),
                     );
+                    // The effort is retained per agent (model id) per user.
+                    self.persist_settings();
                 }
                 self.overlay = Overlay::Menu;
                 KeyAction::Idle
@@ -2783,6 +2850,74 @@ impl App {
     /// durable worker log the same directory.
     pub fn set_log_dir(&mut self, dir: PathBuf) {
         self.log_dir = Some(dir);
+    }
+
+    /// Sets the explicit settings file location (the `--settings` override),
+    /// overriding the per-user default store. Persistence is silent: the
+    /// location only decides where the retained settings live.
+    pub fn set_settings_path(&mut self, path: PathBuf) {
+        self.settings_path = Some(path);
+    }
+
+    /// Writes the current user-facing settings to the per-user persistent
+    /// store, so they are retained across projects, working directories,
+    /// attempts, prompts, sessions, and invocations of Skott. A write failure
+    /// is reported in the transcript but never aborts the session: persistence
+    /// is a convenience, never a blocker. Embedding hosts call this
+    /// explicitly (the store is per user and shared); the standalone TUI's
+    /// live loop persists every change automatically.
+    pub fn persist_settings(&mut self) {
+        let Some(path) = self.settings_path.clone() else {
+            return;
+        };
+        // The per-agent effort preference is keyed by the selected model id;
+        // with no model selected there is no agent to key it to, so the map
+        // stays empty rather than recording an unnamed preference.
+        let effort_by_model = self
+            .model
+            .as_ref()
+            .map(|id| std::collections::BTreeMap::from([(id.clone(), self.effort)]))
+            .unwrap_or_default();
+        let settings = crate::settings::Settings {
+            theme: Some(self.theme.name.clone()),
+            show_reasoning: self.reasoning_override,
+            show_tool_output: self.tool_override,
+            model: self.model.clone(),
+            effort_by_model,
+        };
+        match settings.save(&path) {
+            Ok(()) => {}
+            Err(error) => self.note(
+                self.theme.err,
+                &format!("settings could not be retained: {}", error.describe()),
+            ),
+        }
+    }
+
+    /// Restores the retained per-user settings into the app at startup, for
+    /// every setting that no explicit invocation override set. The store is
+    /// per user: settings survive across projects, working directories, and
+    /// invocations. A missing or unreadable store leaves the defaults in
+    /// place (never fatal); an invalid theme name falls through to the
+    /// already-applied theme rather than blocking the run.
+    pub fn restore_settings(&mut self, retained: &crate::settings::Settings) {
+        if let Some(name) = &retained.theme
+            && let Some(theme) = crate::tui::theme::Theme::by_name(name)
+            && theme.name != self.theme.name
+        {
+            self.apply_theme(theme);
+        }
+        self.reasoning_override = retained.show_reasoning;
+        self.tool_override = retained.show_tool_output;
+        if self.model.is_none()
+            && let Some(id) = &retained.model
+            && self.models.iter().any(|available| available == id)
+        {
+            self.model = Some(id.clone());
+            self.model_discovery_pending = false;
+        }
+        self.clamp_scroll();
+        self.follow();
     }
 
     fn handle_help_key(&mut self, key: KeyEvent) -> bool {
@@ -3250,7 +3385,9 @@ mod tests {
     }
 
     fn app() -> App {
-        App::new(
+        // Test fixtures never touch the real per-user settings store, so the
+        // store cannot leak host state into tests (deterministic fixtures).
+        let mut app = App::new(
             &models(),
             Some("local"),
             ReasoningEffort::Medium,
@@ -3258,7 +3395,9 @@ mod tests {
             40,
             24,
             Theme::dark(),
-        )
+        );
+        app.settings_path = None;
+        app
     }
 
     /// An app with the startup welcome note cleared, so markdown-rendering
@@ -3270,7 +3409,8 @@ mod tests {
     }
 
     fn app_at(width: u16) -> App {
-        App::new(
+        // Test fixtures never touch the real per-user settings store.
+        let mut app = App::new(
             &models(),
             Some("local"),
             ReasoningEffort::Medium,
@@ -3278,7 +3418,9 @@ mod tests {
             width,
             24,
             Theme::dark(),
-        )
+        );
+        app.settings_path = None;
+        app
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {

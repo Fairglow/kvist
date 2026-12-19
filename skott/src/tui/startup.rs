@@ -117,6 +117,7 @@ mod tests {
             24,
             super::super::Theme::default(),
         );
+        app.settings_path = None;
         let started = Instant::now();
         assert!(job.poll().is_none());
         app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
@@ -170,6 +171,7 @@ mod tests {
             24,
             super::super::Theme::default(),
         );
+        app.settings_path = None;
         app.model_discovery_pending = true;
         app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
@@ -199,6 +201,7 @@ mod tests {
             24,
             super::super::Theme::default(),
         );
+        app.settings_path = None;
         let text = "x".repeat(1_048_577);
         app.stage_initial_prompt(text.clone());
         assert!(app.take_pending_prompt().is_none());
@@ -219,6 +222,7 @@ mod tests {
             24,
             super::super::Theme::default(),
         );
+        app.settings_path = None;
         for status in ["thinking", "done", "cancelled", "error"] {
             app.status = status.into();
             update_status(&mut app, true, false, true);

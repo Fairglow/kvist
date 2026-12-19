@@ -383,7 +383,7 @@ impl Default for EmbeddedSkott {
 impl EmbeddedSkott {
     /// Creates an idle embedded Skott with no active session.
     pub fn new() -> Self {
-        let app = SkottApp::new(
+        let mut app = SkottApp::new(
             &[],
             None,
             sav::ReasoningEffort::Medium,
@@ -392,6 +392,9 @@ impl EmbeddedSkott {
             24,
             skott::tui::Theme::dark(),
         );
+        // The embedded Skott never touches the real per-user settings store
+        // silently; the embedding host persists explicitly when it wants to.
+        app.settings_path = None;
         Self {
             handle: None,
             receiver: None,
@@ -470,7 +473,7 @@ impl EmbeddedSkott {
             true,
         )
         .map_err(skott_error)?;
-        let app = SkottApp::new(
+        let mut app = SkottApp::new(
             std::slice::from_ref(&model.id),
             Some(&model.id),
             effort,
@@ -479,6 +482,9 @@ impl EmbeddedSkott {
             24,
             skott::tui::Theme::dark(),
         );
+        // The embedded Skott never touches the real per-user settings store
+        // silently; the embedding host persists explicitly when it wants to.
+        app.settings_path = None;
         Ok(Self {
             handle: Some(handle),
             receiver: Some(receiver),

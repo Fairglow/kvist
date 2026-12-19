@@ -82,6 +82,12 @@ pub struct Overrides {
     /// `theme` key. `None` falls back to the configured (or default dark)
     /// theme.
     pub theme: Option<Theme>,
+    /// An explicit settings file location overriding the per-user default
+    /// (`--settings`). `None` uses the per-user store. The override exists
+    /// for scenarios that need an isolated or relocated store (unattended
+    /// runs, tests); the default remains per user across projects and
+    /// working directories.
+    pub settings_path: Option<PathBuf>,
 }
 
 /// Runs the interactive UI to completion and returns the process exit code.
@@ -176,17 +182,46 @@ pub fn run_with_controls(
         .max_results
         .map(|n| Arc::new(run::ResultBudget::new(n)));
 
+    // Load the retained per-user settings once, so startup precedence is
+    // explicit CLI override, then retained settings, then configuration
+    // defaults, then built-in defaults. The store is per user: settings are
+    // retained across projects, working directories, and invocations. A
+    // missing or unreadable store leaves the defaults in place (never fatal):
+    // broken settings can never block a run.
+    let retained = match overrides
+        .settings_path
+        .clone()
+        .or_else(crate::settings::Settings::path)
+    {
+        Some(path) => match crate::settings::Settings::load(&path) {
+            Ok(retained) => retained,
+            Err(error) => {
+                blad::diagnostic!("{}", crate::error::terminal_text(&error.describe()));
+                crate::settings::Settings::default()
+            }
+        },
+        None => crate::settings::Settings::default(),
+    };
     let (width, height) = size().unwrap_or((100, 30));
     let model_ids: Vec<String> = config.selection_ids().map(str::to_owned).collect();
-    let theme = overrides
-        .theme
-        .clone()
-        .unwrap_or_else(|| config.theme.clone());
     let themes_dir = overrides
         .config_path
         .as_deref()
         .and_then(theme_files::themes_dir_for_config)
         .or_else(theme_files::bundled_themes_dir);
+    // The theme precedence: the --theme flag, then the retained per-user
+    // setting (resolved through the themes directory so a custom theme is
+    // selectable by name), then the configuration's theme key.
+    let theme = overrides
+        .theme
+        .clone()
+        .or_else(|| {
+            retained
+                .theme
+                .as_deref()
+                .and_then(|name| theme_files::load(name, themes_dir.as_deref()).ok())
+        })
+        .unwrap_or_else(|| config.theme.clone());
     let mut app = App::new(
         &model_ids,
         overrides.model.as_deref(),
@@ -196,7 +231,21 @@ pub fn run_with_controls(
         height,
         theme,
     );
+    // Restore the retained per-user presentation settings (show/hide state of
+    // reasoning and tool output) and the last selected model, for everything
+    // no explicit invocation override set.
+    app.restore_settings(&retained);
+    // The per-agent thinking effort: with no explicit --effort, the retained
+    // preference for the selected agent applies automatically.
+    if overrides.effort.is_none() {
+        app.apply_retained_effort();
+    }
     app.set_theme_catalog(themes_dir);
+    // An explicit settings location (--settings) overrides the per-user
+    // default store, so persistence follows the chosen location.
+    if let Some(path) = overrides.settings_path.clone() {
+        app.set_settings_path(path);
+    }
     app.model_discovery_pending = overrides.model.is_none();
     // Point the history overlay at the same directory the worker logs to, so
     // "Session history" lists the transcripts this run contributes to.
@@ -348,6 +397,10 @@ fn apply_selection(app: &mut App, selection: crate::config::Select) {
         "Model: {label} ({state})"
     )));
     app.model = id;
+    // A discovered selection restores the agent's retained per-agent effort
+    // preference automatically, and persists the selection per user.
+    app.apply_retained_effort();
+    app.persist_settings();
 }
 
 /// Builds session workers for the selected model and effort. Each worker owns
@@ -757,6 +810,10 @@ fn run_ui<M: std::io::Write>(
                 .transpose()?
                 .unwrap_or(false)
         {
+            // Persist the final settings state before leaving, so the next
+            // invocation of Skott — in any project or working directory —
+            // restores everything the user selected during this run.
+            app.persist_settings();
             break;
         }
 
@@ -940,6 +997,10 @@ fn run_ui<M: std::io::Write>(
                             *bootstrap = None;
                             pending_submit.clear();
                             replay_attempts = 0;
+                            // Retain the current settings for the fresh
+                            // session: every setting survives across
+                            // attempts, prompts, and sessions.
+                            app.persist_settings();
                             start_requested = true;
                         }
                         KeyAction::Quit => {

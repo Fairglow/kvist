@@ -346,6 +346,12 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("    the --theme flag overrides it for one run."),
         Line::from("    Reuse agents declared in Kvist's kvist.toml:"),
         Line::from("    skott --import-kvist  (prints [[models]] to paste)."),
+        Line::from("    Settings are retained per user (theme, show/hide state"),
+        Line::from("    of thinking and tool output, selected model, and the"),
+        Line::from("    preferred thinking effort per agent) across projects,"),
+        Line::from("    working directories, attempts, prompts, sessions, and"),
+        Line::from("    invocations of Skott; an explicit flag overrides them"),
+        Line::from("    for one run."),
         Line::from(config_hint),
         Line::from(""),
         Line::from("  The stats bar shows: the one consolidated speed figure"),
@@ -967,7 +973,8 @@ mod tests {
     }
 
     fn new_app(width: u16, height: u16) -> App {
-        App::new(
+        // Test fixtures never touch the real per-user settings store.
+        let mut app = App::new(
             &["local".to_owned()],
             Some("local"),
             ReasoningEffort::Medium,
@@ -975,7 +982,9 @@ mod tests {
             width,
             height,
             Theme::dark(),
-        )
+        );
+        app.settings_path = None;
+        app
     }
 
     #[test]
@@ -1308,6 +1317,7 @@ mod tests {
             20,
             Theme::dark(),
         );
+        app.settings_path = None;
         app.editor.insert_str("hello world");
         let mut backend = draw(&app);
         let text = buffer_text(&backend);
@@ -1343,6 +1353,7 @@ mod tests {
             52,
             Theme::dark(),
         );
+        app.settings_path = None;
         app.on_key(crossterm::event::KeyEvent::new(
             KeyCode::Char('h'),
             crossterm::event::KeyModifiers::CONTROL,
@@ -1378,6 +1389,7 @@ mod tests {
             20,
             Theme::dark(),
         );
+        app.settings_path = None;
         app.on_key(crossterm::event::KeyEvent::new(
             KeyCode::Char('h'),
             crossterm::event::KeyModifiers::CONTROL,
@@ -1485,6 +1497,7 @@ mod tests {
             24,
             Theme::dark(),
         );
+        app.settings_path = None;
         for turn in 0..8 {
             app.push_event(Event::Reasoning(format!(
                 "turn {turn} reasoning line 1\nturn {turn} reasoning line 2\nturn {turn} reasoning line 3\nturn {turn} reasoning line 4\n"

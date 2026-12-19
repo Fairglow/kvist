@@ -241,6 +241,7 @@ fn run() -> skott::Result<ExitCode> {
         cwd: cli.cwd.clone(),
         profile,
         log_dir: cli.log_dir.clone(),
+        settings_path: cli.settings.clone(),
         context_limit: cli.context_limit,
         response_reserve: cli.response_reserve,
         disable_generation_loop_detection: cli.disable_generation_loop_detection,

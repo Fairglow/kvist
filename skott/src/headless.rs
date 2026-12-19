@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-use sav::CancellationToken;
+use sav::{CancellationToken, ReasoningEffort};
 use serde::Serialize;
 use serde_json::json;
 
@@ -138,6 +138,34 @@ pub(crate) fn workspace_state_directory(log_dir: Option<&Path>, workdir: &Path) 
     )
 }
 
+/// Resolves the thinking effort for one headless run: the explicit override,
+/// then the retained per-agent preference from the settings store (the
+/// explicit `--settings` location when supplied, else the per-user store, so
+/// selecting the same agent again retains its preferred effort), then the
+/// configuration default. The store is per user and shared across projects and
+/// working directories; a missing or unreadable store leaves the fall-through
+/// in place (never fatal).
+fn retained_effort(
+    settings_path: Option<&Path>,
+    model_id: Option<&str>,
+    overrides_effort: Option<ReasoningEffort>,
+    config_default: ReasoningEffort,
+) -> ReasoningEffort {
+    if let Some(effort) = overrides_effort {
+        return effort;
+    }
+    if let Some(id) = model_id
+        && let Some(path) = settings_path
+            .map(PathBuf::from)
+            .or_else(crate::settings::Settings::path)
+        && let Ok(retained) = crate::settings::Settings::load(&path)
+        && let Some(effort) = retained.effort_for(id)
+    {
+        return effort;
+    }
+    config_default
+}
+
 /// Executes one prompt with mandatory private recording and explicit execution scope.
 ///
 /// JSON writes ordered version-one NDJSON; plain mode writes only a successful
@@ -185,7 +213,12 @@ pub fn run_with_controls(
                         .into(),
             });
         }
-        let effort = overrides.effort.unwrap_or(config.default_thinking_effort);
+        let effort = retained_effort(
+            overrides.settings_path.as_deref(),
+            Some(id),
+            overrides.effort,
+            config.default_thinking_effort,
+        );
         let agent = crate::external::Session::new(id, &config, &overrides, effort)?;
         let sink = OutputSink {
             output: Mutex::new(Output {
@@ -370,7 +403,12 @@ pub fn run_with_controls(
         });
     let mut session = AgentSession::new(
         model.clone(),
-        overrides.effort.unwrap_or(config.default_thinking_effort),
+        retained_effort(
+            overrides.settings_path.as_deref(),
+            Some(&model.id),
+            overrides.effort,
+            config.default_thinking_effort,
+        ),
         definitions,
         if host {
             crate::run::host_system_prompt(&config.tool_policy.write_root, &workdir)

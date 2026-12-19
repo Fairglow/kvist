@@ -113,6 +113,14 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub log_dir: Option<PathBuf>,
 
+    /// An explicit settings file location, overriding the per-user store
+    /// (`$XDG_CONFIG_HOME/skott/settings.toml`). The default store is per
+    /// user and persists across projects and working directories; this
+    /// override exists for scenarios needing an isolated or relocated
+    /// settings store.
+    #[arg(long, value_name = "PATH")]
+    pub settings: Option<PathBuf>,
+
     /// Context hint in tokens if the provider does not advertise serving capacity.
     #[arg(long, value_name = "TOKENS")]
     pub context_limit: Option<usize>,

@@ -21,6 +21,9 @@ pub(super) fn idle_app() -> App {
         24,
         skott::tui::Theme::dark(),
     );
+    // The embedded view never touches the real per-user settings store
+    // silently; the embedding host persists explicitly when it wants to.
+    app.settings_path = None;
     app.execution_scope = skott::session_log::ExecutionScope::SandboxedWorkspace;
     app
 }
@@ -487,6 +490,9 @@ impl Workspace {
                     app.height,
                     config.theme,
                 );
+                // The embedded view never touches the real per-user settings
+                // store silently.
+                app.settings_path = None;
                 app.editor.insert_str(draft);
                 app.execution_scope = skott::session_log::ExecutionScope::SandboxedWorkspace;
                 app.set_theme_catalog(themes_dir);

@@ -41,6 +41,7 @@ pub mod sandbox;
 pub mod session;
 pub mod session_log;
 pub mod session_transcript;
+pub mod settings;
 pub mod toolchain;
 pub mod tools;
 pub mod transcript_writer;
@@ -76,6 +77,7 @@ pub use session::{
     Skott, StopReason, Submission, SubmissionKind, ToolExecutor, ToolFailure, ToolFailureCategory,
 };
 pub use session_log::{DEFAULT_LOG_DIR, SessionLog};
+pub use settings::Settings;
 pub use toolchain::{ProfileSetting, ToolProfile, ToolchainProbe};
 pub use tools::{ExecContext, RenderedTool, ToolRegistry, describe_tool_call};
 
