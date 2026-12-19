@@ -70,6 +70,17 @@ pub(super) struct LiveProgress<'a> {
     pub(super) rollovers: u64,
 }
 
+/// The one stable speed figure the progress events carry: session-wide
+/// generation throughput over decode time — cumulative output tokens divided
+/// by the combined decode seconds of every turn so far, prompt tokens and
+/// inter-turn gaps excluded. Both the live (streaming) emitter and the
+/// post-turn emitter report this same figure, so the stats bar's `t/s`
+/// column never changes basis between reasoning, streaming, and tool-call
+/// phases: one consolidated metric, not two toggling ones.
+pub(super) fn session_generation_rate(cumulative_output: u64, decode_seconds: f64) -> f64 {
+    token_rate(cumulative_output, decode_seconds)
+}
+
 /// Provider-specific progress metadata normalized for native frontends.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct ProgressTelemetry {
@@ -190,11 +201,14 @@ pub(super) fn emit_live_progress<S: EventSink>(
         .as_secs_f64()
         .max(1e-9);
     let total_tokens = progress.cumulative_total.saturating_add(output_tokens);
-    // Whole-session average over decode time: output tokens from earlier
-    // turns plus this turn's estimate, over the decode seconds from earlier
-    // turns plus this turn's, on the same basis as the post-turn average.
+    // The one consolidated speed figure: session-wide generation throughput
+    // over decode time — output tokens from earlier turns plus this turn's
+    // estimate, over the decode seconds from earlier turns plus this turn's.
+    // The same basis as the post-turn figure, so `t/s` never changes basis
+    // between streaming and a completed turn.
     let cumulative_output = progress.cumulative_output.saturating_add(output_tokens);
     let cumulative_decode = progress.decode_seconds + prior_attempt_secs + generation_secs;
+    let speed = session_generation_rate(cumulative_output, cumulative_decode);
     let context_tokens = progress
         .session
         .estimate_context_tokens(progress.tool_defs)
@@ -208,8 +222,8 @@ pub(super) fn emit_live_progress<S: EventSink>(
         context_utilization: progress.context.utilization(context_tokens),
         compaction_progress: progress.context.compaction_progress(context_tokens),
         compactions: progress.context.compactions(),
-        generation_tokens_per_sec: token_rate(output_tokens, generation_secs),
-        average_tokens_per_sec: token_rate(cumulative_output, cumulative_decode),
+        generation_tokens_per_sec: speed,
+        average_tokens_per_sec: speed,
         total_tokens,
         elapsed_secs: elapsed,
         telemetry: ProgressTelemetry {

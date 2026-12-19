@@ -1325,12 +1325,14 @@ impl App {
     /// shifting text reads as flicker. The layout follows the conventions of
     /// `llama-server`'s per-prompt metrics:
     ///
-    /// `⚡      52 t/s · avg   1.02k t/s · ctx ▇▇▇▇▇▇▇░ +87% 14.2k/16.4k · 123.4k tok · 3:46`
+    /// `⚡      52 t/s · ctx ▇▇▇▇▇▇▇░ +87% 14.2k/16.4k · 123.4k tok · 3:46`
     ///
-    /// `t/s` is the output-only generation speed (prompt processing, tool
-    /// execution, and think time excluded) — the figure comparable to what
-    /// `llama-server` reports; `avg` is the session-wide throughput (cumulative
-    /// provider tokens over wall clock); `ctx` is the live context utilization;
+    /// `t/s` is the one consolidated speed figure: session-wide generation
+    /// throughput over decode time (prompt processing, tool execution, and
+    /// think time excluded) — comparable to what `llama-server` reports and
+    /// stable across the whole session, never changing basis between
+    /// reasoning, streaming, and tool-call phases; `ctx` is the live context
+    /// utilization;
     /// the `tok` figure is cumulative provider processing (input + output)
     /// since the prompt started; the trailing figure is elapsed time. The
     /// compaction field appears only while the live context is past the
@@ -1418,10 +1420,11 @@ impl App {
         let Some(stats) = self.stats else {
             return String::new();
         };
-        // The generation speed, with a `~` marker while it is the streamed
-        // output estimate and a `?` when the provider reports no usage at all.
-        // Both the estimate and the provider figure pad to the same width so the
-        // "t/s" label stays in one column across the transition.
+        // The one consolidated speed figure, with a `~` marker while it is the
+        // streamed output estimate and a `?` when the provider reports no usage
+        // at all. Every figure pads to the same width so the "t/s" label stays
+        // in one column across the transition; the column never changes basis
+        // between phases, so the figures do not jump around.
         let speed = match (stats.token_accounting, stats.generation_tokens_per_sec) {
             (_, Some(rate)) if stats.telemetry.generation_provider => {
                 format!("{:>6}", format_number(rate))
@@ -1434,11 +1437,6 @@ impl App {
                 format!("{:>6}", format_number(rate))
             }
             (_, None) => "      —".to_owned(),
-        };
-        let average = if stats.average_tokens_per_sec > 0.0 {
-            format!("{:>5}", format_number(stats.average_tokens_per_sec))
-        } else {
-            "    —".into()
         };
         let limit = format_number(stats.context_limit as f64);
         let current = format_number(stats.context_tokens as f64);
@@ -1464,10 +1462,8 @@ impl App {
             )
         };
         let speed = if compact { speed.trim() } else { &speed };
-        let average = if compact { average.trim() } else { &average };
         let mut parts = vec![
             format!("⚡ {speed} t/s"),
-            format!("avg {average} t/s"),
             context,
             format!("compactions {}", stats.compactions),
         ];
@@ -4607,14 +4603,17 @@ table_sep = { fg = "gray" }
             compaction_progress: 0.0,
             telemetry: Default::default(),
             compactions: 0,
-            generation_tokens_per_sec: 42.0,
+            // The one consolidated figure: the same value on both fields,
+            // as real events carry it.
+            generation_tokens_per_sec: 95.0,
             average_tokens_per_sec: 95.0,
             total_tokens: 512,
             elapsed_secs: 225.5,
         });
         let line = app.stats_line();
-        assert!(line.contains("42 t/s"));
+        // One consolidated speed column: the single figure, no avg column.
         assert!(line.contains("95 t/s"));
+        assert!(!line.contains("avg"));
         assert!(line.contains("8.19k"));
         assert!(line.contains("512 tok"));
         assert!(line.contains("3:46"));
@@ -4713,7 +4712,7 @@ table_sep = { fg = "gray" }
         push(&mut app, 9000, 350.0, 1500.0, 123456);
         let second = app.stats_line();
         // Each field keeps its position: the offset of the "ctx" column is
-        // identical in both frames (the speed and avg fields are fixed-width),
+        // identical in both frames (the speed field is fixed-width),
         // and the row is a single line.
         let cut = |line: &str| line.find("ctx").expect("ctx field");
         assert_eq!(cut(&first), cut(&second));
@@ -4721,7 +4720,10 @@ table_sep = { fg = "gray" }
         assert_eq!(second.lines().count(), 1);
         // Human-readable units appear for large counts (trailing zeros trimmed).
         assert!(second.contains("123.5k tok"));
-        assert!(second.contains("1.5k t/s"));
+        // The one consolidated speed column, fixed-width across magnitudes:
+        // the displayed figure is the single rate field (350 here).
+        assert!(second.contains("350 t/s"));
+        assert!(!second.contains("avg"));
         assert!(second.contains("9k/32.77k"));
     }
 

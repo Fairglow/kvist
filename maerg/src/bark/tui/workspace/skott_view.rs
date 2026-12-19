@@ -397,13 +397,18 @@ impl TaskView {
             s.timed_output = s.timed_output.saturating_add(output);
             s.decode_secs += seconds;
         }
-        let rate = if seconds > 0.0 {
-            output as f64 / seconds
+        let live_seconds = if streaming_output > 0 { seconds } else { 0.0 };
+        let total_seconds = s.decode_secs + live_seconds;
+        // The one consolidated speed figure: session-wide generation
+        // throughput over combined decode time (timed outputs plus the
+        // current streaming estimate), the same basis as the standalone
+        // Skott TUI, so `t/s` never changes basis between turns.
+        let consolidated_output = s.timed_output.saturating_add(streaming_output);
+        let speed = if total_seconds > 0.0 {
+            consolidated_output as f64 / total_seconds
         } else {
             0.0
         };
-        let live_seconds = if streaming_output > 0 { seconds } else { 0.0 };
-        let total_seconds = s.decode_secs + live_seconds;
         let context = s.context.saturating_add(streaming_output as usize);
         self.app.push_event(Event::Progress {
             token_accounting: if streaming_output > 0 {
@@ -426,12 +431,8 @@ impl TaskView {
             compaction_progress: 0.0,
             compactions: s.compactions,
             elapsed_secs: s.started.elapsed().as_secs_f64(),
-            generation_tokens_per_sec: rate,
-            average_tokens_per_sec: if total_seconds > 0.0 {
-                s.timed_output.saturating_add(streaming_output) as f64 / total_seconds
-            } else {
-                0.0
-            },
+            generation_tokens_per_sec: speed,
+            average_tokens_per_sec: speed,
             telemetry: ProgressTelemetry {
                 context_observed: usage.is_some(),
                 capacity_source: s.capacity_source,

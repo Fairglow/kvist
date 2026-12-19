@@ -1525,11 +1525,12 @@ impl NativeRuntime {
         started_at: Instant,
         generation_seconds: f64,
     ) -> Result<()> {
-        // Whole-session average over decode time: output tokens from every
-        // turn so far over their combined decode seconds, on the same basis as
-        // the live `t/s`, so the two are comparable (prompt tokens and
-        // inter-turn gaps excluded).
-        let average = token_rate(usage.output, generation_seconds);
+        // The one consolidated speed figure: session-wide generation
+        // throughput over decode time — output tokens from every turn so far
+        // over their combined decode seconds (prompt tokens and inter-turn
+        // gaps excluded). The same basis as the live streaming figure, so
+        // `t/s` never changes basis between tool-call and reasoning phases.
+        let speed = token_rate(usage.output, generation_seconds);
         let context_tokens = if usage.telemetry.context_observed {
             usage.context_tokens
         } else {
@@ -1544,12 +1545,8 @@ impl NativeRuntime {
             context_utilization: context.utilization(context_tokens),
             compaction_progress: context.compaction_progress(context_tokens),
             compactions: context.compactions(),
-            generation_tokens_per_sec: if usage.telemetry.generation_provider {
-                usage.generation_rate
-            } else {
-                average
-            },
-            average_tokens_per_sec: average,
+            generation_tokens_per_sec: speed,
+            average_tokens_per_sec: speed,
             total_tokens: usage.total,
             elapsed_secs: started_at.elapsed().as_secs_f64().max(1e-9),
             telemetry: super::session::ProgressTelemetry {

@@ -144,7 +144,7 @@ pub fn render_in(f: &mut ratatui::Frame, app: &App, area: Rect, cursor: bool) {
 fn render_stats(f: &mut ratatui::Frame, app: &App, area: Rect) {
     let stats_text = app.stats_line_for_width(usize::from(area.width));
     let text = if stats_text.is_empty() {
-        " ⚡      — t/s   ·   avg    — t/s   ·   ctx 0% —/—   ·   compactions 0".to_owned()
+        " ⚡      — t/s   ·   ctx 0% —/—   ·   compactions 0".to_owned()
     } else {
         stats_text
     };
@@ -348,9 +348,10 @@ fn render_help(f: &mut ratatui::Frame, app: &App, area: Rect) {
         Line::from("    skott --import-kvist  (prints [[models]] to paste)."),
         Line::from(config_hint),
         Line::from(""),
-        Line::from("  The stats bar shows: generation speed (t/s, output-only, like"),
-        Line::from("  llama-server's), avg (session throughput incl. prompt and"),
-        Line::from("  tool time), ctx (context utilization of the model window),"),
+        Line::from("  The stats bar shows: the one consolidated speed figure"),
+        Line::from("  (t/s, session-wide generation throughput over decode"),
+        Line::from("  time, like llama-server's, stable across the whole"),
+        Line::from("  session), ctx (context utilization of the model window),"),
         Line::from("  compactions (successful reductions in this conversation),"),
         Line::from("  cumulative processed tokens, and elapsed time. The"),
         Line::from("  compaction field appears only while the live context is"),
@@ -1004,7 +1005,7 @@ mod tests {
         let stats_row = text.lines().nth(1).expect("stats row");
         assert!(
             stats_row.contains("62 t/s")
-                && stats_row.contains("214 t/s")
+                && !stats_row.contains("avg")
                 && stats_row.contains("81.92k")
                 && stats_row.contains("compactions 0")
                 && stats_row.contains("45.2k tok"),
@@ -1023,7 +1024,6 @@ mod tests {
         let stats_row = text.lines().nth(1).expect("stats row");
         assert!(
             stats_row.contains("t/s")
-                && stats_row.contains("avg")
                 && stats_row.contains("ctx")
                 && !stats_row.contains("compaction "),
             "placeholder:\n{stats_row:?}"

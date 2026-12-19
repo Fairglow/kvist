@@ -139,7 +139,9 @@ fn live_progress_keeps_input_output_and_total_cumulative() {
         panic!("expected progress")
     };
     assert_eq!((input_tokens, output_tokens, total_tokens), (100, 22, 122));
-    assert_eq!(generation_tokens_per_sec, 2.0);
+    // The one consolidated figure: cumulative output (22) over combined
+    // decode time (2.0 + 1.0) on both fields, so t/s never changes basis.
+    assert_eq!(generation_tokens_per_sec, 22.0 / 3.0);
     assert!((average_tokens_per_sec - 22.0 / 3.0).abs() < 1e-9);
     assert_eq!(elapsed_secs, 5.0);
 }
@@ -397,6 +399,13 @@ impl ModelTransport for OverflowTransport {
             0 => {
                 let mut turn = answer();
                 turn.finish_reason = FinishReason::ToolCalls;
+                // Explicit usage so the consolidated session-wide rate is
+                // exactly computable; no estimated output enters it.
+                turn.usage = Some(ModelUsage {
+                    input_tokens: 20,
+                    output_tokens: 8,
+                    total_tokens: 28,
+                });
                 turn.tool_intents.push(ToolIntent {
                     id: "observe-once".into(),
                     provider_id: None,
@@ -502,7 +511,9 @@ fn context_rejection_rolls_over_without_replay_or_false_completion() {
                 Event::Progress {
                     context_tokens: 52,
                     context_limit: 16384,
-                    generation_tokens_per_sec: 40.0,
+                    // The one consolidated figure: cumulative output (28)
+                    // over combined decode seconds (0.5).
+                    generation_tokens_per_sec: 56.0,
                     telemetry: crate::runtime::ProgressTelemetry {
                         rollovers: 1,
                         generation_provider: true,

@@ -1174,6 +1174,8 @@ pub(crate) mod tests {
         ] {
             assert!(line.contains(value), "{line}");
         }
+        // The one consolidated speed column: the single figure, no avg column.
+        assert!(!line.contains("avg"), "{line}");
     }
 
     #[test]
