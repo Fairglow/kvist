@@ -20,6 +20,12 @@ pub enum RefinementReferral {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KvistError {
+    /// Forma proposal lifecycle or governance violation (Exit Code 5).
+    #[error("forma governance violation: {reason}")]
+    FormaViolation {
+        /// Actionable explanation of the violated Forma rule.
+        reason: String,
+    },
     /// Artifact recovery could not safely plan or retain an operation.
     #[error("artifact recovery failed: {reason}")]
     RepairFailed {
@@ -953,6 +959,7 @@ impl KvistError {
     /// Returns the process exit status associated with this error.
     pub fn exit_code(&self) -> u8 {
         match self {
+            Self::FormaViolation { .. } => 5,
             Self::ArgumentParsing(error) => error.exit_code() as u8,
             Self::JsonResponse { source, .. } => source.exit_code(),
             _ => 1,

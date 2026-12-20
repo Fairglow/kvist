@@ -1,10 +1,3 @@
----
-proposal_id: RFC-0004
-revision: 1
-status: accepted
-target_component: maerg
----
-
 # Blad as the shared output renderer
 
 The operator directed Kvist to use Blad for human output across components.

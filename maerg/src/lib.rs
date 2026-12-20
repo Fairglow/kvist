@@ -26,6 +26,7 @@ pub mod discovery;
 mod error;
 pub(crate) mod file_io;
 mod filesystem;
+pub mod forma;
 pub mod help;
 pub mod import;
 pub mod init;

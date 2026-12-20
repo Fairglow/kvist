@@ -588,6 +588,12 @@ pub enum Command {
         #[command(subcommand)]
         command: ComponentCommand,
     },
+    /// Manage Forma architectural proposals in `.kvist/proposals/RFC-XXXX/`.
+    Proposal {
+        /// Forma proposal lifecycle operation to execute.
+        #[command(subcommand)]
+        command: ProposalCommand,
+    },
     /// Manage AI agent model profiles and role assignments.
     Agent {
         /// Agent setup/management operation to execute.
@@ -649,6 +655,200 @@ impl From<SupportedShell> for clap_complete::Shell {
             SupportedShell::Powershell => Self::PowerShell,
         }
     }
+}
+
+/// Forma proposal lifecycle operations.
+#[derive(Debug, Subcommand)]
+pub enum ProposalCommand {
+    /// Create a new Forma draft proposal under `.kvist/proposals/RFC-XXXX/`.
+    New {
+        /// Proposal title.
+        #[arg(value_name = "TITLE")]
+        title: String,
+        /// Proposal classification.
+        #[arg(long, value_enum, default_value_t = crate::forma::ProposalKind::DirectionChange)]
+        kind: crate::forma::ProposalKind,
+        /// Target component path(s); repeat for multi-component proposals.
+        #[arg(long = "target", value_name = "COMPONENT")]
+        targets: Vec<String>,
+        /// Optional explicit canonical ID (`RFC-NNNN`).
+        #[arg(long, value_name = "RFC-NNNN")]
+        id: Option<String>,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// List Forma proposals with live drift status.
+    List {
+        /// Filter by governance status.
+        #[arg(long, value_enum)]
+        status: Option<crate::forma::ProposalStatus>,
+        /// Filter by target component.
+        #[arg(long, value_name = "COMPONENT")]
+        component: Option<String>,
+        /// Include closed/terminal proposals (`delivered`, `rejected`, `withdrawn`, `superseded`).
+        #[arg(long)]
+        all: bool,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Show a Forma proposal's metadata, reviews, drift status, and narrative.
+    Show {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Reconcile direct edits to `proposal.md` into a new user-authored revision.
+    Sync {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Optional updated proposal title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional updated target component list.
+        #[arg(long = "target", value_name = "COMPONENT")]
+        targets: Vec<String>,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Adopt an external Markdown file as a new proposal or a new revision.
+    Import {
+        /// Path to the external Markdown file (never modified).
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Import as a new revision of an existing proposal ID (`RFC-NNNN`).
+        #[arg(long, value_name = "ID")]
+        into: Option<String>,
+        /// Proposal title (optional if Markdown starts with `# Heading`).
+        #[arg(long)]
+        title: Option<String>,
+        /// Proposal classification (used when creating a new proposal).
+        #[arg(long, value_enum, default_value_t = crate::forma::ProposalKind::DirectionChange)]
+        kind: crate::forma::ProposalKind,
+        /// Target component path(s).
+        #[arg(long = "target", value_name = "COMPONENT")]
+        targets: Vec<String>,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Freeze a zero-drift draft (`draft` -> `in_review`) for advisory review.
+    Submit {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Record an advisory review receipt bound to the exact `(revision, digest)`.
+    Review {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Reviewer role.
+        #[arg(long, value_enum)]
+        role: crate::forma::ReviewRole,
+        /// Reviewer identity or profile name.
+        #[arg(long, default_value = "operator")]
+        reviewer: String,
+        /// Nonbinding advisory verdict.
+        #[arg(long, value_enum, default_value_t = crate::forma::ReviewVerdict::Ready)]
+        verdict: crate::forma::ReviewVerdict,
+        /// Number of recorded findings.
+        #[arg(long, default_value_t = 0)]
+        findings: u32,
+        /// Optional concise review summary.
+        #[arg(long)]
+        summary: Option<String>,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Operator-only acceptance of proposal direction bound to `(revision, digest)`.
+    Accept {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Exact proposal revision being accepted.
+        #[arg(long)]
+        revision: u32,
+        /// Exact canonical subject digest (`sha256:...`).
+        #[arg(long)]
+        digest: String,
+        /// Operator rationale for accepting direction.
+        #[arg(long)]
+        rationale: String,
+        /// Optional explicit exception rationale.
+        #[arg(long)]
+        exception: Option<String>,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Operator-only rejection of proposal direction (immutable archive).
+    Reject {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Exact proposal revision being rejected.
+        #[arg(long)]
+        revision: u32,
+        /// Exact canonical subject digest (`sha256:...`).
+        #[arg(long)]
+        digest: String,
+        /// Operator rationale for rejecting direction.
+        #[arg(long)]
+        rationale: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Operator-only withdrawal of an active proposal (immutable archive).
+    Withdraw {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Operator rationale for withdrawing.
+        #[arg(long)]
+        rationale: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Operator-only superseding of an accepted proposal by a newer accepted proposal.
+    Supersede {
+        /// Proposal ID being superseded (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Accepted successor proposal ID (`RFC-YYYY`).
+        #[arg(long, value_name = "RFC-YYYY")]
+        by: String,
+        /// Operator rationale for superseding.
+        #[arg(long)]
+        rationale: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Operator-only closure marking an accepted proposal delivered (immutable archive).
+    Close {
+        /// Canonical proposal ID (`RFC-NNNN`).
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Verification and closure summary.
+        #[arg(long)]
+        summary: String,
+        /// Project directory override.
+        #[arg(long, value_name = "PROJECT_DIR")]
+        project: Option<PathBuf>,
+    },
 }
 
 /// Component intent-document operations.
@@ -1172,6 +1372,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         Some(Command::Help { .. }) => "Kvist Help",
         Some(Command::Task { .. }) => "Task Result",
         Some(Command::Component { .. }) => "Component Result",
+        Some(Command::Proposal { .. }) => "Forma Proposal",
         Some(Command::Decision { .. }) => "Decision",
         Some(Command::Repair { .. }) => "Artifact Recovery",
         Some(Command::Recover { .. }) => "Run Recovery",
@@ -1905,6 +2106,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 component_review_output(component_dir.as_deref(), true)
             }
+            Command::Proposal { command } => execute_proposal(command, true),
             Command::Completions { shell } => {
                 use clap::CommandFactory;
                 let mut cmd = Cli::command();
@@ -2564,6 +2766,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Component {
                 command: ComponentCommand::Review { component_dir },
             } => component_review_output(component_dir.as_deref(), false),
+            Command::Proposal { command } => execute_proposal(command, false),
             Command::Completions { shell } => {
                 use clap::CommandFactory;
                 let mut cmd = Cli::command();
@@ -2860,6 +3063,193 @@ fn task_status_name(status: crate::task_queue::TaskStatus) -> &'static str {
         crate::task_queue::TaskStatus::Blocked => "blocked",
         crate::task_queue::TaskStatus::AwaitingDecision => "awaiting-decision",
         crate::task_queue::TaskStatus::Completed => "completed",
+    }
+}
+
+fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutput> {
+    let resolve_root = |explicit: Option<&Path>| -> Result<PathBuf> {
+        Ok(context::ProjectContext::resolve(explicit)?.project_dir)
+    };
+    let render_record = |action: &str, record: &crate::forma::ProposalRecord| -> CommandOutput {
+        if json {
+            CommandOutput::json(serde_json::json!({
+                "status": "success",
+                "command": format!("proposal-{action}"),
+                "proposal": record,
+            }))
+        } else {
+            CommandOutput::message(crate::forma::render_record_markdown(record))
+        }
+    };
+
+    match command {
+        ProposalCommand::New {
+            title,
+            kind,
+            targets,
+            id,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::create_proposal(
+                &root,
+                &title,
+                kind,
+                &targets,
+                id.as_deref(),
+                None,
+                crate::forma::ProposalProvenance::User,
+            )?;
+            Ok(render_record("new", &record))
+        }
+        ProposalCommand::List {
+            status,
+            component,
+            all,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let items = crate::forma::list_proposals(
+                &root,
+                &crate::forma::ListFilter {
+                    status,
+                    component,
+                    include_closed: all,
+                },
+            )?;
+            if json {
+                Ok(CommandOutput::json(serde_json::json!({
+                    "status": "success",
+                    "command": "proposal-list",
+                    "schema_version": crate::forma::PROPOSAL_SCHEMA_VERSION,
+                    "total_count": items.len(),
+                    "items": items,
+                })))
+            } else {
+                Ok(CommandOutput::message(crate::forma::render_list_markdown(&items)))
+            }
+        }
+        ProposalCommand::Show { id, project } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::get_proposal(&root, &id)?;
+            Ok(render_record("show", &record))
+        }
+        ProposalCommand::Sync {
+            id,
+            title,
+            targets,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let targets_opt = (!targets.is_empty()).then_some(targets.as_slice());
+            let record =
+                crate::forma::sync_proposal(&root, &id, title.as_deref(), targets_opt)?;
+            Ok(render_record("sync", &record))
+        }
+        ProposalCommand::Import {
+            file,
+            into,
+            title,
+            kind,
+            targets,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::import_proposal(
+                &root,
+                &file,
+                into.as_deref(),
+                title.as_deref(),
+                kind,
+                &targets,
+            )?;
+            Ok(render_record("import", &record))
+        }
+        ProposalCommand::Submit { id, project } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::submit_for_review(&root, &id)?;
+            Ok(render_record("submit", &record))
+        }
+        ProposalCommand::Review {
+            id,
+            role,
+            reviewer,
+            verdict,
+            findings,
+            summary,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::record_review(
+                &root,
+                &id,
+                role,
+                &reviewer,
+                verdict,
+                findings,
+                summary.as_deref(),
+            )?;
+            Ok(render_record("review", &record))
+        }
+        ProposalCommand::Accept {
+            id,
+            revision,
+            digest,
+            rationale,
+            exception,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::accept_proposal(
+                &root,
+                &id,
+                revision,
+                &digest,
+                &rationale,
+                exception.as_deref(),
+            )?;
+            Ok(render_record("accept", &record))
+        }
+        ProposalCommand::Reject {
+            id,
+            revision,
+            digest,
+            rationale,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record =
+                crate::forma::reject_proposal(&root, &id, revision, &digest, &rationale)?;
+            Ok(render_record("reject", &record))
+        }
+        ProposalCommand::Withdraw {
+            id,
+            rationale,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::withdraw_proposal(&root, &id, &rationale)?;
+            Ok(render_record("withdraw", &record))
+        }
+        ProposalCommand::Supersede {
+            id,
+            by,
+            rationale,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::supersede_proposal(&root, &id, &by, &rationale)?;
+            Ok(render_record("supersede", &record))
+        }
+        ProposalCommand::Close {
+            id,
+            summary,
+            project,
+        } => {
+            let root = resolve_root(project.as_deref())?;
+            let record = crate::forma::close_proposal(&root, &id, &summary)?;
+            Ok(render_record("close", &record))
+        }
     }
 }
 

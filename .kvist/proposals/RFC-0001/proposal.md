@@ -1,10 +1,3 @@
----
-proposal_id: RFC-0001
-revision: 1
-status: accepted
-target_component: maerg
----
-
 # Branchless shelves for unfinished tasks
 
 ## Problem and recommendation

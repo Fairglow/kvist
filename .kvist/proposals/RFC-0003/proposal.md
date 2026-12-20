@@ -1,10 +1,3 @@
----
-proposal_id: RFC-0003
-revision: 1
-status: accepted
-target_component: maerg
----
-
 # JSON command responses in Bark
 
 The operator requested JSON responses for Bark commands and YAML presentation

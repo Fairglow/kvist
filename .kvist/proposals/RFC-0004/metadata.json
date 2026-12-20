@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0004",
+  "revision": 1,
+  "digest": "sha256:e1590453ea621c996d11471ce91c3a9d4e5bbdf11839cb428df083ff652796aa",
+  "content_sha256": "sha256:542e203bd8d39a7ef9e1e4937c1051429bb3ff5185a318865eac4828f011ae96",
+  "title": "Blad as the shared output renderer",
+  "kind": "contract_change",
+  "target_components": [
+    "maerg"
+  ],
+  "provenance": "user",
+  "status": "accepted",
+  "created_at": "2026-12-20T15:59:03Z",
+  "updated_at": "2026-12-20T15:59:03Z",
+  "baseline_revisions": {},
+  "review_receipts": [],
+  "disposition": {
+    "decision": "accepted",
+    "revision": 1,
+    "digest": "sha256:e1590453ea621c996d11471ce91c3a9d4e5bbdf11839cb428df083ff652796aa",
+    "rationale": "Accepted operator direction for Blad as the shared output renderer.",
+    "decided_by": "operator",
+    "decided_at": "2026-12-20T15:59:03Z"
+  },
+  "linked_decisions": [],
+  "related_adrs": [],
+  "delivery_slices": []
+}

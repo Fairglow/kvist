@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0003",
+  "revision": 1,
+  "digest": "sha256:a76532b6def46f9944ee4f7b60838df3a0d4d4805c4d2b0f988bc0a320b8cef9",
+  "content_sha256": "sha256:c581da054a0b35af9cf508b021e21d4b558c8620cd93efd20f34778da0aa4c03",
+  "title": "JSON command responses in Bark",
+  "kind": "contract_change",
+  "target_components": [
+    "maerg"
+  ],
+  "provenance": "user",
+  "status": "accepted",
+  "created_at": "2026-12-20T15:59:03Z",
+  "updated_at": "2026-12-20T15:59:03Z",
+  "baseline_revisions": {},
+  "review_receipts": [],
+  "disposition": {
+    "decision": "accepted",
+    "revision": 1,
+    "digest": "sha256:a76532b6def46f9944ee4f7b60838df3a0d4d4805c4d2b0f988bc0a320b8cef9",
+    "rationale": "Accepted operator direction for JSON command responses in Bark.",
+    "decided_by": "operator",
+    "decided_at": "2026-12-20T15:59:03Z"
+  },
+  "linked_decisions": [],
+  "related_adrs": [],
+  "delivery_slices": []
+}

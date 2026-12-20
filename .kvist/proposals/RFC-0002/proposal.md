@@ -1,10 +1,3 @@
----
-proposal_id: RFC-0002
-revision: 2
-status: draft
-target_component: maerg
----
-
 # Verified component baselines and scheduled cleanup
 
 ## Recommendation

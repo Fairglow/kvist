@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0002",
+  "revision": 2,
+  "digest": "sha256:47d1806f7588ae270dbdb1cdcf37f3726b333d2b16c6f37bd8741e56889c6891",
+  "content_sha256": "sha256:c80f45f4bc82c5da017b770ed2fbb288552a80e0859df550293d0a35c70813d8",
+  "title": "Verified component baselines and scheduled cleanup",
+  "kind": "direction_change",
+  "target_components": [
+    "maerg"
+  ],
+  "provenance": "user",
+  "status": "draft",
+  "created_at": "2026-12-20T15:59:02Z",
+  "updated_at": "2026-12-20T15:59:02Z",
+  "baseline_revisions": {},
+  "review_receipts": [],
+  "linked_decisions": [],
+  "related_adrs": [],
+  "delivery_slices": []
+}
