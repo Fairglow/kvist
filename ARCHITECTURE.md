@@ -168,20 +168,22 @@ pauses a task due to an ambiguity, missing prerequisite, or design conflict:
 ### Forma: Proposal Lifecycle Subsystem
 
 Forma governs architectural changes and major work intake via versioned
-proposals stored in `.kvist/proposals/` (`PRP-XXX`). It enforces a rigorous
-lifecycle:
+proposals stored in `.kvist/proposals/RFC-XXXX/` (`proposal.md` +
+`metadata.json`). It enforces a rigorous lifecycle:
 
-1. **Draft:** Authoring of problem statement, scope, alternatives, and non-goals.
-2. **In Review:** Freezing of proposal revisions for advisory review.
-3. **Accepted / Rejected:** Disposition recorded with explicit human rationale.
-   Acceptance validates direction without mutating active components.
-4. **Delivery Prepared:** Forma materializes delivery slices containing scoped
-   document diffs (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`) and ordered
-   task operations (additions, updates, retirements) in `TODOS.yaml`.
-5. **Scheduled / In Delivery:** Delivery slices are staged and executed through
-   Maerg in dependency order.
-6. **Delivered / Withdrawn / Superseded:** Formal closure with verification
-   evidence.
+1. **Draft:** Authoring of problem statement, scope, alternatives, and non-goals
+   (including direct human edits reconciled via hash-drift detection and `sync`).
+2. **In Review:** Freezing of proposal revisions for multi-role advisory review
+   (`architect`, `security-reviewer`, or `operator`).
+3. **Accepted / Rejected:** Disposition recorded with explicit human rationale
+   bound to `(revision, digest)`. Acceptance validates direction without
+   mutating active components.
+4. **Delivery Slices (Staged & Applied):** Forma materializes typed, ordered
+   delivery slices (`root_documents`, `adr`, `component_bootstrap`,
+   `component_delivery`, `sovra_link`), each validated and applied through
+   separate host-confirmed Maerg transactions.
+5. **Delivered / Withdrawn / Superseded:** Immutable archival closure with
+   verification evidence; historical proposal references are preserved.
 
 ## Polyglot Terminal Presentation: Blad
 
@@ -299,7 +301,10 @@ When executing inside a recognized project workspace:
   - Segmented Markdown transcripts (`segment-001.md`).
   - Command input history (`history.json`) for Bark and Krona composer recall.
 
-All contents under `.kvist/` are gitignored.
+Runtime state under `.kvist/` (`config.toml`, `logs/`, `sessions/`,
+`transcripts/`, caches, scratch, and vendored artifacts) is gitignored;
+repository-authored proposals (`.kvist/proposals/`) and shared vendor policy
+(`.kvist/vendor.toml`) are explicitly VCS-tracked.
 
 ### Standalone User Scope (XDG Base Directories)
 

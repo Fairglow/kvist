@@ -266,7 +266,7 @@ retention scope and ownership. These are delivery choices, not permission to
 relax the offline requirement.
 
 If the operator later chooses to pursue this through
-[Forma](proposal-lifecycle.md), review and accept the exact proposal revision
+[Forma](forma.md), review and accept the exact proposal revision
 before preparing separate delivery approvals. Record an ADR before introducing
 the new host egress boundary, then preview the affected architecture and
 component intent, interface definitions, and ordered tasks. Use the

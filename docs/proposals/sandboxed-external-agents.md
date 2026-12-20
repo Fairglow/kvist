@@ -2,8 +2,9 @@
 
 **Status:** Original proposal, 2026-11-18. The Rust relay and confined ACP
 effect runtime are implemented. The [Copilot subscription qualification](#copilot-subscription-qualification)
-below records what was tested and what remains open. The component contracts
-govern current behavior.
+below and the companion [Sandboxed ACP Feasibility Review](sandboxed-acp-feasibility-review.md)
+record what was tested and what remains open. The component contracts govern
+current behavior.
 
 ## Scheduled delivery
 

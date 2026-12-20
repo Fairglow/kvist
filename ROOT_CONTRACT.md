@@ -145,15 +145,18 @@ constraint set injected into component work.
   acceptance requires review plus explicit human acknowledgement, or a
   deliberate exception bound to the exact bundle digests. A persistent project
   opt-out may disable the per-bundle gate but must be visible and explicit.
-- Material architectural direction changes must be initiated through Forma
-  proposals in `.kvist/proposals/`. A proposal must complete drafting,
-  revision freezing, advisory review, and explicit human acceptance before
-  derived intent edits or TODO queue insertions are applied.
+- Material architectural direction changes and agent-staged public-contract or
+  topology changes must be governed through Forma proposals in
+  `.kvist/proposals/RFC-XXXX/`. A proposal must complete drafting, revision
+  freezing, advisory review, and explicit human acceptance before derived
+  intent edits or task queue insertions are applied. Humans may still edit
+  human-facing documents directly outside Kvist; Kvist detects hash drift and
+  requires explicit validation and acceptance before execution continues.
 - Keep `component accept` deterministic and local. When component intent
   review is required, validate the acknowledgement of a current `component
-review` receipt or record a deliberate exception before recording revisions.
-  Project-level acceptance remains distinct and coordinated through Forma and
-  Sovra.
+  review` receipt or record a deliberate exception before recording revisions.
+  Project-level acceptance (`VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`)
+  remains distinct and coordinated through Forma and Sovra.
 - `TODOS.yaml` orders new work as implementation with white-box tests,
   independent public-contract tests, independent source-quality review,
   specialist security audit, then independent compliance review. Each task

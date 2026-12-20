@@ -156,18 +156,27 @@ paused tasks, options deliberation, and deterministic scheduling.
 The system MUST incorporate the Forma proposal lifecycle subsystem to govern
 architectural and contract modifications.
 
-1. **Proposals Directory**: Forma MUST manage architectural RFC proposals stored
-   in `.kvist/proposals/RFC-XXXX-<slug>.md`.
-2. **Mandatory RFC Governance**: Any material change to public interfaces,
-   system topology, architectural direction, or component boundaries MUST be
-   governed by an accepted Forma proposal before component intent or TODO queues
-   can be modified.
-3. **Lifecycle States**: Proposals MUST transition monotonically through
-   `draft` -> `review` -> `accepted` (or `rejected` / `superseded`).
-4. **Multi-Role Reviews**: Forma MUST record structured advisory reviews from
-   both `architect` and `security-reviewer` roles in proposal frontmatter.
-5. **Human Acceptance Authority**: Only the human operator MAY transition a
-   proposal to `accepted` via `kvist proposal accept <ID>`.
+1. **Proposals Directory**: Forma MUST manage versioned RFC proposals stored in
+   `.kvist/proposals/RFC-XXXX/` with pure CommonMark `proposal.md` and typed
+   `metadata.json` (`schema_version: 1`). Status and approval authority MUST
+   reside exclusively in `metadata.json`, never in Markdown prose or frontmatter.
+2. **Governance & User Authority**: Any agent-staged change to public
+   interfaces, system topology, architectural direction, or component boundaries
+   MUST be governed by an accepted Forma proposal before derived component
+   intent or queue changes can be applied. Direct human edits to `proposal.md`
+   or living intent documents MUST remain permitted outside Kvist, with hash
+   drift detected automatically and reconciled via explicit sync/acceptance.
+3. **Lifecycle States**: Proposals MUST transition through strict validated
+   governance states (`draft`, `in_review`, `accepted`, `rejected`,
+   `withdrawn`, `superseded`, `delivered`), with terminal states immutable and
+   historical references preserved.
+4. **Multi-Role Reviews**: Forma MUST record structured advisory review
+   receipts from `architect`, `security-reviewer`, or `operator` roles bound to
+   exact `(revision, digest)` in `metadata.json`.
+5. **Human Acceptance Authority**: Only the human operator MAY accept a
+   proposal direction via `kvist proposal accept <ID> --revision <R> --digest
+   <SHA256> --rationale <TEXT>`, and acceptance MUST NOT directly mutate
+   component intent or task queues.
 
 ### REQ-BLAD-VIEWER-INTEGRATION
 

@@ -13,18 +13,21 @@ and implementations are located within each component root:
 
 ## Subsystems and Features
 
-Authoritative specifications for Kvist's core subsystems and shipped features:
+Specifications for Kvist's core subsystems and active proposals (each document
+states its implementation status at the top):
 
 | Document                                                                           | Subsystem / Feature | What it covers                                                                                                                                                     |
 | ---------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [Krona: Conversational Workspace](proposals/skott-kvist-mcp.md)                    | **Krona**           | Primary multi-tab interactive TUI: `navigator` guidance, embedded Blad viewer tabs, task monitors, and operator approval controls.                                 |
 | [Command-Set Design](command-set.md)                                               | **Bark & CLI**      | Authoritative design for the `kvist` command-line surface, interactive shell (`kvist shell`), completion, and headless scriptability.                              |
 | [Sovra: Decision Engine](proposals/decision-engine.md)                             | **Sovra**           | Decision engine subsystem: intake of paused tasks (`awaiting-decision`), trade-off analysis, action descriptors, and deterministic scheduling.                     |
-| [Forma: Proposal Lifecycle](proposals/proposal-lifecycle.md)                       | **Forma**           | Proposal lifecycle subsystem: architectural intake, review, human acceptance, and delivery planning via `.kvist/proposals/`.                                       |
+| [Forma: Proposal Lifecycle & Orchestration](proposals/forma.md)                    | **Forma**           | Canonical proposal lifecycle, user-edit drift reconciliation, multi-role review, human acceptance, and typed delivery orchestration via `.kvist/proposals/RFC-XXXX/`. |
+| [Greenfield Onboarding & Project Acceptance](proposals/greenfield-onboarding-and-project-acceptance.md) | **Onboarding** | Pre-initialization entry, vision-to-component Rust bootstrap via Forma, and project-level root acceptance (`kvist project accept`).                                 |
+| [Internal Task Ledger](proposals/internal-task-ledger.md)                          | **Task Ledger**     | Maerg-owned opaque compressed bookkeeping (`.kvist/ledger/*.kvq` & `project.kvstate`), replacing user-editable `TODOS.yaml`, with semantic Git diff/merge tooling. |
 | [Blad: Extended Terminal Viewer](proposals/blad-extended-viewer.md)                | **Blad**            | Extended polyglot terminal viewer: syntect syntax highlighting, unified diffs, logs, tool inspection, and no vertical scrollbar.                                   |
 | [Unified Configuration Hierarchy](proposals/unified-configuration-hierarchy.md)    | **Configuration**   | XDG-compliant 5-file hierarchy (`providers.toml`, `config.toml`, `kvist.toml`, `.kvist/config.toml`, `themes/`) and system-wide provider sharing in `/etc/kvist/`. |
-| [Consolidated Runtime State](proposals/runtime-state-and-session-consolidation.md) | **Runtime State**   | Scope-aware routing: project bounds (`<project>/.kvist/logs                                                                                                        | sessions | transcripts`) and standalone XDG paths (`$XDG_STATE_HOME`, `$XDG_DATA_HOME`, `$XDG_CACHE_HOME`). |
-| [Markdown Transcripts](proposals/agent-runner-markdown-transcripts.md)             | **Transcripts**     | First-class CommonMark transcript format, versioned metadata, and streaming transcript rendering.                                                                  |
+| [Consolidated Runtime State](proposals/runtime-state-and-session-consolidation.md) | **Runtime State**   | Scope-aware routing: project runtime bounds (`<project>/.kvist/logs`, `sessions`, `transcripts`) and standalone XDG paths (`$XDG_STATE_HOME`, `$XDG_DATA_HOME`, `$XDG_CACHE_HOME`). |
+| [Markdown Transcripts](proposals/skott-markdown-transcripts.md)                    | **Transcripts**     | Structured Skott/Krona conversation envelopes (`session.yaml` + CommonMark bodies), Blad rendering, folding, and safe continuation.                                |
 | [Prompt Steering & History](proposals/prompt-steering-and-history-plan.md)         | **Supervision**     | Runtime prompt steering, input history persistence, and multi-session queue management.                                                                            |
 | [Sandboxed External Agents](proposals/sandboxed-external-agents.md)                | **Sandbox Agents**  | Sandboxed external agent isolation inside Galla with brokered inference IPC.                                                                                       |
 
@@ -32,8 +35,10 @@ Authoritative specifications for Kvist's core subsystems and shipped features:
 
 | Document | What it proposes |
 | --- | --- |
+| [Persistent Memory Infrastructure](proposals/persistent-memory.md) | Pure-Rust, Git-native, strictly advisory workspace memory (`.kvist/memory/`), in-process BM25 search, and host-confirmed `memory.*` tools. Draft; not approved or scheduled. |
 | [Public Reference Imports](proposals/public-reference-import.md) | Local reference import and optional operator-approved HTTPS retrieval outside Galla. Draft; not approved or scheduled. |
 | [Blad: Remaining Mermaid Families](proposals/blad-remaining-mermaid-families.md) | Evidence-based plan for the Mermaid families still unadmitted in Blad text mode after the Merman 0.12 upgrade. Draft; not approved or scheduled. |
+| [Sandboxed ACP Feasibility Review](proposals/sandboxed-acp-feasibility-review.md) | Feasibility findings and qualification decision gate for provider-owned Copilot inference over the Galla/Skott relay. |
 
 ## Guides
 

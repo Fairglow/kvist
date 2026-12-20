@@ -12,7 +12,7 @@ Sovra means to sift or select. It helps the operator answer three questions:
 I choose?** It owns the intake, discovery and disposition of explicit
 workflow questions. It is a subsystem of Maerg, not a new queue, a UI, or a
 separately deployed server. Maerg retains execution and mutation authority.
-[Forma](proposal-lifecycle.md) is for new or material changes to approved
+[Forma](forma.md) is for new or material changes to approved
 direction; Sovra is for an open decision. Use both when resolving a pause
 requires accepting a material change. Accepting a Forma proposal does not
 resolve the Sovra decision.
@@ -57,19 +57,22 @@ confirmation workflow is qualified.
 ### Forma linkage for material direction changes
 
 When resolving a pause requires changing approved public contracts, topology,
-or architectural direction, the decision links to [Forma](proposal-lifecycle.md):
+or architectural direction, the decision links to [Forma](forma.md):
 
 1. The operator or navigator recognizes that resolving the pause requires
    a material direction change and opens a Forma proposal draft.
 2. The pause remains in `awaiting-decision`, recording `linked_forma_proposal_id`.
-3. The operator reviews and accepts the Forma proposal direction.
-4. `sovra.prepare_resolution` receives `forma_proposal_id` and `forma_revision`.
-   Maerg verifies that the referenced proposal is in `accepted` status and binds
-   that exact proposal revision into the resulting `DecisionPlan`.
+3. The operator reviews and accepts the Forma proposal direction (`RFC-XXXX`).
+4. `sovra.prepare_resolution` receives `forma_proposal_id`, `forma_revision`,
+   and `forma_digest`. Maerg verifies that the referenced proposal is in
+   `accepted` status with zero `proposal.md` drift and binds that exact
+   proposal `(revision, digest)` into the resulting `DecisionPlan`.
 5. The operator confirms the resolution via Krona's host action panel. Applying
-   the plan applies the local intent and queue updates, unblocks the paused task,
-   and records the delivery link in the Forma proposal metadata. This coordinates
-   queue edits so there is exactly one authoritative plan per change.
+   the plan applies the local intent and queue updates (in Maerg's
+   [Internal Task Ledger](internal-task-ledger.md)), unblocks the paused task,
+   and appends the `SovraLink` entry to `metadata.json.linked_decisions` in the
+   Forma proposal. This coordinates queue edits so there is exactly one
+   authoritative plan per change.
 
 ## MCP and durable state
 
@@ -116,18 +119,20 @@ descriptions, Markdown or printed CLI shortcuts into typed requests.
     `pause_revision` (string, required), `option_id` (string, optional),
     `guidance` (string, optional: custom operator instruction),
     `disposition` (string, optional, `"resolve"` | `"withdraw"`, default `"resolve"`),
-    `forma_proposal_id` (string, optional), `forma_revision` (integer, optional).
+    `forma_proposal_id` (string, optional: `RFC-NNNN`),
+    `forma_revision` (integer, optional),
+    `forma_digest` (string, optional: canonical `sha256:...`).
   - _Result_: `ActionDescriptor` (see [Krona ActionDescriptor contract](skott-kvist-mcp.md#authority-and-the-operator-experience)):
     `action_id`, `action_type: "apply_decision_resolution"`, `plan_id`,
     `plan_digest`, `target_component`, `target_task`, `summary_markdown`,
     `frozen_preview_ref`, `requires_run: false`, `requires_commit: false`,
-    `cli_invocation: ["kvist", "decision", "apply", "<plan_id>", "--approve", "<plan_digest>"]`.
+    `cli_invocation: ["kvist", "decision", "<component>", "apply", "<plan_id>", "--approve", "<plan_digest>"]`.
 - **`sovra.preview_dismissal`**: Stage a decision pause dismissal for false alarms.
   - _Parameters_: `component` (string, required), `task_id` (string, required),
     `pause_revision` (string, required), `reason` (string, required).
   - _Result_: `ActionDescriptor`: `action_id`, `action_type: "dismiss_decision"`,
     `target_component`, `target_task`, `summary_markdown`,
-    `cli_invocation: ["kvist", "decision", "dismiss", "<task_id>", "-c", "<component>", "--reason", "<reason>"]`.
+    `cli_invocation: ["kvist", "decision", "<component>", "dismiss", "<task_id>", "--reason", "<reason>"]`.
 
 Use Maerg's existing decision records as the authoritative history. Preserve
 the original pause and its evidence alongside preparation, approval,

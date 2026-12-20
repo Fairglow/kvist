@@ -31,14 +31,15 @@ Kvist consolidates configuration across all tools into five specific files:
 | File | Scope | VCS Status | Purpose |
 | --- | --- | --- | --- |
 | **`providers.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | LLM providers, gateway URLs, API keys, context bounds, and profile definitions. |
-| **`config.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | UI preferences (theme, scrollbar, thinking mode, tool inspection), keybindings, fallback roles. |
-| **`kvist.toml`** | Project root (`<project>/kvist.toml`) | Committed to Git | Team contract: component root, test policies, sandbox mounts, and role-to-profile bindings. |
+| **`config.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | UI preferences (theme, thinking mode, tool inspection), keybindings, fallback roles. |
+| **`kvist.toml`** | Project root (`<project>/kvist.toml`) | Committed to Git | Team contract: component root, review/Forma governance policy, test policies, sandbox mounts, and role-to-profile bindings. |
 | **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`) | Gitignored | Developer-private local project overrides (e.g. temporary model or role overrides). |
 | **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed | Custom theme definitions shared identically across Skott, Blad, and Bark. |
 
 ## XDG Base Directory Specification Mapping
 
-Following the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html):
+Following the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html)
+and aligned with [Consolidated Runtime State](runtime-state-and-session-consolidation.md):
 
 - **Configuration (`$XDG_CONFIG_HOME`, defaults to `~/.config`):**
   - `$XDG_CONFIG_HOME/kvist/providers.toml`
@@ -48,14 +49,16 @@ Following the [XDG Base Directory Specification](https://specifications.freedesk
   - `/etc/kvist/providers.toml`
   - `/etc/kvist/config.toml`
   - `/etc/kvist/themes/<name>.toml`
+- **State (`$XDG_STATE_HOME`, defaults to `~/.local/state`):**
+  - `$XDG_STATE_HOME/kvist/logs/` (Standalone rotating diagnostic logs)
+  - `$XDG_STATE_HOME/kvist/sessions/` (Standalone ephemeral session state & locks)
+  - `$XDG_STATE_HOME/kvist/bookmarks.json` (Standalone continuity bookmarks)
 - **Data (`$XDG_DATA_HOME`, defaults to `~/.local/share`):**
-  - `$XDG_DATA_HOME/kvist/history` (Bark command history)
-  - `$XDG_DATA_HOME/kvist/bookmarks` (Session continuity bookmarks)
+  - `$XDG_DATA_HOME/kvist/history.json` (Standalone command input history)
+  - `$XDG_DATA_HOME/kvist/transcripts/` (Standalone session transcripts)
 - **Cache (`$XDG_CACHE_HOME`, defaults to `~/.cache`):**
+  - `$XDG_CACHE_HOME/kvist/syntax_cache/` (Pre-compiled `syntect` syntax caches)
   - `$XDG_CACHE_HOME/kvist/toolchains/` (Downloaded toolchain distributions)
-  - `$XDG_CACHE_HOME/kvist/transcripts/` (Prunable task transcripts)
-- **Runtime / State (`$XDG_STATE_HOME`, defaults to `~/.local/state`):**
-  - `$XDG_STATE_HOME/kvist/` (Socket links, ephemeral lock status)
 
 ## Cascading Resolution Order
 
@@ -122,7 +125,8 @@ schema_version = 1
 
 [ui]
 theme = "dark"
-scrollbar = false                 # Omit right-edge scrollbar for clean copy-paste
+# Right-edge vertical scrollbars are omitted by contract across Blad and Krona
+# for clean terminal copy-paste; position is shown in the bottom status line.
 thinking = "auto-compact"          # "auto-compact" | "collapsed" | "expanded" | "hidden"
 tool_view = "detailed"            # "compact" | "detailed" | "in-tab" | "hidden"
 
@@ -142,6 +146,12 @@ component_root = "."
 
 [vcs]
 kind = "auto"
+
+[review]
+required = true                    # ADR-0002 advisory document review gate
+
+[forma]
+require_proposal_for_contract_changes = false  # true enforces Forma RFC on direct human contract accepts
 
 [sandbox]
 schema_version = 1
@@ -176,4 +186,4 @@ On a shared machine (e.g. workstation with local GPUs):
 
 - **`blad`:** Requires no project files, no initialized state, and no network. Run `blad /etc/hosts` or `blad diff.patch`. Reads theme from `$XDG_CONFIG_HOME/kvist/config.toml` if present; otherwise renders using built-in terminal defaults.
 - **`skott`:** Run `skott --cwd /some/directory`. Loads models from user or system `providers.toml`. If none are configured, offers the wizard and writes the selected provider to `$XDG_CONFIG_HOME/kvist/providers.toml`.
-- **`kvist`:** Run in any directory. If `kvist.toml` exists, validates against project contract and resolves providers from user/system files. If absent, allows read-only queries, diagnostic commands, or `kvist init`.
+- **`kvist`:** Run in any directory. If `kvist.toml` exists, validates against project contract and resolves providers from user/system files. If absent, launches Krona in Pre-Init / Adoption Mode (see [Greenfield Onboarding](greenfield-onboarding-and-project-acceptance.md)) for interactive TTY sessions, or allows deterministic CLI commands (`kvist init`, `kvist convert`, `--help`).

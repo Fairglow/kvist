@@ -44,7 +44,9 @@ When driving tasks or investigating blockers, Krona's navigator or the operator 
 inspect tool invocations through Blad:
 
 1. **Structured Input/Output Viewing:**
-   - Tool call arguments (e.g. JSON payloads) are pretty-printed with syntax highlighting.
+   - Tool call arguments and results are rendered as clean YAML at the human
+     presentation boundary (per `RFC-0004` and `ROOT_CONTRACT.md`; literal JSON
+     remains available under `--json`) with syntax highlighting.
    - File edits and diff payloads are automatically recognized and rendered with unified diff highlighting.
    - Standard output and error streams are distinguished and presented cleanly.
 2. **Deterministic CLI Equivalency:**
@@ -52,13 +54,11 @@ inspect tool invocations through Blad:
      header displaying the equivalent deterministic CLI invocation:
      ```text
      ┌─ Tool Call: kvist.task_get ───────────────────────────────────────────────┐
-     │ Equivalent CLI: kvist task show acp-auth -c sav                           │
+     │ Equivalent CLI: kvist task show sav acp-auth                              │
      ├───────────────────────────────────────────────────────────────────────────┤
      │ Parameters:                                                               │
-     │ {                                                                         │
-     │   "component": "sav",                                                     │
-     │   "task_id": "acp-auth"                                                   │
-     │ }                                                                         │
+     │   component: sav                                                          │
+     │   task_id: acp-auth                                                       │
      └───────────────────────────────────────────────────────────────────────────┘
      ```
    - This provides transparency into model actions and trains the operator on

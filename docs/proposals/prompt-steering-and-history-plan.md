@@ -299,13 +299,18 @@ acceptance criteria, including narrow-terminal and keyboard-only use.
 than relying on an actual desktop clipboard.
 
 **Work:** Add the browser, menu/help, and approved lifecycle actions. Reuse
-scrollbar/wrapping helpers; use OSC 52 where appropriate without querying the
-clipboard automatically or blocking the UI. Cover menu/Ctrl+P entry,
-filtering/search, stable selection during live
-updates, draft preservation on close/restore, full prompt visibility,
-independent scrolling, resize and long Unicode text. Cover pending-message claim
-conflicts and visible copy/paste errors. Assert that selection, restore and
-clipboard paste never execute a prompt. Preserve existing session replay.
+Blad's clean wrapping and window-location indicator helpers (omitting
+right-edge vertical scrollbars per `ROOT_CONTRACT.md` and
+[Blad Extended Viewer](blad-extended-viewer.md)), and store private prompt
+records under the scope-aware paths in
+[Consolidated Runtime State](runtime-state-and-session-consolidation.md). Use
+OSC 52 where appropriate without querying the clipboard automatically or
+blocking the UI. Cover menu/Ctrl+P entry, filtering/search, stable selection
+during live updates, draft preservation on close/restore, full prompt
+visibility, independent scrolling, resize and long Unicode text. Cover
+pending-message claim conflicts and visible copy/paste errors. Assert that
+selection, restore and clipboard paste never execute a prompt. Preserve
+existing session replay.
 
 **Done when:** Browser behavior and terminal fallbacks pass local state/render
 tests.

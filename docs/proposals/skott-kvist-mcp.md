@@ -46,7 +46,7 @@ components. Name the user-facing actions in plain language: “Decisions” and
 | [Maerg and Bark](../../maerg/CONTRACT.md#markdown-first-output-and-the-interactive-tui)                                                                                      | Typed inspection and decision plans, exact approval, protected execution, checkpoints, and recovery. Bark also has command completion, component history, and live task controls. | The embedded Skott pane already supports independent free-form work alongside protected execution, or all Bark maintenance disappears with a chat front end.                                            |
 | [Skott](../../skott/CONTRACT.md#behavioral-guarantees), [Sav](../decisions/0015-shared-runtime-and-run-inspection.md), and [Blad](../../blad/docs/USAGE.md#mermaid-diagrams) | Skott's native conversation and terminal UI, Sav's model registry and journal/observer split, and Blad's Markdown and admitted Mermaid subset.                                    | Skott already has this restricted MCP mode, concurrently active session tabs, or runnable checkpoints. Current history replay is diagnostic display, not execution resume.                              |
 | [Galla](../../galla/CONTRACT.md#provided-interfaces)                                                                                                                         | Independently enforces approved filesystem/process boundaries. Its external-agent session reserves payload stdio for ACP and permits a narrow optional inference relay.           | That ACP lane is a general MCP tunnel, that a sandbox should be nested, or that Galla can authorize workflow changes.                                                                                   |
-| [Sovra](decision-engine.md) and [Forma](proposal-lifecycle.md)                                                                                                               | Existing Maerg decision and new-work plan machinery.                                                                                                                              | The planned Bark decision view, dedicated MCP namespaces, and full proposal lifecycle are not shipped. The conversational decision flow replaces the planned Bark-specific UI, not the decision engine. |
+| [Sovra](decision-engine.md) and [Forma](forma.md)                                                                                                                            | Existing Maerg decision and new-work plan machinery.                                                                                                                              | The planned Bark decision view, dedicated MCP namespaces, and full proposal lifecycle are not shipped. The conversational decision flow replaces the planned Bark-specific UI, not the decision engine. |
 
 This complements [ADR 0015](../decisions/0015-shared-runtime-and-run-inspection.md):
 Skott owns presentation, Sav owns shared model/runtime mechanics, Maerg owns
@@ -124,9 +124,10 @@ not shipped interfaces.
 
 | Namespace | Owns                                                                              | First tools                                                 |
 | --------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `kvist.*` | Maerg project, component, task, run, evidence, and versioned document projections | `status`, `task_get`, `run_get`, `document_resolve`         |
+| `kvist.*` | Maerg project, component, task (over Maerg's [Internal Task Ledger](internal-task-ledger.md)), run, evidence, and versioned document projections | `status`, `task_get`, `run_get`, `document_resolve`         |
 | `sovra.*` | [Decision inbox, choices and resolution preparation](decision-engine.md)          | `list`, `get`, later `compare` and `prepare_resolution`     |
-| `forma.*` | [Proposal intake, review and change preparation](proposal-lifecycle.md)           | `list`, `get`, later `prepare_draft` and `preview_delivery` |
+| `forma.*` | [Proposal intake, review and change preparation](forma.md) and [Greenfield Onboarding](greenfield-onboarding-and-project-acceptance.md) | `list`, `get`, later `prepare_draft`, `prepare_sync`, `prepare_review`, `preview_delivery` |
+| `memory.*` *(deferred)* | Optional advisory workspace notes ([Persistent Memory](persistent-memory.md)); never authoritative over intent | `list`, `search`, `get`, later host-confirmed `prepare_write` / `prepare_deprecate` |
 
 These are independent contracts with one Maerg implementation boundary, not
 three daemons or three copies of the queue. Skott session/tab operations
@@ -172,7 +173,7 @@ unrestricted tool.
     `next_cursor` (optional string).
 - **`kvist.document_resolve`**: Resolve a stable locator to a displayable document reference.
   - _Parameters_: `locator` (string, required: e.g. `maerg/CONTRACT.md#sovra`,
-    `docs/decisions/0015`, `PRP-001`).
+    `docs/decisions/0015`, `RFC-0001`).
   - _Result_: `resolved` (boolean), `canonical_path` (string), `revision` (optional string),
     `section_anchor` (optional string), `exists` (boolean), `is_stale` (boolean),
     `display_title` (string), `blad_tab_target` (string URI for host Blad tab opening).
@@ -182,7 +183,7 @@ Standard error taxonomy across all tools: `NotFound` (component, task, or docume
 expired or invalidated by queue edits), `TargetBusy` (component locked by active run for
 requested preparation), `EvidenceUnavailable` (diagnostic evidence pruned or missing).
 See [Sovra](decision-engine.md#mcp-and-durable-state) for `sovra.*` tool specifications,
-and [Forma](proposal-lifecycle.md#mcp-and-persistence) for `forma.*` tool specifications.
+and [Forma](forma.md#6-cli-and-mcp-forma-interface-specification) for `forma.*` tool specifications.
 
 Use schema-checked JSON objects in
 [`structuredContent`](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content)
@@ -664,7 +665,7 @@ interactive **Tab Strip** that provides instant visibility into concurrent tabs:
 - **Slot indicator & direct shortcut:** Each entry displays its shortcut badge
   (`[F1]`, `[F2]`, etc., or `Alt+1`..`Alt+0`), showing the operator how to switch
   to it at a glance.
-- **Tab kind and title:** Identifies the target (e.g., `Krona`, `PRP-001` (Forma),
+- **Tab kind and title:** Identifies the target (e.g., `Krona`, `RFC-0001` (Forma),
   `sav/CONTRACT.md` (Blad), `Run #12` (Observer), `Repro` (Skott session)).
 - **Real-time activity status ("what it is busy doing"):**
   - `✓ idle`: Session ready, awaiting operator input.
@@ -809,7 +810,7 @@ operator process with the same host permissions.
    of Maerg status, inbox, decision and run projections (`kvist.*`,
    `sovra.list`/`get`, and `forma.list`/`get`). This aligns with
    [Sovra Phase 1](decision-engine.md#delivery-and-bark-transition) and
-   [Forma Phase 1](proposal-lifecycle.md#delivery-and-verification).
+   [Forma Phase 1](forma.md#8-delivery-and-verification).
    Wire one native Skott mode, a raw/detail fallback, and offline inspection
    without a provider. Compare three pilot workflows in Bark and Skott: finding
    blockers, understanding a paused decision, and watching unrelated work while
@@ -842,7 +843,7 @@ operator process with the same host permissions.
    protected execution, release planning and evidence, and maintenance. This
    incorporates [Sovra Phases 3 & 4](decision-engine.md#delivery-and-bark-transition)
    (explicit preparation, dismissal, advisory discussion, and deferred approvals)
-   and [Forma Phases 2 & 3](proposal-lifecycle.md#delivery-and-verification)
+   and [Forma Phases 2 & 3](forma.md#8-delivery-and-verification)
    (drafting, review, disposition, and delivery slices). Run one greenfield and
    one existing-project journey, including recovery from interrupted work, an
    obsolete task, a failed release rehearsal and a provider outage. Qualify typed
@@ -851,7 +852,7 @@ operator process with the same host permissions.
 5. **Make Krona primary.** Approve the interaction ADR and cut over only
    after confirming offline triage, exact approval, progress, history,
    terminal fallback and complete workflows in practice (incorporating
-   [Forma Phase 4](proposal-lifecycle.md#delivery-and-verification) for
+   [Forma Phase 4](forma.md#8-delivery-and-verification) for
    guarded multi-component sequencing). Compare operator steps, time to
    actionable answer and model cost with Bark; define acceptable budgets
    before the pilot. Verify Bark remains a supported deterministic shell and

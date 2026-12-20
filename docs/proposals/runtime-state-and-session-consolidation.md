@@ -65,11 +65,19 @@ When running inside an initialized or recognized Kvist project:
   - `bookmarks.json`: Private project continuity bookmarks across restarts.
   - `locks/`: Non-blocking kernel lock files (`run.lock`, `component.lock`).
 - **Transcripts (`.kvist/transcripts/`):**
-  - Markdown transcript segments (`segment-001.md`, `segment-002.md`).
+  - Structured conversation sessions and Markdown transcript segments (see
+    [Markdown Transcripts](skott-markdown-transcripts.md)).
   - Command input history (`history.json`) for Bark and Krona composer recall.
 
-All contents under `<project_root>/.kvist/` are automatically gitignored, ensuring
-developer-local session history stays private and never commits to source control.
+**VCS separation under `.kvist/`:** All *runtime* directories under
+`<project_root>/.kvist/` (`config.toml`, `logs/`, `sessions/`, `transcripts/`,
+caches, scratch, and vendored artifacts) are gitignored so developer-local
+session history and logs stay private. Explicitly VCS-tracked project stores
+under `.kvist/`—namely `.kvist/vendor.toml`, `.kvist/proposals/`
+([Forma](forma.md)), and the proposed `.kvist/ledger/`
+([Internal Task Ledger](internal-task-ledger.md)) and `.kvist/memory/`
+([Persistent Memory](persistent-memory.md))—are whitelisted individually in
+`.gitignore`.
 
 ### 2. Standalone User Scope (XDG Base Directories)
 

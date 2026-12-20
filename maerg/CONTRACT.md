@@ -344,14 +344,35 @@ by retirement of its private workspace.
 
 ### Forma Proposal Interface
 
-- **`kvist proposal new <TITLE>`**: Initializes a new proposal template at
-  `.kvist/proposals/RFC-XXXX-<slug>.md`.
-- **`kvist proposal list`**: Displays all active, accepted, and superseded RFC proposals.
-- **`kvist proposal show <ID>`**: Renders the complete proposal, reviews, and frontmatter.
-- **`kvist proposal review <ID> --role <architect|security-reviewer>`**: Appends a
-  structured advisory review to the proposal frontmatter.
-- **`kvist proposal accept <ID>`**: Operator-only command transitioning a proposal
-  to `accepted`, unlocking downstream component intent mutations.
+- **`kvist proposal new <TITLE> [--kind <KIND>] [--target <COMP>...] [--id <RFC-NNNN>]`**:
+  Initializes a new proposal directory at `.kvist/proposals/RFC-XXXX/` with
+  `proposal.md` and `metadata.json` (`schema_version: 1`, `status: "draft"`).
+- **`kvist proposal list [--status <STATUS>] [--component <COMP>] [--all]`**:
+  Displays proposals (active by default; `--all` includes terminal states) with
+  live `proposal.md` hash-drift flags.
+- **`kvist proposal show <ID>`**: Renders the complete proposal narrative,
+  typed metadata, live drift status, review receipts, disposition, and delivery
+  slices.
+- **`kvist proposal sync <ID> [--title <T>] [--target <COMP>...]`**: Reconciles
+  external human edits to `proposal.md` into a new `user`-authored revision,
+  recomputing canonical digests and invalidating prior review/acceptance.
+- **`kvist proposal import <FILE> [--into <ID> | --title <T> --kind <K> --target <C>...]`**:
+  Adopts an external Markdown file as a new proposal or new revision without
+  modifying the source file.
+- **`kvist proposal submit <ID>`**: Freezes a zero-drift draft (`draft` ->
+  `in_review`) for advisory review.
+- **`kvist proposal review <ID> --role <architect|security-reviewer|operator> [--verdict <V>] [--findings <N>]`**:
+  Records a structured advisory review receipt bound to `(revision, digest)` in
+  `metadata.json`.
+- **`kvist proposal accept <ID> --revision <R> --digest <SHA256> --rationale <TEXT>`**:
+  Operator-only command transitioning a zero-drift `in_review` proposal to
+  `accepted` for direction approval without mutating component intent or queues.
+- **`kvist proposal reject <ID> --revision <R> --digest <SHA256> --rationale <TEXT>`**:
+  Operator-only command rejecting a proposal direction (immutable archive).
+- **`kvist proposal withdraw <ID> --rationale <TEXT>`**,
+  **`kvist proposal supersede <ID> --by <RFC-YYYY> --rationale <TEXT>`**, and
+  **`kvist proposal close <ID> --summary <TEXT>`**: Operator-only terminal
+  lifecycle transitions.
 
 ### Agent and Role Management
 
@@ -462,28 +483,49 @@ This does not add either file to authoring build inputs or expose peers' intent.
    accent = "#88c0d0"
    ```
 
-### 2. Forma RFC Proposal Frontmatter (`.kvist/proposals/RFC-XXXX-<slug>.md`)
+### 2. Forma Proposal Metadata (`.kvist/proposals/RFC-XXXX/metadata.json`)
 
-```markdown
----
-id: "RFC-0012"
-title: "Unified Language Cache Topology"
-status: "accepted" # draft | review | accepted | rejected | superseded
-author: "architect"
-created: "2025-03-01T12:00:00Z"
-accepted: "2025-03-02T15:30:00Z"
-reviews:
-  - role: "architect"
-    verdict: "approve"
-    digest: "a1b2c3d4..."
-  - role: "security-reviewer"
-    verdict: "approve"
-    digest: "e5f6g7h8..."
----
+Status, revisions, digests, reviews, dispositions, and delivery slices live
+exclusively in `metadata.json` (`schema_version: 1`); `proposal.md` holds pure
+CommonMark narrative with no authoritative status frontmatter.
 
-# RFC 0012: Unified Language Cache Topology
-
-...
+```json
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0001",
+  "revision": 1,
+  "digest": "sha256:...",
+  "content_sha256": "sha256:...",
+  "title": "Unified Language Cache Topology",
+  "kind": "direction_change",
+  "target_components": ["maerg"],
+  "provenance": "user",
+  "status": "accepted",
+  "created_at": "2026-12-04T10:00:00Z",
+  "updated_at": "2026-12-04T12:00:00Z",
+  "review_receipts": [
+    {
+      "review_id": "rev-0001",
+      "revision": 1,
+      "digest": "sha256:...",
+      "role": "architect",
+      "reviewer": "operator",
+      "verdict": "ready",
+      "findings_count": 0,
+      "receipt_digest": "sha256:...",
+      "reviewed_at": "2026-12-04T11:00:00Z"
+    }
+  ],
+  "disposition": {
+    "decision": "accepted",
+    "revision": 1,
+    "digest": "sha256:...",
+    "rationale": "Approved direction for unified cache topology.",
+    "decided_by": "operator",
+    "decided_at": "2026-12-04T12:00:00Z"
+  },
+  "delivery_slices": []
+}
 ```
 
 ### 3. Task Queue Schema (`TODOS.yaml`)
