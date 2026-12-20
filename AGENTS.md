@@ -79,3 +79,27 @@ echo "Rust: $(rustc --version)"
 echo "PATH tools: $(command -v rustup cargo rustc rustfmt)"
 echo "Toolchain root: /workspace/toolchain"
 ```
+
+## Running Outside the Sandbox
+
+When you run unconfined on the host (not inside the Galla sandbox), `/workspace`
+does not exist as a literal directory; for this project it is the sandbox's view
+of the same tree you see at `/opt/proj/kvist`. To inspect what things look like
+inside the sandbox, call `galla` with a command-line, e.g.
+`galla -- ls /opt/proj/kvist/bin` or `galla -- cargo test --offline --locked`.
+Never infer sandbox layout from host paths alone: inside the sandbox, `PATH` is
+pinned to `/opt/proj/kvist/bin` and the toolchain root to `/opt/proj/kvist/toolchain`.
+The host side provisions that same immutable material from the project
+workspace, so both views reference the same toolchain and vendored sources.
+
+## Toolchain Selection (why a build may still fail)
+
+A pinned `rust-toolchain.toml` (or `rust-toolchain`) at the project root is the
+single source of truth for the compiler a build uses (ADR-0012). When no pin
+exists, the host rustup default is the selection. If neither exists, Rust
+verification fails closed with `cannot resolve the rustup default: ...`; that is
+a host prerequisite, not a code defect. Fix it outside the sandbox by setting a
+rustup default or pinning a channel, then run `kvist toolchain .` to provision
+and record it. A fixture project that needs Rust verification should carry its
+own pin, so it runs wherever an installed toolchain resolves instead of
+depending on the ambient default.

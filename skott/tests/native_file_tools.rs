@@ -748,6 +748,122 @@ fn whole_file_write_is_atomic_mode_preserving_and_optionally_preimage_bound() {
 }
 
 #[test]
+fn host_unconfined_registry_renders_host_absolute_mutation_paths_without_denial() {
+    // The explicit host opt-out must not reject any path at the registry
+    // stage: host-absolute paths render under a vacuous write root and the
+    // helper revalidates bounds. Canonical-path denials (. / .. / empty /
+    // NUL / trailing slash) still apply, so the rejection is shape, not scope.
+    struct NoLanguages;
+    impl skott::ToolchainProbe for NoLanguages {
+        fn is_available(&self, _: skott::ToolProfile) -> bool {
+            false
+        }
+    }
+    let registry = ToolRegistry::resolve(
+        ToolPolicy::minimum(),
+        &Default::default(),
+        &NoLanguages,
+        None,
+    )
+    .unwrap()
+    .with_host_unconfined();
+    assert!(registry.is_host_unconfined());
+    for path in ["/opt/proj/kvist/AGENTS.md", "/tmp/anything.txt"] {
+        let intent = ToolIntent {
+            id: "host-1".to_owned(),
+            provider_id: None,
+            name: "write_file".to_owned(),
+            arguments: json!({"path":path,"content":"x"}),
+        };
+        let rendered = registry
+            .render(
+                &intent,
+                &ExecContext::new(std::path::Path::new("/opt/proj/kvist"), "host-1"),
+            )
+            .expect("host-unconfined render admits host-absolute paths");
+        assert!(rendered.file_request.is_some());
+    }
+    for path in ["/opt/../etc/passwd", "/opt/proj/kvist//text", "/opt/"] {
+        let intent = ToolIntent {
+            id: "host-2".to_owned(),
+            provider_id: None,
+            name: "write_file".to_owned(),
+            arguments: json!({"path":path,"content":"x"}),
+        };
+        let error = registry
+            .render(
+                &intent,
+                &ExecContext::new(std::path::Path::new("/opt/proj/kvist"), "host-2"),
+            )
+            .unwrap_err();
+        assert!(matches!(error, skott::Error::ToolPolicy { .. }), "{error}");
+    }
+    // Sandbox resolution never marks the registry host-unconfined; its
+    // mutation containment inside the configured write root stays enforced.
+    let sandbox_registry = ToolRegistry::resolve(
+        ToolPolicy::minimum(),
+        &Default::default(),
+        &NoLanguages,
+        None,
+    )
+    .unwrap();
+    assert!(!sandbox_registry.is_host_unconfined());
+    let intent = ToolIntent {
+        id: "sb-1".to_owned(),
+        provider_id: None,
+        name: "write_file".to_owned(),
+        arguments: json!({"path":"/etc/passwd","content":"x"}),
+    };
+    let error = sandbox_registry
+        .render(
+            &intent,
+            &ExecContext::new(std::path::Path::new("/opt/proj/kvist"), "sb-1"),
+        )
+        .unwrap_err();
+    assert!(matches!(error, skott::Error::ToolPolicy { .. }), "{error}");
+}
+
+#[test]
+fn host_unconfined_executor_writes_host_absolute_paths_directly_under_host_authority() {
+    // The end-to-end distinction: a host-unconfined registry renders
+    // host-absolute paths and the executor runs the helper on them directly,
+    // under real host authority, without sandbox-namespace remapping.
+    let dir = fixture();
+    let root = dir.path().canonicalize().unwrap();
+    let host_root = root.to_str().unwrap().to_owned();
+    struct NoLanguages;
+    impl skott::ToolchainProbe for NoLanguages {
+        fn is_available(&self, _: skott::ToolProfile) -> bool {
+            false
+        }
+    }
+    let registry = ToolRegistry::resolve(
+        ToolPolicy::minimum(),
+        &Default::default(),
+        &NoLanguages,
+        None,
+    )
+    .unwrap()
+    .with_file_helper(env!("CARGO_BIN_EXE_skott-toerne"))
+    .with_host_unconfined();
+    let executor = HostExecutor::new(registry, root.clone());
+    let intent = ToolIntent {
+        id: "host-write".to_owned(),
+        provider_id: None,
+        name: "write_file".to_owned(),
+        arguments: json!({"path":format!("{host_root}/host-absolute.txt"),"content":"host authority"}),
+    };
+    let out = executor
+        .execute(&intent, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(out.status, Some(0), "{}", out.error_text(4096));
+    assert_eq!(
+        fs::read(root.join("host-absolute.txt")).unwrap(),
+        b"host authority"
+    );
+}
+
+#[test]
 fn explicit_host_executor_uses_same_helper_without_workspace_staging() {
     let dir = fixture();
     let root = dir.path().canonicalize().unwrap();

@@ -5924,9 +5924,92 @@ fn continuous_run_new_work_uses_a_fresh_baseline_and_approved_commit_policy() {
     assert_eq!(String::from_utf8(log.stdout).unwrap().lines().count(), 5);
 }
 
+/// Removes the host-triple suffix rustup prints for installed toolchains
+/// (`stable-x86_64-unknown-linux-gnu`) so the result is the bare channel
+/// form that `validate_channel` accepts and a `rust-toolchain.toml` pin
+/// records. Mirrors the convention of `offline_cargo_verification_e2e.rs`.
+#[cfg(target_os = "linux")]
+fn strip_host_triple(name: &str) -> &str {
+    name.strip_suffix("-x86_64-unknown-linux-gnu")
+        .or_else(|| name.strip_suffix("-aarch64-unknown-linux-gnu"))
+        .unwrap_or(name)
+}
+
+/// The configured rustup default channel, or `None` when rustup has no
+/// default configured.
+#[cfg(target_os = "linux")]
+fn rustup_default_channel() -> Option<String> {
+    let output = Command::new("rustup").arg("default").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .filter(|name| !name.starts_with('-'))
+        .map(strip_host_triple)
+        .map(str::to_owned)
+}
+
+/// The first installed rustup channel whose cargo the explicit toolchain
+/// selection resolves, so a fixture can pin it instead of depending on the
+/// ambient default (ADR-0012; the convention of the native Rust suites).
+/// `None` when no installed channel resolves.
+#[cfg(target_os = "linux")]
+fn installed_resolvable_channel() -> Option<String> {
+    let listing = Command::new("rustup")
+        .args(["toolchain", "list"])
+        .output()
+        .ok()?;
+    if !listing.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| !name.starts_with('-'))
+        .map(strip_host_triple)
+        .filter(|name| maerg::toolchain::validate_channel(name, "rust fixture").is_ok())
+        .find(|name| {
+            Command::new("rustup")
+                .args(["which", "cargo", "--toolchain", name])
+                .env_remove("RUSTUP_TOOLCHAIN")
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success()
+                        && !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+                })
+        })
+        .map(str::to_owned)
+}
+
+/// A Rust fixture project needs a resolvable toolchain before verification.
+/// The rustup default is the selection when present; otherwise pin the first
+/// installed resolvable channel so the fixture runs wherever a toolchain
+/// exists. When no channel resolves at all, report the actionable host
+/// prerequisite this lane needs instead of failing a fixture assertion.
+#[cfg(target_os = "linux")]
+fn pin_resolvable_toolchain(project: &TempDir) {
+    if rustup_default_channel().is_none() {
+        match installed_resolvable_channel() {
+            Some(channel) => fs::write(
+                project.path().join("rust-toolchain.toml"),
+                format!("[toolchain]\nchannel = \"{channel}\"\n"),
+            )
+            .unwrap(),
+            None => panic!(
+                "no resolvable Rust toolchain for the Rust fixture; set a rustup default \
+                 or pin a channel, then run `kvist toolchain .`"
+            ),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn rust_quality_project(endpoint: &str) -> TempDir {
     let project = continuous_project(endpoint, "task");
+    pin_resolvable_toolchain(&project);
     for (path, bytes) in [
         ("Cargo.toml", "[workspace]\nmembers=['src']\nresolver='3'\n"),
         (
@@ -7516,6 +7599,7 @@ fn delivery_review_project(endpoint: &str) -> TempDir {
 
 #[cfg(target_os = "linux")]
 fn enable_delivery_review_verification(project: &TempDir, case: &str) {
+    pin_resolvable_toolchain(project);
     for (path, bytes) in [
         ("Cargo.toml", "[workspace]\nmembers=['src']\nresolver='3'\n"),
         (

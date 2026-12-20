@@ -97,6 +97,13 @@ pub struct ToolRegistry {
     rust_environment: Option<crate::toolchain::rust_environment::RustEnvironment>,
     rust_requested: bool,
     diagnostics: Vec<String>,
+    /// Explicit host opt-out: native file primitives then run under the host
+    /// working directory with real host authority. Sandbox rendering keeps the
+    /// configured write root and enforces mutation containment inside it; host
+    /// rendering uses a vacuous write root so no host-absolute path is rejected,
+    /// and relies on the helper's independent revalidation for canonical bounds
+    /// and no-follow traversal.
+    host_unconfined: bool,
 }
 
 impl ToolRegistry {
@@ -111,6 +118,7 @@ impl ToolRegistry {
             rust_environment: None,
             rust_requested: false,
             diagnostics: Vec::new(),
+            host_unconfined: false,
         }
     }
 
@@ -144,6 +152,7 @@ impl ToolRegistry {
             rust_environment: None,
             rust_requested: false,
             diagnostics: Vec::new(),
+            host_unconfined: false,
         })
     }
 
@@ -241,6 +250,20 @@ impl ToolRegistry {
     /// absent, link-like, nonregular or workspace-writable helper paths.
     pub fn with_file_helper(mut self, helper: impl Into<PathBuf>) -> Self {
         self.file_helper = Some(helper.into());
+        self
+    }
+
+    /// Reports whether this registry renders for explicit host-unconfined
+    /// execution. Host rendering does not confine native file mutations to the
+    /// configured write root; sandbox rendering does.
+    pub fn is_host_unconfined(&self) -> bool {
+        self.host_unconfined
+    }
+
+    /// Marks this registry for explicit host-unconfined execution. Only the
+    /// host opt-out path sets this; sandbox resolution never does.
+    pub fn with_host_unconfined(mut self) -> Self {
+        self.host_unconfined = true;
         self
     }
 
@@ -442,11 +465,17 @@ impl ToolRegistry {
             "shell" => self.render_shell(intent),
             "read_file" | "write_file" | "list_dir" | "find_files" | "search_files"
             | "edit_file" | "append_file" | "apply_patch" => {
-                let request = FileRequest::for_registry(
-                    &self.policy.write_root,
-                    &intent.name,
-                    intent.arguments.clone(),
-                )?;
+                // Sandbox rendering confines mutations to the configured write
+                // root. Host-unconfined rendering uses a vacuous root ("/") so
+                // no host-absolute path is rejected at the registry stage; the
+                // helper revalidates canonical bounds and no-follow traversal.
+                let write_root = if self.host_unconfined {
+                    "/"
+                } else {
+                    &self.policy.write_root
+                };
+                let request =
+                    FileRequest::for_registry(write_root, &intent.name, intent.arguments.clone())?;
                 Ok(RenderedTool {
                     argv: vec!["/context/1".to_owned(), "/context/0".to_owned()],
                     summary: describe_tool_call(intent),

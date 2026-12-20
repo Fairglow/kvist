@@ -21,6 +21,7 @@
 /.skott/
 
 # Ignore temporal files
+.tmp*
 /*.txt
 /*.log
 /_*.md

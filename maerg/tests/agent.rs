@@ -107,24 +107,27 @@ fn serve_local_ollama(content: &str) -> String {
     );
     // A real model gateway serves many sequential connections: a brokered host
     // turn liveness-probes the port first, then performs the turn, so the fake
-    // provider must serve more than one connection. Each worker accepts and
-    // serves a single connection; any connection the client never opens simply
-    // blocks on accept until the process exits.
+    // provider must serve more than one connection. Each worker loops, serving
+    // every connection it accepts until the process exits, so repeated liveness
+    // probes, capacity discovery, and turns never exhaust the fake provider
+    // with a connection-refused failure inside the shared wall budget.
     for _ in 0..4 {
         let listener = Arc::clone(&listener);
         let body = body.clone();
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept request");
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut buffer = [0u8; 4096];
-            let _ = stream.read(&mut buffer);
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body.as_bytes());
-            let _ = stream.flush();
+            loop {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+                let _ = stream.flush();
+            }
         });
     }
     format!("http://{addr}/api/chat")
@@ -146,23 +149,28 @@ fn serve_local_ollama_tool_call(content: &str, tool_calls: &str) -> String {
         "{{\"model\":\"test-model\",\"created_at\":\"2026-08-30T00:00:00Z\",\"message\":{{\"role\":\"assistant\",\"content\":\"{content}\",\"tool_calls\":{tool_calls}}},\"done\":true,\"done_reason\":\"tool_call\",\"prompt_eval_count\":10,\"eval_count\":4}}"
     );
     // A real model gateway serves many sequential connections: a brokered host
-    // turn liveness-probes the port first, then performs the turn, so the fake
-    // provider must serve more than one connection.
+    // turn liveness-probes the port first, performs capacity discovery, then
+    // performs the turn, so the fake provider must serve more than one
+    // connection. Each worker loops, serving every connection it accepts until
+    // the process exits, so repeated probes and turns never exhaust the fake
+    // provider with a connection-refused failure inside the shared wall budget.
     for _ in 0..4 {
         let listener = Arc::clone(&listener);
         let body = body.clone();
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept request");
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut buffer = [0u8; 4096];
-            let _ = stream.read(&mut buffer);
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body.as_bytes());
-            let _ = stream.flush();
+            loop {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+                let _ = stream.flush();
+            }
         });
     }
     format!("http://{addr}/api/chat")

@@ -355,6 +355,7 @@ pub fn run_with_controls(
             &crate::toolchain::HostProbe,
             overrides.profile,
         )?
+        .with_host_unconfined()
     } else {
         ToolRegistry::resolve_for_workspace(
             config.tool_policy.clone(),
@@ -411,7 +412,7 @@ pub fn run_with_controls(
         ),
         definitions,
         if host {
-            crate::run::host_system_prompt(&config.tool_policy.write_root, &workdir)
+            crate::run::host_system_prompt(&workdir.to_string_lossy(), &workdir)
         } else {
             crate::run::system_prompt(&config.tool_policy.write_root)
         },

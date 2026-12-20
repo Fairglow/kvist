@@ -86,7 +86,15 @@ impl ToolExecutor for HostExecutor {
                     .map_err(|error| {
                         crate::executor::prerequisite_error(intent, error, cancellation)
                     })?;
-            let mapped = request.host_mapped(&self.working_directory)?;
+            // Host-unconfined rendering already produced host-absolute paths
+            // under a vacuous write root; executing them directly is the whole
+            // point of the opt-out. Only sandbox-namespace requests (the legacy
+            // registry shape) need remapping onto the working directory.
+            let mapped = if self.registry.is_host_unconfined() {
+                request.clone()
+            } else {
+                request.host_mapped(&self.working_directory)?
+            };
             check_cancelled(cancellation)?;
             let payload = stage_file_request(&mapped, &self.working_directory, cancellation)?;
             let argv = vec![

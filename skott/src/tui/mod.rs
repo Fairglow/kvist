@@ -447,6 +447,7 @@ impl SessionBuilder {
                 &crate::toolchain::HostProbe,
                 self.overrides.profile,
             )?
+            .with_host_unconfined()
         } else {
             ToolRegistry::resolve_for_workspace_cancellable(
                 self.config.tool_policy.clone(),
@@ -544,7 +545,7 @@ impl SessionBuilder {
             tools.definitions,
             if overrides.allow_host_execution {
                 run::host_system_prompt(
-                    &self.config.tool_policy.write_root,
+                    &self.working_directory.to_string_lossy(),
                     &self.working_directory,
                 )
             } else {

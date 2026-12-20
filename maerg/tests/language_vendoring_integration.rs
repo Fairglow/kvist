@@ -138,23 +138,33 @@ fn native_language_invalid_explicit_home_never_falls_back() {
 #[test]
 fn native_language_noncanonical_inspection_requires_explicit_admission_context() {
     let project = project();
+    // The fixture pins a noncanonical git source to the enclosing repository's
+    // real revision. That host fact is a prerequisite of this native lane:
+    // environments without it self-skip (the convention of this suite and of
+    // `language_offline_e2e.rs`), and never fail on the missing prerequisite.
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .expect("workspace root");
-    let output = Command::new("git")
-        .args([
-            "-C",
-            workspace.to_str().expect("workspace path"),
-            "rev-parse",
-            "HEAD",
-        ])
-        .output()
-        .expect("real repository revision");
-    assert!(output.status.success());
-    let revision = String::from_utf8(output.stdout)
-        .expect("revision")
-        .trim()
-        .to_owned();
+        .map(Path::to_path_buf);
+    let revision = workspace.as_deref().and_then(|workspace| {
+        Command::new("git")
+            .args(["-C", workspace.to_str()?, "rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| {
+                String::from_utf8(output.stdout)
+                    .ok()
+                    .map(|stdout| stdout.trim().to_owned())
+            })
+    });
+    let Some(workspace) = workspace else {
+        eprintln!("skipping: no enclosing git workspace for the pinned revision");
+        return;
+    };
+    let Some(revision) = revision.filter(|revision| !revision.is_empty()) else {
+        eprintln!("skipping: enclosing workspace has no reachable HEAD revision");
+        return;
+    };
     fs::write(project.path().join("Cargo.lock"), format!(
         "version = 4\n[[package]]\nname = \"kvist\"\nversion = \"0.3.1\"\nsource = \"git+file://{}?rev={revision}#{revision}\"\n",
         workspace.display(),
