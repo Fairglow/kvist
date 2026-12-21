@@ -2083,9 +2083,17 @@ fn valid_attempt_id(value: &str) -> bool {
         .is_some_and(|number| number.len() == 4 && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn ensure_component_attempts_recovered(component_dir: &Path) -> Result<()> {
+/// Guards that only the interrupted-transaction markers fence, never
+/// unresolved attempt journals. Used by `component accept` so intent can be
+/// accepted independently of task-attempt recovery.
+fn ensure_no_interrupted_transactions(component_dir: &Path) -> Result<()> {
     retry_all::ensure_no_pending(component_dir)?;
     decisions::ensure_no_pending(component_dir)?;
+    Ok(())
+}
+
+fn ensure_component_attempts_recovered(component_dir: &Path) -> Result<()> {
+    ensure_no_interrupted_transactions(component_dir)?;
     let queue = read_queue(component_dir)?;
     ensure_component_attempts_recovered_except(component_dir, &queue, None)
 }
@@ -2787,7 +2795,17 @@ pub fn accept(
 
     let result = (|| -> Result<String> {
         let mut queue = read_queue(&context.component_dir)?;
-        ensure_component_attempts_recovered(&context.component_dir)?;
+        // Accepting intent must stay possible while task attempts are
+        // unresolved: the documents being accepted are independent of any
+        // attempt evidence, and task recovery (`kvist recover ... task`,
+        // `kvist recover --all`) is the only way to disposition such
+        // attempts. Fencing acceptance on attempt recovery would make a
+        // stale component with an unresolved attempt unrecoverable in
+        // either direction — recovery needs no acceptance, but the
+        // guidance pointed at acceptance first. The retry_all and
+        // decisions pending-transaction fences are still honoured: an
+        // interrupted batch must be finished, not silently skipped over.
+        ensure_no_interrupted_transactions(&context.component_dir)?;
 
         let requirements = read_validated_document(
             DocumentKind::Requirements,
@@ -10448,6 +10466,57 @@ mod tests {
         unresolved_attempt_error, verification_pause, verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
+
+    #[test]
+    fn interrupted_transaction_guard_ignores_unresolved_attempt_journals() {
+        // Regression: `component accept` must not be fenced by an unresolved
+        // attempt journal — acceptance is independent of task recovery, and
+        // recovery itself is the only way to disposition such attempts.
+        // Only an interrupted bulk-retry or decision transaction fences it.
+        let project = TempDir::new().unwrap();
+        crate::init::initialize(project.path()).unwrap();
+        let component_dir = project.path().join("src");
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir: component_dir.clone(),
+            component_path: ".".into(),
+        };
+        // A bare `prepared` event is inert legacy evidence; the execution
+        // guard only fences on an authenticated attempt. Use the
+        // `recovery_state` fence, which needs no host secret, to model a
+        // genuinely unresolved attempt.
+        let mut queue = read_queue(&context.component_dir).unwrap();
+        if queue.tasks.is_empty() {
+            let mut fixture = task("code", TaskStatus::InProgress, &[]);
+            fixture.description = "Fixture task".to_owned();
+            fixture.context = "Fixture context".to_owned();
+            fixture.purpose = "Fixture purpose".to_owned();
+            fixture.expected_outcome = "Fixture outcome".to_owned();
+            fixture.timestamps.created_at = Timestamp::now().unwrap();
+            fixture.timestamps.updated_at = Timestamp::now().unwrap();
+            queue.tasks.push(fixture);
+        }
+        let index = queue
+            .tasks
+            .iter()
+            .position(|entry| entry.id == queue.tasks[0].id)
+            .unwrap();
+        queue.tasks[index].recovery_state = Some(crate::task_queue::RecoveryState {
+            state: crate::task_queue::RecoveryStateKind::Fenced,
+            attempt_id: "attempt-0001".to_owned(),
+            reason: "fixture".to_owned(),
+        });
+        let serialized = crate::task_queue::serialize(&queue).unwrap();
+        fs::write(context.component_dir.join("TODOS.yaml"), serialized).unwrap();
+        assert!(
+            super::ensure_no_interrupted_transactions(&context.component_dir).is_ok(),
+            "unresolved attempt journals must not fence acceptance"
+        );
+        assert!(
+            super::ensure_component_attempts_recovered(&context.component_dir).is_err(),
+            "execution paths must still fence on unresolved attempts"
+        );
+    }
 
     #[test]
     fn run_report_markdown_tables_and_mermaid_workspace() {

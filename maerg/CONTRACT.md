@@ -143,6 +143,10 @@ surfaces below describe the same authority boundaries for operators and tools.
   intent documents against required section schemas.
 - **`kvist component accept [COMPONENT_DIR] [--commit]`**: Structurally validates
   and records local intent and parent contract revisions as the new baseline.
+  Acceptance is independent of unresolved task attempts: it stays possible
+  while attempts are outstanding, so a stale component with an unresolved
+  attempt can be accepted and its tasks recovered in either order. Only an
+  interrupted bulk-retry or pending decision transaction fences it.
 - **`kvist task next [COMPONENT_DIR]`**: Selects the next dependency-ready task
   not held by task or checkpoint admission, without changing state. An
   unrelated blocked task does not by itself make the component ineligible.
