@@ -14,8 +14,9 @@
 //! - Verification stages announce start and end; the end names the stage and
 //!   its test counts when the runner reported them.
 //!
-//! [`phase`] and [`reason`] are re-exported through the task-commands
-//! namespace so existing callers keep one import site.
+//! `task_start` is re-exported through the task-commands namespace so
+//! existing callers keep one import site; the continuous runner's
+//! per-phase `phase`/`reason` diagnostics live alongside that shim.
 
 use std::time::Duration;
 
