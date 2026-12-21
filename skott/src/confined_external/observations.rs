@@ -79,11 +79,19 @@ impl Observations {
                 json!({"type":"acp_output","data":{"redacted_bytes":text.len()}})
             }
             AcpEvent::Reasoning { text } => {
-                send(
-                    sink,
-                    Event::Reasoning(crate::error::terminal_text(&text).into_owned()),
-                )?;
-                json!({"type":"acp_reasoning","data":{"redacted_bytes":text.len()}})
+                // Emit the reasoning fragment without surrounding
+                // whitespace: ACP agents pad thought chunks with trailing
+                // blank lines, which are paragraph structure the frontend
+                // re-derives, not content of the fragment itself.
+                let raw_len = text.len();
+                let text = text.trim();
+                if !text.is_empty() {
+                    send(
+                        sink,
+                        Event::Reasoning(crate::error::terminal_text(text).into_owned()),
+                    )?;
+                }
+                json!({"type":"acp_reasoning","data":{"redacted_bytes":raw_len}})
             }
             AcpEvent::Plan { entries } => {
                 json!({"type":"acp_plan","data":{"entries":entries.len()}})

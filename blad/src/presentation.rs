@@ -32,6 +32,12 @@ pub fn json_value(source: &str) -> Option<Value> {
 
 /// Wraps content in a Markdown fence that cannot be closed by the content.
 /// Pass a trusted Markdown fence language, such as `log` or `text`.
+///
+/// The result is always terminated by a newline. Concatenating two fences
+/// without one would merge the first fence's closing delimiter with the
+/// second fence's opening delimiter into a single longer run (for example
+/// ````````yaml+markdown``), flipping fence pairing for the rest of the
+/// document and corrupting everything that follows it.
 pub fn fenced(source: &str, language: &str) -> String {
     let length = source
         .split(|c| c != '`')
@@ -42,7 +48,7 @@ pub fn fenced(source: &str, language: &str) -> String {
         .max(3);
     let delimiter = "`".repeat(length);
     let newline = if source.ends_with('\n') { "" } else { "\n" };
-    format!("{delimiter}{language}\n{source}{newline}{delimiter}")
+    format!("{delimiter}{language}\n{source}{newline}{delimiter}\n")
 }
 
 /// Builds a Markdown block for embedding a structured response in a
@@ -233,6 +239,33 @@ mod tests {
         assert!(json_value("```json\n{}\n```\n\nOther prose").is_none());
         assert!(json_value("{invalid}").is_none());
         assert_eq!(json_value("```json\nfalse\n```"), Some(Value::Bool(false)));
+    }
+
+    #[test]
+    fn concatenated_fences_do_not_merge_delimiters() {
+        // Two fences concatenated without a separating blank line must keep
+        // their delimiters distinct: the first closing delimiter and the
+        // second opening delimiter are separate lines, so fence pairing
+        // survives and a following document still parses as YAML.
+        let pair = format!(
+            "{}{}",
+            yaml_document(&serde_json::json!({"report": "# Agent report"})).unwrap(),
+            yaml_document(&serde_json::json!({"message": "Accepted default"})).unwrap()
+        );
+        assert!(
+            pair.contains("```\n```yaml+markdown\n"),
+            "closing and opening delimiters stay on separate lines: {pair:?}"
+        );
+        assert!(
+            !pair.contains("``````"),
+            "delimiters must not merge: {pair:?}"
+        );
+        let renderer = MarkdownRenderer::with_options(RenderOptions::plain());
+        let mut bytes = Vec::new();
+        renderer.render_markdown(&pair, &mut bytes).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("Agent report"), "{text}");
+        assert!(text.contains("Accepted default"), "{text}");
     }
 
     #[test]

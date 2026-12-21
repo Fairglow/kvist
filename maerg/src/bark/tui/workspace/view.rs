@@ -518,16 +518,24 @@ mod tests {
             .unwrap();
         assert!(capture(&mut workspace).contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
-        // The landed auto-compact semantics (622aeea onward): under AutoCompact
-        // each class's latest run stays open, a prior run collapses behind its
-        // placeholder, and a result arrival only reflows the transcript while
-        // the view is following — it never forces the user's per-class choice.
-        // So the tool-input rows (both calls here form the latest tool run of
-        // the transcript) stay presented open, the result stays open, and no
-        // placeholder appears; everything is display-only over the logged rows.
-        assert!(first.contains("read_file src/lib.rs"), "{first}");
-        assert!(first.contains("edit_file tests/example.rs"), "{first}");
-        assert!(!first.contains("tool output hidden"), "{first}");
+        // Under AutoCompact a result arrival transiently collapses every
+        // reasoning and tool-input run behind its placeholder so focus stays
+        // on the result, without forcing the user's per-class choice: the
+        // override is untouched, and the next user presentation change or new
+        // content of the class reopens the run. The result stays open and
+        // everything remains display-only over the logged rows.
+        assert!(
+            !first.contains("read_file src/lib.rs"),
+            "tool input collapses on the result arrival: {first}"
+        );
+        assert!(
+            !first.contains("edit_file tests/example.rs"),
+            "tool input collapses on the result arrival: {first}"
+        );
+        assert!(
+            first.contains("tool output hidden"),
+            "tool input collapses behind its placeholder: {first}"
+        );
         assert!(first.contains("edit_file (not executed) failed"));
         assert!(first.contains("llama-server: prefill 0.250s (4 tok, 16.0 tok/s)"));
         assert!(first.contains("Context compaction 1: local preparation 0.001s."));

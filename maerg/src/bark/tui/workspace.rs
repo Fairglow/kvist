@@ -222,8 +222,20 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
                 }
                 let size = terminal.size()?;
                 if workspace.dirty && last_render.elapsed() >= Duration::from_millis(100) {
-                    workspace.rendered = workspace.render_transcript()?;
-                    workspace.dirty = false;
+                    // A render failure must not freeze input: keep the
+                    // previous frame, surface the error in the notice bar,
+                    // and keep polling. The next transcript change retries
+                    // the render.
+                    match workspace.render_transcript() {
+                        Ok(rendered) => {
+                            workspace.rendered = rendered;
+                            workspace.dirty = false;
+                        }
+                        Err(error) => {
+                            workspace.dirty = false;
+                            workspace.notice = crate::presentation::sanitize(&error.to_string());
+                        }
+                    }
                     last_render = Instant::now();
                 }
                 let mut drawing = Ok(());

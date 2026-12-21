@@ -411,6 +411,16 @@ pub struct App {
     /// Explicit per-class presentation override for tool output, in the same
     /// manner as reasoning. Strictly display-only; changeable at any time.
     tool_override: Option<bool>,
+    /// Transient collapse set by a result arrival under `AutoCompact` when no
+    /// user override is set for the class: every run of the class (including
+    /// the latest) is presented behind its placeholder so focus stays on the
+    /// result. This is presentation state only, not the durable override: it
+    /// is cleared by any user presentation change for the class (menu `v`/`o`,
+    /// click toggle) and by new content of the class, so the next reveal
+    /// re-presents the logged runs and live streaming resumes open.
+    reasoning_result_collapsed: bool,
+    /// The tool-output counterpart of `reasoning_result_collapsed`.
+    tool_result_collapsed: bool,
     /// Under `AutoCompact`, the logged line count (`self.lines.len()`) captured
     /// when auto-follow unpinned. Runs within `0..len` keep the exact
     /// open/collapsed decision they had at unpin time (no jump on scroll-up,
@@ -505,6 +515,8 @@ impl App {
             visibility: VisibilityMode::AutoCompact,
             reasoning_override: None,
             tool_override: None,
+            reasoning_result_collapsed: false,
+            tool_result_collapsed: false,
             auto_compact_freeze_len: None,
             last_click: None,
             theme,
@@ -730,6 +742,8 @@ impl App {
             }
             Event::ToolCall { description, .. } => {
                 self.flush_pending();
+                // New tool input supersedes a result-arrival collapse.
+                self.tool_result_collapsed = false;
                 self.status = "running tool".to_owned();
                 self.note_tool(self.theme.info, &format!("→ tool: {description}"));
             }
@@ -878,6 +892,9 @@ impl App {
     /// blank line, a fenced block ends at its matching closer, and blank lines
     /// inside a fence are code, never a boundary.
     fn stream_reasoning(&mut self, text: &str) {
+        // New reasoning supersedes a result-arrival collapse: live thinking
+        // streams open again.
+        self.reasoning_result_collapsed = false;
         self.pending_reasoning.push(text);
         for block in self.pending_reasoning.flush_completed() {
             self.push_reasoning_block(block);
@@ -1041,6 +1058,7 @@ impl App {
             return;
         }
         self.reasoning_override = Some(!collapse);
+        self.reasoning_result_collapsed = false;
         self.clamp_scroll();
         self.follow();
         // The presentation state is retained per user across invocations.
@@ -1054,6 +1072,10 @@ impl App {
     pub fn can_reveal_reasoning(&self) -> bool {
         match self.reasoning_override {
             Some(open) => !open,
+            // A result-arrival collapse presents every run behind a
+            // placeholder, so there is something to reveal even though the
+            // mode alone would keep the latest run open.
+            None if self.reasoning_result_collapsed => true,
             None => self.mode_decision(true) != ModeDecision::Open,
         }
     }
@@ -1100,8 +1122,12 @@ impl App {
         };
         if reasoning {
             self.reasoning_override = next;
+            // A user presentation choice supersedes any transient
+            // result-arrival collapse for the class.
+            self.reasoning_result_collapsed = false;
         } else {
             self.tool_override = next;
+            self.tool_result_collapsed = false;
         }
         self.clamp_scroll();
         self.follow();
@@ -1165,30 +1191,43 @@ impl App {
                 .any(|line| line.kind == kind);
             // The class's presentation decision: an explicit override forces
             // open (`Some(true)`) or collapsed (`Some(false)`); otherwise the
-            // mode decides. Open presents the logged rows, collapsed presents
-            // the placeholder standing in for the run, hidden presents nothing
-            // at all (not even a placeholder) yet the run stays logged.
+            // mode decides. A result-arrival collapse (transient, no
+            // override set) collapses every run of the class, including the
+            // latest, so focus stays on the result. Open presents the logged
+            // rows, collapsed presents the placeholder standing in for the
+            // run, hidden presents nothing at all (not even a placeholder)
+            // yet the run stays logged.
             let decision = match kind {
-                LineKind::Reasoning => self
-                    .reasoning_override
-                    .map(|open| {
-                        if open {
-                            ModeDecision::Open
-                        } else {
-                            ModeDecision::Collapsed
-                        }
-                    })
-                    .unwrap_or(self.mode_decision(is_latest)),
-                LineKind::Tool => self
-                    .tool_override
-                    .map(|open| {
-                        if open {
-                            ModeDecision::Open
-                        } else {
-                            ModeDecision::Collapsed
-                        }
-                    })
-                    .unwrap_or(self.mode_decision(is_latest)),
+                LineKind::Reasoning => {
+                    if self.reasoning_override.is_none() && self.reasoning_result_collapsed {
+                        ModeDecision::Collapsed
+                    } else {
+                        self.reasoning_override
+                            .map(|open| {
+                                if open {
+                                    ModeDecision::Open
+                                } else {
+                                    ModeDecision::Collapsed
+                                }
+                            })
+                            .unwrap_or(self.mode_decision(is_latest))
+                    }
+                }
+                LineKind::Tool => {
+                    if self.tool_override.is_none() && self.tool_result_collapsed {
+                        ModeDecision::Collapsed
+                    } else {
+                        self.tool_override
+                            .map(|open| {
+                                if open {
+                                    ModeDecision::Open
+                                } else {
+                                    ModeDecision::Collapsed
+                                }
+                            })
+                            .unwrap_or(self.mode_decision(is_latest))
+                    }
+                }
                 _ => ModeDecision::Open,
             };
             match decision {
@@ -1278,9 +1317,11 @@ impl App {
                 // when collapsed, collapsed when open.
                 let current = match self.tool_override {
                     Some(open) => open,
+                    None if self.tool_result_collapsed => false,
                     None => self.mode_decision(true) == ModeDecision::Open,
                 };
                 self.tool_override = Some(!current);
+                self.tool_result_collapsed = false;
                 self.clamp_scroll();
                 self.follow();
                 // The presentation state is retained per user across invocations.
@@ -1297,9 +1338,11 @@ impl App {
                 } else if text.contains("tool output") {
                     let current = match self.tool_override {
                         Some(open) => open,
+                        None if self.tool_result_collapsed => false,
                         None => self.mode_decision(true) == ModeDecision::Open,
                     };
                     self.tool_override = Some(!current);
+                    self.tool_result_collapsed = false;
                     self.clamp_scroll();
                     self.follow();
                     // The presentation state is retained per user across invocations.
@@ -2194,6 +2237,8 @@ impl App {
         self.lines.clear();
         self.scroll = 0;
         self.auto_compact_freeze_len = None;
+        self.reasoning_result_collapsed = false;
+        self.tool_result_collapsed = false;
     }
 
     fn note(&mut self, color: Color, text: &str) {
@@ -2255,9 +2300,8 @@ impl App {
     }
 
     /// Collapses all other blocks (reasoning and tool input) when a result
-    /// arrives, so focus stays on the result only. Under auto-mode this forces
-    /// the reasoning and tool-input regions collapsed; the result rows
-    /// (tool result and final answer) are never collapsed. Under Expanded the
+    /// arrives, so focus stays on the result only. The result rows (tool
+    /// result and final answer) are never collapsed. Under Expanded the
     /// regions stay open (the user chose to see everything); under Collapsed
     /// and Hidden they are already collapsed/hidden. Display-only: everything
     /// is always logged either way.
@@ -2274,17 +2318,24 @@ impl App {
         }
         // The user's per-class presentation choice (the tri-state `show`/`hide`/
         // `last` override) is the durable state and sticks until the user picks
-        // another choice or the session terminates. Nothing else changes it: a
-        // result arrival must NOT force the override, because doing so would
-        // silently revert the user's pick to `hide` every few minutes, which is
-        // neither useful nor how the setting is intended to work. So the result
-        // arrival only reflows the transcript; the override is left exactly as
-        // the user set it. Under AutoCompact the mode already keeps each class's
-        // latest run open and collapses any prior run (see `mode_decision`), so
-        // focus on the newest result is achieved by the mode without touching
-        // the user's override. Under the other modes the result rows are always
-        // presented and the class presentation follows the mode/override.
-        // Everything is always logged either way (display-only).
+        // another choice or the session terminates. A result arrival must NOT
+        // force the override, because doing so would silently revert the
+        // user's pick to `hide` every few minutes. Instead, under AutoCompact
+        // with no override set, the arrival sets a transient per-class
+        // collapse: every run of the class (including the latest) is presented
+        // behind its placeholder. The override is left exactly as the user set
+        // it, and the next user presentation change or new content of the
+        // class clears the transient flag, so the choice sticks and live
+        // streaming resumes open. Under the other modes the class presentation
+        // already follows the mode/override.
+        if self.visibility == VisibilityMode::AutoCompact {
+            if self.reasoning_override.is_none() {
+                self.reasoning_result_collapsed = true;
+            }
+            if self.tool_override.is_none() {
+                self.tool_result_collapsed = true;
+            }
+        }
         self.clamp_scroll();
         self.follow();
     }
@@ -4756,12 +4807,13 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Finished {
             message: "done".into(),
         });
-        // The default presentation mode is AutoCompact: each class keeps its
-        // latest run open and collapses any prior run, so focus stays on the
-        // newest result. A result arrival does NOT force the per-class override
-        // — the user's tri-state choice is the durable state and sticks until
-        // the user picks another choice or the session terminates. Everything is
-        // always logged either way (display-only).
+        // The default presentation mode is AutoCompact. A result arrival
+        // (the final answer here) transiently collapses every reasoning and
+        // tool-input run behind its placeholder so focus stays on the result,
+        // without forcing the per-class override — the user's tri-state
+        // choice is the durable state and sticks until the user picks another
+        // choice or the session terminates. Everything is always logged
+        // either way (display-only).
         let logged: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
         let presented = presented_text(&app);
         // The result (answer and final message) stays presented.
@@ -4777,20 +4829,23 @@ table_sep = { fg = "gray" }
             app.reasoning_override.is_none() && app.tool_override.is_none(),
             "a result arrival does not change the user's presentation choice"
         );
-        // Under AutoCompact (no override) the latest reasoning run stays open
-        // and the prior is collapsed behind its placeholder; the latest tool
-        // run stays open and the prior is collapsed. The result stays presented.
+        // Under AutoCompact (no override) the result arrival collapses every
+        // reasoning run — latest and prior alike — behind its placeholder.
         assert!(
-            presented.iter().any(|row| row.contains("second reason")),
-            "the latest reasoning stays open under auto-compact: {presented:?}"
+            !presented.iter().any(|row| row.contains("second reason")),
+            "the latest reasoning collapses on the result arrival: {presented:?}"
         );
         assert!(
             !presented.iter().any(|row| row.contains("first reason")),
-            "the prior reasoning collapses under auto-compact: {presented:?}"
+            "the prior reasoning collapses on the result arrival: {presented:?}"
         );
         assert!(
             presented.iter().any(|row| row.contains("thinking hidden")),
-            "the prior reasoning collapses behind its placeholder: {presented:?}"
+            "the reasoning collapses behind its placeholder: {presented:?}"
+        );
+        assert!(
+            app.reasoning_result_collapsed,
+            "the collapse is the transient result-arrival state, not the override"
         );
         // The logged truth is retained either way (display-only).
         assert_eq!(

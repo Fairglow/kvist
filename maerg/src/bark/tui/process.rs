@@ -396,6 +396,32 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_response_records_keep_separate_fences() {
+        // Two JSON records in one batch render as two distinct
+        // ```yaml+markdown fences. Merging their delimiters (a closing
+        // fence directly followed by an opening one with no newline
+        // between) flips fence pairing for the rest of the transcript and
+        // corrupts the render; the rendered output must keep them apart.
+        let mut stream = Stream::with_redactions(vec![], true);
+        let rendered = stream
+            .push(
+                "{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}\n{\"message\":\"Accepted default\"}\n",
+            )
+            .unwrap();
+        assert_eq!(rendered.matches("```yaml+markdown").count(), 2);
+        assert!(
+            rendered.contains("```\n```yaml+markdown\n"),
+            "closing and opening delimiters stay on separate lines: {rendered:?}"
+        );
+        assert!(
+            !rendered.contains("``````"),
+            "delimiters must not merge: {rendered:?}"
+        );
+        assert!(rendered.contains("decision_required: false"));
+        assert!(rendered.contains("Accepted default"));
+    }
+
+    #[test]
     fn invalid_or_truncated_response_is_not_rendered_as_text() {
         let mut stream = Stream::with_redactions(vec![], true);
         assert!(stream.push("not json\n").is_err());
