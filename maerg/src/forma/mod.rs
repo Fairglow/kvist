@@ -732,7 +732,10 @@ pub fn get_proposal(project_dir: &Path, id: &str) -> Result<ProposalRecord> {
         })?;
     let metadata: ProposalMetadata =
         serde_json::from_str(&raw_meta).map_err(|error| KvistError::FormaViolation {
-            reason: format!("invalid Forma metadata at `{}`: {error}", metadata_path.display()),
+            reason: format!(
+                "invalid Forma metadata at `{}`: {error}",
+                metadata_path.display()
+            ),
         })?;
     validate_metadata_integrity(id, &metadata)?;
 
@@ -1043,8 +1046,9 @@ pub fn import_proposal(
                 .map(ToOwned::to_owned)
                 .or_else(|| extract_h1_title(&content))
                 .ok_or_else(|| KvistError::FormaViolation {
-                    reason: "provide `--title` or begin the imported Markdown with an `# H1` heading"
-                        .into(),
+                    reason:
+                        "provide `--title` or begin the imported Markdown with an `# H1` heading"
+                            .into(),
                 })?;
             create_proposal(
                 project_dir,
@@ -1069,12 +1073,12 @@ pub fn import_proposal(
             }
             let dir = proposal_dir(project_dir, id)?;
             replace_file_atomically(&dir.join("proposal.md"), &content)?;
-            meta.revision = meta
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| KvistError::FormaViolation {
-                    reason: format!("revision counter overflow on `{id}`"),
-                })?;
+            meta.revision =
+                meta.revision
+                    .checked_add(1)
+                    .ok_or_else(|| KvistError::FormaViolation {
+                        reason: format!("revision counter overflow on `{id}`"),
+                    })?;
             if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
                 meta.title = t.to_owned();
             }
@@ -1611,8 +1615,10 @@ mod tests {
 
     #[test]
     fn canonical_digest_is_deterministic_and_target_order_independent() {
-        let content_hash = compute_content_sha256(b"# Test
-");
+        let content_hash = compute_content_sha256(
+            b"# Test
+",
+        );
         let a = compute_subject_digest(
             1,
             "RFC-0001",
@@ -1668,11 +1674,14 @@ mod tests {
 
         // User edits proposal.md directly outside Kvist.
         let md_path = dir.path().join(".kvist/proposals/RFC-0001/proposal.md");
-        fs::write(&md_path, "# Greenfield Rust Workspace
+        fs::write(
+            &md_path,
+            "# Greenfield Rust Workspace
 
 User direct edit.
-")
-            .expect("direct edit");
+",
+        )
+        .expect("direct edit");
 
         let drifted = get_proposal(dir.path(), "RFC-0001").expect("load drifted");
         assert!(drifted.drift_detected);

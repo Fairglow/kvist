@@ -362,7 +362,10 @@ Initial proposal narrative.
         "RFC-0002"
     );
 
-    let rfc2_show = parse_json(&run_kvist(project.path(), &["proposal", "show", "RFC-0002"]));
+    let rfc2_show = parse_json(&run_kvist(
+        project.path(),
+        &["proposal", "show", "RFC-0002"],
+    ));
     assert_eq!(rfc2_show["proposal"]["metadata"]["supersedes"], "RFC-0001");
 
     // Symlink inside .kvist/proposals/ must fail closed with Exit Code 5

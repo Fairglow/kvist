@@ -1759,22 +1759,61 @@ fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
     let mut opted = RenderOptions::plain();
     opted.yaml_markdown_fields = vec!["summary".into(), "notes".into()];
     let prose = render_fence(opted);
-    assert!(!prose.contains('\x1b'), "plain output must not contain ANSI escapes: {prose:?}");
-    assert!(!prose.contains("**Bold**"), "opted-in `summary` must render emphasis, not the raw markers: {prose:?}");
-    assert!(prose.contains("Bold"), "opted-in `summary` text must survive: {prose:?}");
-    assert!(!prose.contains("*Item*"), "direct string list items of `notes` must render emphasis: {prose:?}");
-    assert!(prose.contains("Item"), "opted-in `notes` items must survive: {prose:?}");
-    assert!(prose.contains("**Literal** detail"), "non-opted `detail` must stay literal: {prose:?}");
-    assert!(prose.contains("summary:"), "opted-in key must be preserved: {prose:?}");
-    assert!(prose.contains("notes:"), "opted-in list key must be preserved: {prose:?}");
-    assert!(prose.contains("detail:"), "literal key must be preserved: {prose:?}");
+    assert!(
+        !prose.contains('\x1b'),
+        "plain output must not contain ANSI escapes: {prose:?}"
+    );
+    assert!(
+        !prose.contains("**Bold**"),
+        "opted-in `summary` must render emphasis, not the raw markers: {prose:?}"
+    );
+    assert!(
+        prose.contains("Bold"),
+        "opted-in `summary` text must survive: {prose:?}"
+    );
+    assert!(
+        !prose.contains("*Item*"),
+        "direct string list items of `notes` must render emphasis: {prose:?}"
+    );
+    assert!(
+        prose.contains("Item"),
+        "opted-in `notes` items must survive: {prose:?}"
+    );
+    assert!(
+        prose.contains("**Literal** detail"),
+        "non-opted `detail` must stay literal: {prose:?}"
+    );
+    assert!(
+        prose.contains("summary:"),
+        "opted-in key must be preserved: {prose:?}"
+    );
+    assert!(
+        prose.contains("notes:"),
+        "opted-in list key must be preserved: {prose:?}"
+    );
+    assert!(
+        prose.contains("detail:"),
+        "literal key must be preserved: {prose:?}"
+    );
 
     // Library route without opt-in: all punctuation is literal.
     let literal = render_fence(RenderOptions::plain());
-    assert!(!literal.contains('\x1b'), "plain output must not contain ANSI escapes: {literal:?}");
-    assert!(literal.contains("**Bold** heading"), "without opt-in, `summary` stays literal: {literal:?}");
-    assert!(literal.contains("*Item* one"), "without opt-in, `notes` items stay literal: {literal:?}");
-    assert!(literal.contains("**Literal** detail"), "without opt-in, `detail` stays literal: {literal:?}");
+    assert!(
+        !literal.contains('\x1b'),
+        "plain output must not contain ANSI escapes: {literal:?}"
+    );
+    assert!(
+        literal.contains("**Bold** heading"),
+        "without opt-in, `summary` stays literal: {literal:?}"
+    );
+    assert!(
+        literal.contains("*Item* one"),
+        "without opt-in, `notes` items stay literal: {literal:?}"
+    );
+    assert!(
+        literal.contains("**Literal** detail"),
+        "without opt-in, `detail` stays literal: {literal:?}"
+    );
 
     // CLI route mirrors the library route on the same fence.
     let fixtures = Fixtures::new("yaml-prose");
@@ -1796,22 +1835,65 @@ fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
             )
             .output()
             .expect("run Blad --dump on yaml+markdown fence");
-        assert!(output.status.success(), "Blad --dump failed: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "Blad --dump failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8(output.stdout).expect("Blad stdout is UTF-8")
     };
 
-    let cli_opted = dump(&["--dump", "--color", "never", "--yaml-markdown", "summary", "--yaml-markdown", "notes"]);
-    assert!(!cli_opted.contains('\x1b'), "plain CLI dump must not contain ANSI escapes: {cli_opted:?}");
-    assert!(!cli_opted.contains("**Bold**"), "CLI --yaml-markdown summary must render emphasis: {cli_opted:?}");
-    assert!(cli_opted.contains("Bold"), "CLI opted-in text must survive: {cli_opted:?}");
-    assert!(!cli_opted.contains("*Item*"), "CLI --yaml-markdown notes items must render emphasis: {cli_opted:?}");
-    assert!(cli_opted.contains("**Literal** detail"), "CLI non-opted detail must stay literal: {cli_opted:?}");
-    assert!(cli_opted.contains("summary:") && cli_opted.contains("notes:"), "CLI keys must be preserved: {cli_opted:?}");
+    let cli_opted = dump(&[
+        "--dump",
+        "--color",
+        "never",
+        "--yaml-markdown",
+        "summary",
+        "--yaml-markdown",
+        "notes",
+    ]);
+    assert!(
+        !cli_opted.contains('\x1b'),
+        "plain CLI dump must not contain ANSI escapes: {cli_opted:?}"
+    );
+    assert!(
+        !cli_opted.contains("**Bold**"),
+        "CLI --yaml-markdown summary must render emphasis: {cli_opted:?}"
+    );
+    assert!(
+        cli_opted.contains("Bold"),
+        "CLI opted-in text must survive: {cli_opted:?}"
+    );
+    assert!(
+        !cli_opted.contains("*Item*"),
+        "CLI --yaml-markdown notes items must render emphasis: {cli_opted:?}"
+    );
+    assert!(
+        cli_opted.contains("**Literal** detail"),
+        "CLI non-opted detail must stay literal: {cli_opted:?}"
+    );
+    assert!(
+        cli_opted.contains("summary:") && cli_opted.contains("notes:"),
+        "CLI keys must be preserved: {cli_opted:?}"
+    );
 
     let cli_literal = dump(&["--dump", "--color", "never"]);
-    assert!(cli_literal.contains("**Bold** heading"), "CLI without opt-in must stay literal: {cli_literal:?}");
-    assert!(cli_literal.contains("*Item* one"), "CLI without opt-in must stay literal: {cli_literal:?}");
-    assert!(cli_literal.contains("**Literal** detail"), "CLI without opt-in must stay literal: {cli_literal:?}");
+    assert!(
+        cli_literal.contains("**Bold** heading"),
+        "CLI without opt-in must stay literal: {cli_literal:?}"
+    );
+    assert!(
+        cli_literal.contains("*Item* one"),
+        "CLI without opt-in must stay literal: {cli_literal:?}"
+    );
+    assert!(
+        cli_literal.contains("**Literal** detail"),
+        "CLI without opt-in must stay literal: {cli_literal:?}"
+    );
 
-    assert_eq!(fs::read_to_string(&fence_path).expect("read fence after runs"), FENCE, "standalone rendering must not mutate the fence fixture");
+    assert_eq!(
+        fs::read_to_string(&fence_path).expect("read fence after runs"),
+        FENCE,
+        "standalone rendering must not mutate the fence fixture"
+    );
 }
