@@ -107,18 +107,14 @@ impl Workspace {
         }
         if let Some(cli::Command::Task {
             command:
-                cli::TaskCommand::Run(cli::RunArguments {
-                    component_dir,
-                    task_id,
-                    ..
-                }),
+                cli::TaskCommand::Run(run),
         }) = &command
         {
             self.ensure_can_start_command()?;
             let progress = match super::RunProgress::new(
                 &self.project,
-                component_dir.as_deref(),
-                task_id.as_deref(),
+                run.component_dir(),
+                run.task_id(),
             ) {
                 Ok(progress) => Some(progress),
                 Err(error) => {
@@ -132,10 +128,10 @@ impl Workspace {
             if !json {
                 let project = crate::context::ProjectContext::resolve(Some(&self.project))
                     .map_err(io::Error::other)?;
-                if let Some(approval) = crate::task_commands::prepare_run_policy_approval(
+                if let Some(approval) = crate::task_commands::prepare_run_policy_approval_multi(
                     &project,
-                    component_dir.as_deref(),
-                    task_id.as_deref(),
+                    run.component_dirs_ref(),
+                    run.task_ids_ref(),
                 )
                 .map_err(io::Error::other)?
                 {

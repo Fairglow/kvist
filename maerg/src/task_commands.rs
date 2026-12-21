@@ -7923,6 +7923,29 @@ pub fn run_task_or_item_with_controls(
     )
 }
 
+/// Resolves every spec against one queue, preserving first-seen order and
+/// de-duplicating. A spec resolving to a phase of a delivery item
+/// contributes the whole item, so its phases run together.
+fn resolve_task_specs(tasks: &[Task], specs: &[String]) -> std::result::Result<Vec<String>, String> {
+    let mut resolved = Vec::new();
+    for spec in specs {
+        let public = resolve_task_spec(tasks, spec)
+            // A phase ID is not a `current_phase` selector, but it still
+            // names its delivery item through the raw queue.
+            .or_else(|| {
+                tasks
+                    .iter()
+                    .find(|task| task.id == *spec)
+                    .map(|task| task.public_id().to_owned())
+            })
+            .ok_or_else(|| spec.clone())?;
+        if !resolved.contains(&public) {
+            resolved.push(public);
+        }
+    }
+    Ok(resolved)
+}
+
 fn run_task_with_deferrals(
     project_dir: &Path,
     component_path: &Path,
@@ -7931,64 +7954,95 @@ fn run_task_with_deferrals(
     allow_control: bool,
     deferred: &mut DeferredTasks,
 ) -> Result<String> {
-    match task_spec {
-        Some(spec) => {
+    run_task_selection_with_deferrals(
+        project_dir,
+        component_path,
+        task_spec.map(|spec| vec![spec.to_owned()]).as_deref(),
+        stream,
+        allow_control,
+        deferred,
+        false,
+    )
+}
+
+fn run_task_selection_with_deferrals(
+    project_dir: &Path,
+    component_path: &Path,
+    task_specs: Option<&[String]>,
+    stream: bool,
+    allow_control: bool,
+    deferred: &mut DeferredTasks,
+    stop_after_one: bool,
+) -> Result<String> {
+    match task_specs {
+        Some(specs) if !specs.is_empty() => {
             let context = validate_continuous_context(project_dir, component_path)?;
             let queue = read_queue(&context.component_dir)?;
-            let task_id =
-                resolve_task_spec(&queue.tasks, spec).ok_or_else(|| KvistError::TaskNotFound {
+            let resolved = resolve_task_specs(&queue.tasks, specs).map_err(|spec| {
+                KvistError::TaskNotFound {
                     component: context.component_path.clone(),
-                    task_id: spec.to_owned(),
-                })?;
-            if crate::task_queue::current_phase(&queue.tasks, &task_id)
-                .is_some_and(|task| task.item.is_some())
-            {
-                continuous::run(
-                    project_dir,
-                    component_path,
-                    Some(&task_id),
-                    stream,
-                    allow_control,
-                    deferred,
-                )
-            } else {
-                let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
-                let mut run = || {
-                    run_task_under_lock(
-                        project_dir,
-                        component_path,
-                        (&task_id, &task_id),
-                        (stream, allow_control),
-                        TaskRunMode::Standalone,
-                        None,
-                        RunResources {
-                            baseline_cache: &mut baseline_cache,
-                            projected_revisions: None,
-                        },
-                    )
-                };
-                let result = run();
-                if let Err(
-                    error @ KvistError::TaskAttemptDeferred {
-                        refinement: Some(RefinementReferral::New),
-                        ..
-                    },
-                ) = &result
+                    task_id: spec,
+                }
+            })?;
+            // A single standalone (non-delivery) task keeps its direct
+            // path; everything else goes through the continuous runners,
+            // which admit exactly the resolved set.
+            if resolved.len() == 1 && !stop_after_one {
+                let task_id = &resolved[0];
+                if !crate::task_queue::current_phase(&queue.tasks, task_id)
+                    .is_some_and(|task| task.item.is_some())
                 {
-                    blad::diagnostic!("{error}");
-                    run()
-                } else {
-                    result
+                    let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
+                    let mut run = || {
+                        run_task_under_lock(
+                            project_dir,
+                            component_path,
+                            (task_id, task_id),
+                            (stream, allow_control),
+                            TaskRunMode::Standalone,
+                            None,
+                            RunResources {
+                                baseline_cache: &mut baseline_cache,
+                                projected_revisions: None,
+                            },
+                        )
+                    };
+                    let result = run();
+                    return if let Err(
+                        error @ KvistError::TaskAttemptDeferred {
+                            refinement: Some(RefinementReferral::New),
+                            ..
+                        },
+                    ) = &result
+                    {
+                        blad::diagnostic!("{error}");
+                        run()
+                    } else {
+                        result
+                    };
                 }
             }
+            let items: BTreeSet<String> = resolved.into_iter().collect();
+            continuous::run_with_selection(
+                project_dir,
+                component_path,
+                None,
+                Some(&items),
+                stream,
+                allow_control,
+                deferred,
+                stop_after_one,
+            )
         }
-        None => continuous::run(
+        _ => continuous::run_with_selection(
             project_dir,
             component_path,
+            None,
             None,
             stream,
             allow_control,
             deferred,
+            stop_after_one,
         ),
     }
 }
@@ -8108,14 +8162,55 @@ pub(crate) fn run_selection(
     stream: bool,
     allow_control: bool,
 ) -> Result<RunSelectionReport> {
+    run_selection_multi(
+        project,
+        component.map(|path| vec![path.to_path_buf()]).as_deref(),
+        task_spec.map(|spec| vec![spec.to_owned()]).as_deref(),
+        stream,
+        allow_control,
+        false,
+    )
+}
+
+pub(crate) fn run_selection_multi(
+    project: &context::ProjectContext,
+    components: Option<&[PathBuf]>,
+    task_specs: Option<&[String]>,
+    stream: bool,
+    allow_control: bool,
+    stop_after_one: bool,
+) -> Result<RunSelectionReport> {
     let config = crate::config::load(&project.project_dir)?;
     let policy = HandoffPolicy::new(&project.project_dir, &config);
-    let HandoffScan { holds, fenced } =
-        inspect_run_handoffs(project, component, task_spec, &config, || policy.inputs())?;
+    let single_task_spec = task_specs.and_then(|specs| specs.first()).map(String::as_str);
+    let HandoffScan { holds, fenced } = if components.is_some_and(|all| all.len() > 1) {
+        // Multi-component selection: scan each named component in order.
+        let mut merged = HandoffScan::default();
+        for raw in components.unwrap() {
+            let scan = inspect_run_handoffs(
+                project,
+                Some(raw),
+                None,
+                &config,
+                || policy.inputs(),
+            )?;
+            merged.holds.extend(scan.holds);
+            merged.fenced.extend(scan.fenced);
+        }
+        merged
+    } else {
+        inspect_run_handoffs(
+            project,
+            components.and_then(|all| all.first()).map(|path| path.as_path()),
+            single_task_spec,
+            &config,
+            || policy.inputs(),
+        )?
+    };
     let mut deferred = BTreeMap::<PathBuf, DeferredTasks>::new();
     let mut reports = Vec::new();
     for hold in holds {
-        if policy.is_current() && task_spec.is_some() {
+        if policy.is_current() && task_specs.is_some_and(|specs| !specs.is_empty()) {
             return Err(KvistError::TaskDeferred {
                 task_id: hold.item,
                 reason: hold.reason,
@@ -8131,19 +8226,65 @@ pub(crate) fn run_selection(
                 .insert(hold.phase);
         }
     }
-    if component.is_some() || task_spec.is_some() {
-        let component = project.resolve_component(component)?;
-        let message = run_task_with_deferrals(
+    if components.is_some_and(|all| all.len() == 1)
+        && task_specs.is_some_and(|specs| !specs.is_empty())
+    {
+        // One component with one or more named tasks.
+        let component =
+            project.resolve_component(Some(components.unwrap().first().unwrap()))?;
+        let message = run_task_selection_with_deferrals(
             &project.project_dir,
             &component,
-            task_spec,
+            task_specs,
             stream,
             allow_control,
             deferred.entry(component.clone()).or_default(),
+            stop_after_one,
         )?;
         reports.push(message);
         return Ok(RunSelectionReport {
             component: Some(component),
+            message: reports.join("\n\n"),
+            workspace: None,
+            stage_summaries: crate::run_reporting::take_stage_summaries(),
+        });
+    }
+    if task_specs.is_some_and(|specs| !specs.is_empty())
+        && !components.is_some_and(|all| all.len() == 1)
+    {
+        return Err(KvistError::TaskNotFound {
+            component: PathBuf::from("<project>"),
+            task_id: "named tasks require exactly one component: `kvist task run COMPONENT TASK...`".into(),
+        });
+    }
+    if components.is_some_and(|all| !all.is_empty()) && task_specs.is_none_or(|specs| specs.is_empty()) {
+        // One or more components, all ready work: reuse the component path
+        // per component, sequentially, with the same stop-after-one flag.
+        let mut messages = Vec::new();
+        for raw in components.unwrap() {
+            let component = project.resolve_component(Some(raw))?;
+            messages.push(run_task_selection_with_deferrals(
+                &project.project_dir,
+                &component,
+                None,
+                stream,
+                allow_control,
+                deferred.entry(component.clone()).or_default(),
+                stop_after_one,
+            )?);
+            if stop_after_one {
+                // The first component's first task is the only one run.
+                break;
+            }
+        }
+        reports.extend(messages);
+        let component = if components.unwrap().len() == 1 {
+            Some(project.resolve_component(Some(components.unwrap().first().unwrap()))?)
+        } else {
+            None
+        };
+        return Ok(RunSelectionReport {
+            component,
             message: reports.join("\n\n"),
             workspace: None,
             stage_summaries: crate::run_reporting::take_stage_summaries(),
@@ -8160,6 +8301,7 @@ pub(crate) fn run_selection(
     let mut settled = BTreeSet::new();
     let mut stopped = BTreeSet::new();
     let mut first_failure: Option<KvistError> = None;
+    let mut stopped_after_one = false;
     let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
@@ -8204,15 +8346,22 @@ pub(crate) fn run_selection(
                 let anchor = strict_checkout
                     .then(|| checkpoint::head_branch(context))
                     .transpose()?;
-                match continuous::run_workspace_component(
+                match continuous::run_workspace_component_with_stop(
                     context,
                     stream,
                     allow_control,
                     deferred_tasks,
+                    stop_after_one,
                 ) {
                     Ok(report) => {
                         reports.push(report);
                         ran = true;
+                        if stop_after_one {
+                            // One task, project-wide: stop at the end of
+                            // the first task actually executed.
+                            stopped_after_one = true;
+                            break;
+                        }
                         if detached {
                             if let Some(anchor) = anchor
                                 && checkpoint::head_branch(context)? != anchor
@@ -8274,7 +8423,7 @@ pub(crate) fn run_selection(
                 });
             }
         }
-        if !ran {
+        if !ran || stopped_after_one {
             break (
                 awaiting,
                 blocked,
@@ -8286,7 +8435,9 @@ pub(crate) fn run_selection(
             );
         }
     };
-    let exhaustion = if deferred.values().any(|tasks| !tasks.is_empty()) {
+    let exhaustion = if stopped_after_one {
+        "Stopped after one task, as requested (--stop-after-one). Rerun `kvist task run` to continue with the remaining ready work."
+    } else if deferred.values().any(|tasks| !tasks.is_empty()) {
         "No more ready work for this pass; deferred tasks remain pending."
     } else if skipped.is_empty() {
         "No more ready tasks in eligible components."
@@ -8334,27 +8485,55 @@ fn selection_needs_execution_policy(
     component: Option<&Path>,
     task_spec: Option<&str>,
 ) -> Result<bool> {
-    if component.is_some() || task_spec.is_some() {
-        let component = project.resolve_component(component)?;
-        let context = validate_continuous_context(&project.project_dir, &component)?;
-        let queue = read_queue(&context.component_dir)?;
-        if let Some(spec) = task_spec {
-            let id =
-                resolve_task_spec(&queue.tasks, spec).ok_or_else(|| KvistError::TaskNotFound {
-                    component,
-                    task_id: spec.to_owned(),
+    selection_needs_execution_policy_multi(
+        project,
+        component.map(|path| vec![path.to_path_buf()]).as_deref(),
+        task_spec.map(|spec| vec![spec.to_owned()]).as_deref(),
+    )
+}
+
+fn selection_needs_execution_policy_multi(
+    project: &context::ProjectContext,
+    components: Option<&[PathBuf]>,
+    task_specs: Option<&[String]>,
+) -> Result<bool> {
+    if components.is_some_and(|all| !all.is_empty()) {
+        if task_specs.is_some_and(|specs| !specs.is_empty()) {
+            // Named tasks require exactly one component.
+            if components.unwrap().len() != 1 {
+                return Ok(false);
+            }
+            let component =
+                project.resolve_component(Some(components.unwrap().first().unwrap()))?;
+            let context = validate_continuous_context(&project.project_dir, &component)?;
+            let queue = read_queue(&context.component_dir)?;
+            let resolved = resolve_task_specs(&queue.tasks, task_specs.unwrap())
+                .map_err(|spec| KvistError::TaskNotFound {
+                    component: context.component_path.clone(),
+                    task_id: spec,
                 })?;
-            return Ok(
-                crate::task_queue::current_phase(&queue.tasks, &id).is_some_and(|task| {
+            return Ok(resolved.iter().any(|id| {
+                crate::task_queue::current_phase(&queue.tasks, id).is_some_and(|task| {
                     if task.item.is_some() {
                         task_is_ready(task, &queue.tasks)
                     } else {
                         is_runnable_task(task, &queue.tasks)
                     }
-                }),
-            );
+                })
+            }));
         }
-        return has_workspace_work(&context, &queue, &DeferredTasks::default());
+        for raw in components.unwrap() {
+            let component = project.resolve_component(Some(raw))?;
+            let context = validate_continuous_context(&project.project_dir, &component)?;
+            let queue = read_queue(&context.component_dir)?;
+            if has_workspace_work(&context, &queue, &DeferredTasks::default())? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    if task_specs.is_some_and(|specs| !specs.is_empty()) {
+        return Ok(false);
     }
 
     let deferred = DeferredTasks::default();
@@ -9093,9 +9272,21 @@ pub(crate) fn prepare_run_policy_approval(
     component: Option<&Path>,
     task_spec: Option<&str>,
 ) -> Result<Option<RunPolicyApproval>> {
+    prepare_run_policy_approval_multi(
+        project,
+        component.map(|path| vec![path.to_path_buf()]).as_deref(),
+        task_spec.map(|spec| vec![spec.to_owned()]).as_deref(),
+    )
+}
+
+pub(crate) fn prepare_run_policy_approval_multi(
+    project: &context::ProjectContext,
+    components: Option<&[PathBuf]>,
+    task_specs: Option<&[String]>,
+) -> Result<Option<RunPolicyApproval>> {
     let project_dir = &project.project_dir;
     let config = crate::config::load(project_dir)?;
-    if !selection_needs_execution_policy(project, component, task_spec)? {
+    if !selection_needs_execution_policy_multi(project, components, task_specs)? {
         return Ok(None);
     }
     task_verification_policy(&config)?;
@@ -10463,6 +10654,7 @@ mod tests {
         Timestamp, WorkspaceRunSummary, agent_outcome, append_encoded_attempt, append_json_attempt,
         attempt_path, digest, digest_path_tree, is_rust_verification, next_attempt_id,
         public_attempt_phase, read_attempt_journal, read_queue, resolve_task_spec,
+        resolve_task_specs,
         unresolved_attempt_error, verification_pause, verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
@@ -10982,6 +11174,36 @@ mod tests {
         // A numeric task ID is still matched exactly, not treated as a position.
         let numeric = vec![task("7", TaskStatus::Pending, &[])];
         assert_eq!(resolve_task_spec(&numeric, "7"), Some("7".to_owned()));
+    }
+
+    #[test]
+    fn resolve_task_specs_preserves_order_dedupes_and_maps_phases_to_items() {
+        let mut first_phase = task("write-tests", TaskStatus::Pending, &[]);
+        first_phase.item = Some("delivery".to_owned());
+        let mut second_phase = task("implement-code", TaskStatus::Pending, &[]);
+        second_phase.item = Some("delivery".to_owned());
+        let tasks = vec![
+            first_phase,
+            second_phase,
+            task("independent", TaskStatus::Pending, &[]),
+        ];
+        // A phase spec contributes its delivery item; duplicates collapse.
+        assert_eq!(
+            resolve_task_specs(&tasks, &["write-tests".to_owned(), "delivery".to_owned()]).unwrap(),
+            vec!["delivery".to_owned()]
+        );
+        assert_eq!(
+            resolve_task_specs(
+                &tasks,
+                &["independent".to_owned(), "1".to_owned(), "implement-code".to_owned()]
+            )
+            .unwrap(),
+            vec!["independent".to_owned(), "delivery".to_owned()]
+        );
+        assert_eq!(
+            resolve_task_specs(&tasks, &["missing".to_owned()]),
+            Err("missing".to_owned())
+        );
     }
 
     #[test]

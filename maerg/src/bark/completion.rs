@@ -124,7 +124,18 @@ impl KvistCompleter {
         if cursor.no_flags {
             // After `--` only positional values remain; a dash-leading token
             // is a value, not a flag.
-            if let Some(positional) = node.positionals.get(cursor.positionals_consumed()) {
+            if cursor.command_path == ["task".to_owned(), "run".to_owned()]
+                || cursor.command_path == ["run".to_owned()]
+            {
+                complete_run_positional(
+                    &scope,
+                    &active_prefix,
+                    state,
+                    current_component,
+                    span,
+                    cursor.positionals_consumed(),
+                )
+            } else if let Some(positional) = node.positionals.get(cursor.positionals_consumed()) {
                 complete_positional(
                     positional,
                     &scope,
@@ -142,19 +153,29 @@ impl KvistCompleter {
         } else if active_prefix.starts_with('-') {
             complete_flag(node, &scope, &active_prefix, state, current_component, span)
         } else {
-            let mut candidates =
-                if let Some(positional) = node.positionals.get(cursor.positionals_consumed()) {
-                    complete_positional(
-                        positional,
-                        &scope,
-                        &active_prefix,
-                        state,
-                        current_component,
-                        span,
-                    )
-                } else {
-                    complete_subcommands(node, &active_prefix, span)
-                };
+            let mut candidates = if cursor.command_path == ["task".to_owned(), "run".to_owned()]
+                || cursor.command_path == ["run".to_owned()]
+            {
+                complete_run_positional(
+                    &scope,
+                    &active_prefix,
+                    state,
+                    current_component,
+                    span,
+                    cursor.positionals_consumed(),
+                )
+            } else if let Some(positional) = node.positionals.get(cursor.positionals_consumed()) {
+                complete_positional(
+                    positional,
+                    &scope,
+                    &active_prefix,
+                    state,
+                    current_component,
+                    span,
+                )
+            } else {
+                complete_subcommands(node, &active_prefix, span)
+            };
             if active_prefix.is_empty() && node.name != root.name {
                 candidates.extend(complete_flag(
                     node,
@@ -756,6 +777,65 @@ fn apply_positional_value(positional: &PositionalSpec, value: &str, scope: &mut 
         ValueDomain::Task => scope.task = Some(value.to_owned()),
         _ => {}
     }
+}
+
+/// Completes the next positional of `task run`: the first positional is a
+/// component; later positionals are tasks scoped to the last typed
+/// positional that names a discovered component (project-wide when none
+/// does). This mirrors the greedy component consumption in
+/// `cli::split_run_positionals`.
+fn complete_run_positional(
+    scope: &Scope,
+    prefix: &str,
+    state: &DynamicState,
+    current_component: Option<&str>,
+    span: (usize, usize),
+    consumed: usize,
+) -> Vec<Candidate> {
+    if consumed == 0 {
+        let mut scope = scope.clone();
+        scope.component = None;
+        scope.task = None;
+        return complete_positional(
+            &PositionalSpec {
+                value_name: Some("COMPONENT_DIR".to_owned()),
+                possible_values: Vec::new(),
+                help: None,
+            },
+            &scope,
+            prefix,
+            state,
+            current_component,
+            span,
+        );
+    }
+    // A typed positional that names a discovered component is another
+    // component, not a task; then tasks are offered project-wide. The
+    // first component is kept as the scope even when it is a path-like
+    // key (for example `./-child`) that `components()` does not list.
+    let second_component = scope.task.as_deref().is_some_and(|key| {
+        state.components().iter().any(|name| name == key)
+    });
+    let component = if second_component {
+        None
+    } else {
+        scope.component.clone()
+    };
+    let mut scope = scope.clone();
+    scope.component = component;
+    scope.task = None;
+    complete_positional(
+        &PositionalSpec {
+            value_name: Some("TASK_ID".to_owned()),
+            possible_values: Vec::new(),
+            help: None,
+        },
+        &scope,
+        prefix,
+        state,
+        current_component,
+        span,
+    )
 }
 
 /// Normalizes current-directory markers and separators for snapshot lookup,

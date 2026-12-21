@@ -346,18 +346,13 @@ impl Shell {
                 return Ok(Some(std::process::ExitStatus::from_raw(0)));
             }
             Some(cli::Command::Task {
-                command:
-                    cli::TaskCommand::Run(cli::RunArguments {
-                        component_dir,
-                        task_id,
-                        ..
-                    }),
+                command: cli::TaskCommand::Run(run),
             }) if !parsed.json
                 && cli::can_prompt_for_run_policy()
-                && !cli::confirm_run_policy(
+                && !cli::confirm_run_policy_multi(
                     &self.project,
-                    component_dir.as_deref(),
-                    task_id.as_deref(),
+                    run.component_dirs_ref(),
+                    run.task_ids_ref(),
                 )? =>
             {
                 response::display(cli::run_policy_cancelled_response(), self.theme).map_err(
@@ -1400,10 +1395,12 @@ mod tests {
         assert!(destructive_gate(&commit_accepted).is_some());
         let plain_run = cli::Command::Task {
             command: cli::TaskCommand::Run(cli::RunArguments {
-                component_dir: Some(".".into()),
-                task_id: Some("t1".to_owned()),
+                args: Vec::new(),
+                component_dirs: vec![".".into()],
+                task_ids: vec!["t1".to_owned()],
                 stream: false,
                 allow_control: false,
+                stop_after_one: false,
             }),
         };
         assert!(destructive_gate(&plain_run).is_none());

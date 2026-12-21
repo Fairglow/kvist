@@ -556,12 +556,15 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            parsed.command,
-            Some(crate::cli::Command::Task {
+            crate::cli::normalize_task_positionals(
+                parsed.command.expect("a command was parsed")
+            )
+            .unwrap(),
+            crate::cli::Command::Task {
                 command: crate::cli::TaskCommand::Run(crate::cli::RunArguments {
-                    component_dir: component, ..
+                    component_dirs, ..
                 })
-            }) if component.as_deref() == Some(std::path::Path::new("./-child"))
+            } if component_dirs == [std::path::PathBuf::from("./-child")]
         ));
         prefill.begin_submission();
         let mut explicit = editor("task run maerg ");

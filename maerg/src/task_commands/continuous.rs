@@ -254,13 +254,40 @@ pub(super) fn run(
     allow_control: bool,
     deferred: &mut DeferredTasks,
 ) -> Result<String> {
-    run_inner(
+    run_with_selection(
         project_dir,
         component_path,
         item,
+        None,
         stream,
         allow_control,
         deferred,
+        false,
+    )
+}
+
+/// Runs a component pass restricted to `items` (resolved public task IDs),
+/// or to `item` when `items` is `None`, stopping after one executed task
+/// when `stop_after_one` is set.
+pub(super) fn run_with_selection(
+    project_dir: &Path,
+    component_path: &Path,
+    item: Option<&str>,
+    items: Option<&std::collections::BTreeSet<String>>,
+    stream: bool,
+    allow_control: bool,
+    deferred: &mut DeferredTasks,
+    stop_after_one: bool,
+) -> Result<String> {
+    run_inner_with_selection(
+        project_dir,
+        component_path,
+        item,
+        items,
+        stream,
+        allow_control,
+        deferred,
+        stop_after_one,
     )
     .map_err(|error| {
         if matches!(error, KvistError::TaskRunCancelled { .. }) {
@@ -274,13 +301,15 @@ pub(super) fn run(
     })
 }
 
-fn run_inner(
+fn run_inner_with_selection(
     project_dir: &Path,
     component_path: &Path,
     item: Option<&str>,
+    items: Option<&std::collections::BTreeSet<String>>,
     stream: bool,
     allow_control: bool,
     deferred: &mut DeferredTasks,
+    stop_after_one: bool,
 ) -> Result<String> {
     sav::install_handler();
     let context = validate_continuous_context(project_dir, component_path)?;
@@ -293,9 +322,11 @@ fn run_inner(
     let lock = TaskLock::for_context(&context, "continuous-run", &at)?;
     let pass = Pass {
         item,
+        items,
         stream,
         allow_control,
         deferred,
+        stop_after_one,
     };
     let result = run_locked(&context, &config, &approval, &secret, &lock, pass);
     match (result, lock.release()) {
@@ -311,13 +342,25 @@ pub(super) fn run_workspace_component(
     allow_control: bool,
     deferred: &mut DeferredTasks,
 ) -> Result<String> {
-    run_inner(
+    run_workspace_component_with_stop(context, stream, allow_control, deferred, false)
+}
+
+pub(super) fn run_workspace_component_with_stop(
+    context: &TaskContext,
+    stream: bool,
+    allow_control: bool,
+    deferred: &mut DeferredTasks,
+    stop_after_one: bool,
+) -> Result<String> {
+    run_inner_with_selection(
         &context.project_dir,
         &context.component_path,
+        None,
         None,
         stream,
         allow_control,
         deferred,
+        stop_after_one,
     )
     .map_err(|error| {
         if is_component_fence(&error)
@@ -403,10 +446,40 @@ impl DeferredTasks {
 }
 
 pub(in crate::task_commands) struct Pass<'a> {
+    /// Single-task fast path: only this public task ID is admitted. When
+    /// `items` is set it takes precedence and `item` is `None`.
     pub item: Option<&'a str>,
+    /// Multi-task selection: only these public task IDs (resolved from the
+    /// caller's specs) are admitted, in queue order. `None` admits every
+    /// ready task (continuous mode).
+    pub items: Option<&'a std::collections::BTreeSet<String>>,
     pub stream: bool,
     pub allow_control: bool,
     pub deferred: &'a mut DeferredTasks,
+    /// Stop after the first task actually executed in this pass, instead of
+    /// continuing with independent ready work.
+    pub stop_after_one: bool,
+}
+
+impl<'a> Pass<'a> {
+    pub fn admits(&self, task: &Task) -> bool {
+        self.admits_id(&task.public_id())
+    }
+
+    /// Admits a public task ID (a phase or delivery-task name) under this
+    /// pass's selection.
+    pub fn admits_id(&self, public_id: &str) -> bool {
+        if let Some(items) = self.items {
+            return items.contains(public_id);
+        }
+        self.item.is_none_or(|id| public_id == id)
+    }
+
+    /// Whether this pass is restricted to a named selection (one or more
+    /// tasks) rather than all ready work.
+    pub fn is_selective(&self) -> bool {
+        self.items.is_some() || self.item.is_some()
+    }
 }
 
 fn run_locked(
@@ -417,14 +490,23 @@ fn run_locked(
     lock: &TaskLock,
     Pass {
         item,
+        items,
         stream,
         allow_control,
         deferred,
+        stop_after_one,
     }: Pass<'_>,
 ) -> Result<String> {
     let queue = read_queue(&context.component_dir).map_err(component_fence)?;
     let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
-    let admits = |task: &Task| item.is_none_or(|id| task.public_id() == id);
+    let is_selective = items.is_some() || item.is_some();
+    let admits = |task: &Task| match items {
+        Some(set) => set.contains(task.public_id()),
+        None => item.is_none_or(|id| task.public_id() == id),
+    };
+    // Public ID of the first task actually executed in this pass, used to
+    // stop after its remaining phases finish.
+    let mut first_executed: Option<String> = None;
     if let Some(id) = item
         && crate::task_queue::current_phase(&queue.tasks, id).is_none()
     {
@@ -432,6 +514,16 @@ fn run_locked(
             component: context.component_path.clone(),
             task_id: id.to_owned(),
         });
+    }
+    if let Some(items) = items {
+        for id in items {
+            if crate::task_queue::current_phase(&queue.tasks, id).is_none() {
+                return Err(KvistError::TaskNotFound {
+                    component: context.component_path.clone(),
+                    task_id: id.clone(),
+                });
+            }
+        }
     }
     let definition = definition_digest(&queue)?;
     let retained = load(context, secret)
@@ -451,9 +543,11 @@ fn run_locked(
             lock,
             Pass {
                 item,
+                items,
                 stream,
                 allow_control,
                 deferred,
+                stop_after_one,
             },
         )
         .map_err(|error| {
@@ -885,6 +979,7 @@ fn run_locked(
                 projected_revisions: None,
             },
         );
+        first_executed.get_or_insert_with(|| task.public_id().to_owned());
         ledger.expected_effects = effect_digest(context)?;
         let after = read_queue(&context.component_dir)?;
         let recorded = task_by_id(&after.tasks, &task.id)
@@ -918,7 +1013,7 @@ fn run_locked(
             blad::diagnostic!("{diagnostic}");
             let next = if retry_after_refinement {
                 "Requesting architect guidance before retrying this phase."
-            } else if item.is_none() {
+            } else if !is_selective {
                 "Continuing with independent ready work."
             } else {
                 "No later phase of the selected task will run."
@@ -930,6 +1025,26 @@ fn run_locked(
             };
             let reason = run_reporting::reason(recorded.blocked_reason.as_deref());
             run_reporting::phase(context, task, outcome, &format!("{next}{reason}"));
+            if stop_after_one
+                && first_executed.as_deref() == Some(task.public_id())
+                && !crate::task_queue::current_phases(&after.tasks)
+                    .into_iter()
+                    .any(|phase| {
+                        phase.public_id() == task.public_id()
+                            && phase.status != TaskStatus::Completed
+                            && phase.status != TaskStatus::Blocked
+                    })
+            {
+                // The first task's phases have all advanced (or it is
+                // blocked); do not start a different task.
+                ledger.phase = Phase::Paused;
+                save(context, &mut ledger, secret)?;
+                return Ok(format!(
+                    "Stopped after one task (`{}`) in component `{}`; no further task was started. Rerun `kvist task run` to continue.",
+                    task.public_id(),
+                    context.component_path.display()
+                ));
+            }
             continue;
         }
         let output = outcome.inspect_err(|_| {
@@ -947,12 +1062,36 @@ fn run_locked(
             blad::diagnostic!("{output}");
         }
         match status {
-            TaskStatus::Completed => {}
+            TaskStatus::Completed => {
+                // Stop only once the first task's whole group is done, so a
+                // multi-phase delivery task runs to its end first.
+                let group_done = match groups.as_ref() {
+                    Some(groups) => groups
+                        .values()
+                        .find(|ids| ids.contains(&task.id))
+                        .is_none_or(|ids| {
+                            ids.iter().all(|id| {
+                                task_by_id(&after.tasks, id)
+                                    .is_some_and(|phase| phase.status == TaskStatus::Completed)
+                            })
+                        }),
+                    None => true,
+                };
+                if stop_after_one && group_done {
+                    ledger.phase = Phase::Paused;
+                    save(context, &mut ledger, secret)?;
+                    return Ok(format!(
+                        "Stopped after one task (`{}`) in component `{}`; no further task was started. Rerun `kvist task run` to continue.",
+                        first_executed.as_deref().unwrap_or(task.public_id()),
+                        context.component_path.display()
+                    ));
+                }
+            }
             TaskStatus::AwaitingDecision => run_reporting::phase(
                 context,
                 task,
                 "awaiting decision",
-                if item.is_none() {
+                if !is_selective {
                     "Waiting for human input. Continuing with independent ready work."
                 } else {
                     "Waiting for human input. No later phase of the selected task will run."

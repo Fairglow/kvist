@@ -1134,10 +1134,13 @@ pub enum TaskCommand {
     },
     /// Run an external AI agent to execute a task, tracking progress and token usage.
     ///
-    /// An exact public TASK_ID runs all remaining phases of that task in order.
-    /// Phase IDs are not selectors. Without a task ID, execute ready tasks
-    /// continuously with the configured checkpoint policy. Decisions hold
-    /// dependent work, not independent ready tasks. No confirmation is needed.
+    /// One or more exact public TASK_IDs run all remaining phases of each
+    /// named task in queue order. Phase IDs are not selectors. Without a
+    /// task ID, execute ready tasks continuously with the configured
+    /// checkpoint policy. One or more COMPONENT_DIRs run only those
+    /// components' ready work. `--stop-after-one` stops after the first
+    /// task actually executed. Decisions hold dependent work, not
+    /// independent ready tasks. No confirmation is needed.
     Run(RunArguments),
     /// View the raw execution log of an agent task attempt.
     ///
@@ -1899,20 +1902,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 })))
             }
             Command::Task {
-                command: TaskCommand::Run(RunArguments {
-                    component_dir,
-                    task_id,
-                    stream,
-                    allow_control,
-                }),
+                command: TaskCommand::Run(run),
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let outcome = task_commands::run_selection(
+                let outcome = task_commands::run_selection_multi(
                     &project,
-                    component_dir.as_deref(),
-                    task_id.as_deref(),
-                    stream,
-                    allow_control,
+                    run.component_dirs_ref(),
+                    run.task_ids_ref(),
+                    run.stream,
+                    run.allow_control,
+                    run.stop_after_one,
                 )?;
                 // The shell renders `message` as Markdown, so the
                 // verification stage summaries ride along there (the
@@ -1931,7 +1930,10 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     "status": "success",
                     "command": "task-run",
                     "component_dir": outcome.component.as_deref().map(Path::to_string_lossy),
-                    "task_id": task_id,
+                    "component_dirs": run.component_dirs.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
+                    "task_id": run.task_id(),
+                    "task_ids": run.task_ids.clone(),
+                    "stop_after_one": run.stop_after_one,
                     "message": message,
                     "remaining": outcome.workspace,
                 }).to_string()))
@@ -2582,26 +2584,25 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 .map(CommandOutput::message)
             }
             Command::Task {
-                command:
-                    TaskCommand::Run(RunArguments {
-                        component_dir,
-                        task_id,
-                        stream,
-                        allow_control,
-                    }),
+                command: TaskCommand::Run(run),
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 if can_prompt_for_run_policy()
-                    && !confirm_run_policy(&project, component_dir.as_deref(), task_id.as_deref())?
+                    && !confirm_run_policy_multi(
+                        &project,
+                        run.component_dirs_ref(),
+                        run.task_ids_ref(),
+                    )?
                 {
                     return Err(KvistError::TaskRunApprovalDeclined);
                 }
-                task_commands::run_selection(
+                task_commands::run_selection_multi(
                     &project,
-                    component_dir.as_deref(),
-                    task_id.as_deref(),
-                    stream,
-                    allow_control,
+                    run.component_dirs_ref(),
+                    run.task_ids_ref(),
+                    run.stream,
+                    run.allow_control,
+                    run.stop_after_one,
                 )
                 .map(|report| CommandOutput::message(report.markdown()))
             }
@@ -2807,18 +2808,49 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
 /// Options shared by `run` and `task run`.
 #[derive(Debug, clap::Args)]
 pub struct RunArguments {
-    /// Component directory; omit to run ready work across the project.
-    #[arg(value_name = "COMPONENT_DIR")]
-    pub component_dir: Option<PathBuf>,
+    /// Leading component directories, then exact task IDs, in queue order.
+    /// Components are consumed greedily while each positional names a
+    /// discovered component, so `task run sav skott` selects two
+    /// components and `task run sav sa-10 sa-11` selects one component and
+    /// two tasks. Empty runs ready work continuously across the project.
     /// Exact task ID or numbered ready task; omit for continuous work.
-    #[arg(value_name = "TASK_ID")]
-    pub task_id: Option<String>,
+    #[arg(value_name = "ARG", num_args = 0..)]
+    pub args: Vec<String>,
+    /// Resolved component directories (filled during normalization).
+    #[arg(skip)]
+    pub component_dirs: Vec<PathBuf>,
+    /// Resolved task IDs (filled during normalization).
+    #[arg(skip)]
+    pub task_ids: Vec<String>,
     /// Stream agent stdout and stderr directly to the console.
     #[arg(long)]
     pub stream: bool,
     /// Enable a private local cancel/guidance capability for this task attempt.
     #[arg(long)]
     pub allow_control: bool,
+    /// Stop after the first task actually executed, instead of continuing
+    /// with independent ready work.
+    #[arg(long)]
+    pub stop_after_one: bool,
+}
+
+impl RunArguments {
+    /// Compatibility accessors for the single-component/single-task form.
+    pub fn component_dir(&self) -> Option<&Path> {
+        self.component_dirs.first().map(|path| path.as_path())
+    }
+
+    pub fn task_id(&self) -> Option<&str> {
+        self.task_ids.first().map(String::as_str)
+    }
+
+    pub fn component_dirs_ref(&self) -> Option<&[PathBuf]> {
+        (!self.component_dirs.is_empty()).then_some(self.component_dirs.as_slice())
+    }
+
+    pub fn task_ids_ref(&self) -> Option<&[String]> {
+        (!self.task_ids.is_empty()).then_some(self.task_ids.as_slice())
+    }
 }
 
 pub(crate) fn normalize_run_alias(command: Command) -> Command {
@@ -2856,6 +2888,63 @@ fn split_component_and_tail(
             tail_len
         ))),
     }
+}
+
+/// Splits `task run` positionals into leading components and trailing tasks.
+///
+/// Components are consumed greedily while each positional names a discovered
+/// component (normalized the same way `resolve_component` normalizes it), so
+/// `task run sav skott` selects two components and `task run sav sa-10`
+/// selects one component and one task. Once a positional is not a component
+/// it and everything after it are task IDs. Outside a project (or when
+/// discovery fails) no positional can be classified, so the first is treated
+/// as the component and the rest as tasks — the downstream resolution then
+/// reports the exact failure.
+fn split_run_positionals(args: Vec<String>) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    if args.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let known: Option<std::collections::BTreeSet<PathBuf>> = (|| {
+        let project = context::ProjectContext::resolve(None).ok()?;
+        let inspection = crate::project_state::inspect_artifacts(&project.project_dir).ok()?;
+        let mut known: std::collections::BTreeSet<PathBuf> =
+            inspection.components.into_iter().map(|component| component.path).collect();
+        if inspection
+            .conversion
+            .as_ref()
+            .is_some_and(|conversion| {
+                conversion.state == crate::conversion_state::ConversionState::Accepted
+            })
+        {
+            known.insert(PathBuf::from("."));
+        }
+        Some(known)
+    })();
+    let Some(known) = known else {
+        let (first, rest) = args.split_first().unwrap();
+        return Ok((vec![PathBuf::from(first)], rest.to_vec()));
+    };
+    let mut components = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let normalized = context::normalize_component_path(Path::new(&args[index]))
+            .unwrap_or_else(|_| PathBuf::from(&args[index]));
+        if known.contains(&normalized) {
+            components.push(PathBuf::from(&args[index]));
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    if components.is_empty() {
+        // Historical single-component form (`task run src task-1`): the
+        // first positional is the component even when discovery does not
+        // know it yet; resolution reports the exact failure. A lone
+        // positional is likewise a component (continuous component run).
+        let (first, rest) = args.split_first().unwrap();
+        return Ok((vec![PathBuf::from(first)], rest.to_vec()));
+    }
+    Ok((components, args[index..].to_vec()))
 }
 
 /// Builds a parser-level usage error (exit status 2) from a message.
@@ -2899,12 +2988,29 @@ pub(crate) fn can_prompt_for_run_policy() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
 }
 
+#[allow(dead_code)]
 pub(crate) fn confirm_run_policy(
     project: &context::ProjectContext,
     component: Option<&Path>,
     task_spec: Option<&str>,
 ) -> Result<bool> {
-    let Some(approval) = task_commands::prepare_run_policy_approval(project, component, task_spec)?
+    confirm_run_policy_multi(
+        project,
+        component.map(|path| vec![path.to_path_buf()]).as_deref(),
+        task_spec.map(|spec| vec![spec.to_owned()]).as_deref(),
+    )
+}
+
+pub(crate) fn confirm_run_policy_multi(
+    project: &context::ProjectContext,
+    components: Option<&[PathBuf]>,
+    task_specs: Option<&[String]>,
+) -> Result<bool> {
+    let Some(approval) = task_commands::prepare_run_policy_approval_multi(
+        project,
+        components,
+        task_specs,
+    )?
     else {
         return Ok(true);
     };
@@ -2952,6 +3058,17 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
         return Ok(command);
     };
     let task = match task {
+        TaskCommand::Run(arguments) => {
+            let (component_dirs, task_ids) = split_run_positionals(arguments.args)?;
+            TaskCommand::Run(RunArguments {
+                args: Vec::new(),
+                component_dirs,
+                task_ids,
+                stream: arguments.stream,
+                allow_control: arguments.allow_control,
+                stop_after_one: arguments.stop_after_one,
+            })
+        }
         TaskCommand::Transition { args, reason, .. } => {
             let (component_dir, tail) = split_component_and_tail(args, 2)?;
             let status = status_argument_from(tail[1].clone())?;
@@ -4090,90 +4207,143 @@ mod tests {
 
     #[test]
     fn parses_task_run_command() {
-        let cli = Cli::try_parse_from(["kvist", "task", "run", "src", "task-1"])
-            .expect("valid task run command");
+        let cli = normalized(Cli::try_parse_from(["kvist", "task", "run", "src", "task-1"])
+            .expect("valid task run command"));
 
-        let Some(Command::Task {
+        let Command::Task {
             command:
                 TaskCommand::Run(RunArguments {
-                    component_dir,
-                    task_id,
+                    component_dirs,
+                    task_ids,
                     stream,
                     ..
                 }),
-        }) = cli.command
-        else {
+        } = cli else {
             panic!("expected task run command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src")));
-        assert_eq!(task_id, Some("task-1".to_owned()));
+        assert_eq!(component_dirs, vec![PathBuf::from("src")]);
+        assert_eq!(task_ids, vec!["task-1".to_owned()]);
         assert!(!stream);
     }
 
     #[test]
     fn parses_task_run_command_with_omitted_task_id() {
-        let cli = Cli::try_parse_from(["kvist", "task", "run", "src"])
-            .expect("valid task run command without a task id");
+        let cli = normalized(Cli::try_parse_from(["kvist", "task", "run", "src"])
+            .expect("valid task run command without a task id"));
 
-        let Some(Command::Task {
+        let Command::Task {
             command:
                 TaskCommand::Run(RunArguments {
-                    component_dir,
-                    task_id,
+                    component_dirs,
+                    task_ids,
                     stream,
                     ..
                 }),
-        }) = cli.command
-        else {
+        } = cli else {
             panic!("expected task run command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src")));
-        assert_eq!(task_id, None);
+        assert_eq!(component_dirs, vec![PathBuf::from("src")]);
+        assert!(task_ids.is_empty());
         assert!(!stream);
     }
 
     #[test]
     fn parses_task_run_command_with_task_id() {
-        let cli = Cli::try_parse_from(["kvist", "task", "run", "src", "task-1", "--stream"])
-            .expect("valid task run command with task id");
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run", "src", "task-1", "--stream"])
+                .expect("valid task run command with task id"),
+        );
 
-        let Some(Command::Task {
+        let Command::Task {
             command:
                 TaskCommand::Run(RunArguments {
-                    component_dir,
-                    task_id,
+                    component_dirs,
+                    task_ids,
                     stream,
                     ..
                 }),
-        }) = cli.command
-        else {
+        } = cli else {
             panic!("expected task run command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src")));
-        assert_eq!(task_id, Some("task-1".to_owned()));
+        assert_eq!(component_dirs, vec![PathBuf::from("src")]);
+        assert_eq!(task_ids, vec!["task-1".to_owned()]);
         assert!(stream);
     }
 
     #[test]
     fn task_run_without_component_is_continuous() {
-        let cli = Cli::try_parse_from(["kvist", "task", "run"])
-            .expect("task run without component is valid");
-        let Some(Command::Task {
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run"]).expect("task run without component is valid"),
+        );
+        let Command::Task {
             command:
                 TaskCommand::Run(RunArguments {
-                    component_dir,
-                    task_id,
+                    component_dirs,
+                    task_ids,
                     ..
                 }),
-        }) = cli.command
-        else {
+        } = cli else {
             panic!("expected task run command");
         };
-        assert!(component_dir.is_none());
-        assert!(task_id.is_none());
+        assert!(component_dirs.is_empty());
+        assert!(task_ids.is_empty());
+    }
+
+    #[test]
+    fn parses_task_run_multiple_components_and_tasks() {
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run", "sav", "skott", "--stop-after-one"])
+                .expect("multiple components parse"),
+        );
+        let Command::Task {
+            command:
+                TaskCommand::Run(RunArguments {
+                    component_dirs,
+                    task_ids,
+                    stop_after_one,
+                    ..
+                }),
+        } = cli else {
+            panic!("expected task run command");
+        };
+        assert_eq!(
+            component_dirs,
+            vec![PathBuf::from("sav"), PathBuf::from("skott")]
+        );
+        assert!(task_ids.is_empty());
+        assert!(stop_after_one);
+
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run", "src", "task-1", "task-2"])
+                .expect("multiple tasks parse"),
+        );
+        let Command::Task {
+            command:
+                TaskCommand::Run(RunArguments {
+                    component_dirs,
+                    task_ids,
+                    stop_after_one,
+                    ..
+                }),
+        } = cli else {
+            panic!("expected task run command");
+        };
+        assert_eq!(component_dirs, vec![PathBuf::from("src")]);
+        assert_eq!(task_ids, vec!["task-1".to_owned(), "task-2".to_owned()]);
+        assert!(!stop_after_one);
+    }
+
+    #[test]
+    fn parses_top_level_run_alias_with_multiple_components() {
+        let cli = Cli::try_parse_from(["kvist", "run", "sav", "skott"])
+            .expect("top-level run alias parses");
+        let Some(Command::Run(RunArguments { args, .. })) = cli.command else {
+            panic!("expected run alias");
+        };
+        assert_eq!(args, vec!["sav".to_owned(), "skott".to_owned()]);
     }
 
     #[test]

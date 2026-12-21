@@ -22,6 +22,9 @@ pub(in crate::task_commands) fn run(
     let mut baseline_cache = crate::sandbox::RustBaselineCache::default();
     let mut reported_deferrals = BTreeSet::new();
     let mut discarded = BTreeSet::new();
+    // Public ID of the first task actually executed in this pass, used to
+    // stop after its remaining phases finish.
+    let mut first_executed: Option<String> = None;
     let definition = continuous::definition_digest(&read_queue(&context.component_dir)?)?;
     'dispatch: loop {
         lock.revalidate()?;
@@ -97,7 +100,7 @@ pub(in crate::task_commands) fn run(
         for (&item, record) in &records {
             if !matches!(record.state, State::Parked { .. })
                 || !completed(&queue, &groups[item])
-                || pass.item.is_some_and(|selected| selected != item)
+                || !pass.admits_id(item)
                 || groups[item].iter().any(|id| pass.deferred.contains(id))
             {
                 continue;
@@ -200,10 +203,7 @@ pub(in crate::task_commands) fn run(
                 .iter()
                 .find(|(_, phases)| phases.contains(&task.id))
                 .ok_or_else(|| fail("ready phase has no delivery group"))?;
-            if pass
-                .item
-                .is_some_and(|selected| selected != task.public_id() && selected != item)
-            {
+            if !pass.admits(task) && !pass.admits_id(item) {
                 continue;
             }
             let store = store(item)?;
@@ -230,7 +230,7 @@ pub(in crate::task_commands) fn run(
                 || Ok(secret.to_vec()),
                 || super::replay::committed_contract_suite(context, &target.base),
             )?;
-            if correction.is_some() && pass.item.is_none() {
+            if correction.is_some() && !pass.is_selective() {
                 pass.deferred.extend([task.id.clone()]);
                 blad::diagnostic!("{}", contract_gate::detached_guidance(context, task));
                 continue;
@@ -285,11 +285,12 @@ pub(in crate::task_commands) fn run(
                     &mut baseline_cache,
                 )
                 .map_err(|error| stopped_operation(task.public_id(), error))?;
-            let next = if pass.item.is_none() {
-                "Continuing with independent ready work."
-            } else {
+            let next = if pass.is_selective() {
                 "No later phase of the selected task will run."
+            } else {
+                "Continuing with independent ready work."
             };
+            first_executed.get_or_insert_with(|| task.public_id().to_owned());
             match outcome {
                 PhaseDisposition::Completed(output) => {
                     blad::diagnostic!("{output}");
@@ -334,15 +335,53 @@ pub(in crate::task_commands) fn run(
                     discard_for_pass(&store, phases, &mut discarded, pass.deferred, error)?;
                 }
             }
+            let first_group_done = first_executed
+                .as_deref()
+                .is_some_and(|first| groups.get(first).is_some_and(|ids| completed(&queue, ids)));
+            if pass.stop_after_one && first_group_done {
+                return Ok(format!(
+                    "Stopped after one task (`{}`) in component `{}`; no further task was started. Rerun `kvist task run` to continue.",
+                    first_executed.as_deref().unwrap_or(task.public_id()),
+                    context.component_path.display()
+                ));
+            }
             continue 'dispatch;
         }
-        if pass.item.is_none() {
+        if !pass.is_selective() {
             pass.deferred.extend(
                 crate::task_queue::current_phases(&queue.tasks)
                     .into_iter()
                     .filter(|task| crate::task_commands::task_is_ready(task, &queue.tasks))
                     .map(|task| task.id.clone()),
             );
+        }
+        if pass.items.is_some() {
+            // Multi-task selection exhausted: report what remains of the
+            // selection without admitting anything else.
+            let component =
+                crate::task_commands::decisions::component_argument(&context.component_path);
+            let remaining = crate::task_queue::current_phases(&queue.tasks)
+                .into_iter()
+                .filter(|task| pass.admits(task) && task.status != TaskStatus::Completed)
+                .map(|task| {
+                    format!(
+                        "{} ({})",
+                        task.public_id(),
+                        crate::task_commands::status_name(task.status)
+                    )
+                })
+                .collect::<Vec<_>>();
+            if remaining.is_empty() {
+                return Ok(format!(
+                    "Selected tasks in component `{}` are complete; no work was accepted automatically.",
+                    context.component_path.display()
+                ));
+            }
+            return Ok(format!(
+                "No more eligible phases for the selected tasks in component `{}`. Remaining:\n{}\nInspect `kvist status {component}`.",
+                context.component_path.display(),
+                remaining.join("\n")
+            ));
         }
         if let Some(item) = pass.item {
             let component =

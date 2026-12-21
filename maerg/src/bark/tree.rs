@@ -155,9 +155,27 @@ fn reexpose_task_slots(root: &mut CommandNode) {
     let task_help = "Queue-local task ID.".to_owned();
     let attempt_help = "Stable identity of the fenced attempt.".to_owned();
 
+    if let Some(run) = root.find_subcommand_mut("run") {
+        // The top-level `run` alias shares `RunArguments`; expose the same
+        // documented slots as `task run`.
+        run.positionals = vec![
+            task_slot("COMPONENT_DIR", &component_help, Vec::new()),
+            task_slot("TASK_ID", &task_help, Vec::new()),
+        ];
+    }
     let Some(task) = root.find_subcommand_mut("task") else {
         return;
     };
+    if let Some(run) = task.find_subcommand_mut("run") {
+        // `task run` takes raw positionals: leading components, then task
+        // IDs. Expose one component slot and one task slot as the
+        // documented shape; the completer treats the run node's
+        // positionals as context-sensitive (components first, then tasks).
+        run.positionals = vec![
+            task_slot("COMPONENT_DIR", &component_help, Vec::new()),
+            task_slot("TASK_ID", &task_help, Vec::new()),
+        ];
+    }
     if let Some(transition) = task.find_subcommand_mut("transition") {
         transition.positionals = vec![
             task_slot("COMPONENT_DIR", &component_help, Vec::new()),
@@ -501,6 +519,7 @@ mod tests {
         assert_eq!(value_names, vec!["COMPONENT_DIR", "TASK_ID"]);
         assert!(run.find_flag_by_long("stream").is_some());
         assert!(!run.flags[run.find_flag_by_long("stream").unwrap()].takes_value);
+        assert!(run.find_flag_by_long("stop-after-one").is_some());
         assert_eq!(run.positionals.len(), 2);
     }
 
@@ -703,6 +722,7 @@ mod tests {
             vec![
                 "--stream".to_owned(),
                 "--allow-control".to_owned(),
+                "--stop-after-one".to_owned(),
                 "--json".to_owned(),
                 "--help".to_owned(),
                 "-h".to_owned()
