@@ -379,3 +379,46 @@ fn quitting_active_work_requires_confirmation_and_reaps_the_owned_child() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
+
+#[test]
+fn root_menu_offers_run_one_task_only_for_the_focused_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::new(dir.path()).unwrap();
+    workspace.open_menu(Page::Root).unwrap();
+    let entry = menu(&workspace)
+        .choices
+        .iter()
+        .find(|choice| choice.label.starts_with("Run one task only"))
+        .expect("run one task entry");
+    let Action::Command {
+        arguments, confirm, ..
+    } = &entry.action
+    else {
+        panic!("run one task entry must issue a command");
+    };
+    assert_eq!(
+        arguments,
+        &["task".to_owned(), "run".to_owned(), "--stop-after-one".to_owned()]
+    );
+    assert!(confirm.as_ref().unwrap().contains("next task"));
+
+    *workspace.focus.lock().unwrap() = Some("maerg".into());
+    workspace.open_menu(Page::Root).unwrap();
+    let entry = menu(&workspace)
+        .choices
+        .iter()
+        .find(|choice| choice.label.starts_with("Run one task only"))
+        .expect("run one task entry for focus");
+    let Action::Command { arguments, .. } = &entry.action else {
+        panic!("run one task entry must issue a command");
+    };
+    assert_eq!(
+        arguments,
+        &[
+            "task".to_owned(),
+            "run".to_owned(),
+            "maerg".to_owned(),
+            "--stop-after-one".to_owned()
+        ]
+    );
+}

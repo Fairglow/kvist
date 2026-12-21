@@ -55,6 +55,18 @@ impl Page {
     }
 }
 
+impl Workspace {
+    /// The command a "run one task only" entry issues for the current focus.
+    fn run_one_task_arguments(&self) -> Vec<String> {
+        let mut arguments = vec!["task".to_owned(), "run".to_owned()];
+        if let Some(focus) = self.focus() {
+            arguments.push(focus);
+        }
+        arguments.push("--stop-after-one".to_owned());
+        arguments
+    }
+}
+
 pub(super) struct Entry {
     pub label: String,
     pub action: Action,
@@ -194,6 +206,19 @@ impl Workspace {
                 ];
                 if let Some(mode) = self.commit_frequency {
                     entries.push(auto_commit_entry(mode));
+                }
+                if self.running.is_none() {
+                    entries.push(Entry::new(
+                        "Run one task only (stop after next task)",
+                        Action::Command {
+                            arguments: self.run_one_task_arguments(),
+                            confirm: Some(
+                                "Run only the next task and stop continuous execution at its end? [y/N]"
+                                    .to_owned(),
+                            ),
+                            return_to: Page::Root,
+                        },
+                    ));
                 }
                 if self.running.is_some() {
                     entries.push(Entry::new("Cancel command", Action::Cancel));

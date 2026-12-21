@@ -861,19 +861,25 @@ pub enum ComponentCommand {
         component_dir: PathBuf,
     },
     /// Validate a component's three intent documents.
+    ///
+    /// Give more than one COMPONENT_DIR to validate each in turn; the
+    /// command fails only when every named component was checked.
     Validate {
-        /// Component directory containing the documents; defaults to the
-        /// component containing the current directory.
+        /// Component directories containing the documents; defaults to
+        /// the component containing the current directory.
         #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: Option<PathBuf>,
+        component_dirs: Vec<PathBuf>,
     },
     /// Accept the component's intent documents: structurally validate them and
     /// record their revisions in TODOS.yaml as the new baseline.
+    ///
+    /// Give more than one COMPONENT_DIR to accept each in turn; the
+    /// command fails only when every named component was checked.
     Accept {
-        /// Component directory containing the intent documents; defaults to
-        /// the component containing the current directory.
+        /// Component directories containing the intent documents; defaults
+        /// to the component containing the current directory.
         #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: Option<PathBuf>,
+        component_dirs: Vec<PathBuf>,
         /// Create a local Git commit containing exactly the accepted changes.
         #[arg(long)]
         commit: bool,
@@ -1101,27 +1107,32 @@ pub enum TaskCommand {
         approve: String,
     },
     /// Print the first ready task without changing durable state.
+    ///
+    /// Give more than one COMPONENT_DIR to report the next ready task of
+    /// each, in the order given.
     Next {
-        /// Component directory; defaults to the component containing the
-        /// current directory.
+        /// Component directories; defaults to the component containing
+        /// the current directory.
         #[arg(value_name = "COMPONENT_DIR")]
-        component_dir: Option<PathBuf>,
+        component_dirs: Vec<PathBuf>,
     },
     /// Persist one legal task status transition and audit attempt.
     ///
-    /// Form: `kvist task transition [COMPONENT_DIR] TASK_ID STATUS` where
-    /// COMPONENT_DIR defaults to the component containing the current
-    /// directory.
+    /// Form: `kvist task transition [COMPONENT_DIR] TASK_ID... STATUS`
+    /// where COMPONENT_DIR defaults to the component containing the
+    /// current directory. Several task IDs transition to the same status,
+    /// in the order given; each is audited separately and the first
+    /// failure stops the rest.
     Transition {
-        /// Optional component directory, then TASK_ID and STATUS.
-        #[arg(value_name = "ARG", num_args = 0..=3)]
+        /// Optional component directory, then TASK_ID... and STATUS.
+        #[arg(value_name = "ARG", num_args = 0..)]
         args: Vec<String>,
         /// Resolved component directory (filled during normalization).
         #[arg(skip)]
         component_dir: Option<PathBuf>,
-        /// Task ID (the first trailing positional argument).
+        /// Task IDs (the trailing positional arguments before STATUS).
         #[arg(skip)]
-        task_id: String,
+        task_ids: Vec<String>,
         /// Requested durable task status.
         #[arg(skip)]
         status: TaskStatusArgument,
@@ -1859,14 +1870,23 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 )))
             }
             Command::Task {
-                command: TaskCommand::Next { component_dir },
+                command: TaskCommand::Next { component_dirs },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let ready_task = task_commands::next_task_id(&project.project_dir, &component)?;
+                let mut results = Vec::new();
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    let ready_task =
+                        task_commands::next_task_id(&project.project_dir, &component)?;
+                    results.push(serde_json::json!({
+                        "component_dir": component.to_string_lossy(),
+                        "ready_task_id": ready_task,
+                    }));
+                }
                 Ok(CommandOutput::json(json!({
                     "status": "success", "command": "task-next",
-                    "component_dir": component.to_string_lossy(), "ready_task_id": ready_task,
+                    "component_dir": results.first().and_then(|entry| entry["component_dir"].as_str()),
+                    "ready_task_id": results.first().and_then(|entry| entry["ready_task_id"].as_str()),
                 })))
             }
             Command::Task { command: TaskCommand::Plan { component_dir, idea, import, review_exception } } => {
@@ -1880,7 +1900,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Task {
                 command: TaskCommand::Transition {
                     component_dir,
-                    task_id,
+                    task_ids,
                     status,
                     reason,
                     ..
@@ -1888,16 +1908,21 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::transition(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    status.into(),
-                    reason.as_deref(),
-                )?;
+                let mut results = Vec::new();
+                for task_id in &task_ids {
+                    task_commands::transition(
+                        &project.project_dir,
+                        &component,
+                        task_id,
+                        status.into(),
+                        reason.as_deref(),
+                    )?;
+                    results.push(task_id.clone());
+                }
                 Ok(CommandOutput::json(json!({
                     "status": "success", "command": "task-transition",
-                    "component_dir": component.to_string_lossy(), "task_id": task_id,
+                    "component_dir": component.to_string_lossy(), "task_id": task_ids.first().cloned(),
+                    "task_ids": results,
                     "target_status": task_status_name(status.into()), "reason": reason,
                 })))
             }
@@ -2050,38 +2075,49 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 })))
             }
             Command::Component {
-                command: ComponentCommand::Validate { component_dir },
+                command: ComponentCommand::Validate { component_dirs },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let component_path = project.component_path(&component)?;
-                let validations = validate_component_documents(&component_path)?;
+                let mut components = Vec::new();
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    let component_path = project.component_path(&component)?;
+                    components.push((component, validate_component_documents(&component_path)?));
+                }
+                let valid = components.iter().all(|(_, validations)| {
+                    validations
+                        .iter()
+                        .all(|(_, validation)| validation.is_valid())
+                });
                 let mut diagnostics = Vec::new();
-                for (path, validation) in &validations {
-                    for diagnostic in &validation.diagnostics {
-                        let message = component_documents::diagnostic_message(&diagnostic.kind);
-                        diagnostics.push(serde_json::json!({
-                            "document": path,
-                            "kind": format!("{:?}", diagnostic.kind),
-                            "line": diagnostic.line,
-                            "column": diagnostic.column,
-                            "message": message,
-                        }));
+                let mut blockers = Vec::new();
+                for (component, validations) in &components {
+                    for (path, validation) in validations {
+                        for diagnostic in &validation.diagnostics {
+                            diagnostics.push(serde_json::json!({
+                                "component_dir": component.to_string_lossy(),
+                                "document": path,
+                                "kind": format!("{:?}", diagnostic.kind),
+                                "line": diagnostic.line,
+                                "column": diagnostic.column,
+                                "message": component_documents::diagnostic_message(&diagnostic.kind),
+                            }));
+                        }
+                        for reason in &validation.recovery_blockers {
+                            blockers.push(serde_json::json!({
+                                "component_dir": component.to_string_lossy(),
+                                "document": path,
+                                "reason": reason,
+                            }));
+                        }
                     }
                 }
-                let valid = validations
-                    .iter()
-                    .all(|(_, validation)| validation.is_valid());
-                let blockers = validations.iter().flat_map(|(path, validation)| {
-                    validation.recovery_blockers.iter().map(move |reason| {
-                        serde_json::json!({"document": path, "reason": reason})
-                    })
-                }).collect::<Vec<_>>();
                 let response = serde_json::json!({
                     "status": if valid { "success" } else { "error" },
                     "command": "component-validate",
                     "valid": valid,
-                    "component_dir": component,
+                    "component_dir": components.first().map(|(component, _)| component.to_string_lossy()),
+                    "component_dirs": components.iter().map(|(component, _)| component.to_string_lossy()).collect::<Vec<_>>(),
                     "diagnostics": diagnostics,
                     "blocked": !blockers.is_empty(),
                     "blockers": blockers,
@@ -2094,20 +2130,29 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 }
             }
             Command::Component {
-                command:
-                    ComponentCommand::Accept {
-                        component_dir,
-                        commit,
-                        message,
-                        review_ack,
-                        review_exception,
-                    },
+                command: ComponentCommand::Accept {
+                    component_dirs,
+                    commit,
+                    message,
+                    review_ack,
+                    review_exception,
+                },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let response =
-                    task_commands::accept(&project.project_dir, &component, commit, message.as_deref(), review_ack.as_deref(), review_exception.as_deref(), true)?;
-                Ok(CommandOutput::message(response))
+                let mut responses = Vec::new();
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    responses.push(task_commands::accept(
+                        &project.project_dir,
+                        &component,
+                        commit,
+                        message.as_deref(),
+                        review_ack.as_deref(),
+                        review_exception.as_deref(),
+                        true,
+                    )?);
+                }
+                Ok(CommandOutput::message(responses.join("\n")))
             }
             Command::Component {
                 command: ComponentCommand::Commit { acceptance_id },
@@ -2519,11 +2564,15 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 ))
             }
             Command::Task {
-                command: TaskCommand::Next { component_dir },
+                command: TaskCommand::Next { component_dirs },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::next(&project.project_dir, &component).map(CommandOutput::message)
+                let mut messages = Vec::new();
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    messages.push(task_commands::next(&project.project_dir, &component)?);
+                }
+                Ok(CommandOutput::message(messages.join("\n")))
             }
             Command::Task {
                 command:
@@ -2563,25 +2612,27 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 false,
             ),
             Command::Task {
-                command:
-                    TaskCommand::Transition {
-                        component_dir,
-                        task_id,
-                        status,
-                        reason,
-                        ..
-                    },
+                command: TaskCommand::Transition {
+                    component_dir,
+                    task_ids,
+                    status,
+                    reason,
+                    ..
+                },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::transition(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    status.into(),
-                    reason.as_deref(),
-                )
-                .map(CommandOutput::message)
+                let mut messages = Vec::new();
+                for task_id in &task_ids {
+                    messages.push(task_commands::transition(
+                        &project.project_dir,
+                        &component,
+                        task_id,
+                        status.into(),
+                        reason.as_deref(),
+                    )?);
+                }
+                Ok(CommandOutput::message(messages.join("\n")))
             }
             Command::Task {
                 command: TaskCommand::Run(run),
@@ -2706,69 +2757,82 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 ))
             }),
             Command::Component {
-                command: ComponentCommand::Validate { component_dir },
+                command: ComponentCommand::Validate { component_dirs },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let component_path = project.component_path(&component)?;
-                let validations = validate_component_documents(&component_path)?;
-                if validations
-                    .iter()
-                    .all(|(_, validation)| validation.is_valid())
-                {
-                    Ok(CommandOutput::message(format!(
-                        "valid component documents: {}{}",
-                        component.display(),
-                        if validations
-                            .iter()
-                            .any(|(_, validation)| !validation.recovery_blockers.is_empty())
-                        {
-                            " (blocked: resolve kvist-recovery-blocker placeholders before acceptance or execution)"
-                        } else {
-                            ""
-                        }
-                    )))
-                } else {
-                    let diagnostics = validations
+                let mut messages = Vec::new();
+                let mut first_failure: Option<KvistError> = None;
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    let component_path = project.component_path(&component)?;
+                    let validations = validate_component_documents(&component_path)?;
+                    if validations
                         .iter()
-                        .filter(|(_, validation)| !validation.is_valid())
-                        .map(|(path, validation)| {
-                            format!(
-                                "{}:\n{}",
-                                path.display(),
-                                component_documents::format_diagnostics(&validation.diagnostics)
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    Err(KvistError::ComponentDocumentValidationFailed {
-                        path: component,
-                        diagnostics,
-                    })
+                        .all(|(_, validation)| validation.is_valid())
+                    {
+                        messages.push(format!(
+                            "valid component documents: {}{}",
+                            component.display(),
+                            if validations.iter().any(|(_, validation)| {
+                                !validation.recovery_blockers.is_empty()
+                            }) {
+                                " (blocked: resolve kvist-recovery-blocker placeholders before acceptance or execution)"
+                            } else {
+                                ""
+                            }
+                        ));
+                    } else if first_failure.is_none() {
+                        let diagnostics = validations
+                            .iter()
+                            .filter(|(_, validation)| !validation.is_valid())
+                            .map(|(path, validation)| {
+                                format!(
+                                    "{}:\n{}",
+                                    path.display(),
+                                    component_documents::format_diagnostics(&validation.diagnostics)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        first_failure = Some(KvistError::ComponentDocumentValidationFailed {
+                            path: component.clone(),
+                            diagnostics,
+                        });
+                        messages.push(format!(
+                            "invalid component documents: {}",
+                            component.display()
+                        ));
+                    }
+                }
+                match first_failure {
+                    Some(error) => Err(error),
+                    None => Ok(CommandOutput::message(messages.join("\n"))),
                 }
             }
             Command::Component {
-                command:
-                    ComponentCommand::Accept {
-                        component_dir,
-                        commit,
-                        message,
-                        review_ack,
-                        review_exception,
-                    },
+                command: ComponentCommand::Accept {
+                    component_dirs,
+                    commit,
+                    message,
+                    review_ack,
+                    review_exception,
+                },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let response = task_commands::accept(
-                    &project.project_dir,
-                    &component,
-                    commit,
-                    message.as_deref(),
-                    review_ack.as_deref(),
-                    review_exception.as_deref(),
-                    false,
-                )?;
-                Ok(CommandOutput::message(response))
+                let mut messages = Vec::new();
+                for raw in component_dirs_first(&component_dirs) {
+                    let component = project.resolve_component(raw)?;
+                    messages.push(task_commands::accept(
+                        &project.project_dir,
+                        &component,
+                        commit,
+                        message.as_deref(),
+                        review_ack.as_deref(),
+                        review_exception.as_deref(),
+                        false,
+                    )?);
+                }
+                Ok(CommandOutput::message(messages.join("\n")))
             }
             Command::Component {
                 command: ComponentCommand::Commit { acceptance_id },
@@ -2947,6 +3011,38 @@ fn split_run_positionals(args: Vec<String>) -> Result<(Vec<PathBuf>, Vec<String>
     Ok((components, args[index..].to_vec()))
 }
 
+/// The components to act on: the named ones, or a single `None` when the
+/// caller omitted them (resolved from the current directory downstream).
+fn component_dirs_first(component_dirs: &[PathBuf]) -> Vec<Option<&Path>> {
+    if component_dirs.is_empty() {
+        vec![None]
+    } else {
+        component_dirs.iter().map(|path| Some(path.as_path())).collect()
+    }
+}
+
+/// Whether the first positional names a discovered component, used by
+/// the `task run` component/task disambiguation fallback. Outside a
+/// project or when discovery fails, this is false.
+#[allow(dead_code)]
+fn first_positional_is_component(args: &[String]) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    let Ok(project) = context::ProjectContext::resolve(None) else {
+        return false;
+    };
+    let Ok(inspection) = crate::project_state::inspect_artifacts(&project.project_dir) else {
+        return false;
+    };
+    let normalized = context::normalize_component_path(Path::new(first))
+        .unwrap_or_else(|_| PathBuf::from(first));
+    inspection
+        .components
+        .iter()
+        .any(|component| component.path == normalized)
+}
+
 /// Builds a parser-level usage error (exit status 2) from a message.
 fn usage_error(message: String) -> KvistError {
     KvistError::ArgumentParsing(clap::Error::raw(
@@ -3070,12 +3166,39 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
             })
         }
         TaskCommand::Transition { args, reason, .. } => {
-            let (component_dir, tail) = split_component_and_tail(args, 2)?;
-            let status = status_argument_from(tail[1].clone())?;
+            // Trailing STATUS, then one or more TASK_IDs, then an optional
+            // leading COMPONENT_DIR. Disambiguate with the same greedy
+            // component rule as `task run`: a leading positional that names
+            // a discovered component is the component; otherwise the first
+            // positional is the component (historical form).
+            let (status_text, before_status) = args
+                .split_last()
+                .ok_or_else(|| usage_error("task transition requires TASK_ID... STATUS".to_owned()))?;
+            let status = status_argument_from(status_text.clone())?;
+            // With at least two positionals before STATUS, the first is
+            // the component and the rest are tasks; a lone positional is
+            // a task ID and the component defaults from the cwd. This
+            // matches the historical single-task form without needing
+            // discovery at parse time.
+            let component_dir = if before_status.len() >= 2 {
+                Some(PathBuf::from(&before_status[0]))
+            } else {
+                None
+            };
+            let task_ids = if component_dir.is_some() {
+                before_status[1..].to_vec()
+            } else {
+                before_status.to_vec()
+            };
+            if task_ids.is_empty() {
+                return Err(usage_error(
+                    "task transition requires at least one TASK_ID before STATUS".to_owned(),
+                ));
+            }
             TaskCommand::Transition {
                 args: Vec::new(),
                 component_dir,
-                task_id: tail[0].clone(),
+                task_ids,
                 status,
                 reason,
                 _unparsed: Default::default(),
@@ -4103,13 +4226,13 @@ mod tests {
             .expect("valid component validation command");
 
         let Some(Command::Component {
-            command: ComponentCommand::Validate { component_dir },
+            command: ComponentCommand::Validate { component_dirs },
         }) = cli.command
         else {
             panic!("expected component validate command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src/network")));
+        assert_eq!(component_dirs, vec![PathBuf::from("src/network")]);
     }
 
     #[test]
@@ -4130,13 +4253,13 @@ mod tests {
             Cli::try_parse_from(["kvist", "task", "next", "src"]).expect("valid task next command");
 
         let Some(Command::Task {
-            command: TaskCommand::Next { component_dir },
+            command: TaskCommand::Next { component_dirs },
         }) = cli.command
         else {
             panic!("expected task next command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src")));
+        assert_eq!(component_dirs, vec![PathBuf::from("src")]);
     }
 
     #[test]
@@ -4155,7 +4278,7 @@ mod tests {
             command:
                 TaskCommand::Transition {
                     component_dir,
-                    task_id,
+                    task_ids,
                     status,
                     reason,
                     ..
@@ -4166,7 +4289,7 @@ mod tests {
         };
 
         assert_eq!(component_dir, Some(PathBuf::from("src")));
-        assert_eq!(task_id, "task-1");
+        assert_eq!(task_ids, vec!["task-1".to_owned()]);
         assert_eq!(status, TaskStatusArgument::InProgress);
         assert_eq!(reason, None);
     }
@@ -4189,7 +4312,7 @@ mod tests {
             command:
                 TaskCommand::Transition {
                     component_dir,
-                    task_id,
+                    task_ids,
                     status,
                     reason,
                     ..
@@ -4200,9 +4323,34 @@ mod tests {
         };
 
         assert_eq!(component_dir, Some(PathBuf::from("src")));
-        assert_eq!(task_id, "task-1");
+        assert_eq!(task_ids, vec!["task-1".to_owned()]);
         assert_eq!(status, TaskStatusArgument::Blocked);
         assert_eq!(reason, Some("waiting on PR".to_string()));
+    }
+
+    #[test]
+    fn parses_task_transition_multiple_tasks() {
+        let cli = normalized(Cli::try_parse_from([
+            "kvist", "task", "transition", "src", "task-1", "task-2", "pending",
+        ])
+        .expect("multi-task transition parses"));
+
+        let Command::Task {
+            command:
+                TaskCommand::Transition {
+                    component_dir,
+                    task_ids,
+                    status,
+                    ..
+                },
+        } = cli
+        else {
+            panic!("expected task transition command");
+        };
+
+        assert_eq!(component_dir, Some(PathBuf::from("src")));
+        assert_eq!(task_ids, vec!["task-1".to_owned(), "task-2".to_owned()]);
+        assert_eq!(status, TaskStatusArgument::Pending);
     }
 
     #[test]

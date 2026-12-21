@@ -1379,7 +1379,7 @@ mod tests {
         assert!(destructive_gate(&remove_all).is_some());
         let accept_commit = cli::Command::Component {
             command: cli::ComponentCommand::Accept {
-                component_dir: Some(".".into()),
+                component_dirs: vec![".".into()],
                 commit: true,
                 message: None,
                 review_ack: None,
