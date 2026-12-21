@@ -2612,13 +2612,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 false,
             ),
             Command::Task {
-                command: TaskCommand::Transition {
-                    component_dir,
-                    task_ids,
-                    status,
-                    reason,
-                    ..
-                },
+                command:
+                    TaskCommand::Transition {
+                        component_dir,
+                        task_ids,
+                        status,
+                        reason,
+                        ..
+                    },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
@@ -2789,7 +2790,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                                 format!(
                                     "{}:\n{}",
                                     path.display(),
-                                    component_documents::format_diagnostics(&validation.diagnostics)
+                                    component_documents::format_diagnostics(
+                                        &validation.diagnostics
+                                    )
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -2810,13 +2813,14 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 }
             }
             Command::Component {
-                command: ComponentCommand::Accept {
-                    component_dirs,
-                    commit,
-                    message,
-                    review_ack,
-                    review_exception,
-                },
+                command:
+                    ComponentCommand::Accept {
+                        component_dirs,
+                        commit,
+                        message,
+                        review_ack,
+                        review_exception,
+                    },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let mut messages = Vec::new();
@@ -2971,15 +2975,14 @@ fn split_run_positionals(args: Vec<String>) -> Result<(Vec<PathBuf>, Vec<String>
     let known: Option<std::collections::BTreeSet<PathBuf>> = (|| {
         let project = context::ProjectContext::resolve(None).ok()?;
         let inspection = crate::project_state::inspect_artifacts(&project.project_dir).ok()?;
-        let mut known: std::collections::BTreeSet<PathBuf> =
-            inspection.components.into_iter().map(|component| component.path).collect();
-        if inspection
-            .conversion
-            .as_ref()
-            .is_some_and(|conversion| {
-                conversion.state == crate::conversion_state::ConversionState::Accepted
-            })
-        {
+        let mut known: std::collections::BTreeSet<PathBuf> = inspection
+            .components
+            .into_iter()
+            .map(|component| component.path)
+            .collect();
+        if inspection.conversion.as_ref().is_some_and(|conversion| {
+            conversion.state == crate::conversion_state::ConversionState::Accepted
+        }) {
             known.insert(PathBuf::from("."));
         }
         Some(known)
@@ -3017,7 +3020,10 @@ fn component_dirs_first(component_dirs: &[PathBuf]) -> Vec<Option<&Path>> {
     if component_dirs.is_empty() {
         vec![None]
     } else {
-        component_dirs.iter().map(|path| Some(path.as_path())).collect()
+        component_dirs
+            .iter()
+            .map(|path| Some(path.as_path()))
+            .collect()
     }
 }
 
@@ -3102,11 +3108,8 @@ pub(crate) fn confirm_run_policy_multi(
     components: Option<&[PathBuf]>,
     task_specs: Option<&[String]>,
 ) -> Result<bool> {
-    let Some(approval) = task_commands::prepare_run_policy_approval_multi(
-        project,
-        components,
-        task_specs,
-    )?
+    let Some(approval) =
+        task_commands::prepare_run_policy_approval_multi(project, components, task_specs)?
     else {
         return Ok(true);
     };
@@ -3171,9 +3174,9 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
             // component rule as `task run`: a leading positional that names
             // a discovered component is the component; otherwise the first
             // positional is the component (historical form).
-            let (status_text, before_status) = args
-                .split_last()
-                .ok_or_else(|| usage_error("task transition requires TASK_ID... STATUS".to_owned()))?;
+            let (status_text, before_status) = args.split_last().ok_or_else(|| {
+                usage_error("task transition requires TASK_ID... STATUS".to_owned())
+            })?;
             let status = status_argument_from(status_text.clone())?;
             // With at least two positionals before STATUS, the first is
             // the component and the rest are tasks; a lone positional is
@@ -4330,10 +4333,18 @@ mod tests {
 
     #[test]
     fn parses_task_transition_multiple_tasks() {
-        let cli = normalized(Cli::try_parse_from([
-            "kvist", "task", "transition", "src", "task-1", "task-2", "pending",
-        ])
-        .expect("multi-task transition parses"));
+        let cli = normalized(
+            Cli::try_parse_from([
+                "kvist",
+                "task",
+                "transition",
+                "src",
+                "task-1",
+                "task-2",
+                "pending",
+            ])
+            .expect("multi-task transition parses"),
+        );
 
         let Command::Task {
             command:
@@ -4355,8 +4366,10 @@ mod tests {
 
     #[test]
     fn parses_task_run_command() {
-        let cli = normalized(Cli::try_parse_from(["kvist", "task", "run", "src", "task-1"])
-            .expect("valid task run command"));
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run", "src", "task-1"])
+                .expect("valid task run command"),
+        );
 
         let Command::Task {
             command:
@@ -4366,7 +4379,8 @@ mod tests {
                     stream,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
 
@@ -4377,8 +4391,10 @@ mod tests {
 
     #[test]
     fn parses_task_run_command_with_omitted_task_id() {
-        let cli = normalized(Cli::try_parse_from(["kvist", "task", "run", "src"])
-            .expect("valid task run command without a task id"));
+        let cli = normalized(
+            Cli::try_parse_from(["kvist", "task", "run", "src"])
+                .expect("valid task run command without a task id"),
+        );
 
         let Command::Task {
             command:
@@ -4388,7 +4404,8 @@ mod tests {
                     stream,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
 
@@ -4412,7 +4429,8 @@ mod tests {
                     stream,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
 
@@ -4424,7 +4442,8 @@ mod tests {
     #[test]
     fn task_run_without_component_is_continuous() {
         let cli = normalized(
-            Cli::try_parse_from(["kvist", "task", "run"]).expect("task run without component is valid"),
+            Cli::try_parse_from(["kvist", "task", "run"])
+                .expect("task run without component is valid"),
         );
         let Command::Task {
             command:
@@ -4433,7 +4452,8 @@ mod tests {
                     task_ids,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
         assert!(component_dirs.is_empty());
@@ -4454,7 +4474,8 @@ mod tests {
                     stop_after_one,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
         assert_eq!(
@@ -4476,7 +4497,8 @@ mod tests {
                     stop_after_one,
                     ..
                 }),
-        } = cli else {
+        } = cli
+        else {
             panic!("expected task run command");
         };
         assert_eq!(component_dirs, vec![PathBuf::from("src")]);

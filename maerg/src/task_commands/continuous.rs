@@ -269,6 +269,7 @@ pub(super) fn run(
 /// Runs a component pass restricted to `items` (resolved public task IDs),
 /// or to `item` when `items` is `None`, stopping after one executed task
 /// when `stop_after_one` is set.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_with_selection(
     project_dir: &Path,
     component_path: &Path,
@@ -301,6 +302,7 @@ pub(super) fn run_with_selection(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_inner_with_selection(
     project_dir: &Path,
     component_path: &Path,
@@ -463,7 +465,7 @@ pub(in crate::task_commands) struct Pass<'a> {
 
 impl<'a> Pass<'a> {
     pub fn admits(&self, task: &Task) -> bool {
-        self.admits_id(&task.public_id())
+        self.admits_id(task.public_id())
     }
 
     /// Admits a public task ID (a phase or delivery-task name) under this

@@ -398,7 +398,11 @@ fn root_menu_offers_run_one_task_only_for_the_focused_scope() {
     };
     assert_eq!(
         arguments,
-        &["task".to_owned(), "run".to_owned(), "--stop-after-one".to_owned()]
+        &[
+            "task".to_owned(),
+            "run".to_owned(),
+            "--stop-after-one".to_owned()
+        ]
     );
     assert!(confirm.as_ref().unwrap().contains("next task"));
 

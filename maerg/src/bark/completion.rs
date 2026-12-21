@@ -813,9 +813,10 @@ fn complete_run_positional(
     // component, not a task; then tasks are offered project-wide. The
     // first component is kept as the scope even when it is a path-like
     // key (for example `./-child`) that `components()` does not list.
-    let second_component = scope.task.as_deref().is_some_and(|key| {
-        state.components().iter().any(|name| name == key)
-    });
+    let second_component = scope
+        .task
+        .as_deref()
+        .is_some_and(|key| state.components().iter().any(|name| name == key));
     let component = if second_component {
         None
     } else {

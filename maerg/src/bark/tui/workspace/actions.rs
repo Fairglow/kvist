@@ -106,25 +106,21 @@ impl Workspace {
             return Ok(());
         }
         if let Some(cli::Command::Task {
-            command:
-                cli::TaskCommand::Run(run),
+            command: cli::TaskCommand::Run(run),
         }) = &command
         {
             self.ensure_can_start_command()?;
-            let progress = match super::RunProgress::new(
-                &self.project,
-                run.component_dir(),
-                run.task_id(),
-            ) {
-                Ok(progress) => Some(progress),
-                Err(error) => {
-                    self.append(&format!(
-                        "\n\nTask progress unavailable: {}\n\n",
-                        presentation::literal(&error.to_string())
-                    ))?;
-                    None
-                }
-            };
+            let progress =
+                match super::RunProgress::new(&self.project, run.component_dir(), run.task_id()) {
+                    Ok(progress) => Some(progress),
+                    Err(error) => {
+                        self.append(&format!(
+                            "\n\nTask progress unavailable: {}\n\n",
+                            presentation::literal(&error.to_string())
+                        ))?;
+                        None
+                    }
+                };
             if !json {
                 let project = crate::context::ProjectContext::resolve(Some(&self.project))
                     .map_err(io::Error::other)?;

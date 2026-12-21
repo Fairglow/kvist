@@ -7926,7 +7926,10 @@ pub fn run_task_or_item_with_controls(
 /// Resolves every spec against one queue, preserving first-seen order and
 /// de-duplicating. A spec resolving to a phase of a delivery item
 /// contributes the whole item, so its phases run together.
-fn resolve_task_specs(tasks: &[Task], specs: &[String]) -> std::result::Result<Vec<String>, String> {
+fn resolve_task_specs(
+    tasks: &[Task],
+    specs: &[String],
+) -> std::result::Result<Vec<String>, String> {
     let mut resolved = Vec::new();
     for spec in specs {
         let public = resolve_task_spec(tasks, spec)
@@ -8182,18 +8185,14 @@ pub(crate) fn run_selection_multi(
 ) -> Result<RunSelectionReport> {
     let config = crate::config::load(&project.project_dir)?;
     let policy = HandoffPolicy::new(&project.project_dir, &config);
-    let single_task_spec = task_specs.and_then(|specs| specs.first()).map(String::as_str);
+    let single_task_spec = task_specs
+        .and_then(|specs| specs.first())
+        .map(String::as_str);
     let HandoffScan { holds, fenced } = if components.is_some_and(|all| all.len() > 1) {
         // Multi-component selection: scan each named component in order.
         let mut merged = HandoffScan::default();
         for raw in components.unwrap() {
-            let scan = inspect_run_handoffs(
-                project,
-                Some(raw),
-                None,
-                &config,
-                || policy.inputs(),
-            )?;
+            let scan = inspect_run_handoffs(project, Some(raw), None, &config, || policy.inputs())?;
             merged.holds.extend(scan.holds);
             merged.fenced.extend(scan.fenced);
         }
@@ -8201,7 +8200,9 @@ pub(crate) fn run_selection_multi(
     } else {
         inspect_run_handoffs(
             project,
-            components.and_then(|all| all.first()).map(|path| path.as_path()),
+            components
+                .and_then(|all| all.first())
+                .map(|path| path.as_path()),
             single_task_spec,
             &config,
             || policy.inputs(),
@@ -8230,8 +8231,7 @@ pub(crate) fn run_selection_multi(
         && task_specs.is_some_and(|specs| !specs.is_empty())
     {
         // One component with one or more named tasks.
-        let component =
-            project.resolve_component(Some(components.unwrap().first().unwrap()))?;
+        let component = project.resolve_component(Some(components.unwrap().first().unwrap()))?;
         let message = run_task_selection_with_deferrals(
             &project.project_dir,
             &component,
@@ -8254,10 +8254,14 @@ pub(crate) fn run_selection_multi(
     {
         return Err(KvistError::TaskNotFound {
             component: PathBuf::from("<project>"),
-            task_id: "named tasks require exactly one component: `kvist task run COMPONENT TASK...`".into(),
+            task_id:
+                "named tasks require exactly one component: `kvist task run COMPONENT TASK...`"
+                    .into(),
         });
     }
-    if components.is_some_and(|all| !all.is_empty()) && task_specs.is_none_or(|specs| specs.is_empty()) {
+    if components.is_some_and(|all| !all.is_empty())
+        && task_specs.is_none_or(|specs| specs.is_empty())
+    {
         // One or more components, all ready work: reuse the component path
         // per component, sequentially, with the same stop-after-one flag.
         let mut messages = Vec::new();
@@ -8507,10 +8511,12 @@ fn selection_needs_execution_policy_multi(
                 project.resolve_component(Some(components.unwrap().first().unwrap()))?;
             let context = validate_continuous_context(&project.project_dir, &component)?;
             let queue = read_queue(&context.component_dir)?;
-            let resolved = resolve_task_specs(&queue.tasks, task_specs.unwrap())
-                .map_err(|spec| KvistError::TaskNotFound {
-                    component: context.component_path.clone(),
-                    task_id: spec,
+            let resolved =
+                resolve_task_specs(&queue.tasks, task_specs.unwrap()).map_err(|spec| {
+                    KvistError::TaskNotFound {
+                        component: context.component_path.clone(),
+                        task_id: spec,
+                    }
                 })?;
             return Ok(resolved.iter().any(|id| {
                 crate::task_queue::current_phase(&queue.tasks, id).is_some_and(|task| {
@@ -10654,8 +10660,8 @@ mod tests {
         Timestamp, WorkspaceRunSummary, agent_outcome, append_encoded_attempt, append_json_attempt,
         attempt_path, digest, digest_path_tree, is_rust_verification, next_attempt_id,
         public_attempt_phase, read_attempt_journal, read_queue, resolve_task_spec,
-        resolve_task_specs,
-        unresolved_attempt_error, verification_pause, verification_source_scopes,
+        resolve_task_specs, unresolved_attempt_error, verification_pause,
+        verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
 
@@ -11195,7 +11201,11 @@ mod tests {
         assert_eq!(
             resolve_task_specs(
                 &tasks,
-                &["independent".to_owned(), "1".to_owned(), "implement-code".to_owned()]
+                &[
+                    "independent".to_owned(),
+                    "1".to_owned(),
+                    "implement-code".to_owned()
+                ]
             )
             .unwrap(),
             vec!["independent".to_owned(), "delivery".to_owned()]

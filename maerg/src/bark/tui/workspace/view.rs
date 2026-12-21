@@ -823,10 +823,11 @@ mod tests {
         // 7 base entries + the "Run one task only" entry (idle) + Quit.
         assert_eq!(menu.choices.len(), 9);
         assert!(menu.choices.iter().any(|entry| entry.label == "Quit"));
-        assert!(menu
-            .choices
-            .iter()
-            .any(|entry| entry.label.starts_with("Run one task only")));
+        assert!(
+            menu.choices
+                .iter()
+                .any(|entry| entry.label.starts_with("Run one task only"))
+        );
         workspace.set_theme("light").unwrap();
         assert_eq!(workspace.theme.name(), "light");
         let saved = std::fs::read_to_string(dir.path().join(".kvist/theme")).unwrap();
