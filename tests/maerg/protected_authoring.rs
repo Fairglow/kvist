@@ -673,7 +673,7 @@ fn contract_task_run_approval_preflight() {
     assert!(
         diagnostic.contains(WRITER_COMPONENT.rsplit('/').next().unwrap())
             && diagnostic.contains(INPUT)
-            && diagnostic.contains("Running `first` (implementation) in `cedar`"),
+            && diagnostic.contains("▶ Starting task `first` (implementation) — in `cedar`"),
         "{diagnostic}"
     );
     assert_not_started();

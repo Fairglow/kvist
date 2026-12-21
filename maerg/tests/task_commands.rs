@@ -2529,10 +2529,7 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
         text.contains("Component z-peer execution is complete"),
         "{text}"
     );
-    assert!(
-        text.contains("Project tasks awaiting decisions: 0."),
-        "{text}"
-    );
+    assert!(text.contains("Awaiting decisions | 0 "), "{text}");
     let queue = read();
     assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
     assert!(
@@ -3495,10 +3492,7 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
             stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
-        assert!(
-            stdout.contains("Project tasks awaiting decisions: 0."),
-            "{stdout}"
-        );
+        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
         assert!(corrections.load(Ordering::SeqCst) > 0);
         assert!(!project.path().join("agent-sandbox-request.json").exists());
         let attempt = fs::read_to_string(
@@ -3616,10 +3610,7 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
             stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
-        assert!(
-            stdout.contains("Project tasks awaiting decisions: 0."),
-            "{stdout}"
-        );
+        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         let corrected = requests[1].to_string();
@@ -3791,10 +3782,7 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
             stdout.contains("Component z-peer execution is complete"),
             "{stdout}"
         );
-        assert!(
-            stdout.contains("Project tasks awaiting decisions: 0."),
-            "{stdout}"
-        );
+        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
         let queue = read();
         assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
         assert_eq!(queue.tasks[5].status, TaskStatus::Completed);
@@ -4266,10 +4254,7 @@ fn assert_workspace_run_isolates_verification_failure(
     );
     if let Some((diagnostic, rounds)) = repair_stop {
         assert!(stdout.contains(diagnostic), "{stdout}");
-        assert!(
-            stdout.contains("Project tasks awaiting decisions: 0."),
-            "{stdout}"
-        );
+        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
         let evidence = fs::read_to_string(
             project
                 .path()
@@ -4504,10 +4489,7 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         stdout.contains("Component z-peer execution is complete"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("Project tasks awaiting decisions: 1."),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Awaiting decisions | 1 "), "{stdout}");
     assert!(stdout.contains("kvist decision src"), "{stdout}");
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
@@ -4554,10 +4536,7 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
         stdout.contains("Component src execution is complete"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("Project tasks awaiting decisions: 0."),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
     let git = Command::new("git")
         .args(["show", "--format=%s", "--name-only", "HEAD"])
         .current_dir(project.path())
@@ -4813,10 +4792,7 @@ fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        stdout.contains("Project tasks awaiting decisions: 2."),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Awaiting decisions | 2 "), "{stdout}");
     assert!(stdout.contains("kvist decision src"), "{stdout}");
     assert!(stdout.contains("kvist decision z-peer"), "{stdout}");
     assert!(
@@ -4906,10 +4882,7 @@ fn workspace_task_run_revisits_components_unblocked_during_the_run() {
         .unwrap();
     let reopened = stdout.find("Component src execution is complete").unwrap();
     assert!(peer < reopened, "{stdout}");
-    assert!(
-        stdout.contains("Project tasks awaiting decisions: 0."),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
 }
 
 #[test]
@@ -5681,9 +5654,11 @@ fn applied_decision_continues_prerequisites_before_retrying_a_real_paused_review
     let progress = String::from_utf8_lossy(&applied.stderr);
     assert!(
         progress
-            .find("Running `investigate-compliance-review`")
+            .find("▶ Starting task `investigate-compliance-review`")
             .unwrap()
-            < progress.find("Running `one-compliance-review`").unwrap()
+            < progress
+                .find("▶ Starting task `one-compliance-review`")
+                .unwrap()
     );
     let evidence = fs::read_to_string(
         project
