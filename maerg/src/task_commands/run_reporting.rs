@@ -1,8 +1,18 @@
-use super::{Task, TaskContext, VerificationResult};
+//! Task-commands shim over [`crate::run_reporting`]: the per-phase
+//! diagnostics emitted while a continuous run advances through tasks.
+//!
+//! The shared presentation helpers live in [`crate::run_reporting`] so the
+//! sandbox verification stages and the task runner narrate with one
+//! vocabulary. This module keeps the `phase`/`reason` entry points that the
+//! continuous runner already calls.
+
+pub(super) use crate::run_reporting::task_start;
+
+use super::{Task, TaskContext};
 
 pub(super) fn phase(context: &TaskContext, task: &Task, state: &str, detail: &str) {
     blad::diagnostic!(
-        "\nTask `{}` in `{}` ({}): {state}. {detail}",
+        "Task `{}` in `{}` ({}): {state}. {detail}",
         task.public_id(),
         context.component_path.display(),
         task.phase_label(),
@@ -16,7 +26,7 @@ pub(super) fn reason(reason: Option<&str>) -> String {
         .map_or_else(String::new, |line| format!(" {}", excerpt(line)))
 }
 
-pub(super) fn contract_failure(result: &VerificationResult) -> String {
+pub(super) fn contract_failure(result: &super::VerificationResult) -> String {
     let mut summary = "Authoring finished; public contract tests failed.".to_owned();
     let failed_case = result.stdout.lines().find_map(|line| {
         line.strip_prefix("test ")

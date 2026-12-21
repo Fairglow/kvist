@@ -212,7 +212,7 @@ impl Refocus {
             true,
         )?;
         if !live.presenting() {
-            blad::diagnostic!("\n{}", redact_bounded(notice, redactions, 4096));
+            blad::diagnostic!("{}", redact_bounded(notice, redactions, 4096));
         }
         if self == Self::Exhausted {
             return Ok(());
@@ -400,7 +400,7 @@ pub(super) fn steer(
     if let Some(notice) = notice
         && !live.presenting()
     {
-        blad::diagnostic!("\n{}", redact_bounded(&notice, redactions, 4096));
+        blad::diagnostic!("{}", redact_bounded(&notice, redactions, 4096));
     }
     session.push_user(feedback);
     *interventions = attempt;

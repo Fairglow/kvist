@@ -134,17 +134,29 @@ impl ExecutionPhase {
     }
 }
 
-/// A relay invoked with each runner stdout chunk as it is drained.
-pub type LiveStdoutSink = Box<dyn FnMut(&[u8])>;
+/// Which runner stream a [`LiveStdoutSink`] chunk came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveStream {
+    /// Standard output.
+    Stdout,
+    /// Standard error. Cargo writes most of its progress and diagnostics here.
+    Stderr,
+}
+
+/// A relay invoked with each runner stdout/stderr chunk as it is drained.
+/// The stream is named so a live follower can present tool output as-is
+/// without guessing which stream a chunk belongs to.
+pub type LiveStdoutSink = Box<dyn FnMut(LiveStream, &[u8])>;
 
 /// Host-side resource controls for the sandbox runner process.
 #[derive(Default)]
 pub struct ExecutionOptions {
     pub timeout: Option<Duration>,
     pub output_limit: Option<usize>,
-    /// Optional relay invoked with each runner stdout chunk as it is drained;
-    /// the bounded capture continues unchanged, so evidence and live output
-    /// cannot diverge.
+    /// Optional relay invoked with each runner stdout/stderr chunk as it is
+    /// drained; the bounded capture continues unchanged, so evidence and live
+    /// output cannot diverge. Live output is a presentation-only echo: the
+    /// returned [`ExecutionResult`] still holds the full captured output.
     pub live_stdout: Option<LiveStdoutSink>,
 }
 
@@ -3168,19 +3180,28 @@ pub(crate) fn check_rust_verification_baseline(
                     ),
                 });
             }
+            crate::run_reporting::pre_verification_start(command);
             let result = execute_offline_cargo_request(
                 config,
                 request,
                 ExecutionOptions {
                     timeout: Some(timeout),
                     output_limit: Some(output_limit),
-                    live_stdout: None,
+                    live_stdout: crate::live_verification::verbatim_sink(),
                 },
                 stage,
                 projection,
                 CargoParallelism::Normal,
                 Some(&cancellation),
-            )?;
+            );
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    crate::run_reporting::pre_verification_end(command, false);
+                    return Err(error);
+                }
+            };
+            crate::run_reporting::pre_verification_end(command, result.output.status.success());
             if result.cancelled {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
@@ -3259,20 +3280,41 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                             ),
                         });
                     }
-                    blad::diagnostic!("Verifying: {command}");
+                    crate::run_reporting::verification_start(&command);
+                    // Follow the stage live when stderr is a terminal; the
+                    // bounded capture below is unchanged either way.
+                    let mut live = crate::live_verification::LiveVerification::start_quiet(
+                        &crate::run_reporting::stage_label(&command),
+                    );
                     let result = execute_offline_cargo_request(
                         config,
                         request,
                         ExecutionOptions {
                             timeout: Some(remaining),
                             output_limit: Some(output_limit),
-                            live_stdout: None,
+                            live_stdout: live.sink(),
                         },
                         stage,
                         projection,
                         *parallelism,
                         cancellation,
-                    )?;
+                    );
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(error) => {
+                            live.finish(false, "", "");
+                            return Err(error);
+                        }
+                    };
+                    let stage_passed = result.output.status.success()
+                        && !result.cancelled
+                        && !result.timed_out
+                        && !result.output_limit_exceeded;
+                    live.finish(
+                        stage_passed,
+                        &String::from_utf8_lossy(&result.output.stdout),
+                        &String::from_utf8_lossy(&result.output.stderr),
+                    );
                     let evidence = record(
                         &command,
                         &result,
@@ -3751,10 +3793,11 @@ fn run_launched_bounded_controlled(
             if let Some(sink) = live_stdout.as_mut()
                 && captured_stdout.len() > before
             {
-                sink(&captured_stdout[before..]);
+                sink(LiveStream::Stdout, &captured_stdout[before..]);
             }
         }
         if stderr_open {
+            let before = captured_stderr.len();
             output_limit_exceeded |= drain_stream_bounded(
                 &mut stderr,
                 &mut captured_stderr,
@@ -3764,6 +3807,11 @@ fn run_launched_bounded_controlled(
                 config,
                 "read sandbox runner stderr",
             )?;
+            if let Some(sink) = live_stdout.as_mut()
+                && captured_stderr.len() > before
+            {
+                sink(LiveStream::Stderr, &captured_stderr[before..]);
+            }
         }
 
         if status.is_none() {

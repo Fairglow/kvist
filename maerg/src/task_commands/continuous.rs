@@ -868,11 +868,10 @@ fn run_locked(
         ledger.phase = Phase::Running;
         ledger.expected_effects = effect_digest(context)?;
         save(context, &mut ledger, secret)?;
-        blad::diagnostic!(
-            "Running `{}` ({}) in `{}`...",
+        run_reporting::task_start(
             task.public_id(),
             task.phase_label(),
-            context.component_path.display()
+            &format!("in `{}`", context.component_path.display()),
         );
         let outcome = run_task_under_lock(
             &context.project_dir,

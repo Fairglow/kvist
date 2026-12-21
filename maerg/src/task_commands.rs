@@ -5806,6 +5806,11 @@ fn run_task_under_lock(
     crate::workspace_feed::boundary(serde_json::json!({
         "type":"workspace_task_start","data":public_id,
     }));
+    crate::run_reporting::task_start(
+        public_id,
+        "task run",
+        &format!("component `{}`", component_path.display()),
+    );
     let mut explanation = None;
     let result = execute_task_under_lock(
         project_dir,
@@ -5834,6 +5839,34 @@ fn run_task_under_lock(
             inherited_lock,
         )
     });
+    // Classify the end from the durable record, not from the prose result:
+    // a successful message can still leave the task pending (deferred) or
+    // awaiting a decision, and only the queue knows.
+    let recorded_status = validate_context(project_dir, component_path)
+        .ok()
+        .and_then(|context| read_queue(&context.component_dir).ok())
+        .and_then(|queue| task_by_id(&queue.tasks, task_id).map(|task| task.status));
+    let (outcome, failed_phase) = match &result {
+        Err(KvistError::TaskRunCancelled { .. }) => {
+            (crate::run_reporting::RunOutcome::Cancelled, None)
+        }
+        Ok(_) => match recorded_status {
+            Some(TaskStatus::Completed) => (crate::run_reporting::RunOutcome::Success, None),
+            Some(TaskStatus::AwaitingDecision) => {
+                (crate::run_reporting::RunOutcome::AwaitingDecision, None)
+            }
+            Some(TaskStatus::Pending) => (crate::run_reporting::RunOutcome::Deferred, None),
+            // A no-op Ok (e.g. a task that never started) stays Pending, so
+            // reaching here with a non-Pending status means the run did
+            // work and stopped; Blocked is the only such failure state.
+            Some(TaskStatus::Blocked) => {
+                (crate::run_reporting::RunOutcome::Failed, Some("authoring"))
+            }
+            _ => (crate::run_reporting::RunOutcome::Failed, None),
+        },
+        Err(_) => (crate::run_reporting::RunOutcome::Failed, None),
+    };
+    crate::run_reporting::task_end(public_id, outcome, failed_phase, started.elapsed());
     crate::workspace_feed::boundary(serde_json::json!({
         "type":"workspace_task_end","data":{"elapsed":started.elapsed().as_secs_f64()},
     }));
@@ -7946,6 +7979,11 @@ pub(crate) struct RunSelectionReport {
     pub(crate) component: Option<PathBuf>,
     pub(crate) message: String,
     pub(crate) workspace: Option<WorkspaceRunSummary>,
+    /// One Markdown stage summary per verification stage that ran, in
+    /// execution order (see [`crate::run_reporting::stage_summary_markdown`]).
+    /// Empty when no verification stage ran or the stage outcomes were not
+    /// recorded for presentation.
+    pub(crate) stage_summaries: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -7973,19 +8011,29 @@ struct PendingDecisionCount {
 
 impl RunSelectionReport {
     pub(crate) fn markdown(self) -> String {
-        let Some(summary) = self.workspace else {
-            return self.message;
-        };
         let mut parts = Vec::new();
         if !self.message.is_empty() {
             parts.push(self.message);
         }
+        if !self.stage_summaries.is_empty() {
+            parts.push(format!(
+                "## Verification\n\n{}",
+                self.stage_summaries.join("\n")
+            ));
+        }
+        let Some(summary) = self.workspace else {
+            return parts.join("\n\n");
+        };
         parts.push(summary.guidance);
-        let mut detail = format!(
-            "Project tasks awaiting decisions: {}.\n\
-             Remaining in inspected queues: {} blocked, {} pending, {} in progress.",
+        let mut detail = String::from("## Workspace\n\n");
+        detail.push_str(&format!(
+            "| Queue | Count |\n| --- | --- |\n\
+             | Awaiting decisions | {} |\n\
+             | Blocked | {} |\n\
+             | Pending | {} |\n\
+             | In progress | {} |\n",
             summary.awaiting_decision, summary.blocked, summary.pending, summary.in_progress,
-        );
+        ));
         if let Some(readiness) = summary.readiness {
             detail.push_str(&format!(
                 "\nDependency-ready pending phases: {}; deferred this pass: {}. Dependency readiness does not imply dispatch eligibility.",
@@ -8006,6 +8054,32 @@ impl RunSelectionReport {
         }
         parts.push(detail);
         parts.join("\n\n")
+    }
+
+    /// Renders a Mermaid flowchart of this pass's outcomes, for transcripts
+    /// that support it: each component that ran, whether it advanced, and
+    /// the queue state left behind. Returns `None` when nothing ran, so
+    /// callers can omit the diagram instead of drawing an empty one.
+    pub(crate) fn mermaid_summary(&self) -> Option<String> {
+        let summary = self.workspace.as_ref()?;
+        let states = [
+            (summary.awaiting_decision, "awaiting decision"),
+            (summary.blocked, "blocked"),
+            (summary.pending, "pending"),
+            (summary.in_progress, "in progress"),
+        ];
+        let present: Vec<(usize, &str)> =
+            states.into_iter().filter(|(count, _)| *count > 0).collect();
+        if present.is_empty() {
+            return None;
+        }
+        let mut diagram = String::from("flowchart LR\n  START([Run])");
+        for (index, (count, label)) in present.iter().enumerate() {
+            diagram.push_str(&format!(
+                "\n  N{index}[\"{count} {label}\"]\n  START --> N{index}"
+            ));
+        }
+        Some(diagram)
     }
 }
 
@@ -8054,6 +8128,7 @@ pub(crate) fn run_selection(
             component: Some(component),
             message: reports.join("\n\n"),
             workspace: None,
+            stage_summaries: crate::run_reporting::take_stage_summaries(),
         });
     }
 
@@ -8220,6 +8295,7 @@ pub(crate) fn run_selection(
                 "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
             ),
         }),
+        stage_summaries: crate::run_reporting::take_stage_summaries(),
     })
 }
 
@@ -10025,6 +10101,15 @@ fn verify_task_controlled(
                 )?;
                 verification.tests_failed &= check_named_cases;
                 let success = verification.success;
+                crate::run_reporting::record_stage_summary(
+                    crate::run_reporting::stage_summary_markdown(
+                        command,
+                        success,
+                        &verification.stdout,
+                        &verification.stderr,
+                        None,
+                    ),
+                );
                 Ok((verification, success))
             },
         );
@@ -10067,6 +10152,10 @@ fn verify_task_controlled(
         .iter()
         .map(|value| (*value).to_owned())
         .collect::<Vec<_>>();
+    crate::run_reporting::verification_start(&command_str);
+    let mut live = crate::live_verification::LiveVerification::start_quiet(
+        &crate::run_reporting::stage_label(&command_str),
+    );
     let result = crate::sandbox::execute_with_timeout(
         sandbox_config,
         crate::sandbox::ExecutionRequest {
@@ -10088,10 +10177,22 @@ fn verify_task_controlled(
         crate::sandbox::ExecutionOptions {
             timeout: Some(std::time::Duration::from_secs(policy.timeout_seconds)),
             output_limit: Some(policy.max_output_bytes),
-            live_stdout: None,
+            live_stdout: live.sink(),
         },
         &approved_runner,
-    )?;
+    );
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            live.finish(false, "", "");
+            return Err(error);
+        }
+    };
+    live.finish(
+        result.output.status.success(),
+        &String::from_utf8_lossy(&result.output.stdout),
+        &String::from_utf8_lossy(&result.output.stderr),
+    );
     finalize_verification(
         journal_context,
         &task.id,
@@ -10167,6 +10268,10 @@ fn vendored_language_verification(
             });
         }
     };
+    crate::run_reporting::verification_start(&command_str);
+    let mut live = crate::live_verification::LiveVerification::start_quiet(
+        &crate::run_reporting::stage_label(&command_str),
+    );
     let result = crate::language_verification::run_offline_language_verification(
         sandbox_config,
         project_dir,
@@ -10178,9 +10283,21 @@ fn vendored_language_verification(
         crate::sandbox::ExecutionOptions {
             timeout: Some(std::time::Duration::from_secs(policy.timeout_seconds)),
             output_limit: Some(policy.max_output_bytes),
-            live_stdout: None,
+            live_stdout: live.sink(),
         },
-    )?;
+    );
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            live.finish(false, "", "");
+            return Err(error);
+        }
+    };
+    live.finish(
+        result.output.status.success(),
+        &String::from_utf8_lossy(&result.output.stdout),
+        &String::from_utf8_lossy(&result.output.stderr),
+    );
     Ok(Some(finalize_verification(
         journal_context,
         task_id,
@@ -10324,13 +10441,69 @@ mod tests {
 
     use super::{
         ATTEMPT_SCHEMA_VERSION, KvistError, MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH,
-        MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, TaskContext, TaskLock, Timestamp, agent_outcome,
-        append_encoded_attempt, append_json_attempt, attempt_path, digest, digest_path_tree,
-        is_rust_verification, next_attempt_id, public_attempt_phase, read_attempt_journal,
-        read_queue, resolve_task_spec, unresolved_attempt_error, verification_pause,
-        verification_source_scopes,
+        MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, RunSelectionReport, TaskContext, TaskLock,
+        Timestamp, WorkspaceRunSummary, agent_outcome, append_encoded_attempt, append_json_attempt,
+        attempt_path, digest, digest_path_tree, is_rust_verification, next_attempt_id,
+        public_attempt_phase, read_attempt_journal, read_queue, resolve_task_spec,
+        unresolved_attempt_error, verification_pause, verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
+
+    #[test]
+    fn run_report_markdown_tables_and_mermaid_workspace() {
+        let report = RunSelectionReport {
+            component: None,
+            message: "Ran 1 task.".into(),
+            workspace: Some(WorkspaceRunSummary {
+                awaiting_decision: 1,
+                blocked: 2,
+                pending: 3,
+                in_progress: 0,
+                readiness: None,
+                decisions: Vec::new(),
+                guidance: "Run `kvist status --unfinished` to inspect remaining work.".into(),
+            }),
+            stage_summaries: vec![
+                "- ✅ **cargo build** — passed".into(),
+                "- ❌ **cargo test** — failed (2 failed)".into(),
+            ],
+        };
+        let markdown = report.markdown();
+        assert!(markdown.contains("## Verification"), "{markdown}");
+        assert!(
+            markdown.contains("**cargo test** — failed (2 failed)"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("| Queue | Count |"), "{markdown}");
+        assert!(
+            markdown.contains("| Awaiting decisions | 1 |"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("| Blocked | 2 |"), "{markdown}");
+    }
+
+    #[test]
+    fn run_report_mermaid_lists_present_queue_states_only() {
+        let report = RunSelectionReport {
+            component: None,
+            message: String::new(),
+            workspace: Some(WorkspaceRunSummary {
+                awaiting_decision: 1,
+                blocked: 0,
+                pending: 3,
+                in_progress: 0,
+                readiness: None,
+                decisions: Vec::new(),
+                guidance: String::new(),
+            }),
+            stage_summaries: Vec::new(),
+        };
+        let diagram = report.mermaid_summary().expect("queue states present");
+        assert!(diagram.starts_with("flowchart LR"), "{diagram}");
+        assert!(diagram.contains("awaiting decision"), "{diagram}");
+        assert!(diagram.contains("pending"), "{diagram}");
+        assert!(!diagram.contains("blocked"), "{diagram}");
+    }
 
     #[test]
     fn authoring_prompts_name_the_phase_work_and_evidence() {

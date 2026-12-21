@@ -77,7 +77,15 @@ surfaces below describe the same authority boundaries for operators and tools.
      Diagnostics and prompts are separate from result stdout. Direct invocations
      render human reports through Blad (without ANSI when redirected). Explicit
      JSON, stable text and completion exports keep their native representation.
-     Diagnostics remain on stderr and are displayed as logs.
+     Diagnostics remain on stderr and are displayed as logs. Task-run
+     diagnostics bracket each run with a start line and an end line carrying
+     the outcome (success, failed, cancelled, awaiting decision, or
+     deferred), the elapsed time, and, on failure, the phase that failed;
+     verification stages announce start and end with test counts, and the
+     handoff to Skott is stated. When stderr is a terminal, verification
+     stage output is followed verbatim as it is produced and then collapsed
+     into the stage summary; the bounded capture and retained evidence are
+     unchanged. Diagnostics carry no hand-added blank lines.
    - Commands that explicitly launch another terminal UI (such as `shell` or
      `prompt --allow-host-execution`) and external prompt editors use the
      foreground terminal, not the structured transcript.

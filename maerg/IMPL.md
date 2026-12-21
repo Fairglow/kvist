@@ -165,3 +165,35 @@ Strict `recover run --archive` uses the same gate and binds approval to the
 inspected state. It retains the exact ledger bytes before rechecking and
 removing the active ledger. It does not rewrite the queue or ignored review
 files. A late refusal can retain both ledger copies.
+
+## Task-run narration (REQ-TASK-RUN-NARRATION)
+
+`src/run_reporting.rs` is the single presentation vocabulary for task runs:
+start/end boundaries (`▶`/`■` lines with outcome and elapsed time, naming the
+failed phase on failure), per-stage verification start/end with test counts
+and failing tests, pre-verification start/end, Skott handoff start/end, and
+Markdown stage summaries. `src/task_commands/run_reporting.rs` keeps the
+continuous runner's `phase`/`reason` helpers and re-exports `task_start`.
+
+The end-of-run outcome is classified from the durable queue record read
+after `execute_task_under_lock` returns, not from the prose result: a
+successful message can still leave the task pending (deferred) or awaiting a
+decision. Verification stage summaries are recorded by the
+`run_offline_cargo_quality_checks` record closure into a thread-local
+collection and drained into `RunSelectionReport::stage_summaries`, which
+`RunSelectionReport::markdown` renders as a `## Verification` list, the
+workspace counts as a table, and `mermaid_summary` renders as a
+`flowchart LR` of the present queue states. The `--json` task-run path
+appends the same stage summaries to the `message` prose field.
+
+Live verification following lives in `src/live_verification.rs`. The
+sandbox's `LiveStdoutSink` now carries a `LiveStream` tag and is invoked for
+both stdout and stderr chunks as they drain; `LiveVerification` forwards
+chunks verbatim to stderr only when stderr is a terminal, and `finish`
+collapses the stage into its `■` summary line. The bounded capture is
+unchanged, so evidence cannot diverge from live output. All verification
+entry points follow live: the Cargo quality-check loop, the Rust baseline
+pre-verification build, vendored-language verification, and the generic
+approved test command. Diagnostics no longer carry hand-added leading blank
+lines (`agent/progress.rs`, `agent/live.rs`), and `bark/response.rs`
+`document` no longer pads shell responses with two blank lines.

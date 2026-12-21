@@ -1914,12 +1914,25 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     stream,
                     allow_control,
                 )?;
+                // The shell renders `message` as Markdown, so the
+                // verification stage summaries ride along there (the
+                // human path uses `RunSelectionReport::markdown`, which
+                // renders the same section from `stage_summaries`).
+                let message = if outcome.stage_summaries.is_empty() {
+                    outcome.message
+                } else {
+                    format!(
+                        "{}\n\n## Verification\n\n{}",
+                        outcome.message,
+                        outcome.stage_summaries.join("\n")
+                    )
+                };
                 Ok(CommandOutput::message(serde_json::json!({
                     "status": "success",
                     "command": "task-run",
                     "component_dir": outcome.component.as_deref().map(Path::to_string_lossy),
                     "task_id": task_id,
-                    "message": outcome.message,
+                    "message": message,
                     "remaining": outcome.workspace,
                 }).to_string()))
             }
@@ -3126,7 +3139,9 @@ fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutpu
                     "items": items,
                 })))
             } else {
-                Ok(CommandOutput::message(crate::forma::render_list_markdown(&items)))
+                Ok(CommandOutput::message(crate::forma::render_list_markdown(
+                    &items,
+                )))
             }
         }
         ProposalCommand::Show { id, project } => {
@@ -3142,8 +3157,7 @@ fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutpu
         } => {
             let root = resolve_root(project.as_deref())?;
             let targets_opt = (!targets.is_empty()).then_some(targets.as_slice());
-            let record =
-                crate::forma::sync_proposal(&root, &id, title.as_deref(), targets_opt)?;
+            let record = crate::forma::sync_proposal(&root, &id, title.as_deref(), targets_opt)?;
             Ok(render_record("sync", &record))
         }
         ProposalCommand::Import {
@@ -3218,8 +3232,7 @@ fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutpu
             project,
         } => {
             let root = resolve_root(project.as_deref())?;
-            let record =
-                crate::forma::reject_proposal(&root, &id, revision, &digest, &rationale)?;
+            let record = crate::forma::reject_proposal(&root, &id, revision, &digest, &rationale)?;
             Ok(render_record("reject", &record))
         }
         ProposalCommand::Withdraw {

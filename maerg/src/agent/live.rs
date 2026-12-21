@@ -405,7 +405,7 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
                 if self.live.is_some_and(|live| !live.presenting())
                     && let Some(performance) = performance
                 {
-                    blad::diagnostic!("\n{}", redact_bounded(&performance, self.redactions, 1024));
+                    blad::diagnostic!("{}", redact_bounded(&performance, self.redactions, 1024));
                 }
                 Ok(())
             }

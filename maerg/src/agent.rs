@@ -1853,6 +1853,7 @@ fn execute_agent_inner(
     let effort = profile
         .thinking_effort
         .unwrap_or(crate::config::DEFAULT_ROLE_EFFORT);
+    crate::run_reporting::skott_handoff(request.task_id, request.role.as_str(), &choice.model);
     blad::diagnostic!(
         "{}",
         redact_bounded(
@@ -3546,6 +3547,12 @@ fn execute_agent_inner(
             })
     };
     let diagnostics = sequence.diagnostics(sequence.last_stop);
+    crate::run_reporting::skott_end(
+        request.task_id,
+        outcome
+            .as_ref()
+            .is_ok_and(|run| run.success || run.surfaced_decision || run.information_blocked),
+    );
     if !live.presenting() {
         blad::diagnostic!("{}", diagnostics.message());
     }

@@ -123,6 +123,37 @@ their syntax, and stderr is presented as logs. Supported Mermaid blocks MUST
 reach Blad intact. Explicit machine formats, completion scripts and internal
 process responses MUST remain usable without interpreting a terminal view.
 
+### REQ-TASK-RUN-NARRATION
+
+Every task run MUST be legible from its stderr diagnostics alone, without
+reconstructing state from retained evidence:
+
+1. **Start/end boundaries**: Each task run MUST be bracketed by a start line
+   and an end line carrying the outcome (success, failed, cancelled, awaiting
+   decision, or deferred) and the elapsed time. The end line MUST name the
+   phase that failed when the run failed.
+2. **Stage outcomes**: Each verification stage (pre-verification baseline and
+   each quality-check stage) MUST announce its start and end; the end MUST
+   name the stage and, when the runner reported them, the test counts (passed,
+   failed, ignored) and failing tests.
+3. **Handoffs and liveness**: The run MUST state when work is handed to
+   Skott (role and model) and when the handoff ends, and when pre-verification
+   starts and ends, so the operator always knows where work is being done.
+4. **Live verification output**: When stderr is a terminal, each verification
+   stage's runner output MUST be followed as it is produced, verbatim
+   including the tool's own colouring, and then collapsed into the stage
+   summary. The bounded capture and retained evidence MUST be unchanged by
+   live following. When stderr is not a terminal, no live output MUST be
+   emitted.
+5. **Whitespace discipline**: Diagnostics MUST NOT carry hand-added leading
+   or trailing blank lines; the renderer supplies spacing. Shell responses
+   MUST NOT be padded with blank lines around the document.
+6. **Markdown reports**: The final run report MUST be Markdown: verification
+   stage summaries as a list, queue state as a table, and the workspace
+   outcome as a Mermaid diagram where the data supports one. Machine formats
+   (`--json`) MUST keep the same data without presentation markup beyond the
+   designated prose fields.
+
 ### REQ-SOVRA-DECISION-ENGINE
 
 The system MUST incorporate the Sovra decision engine subsystem to handle

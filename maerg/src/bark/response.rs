@@ -78,10 +78,10 @@ pub(super) fn document(mut value: Value, redactions: &[String]) -> io::Result<St
     if !redactions.is_empty() {
         redact_values(&mut value, redactions)?;
     }
-    Ok(format!(
-        "\n\n{}\n\n",
-        blad::presentation::yaml_document(&value)?
-    ))
+    // No padding: the YAML document is already terminated, and the
+    // surrounding transcript supplies its own spacing. (Padding here used
+    // to leave two blank lines around every shell response.)
+    blad::presentation::yaml_document(&value)
 }
 
 pub(super) fn display(value: Value, host: super::Theme) -> io::Result<()> {
