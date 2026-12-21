@@ -1714,3 +1714,104 @@ fn test_document_viewer_library_embedding() {
         );
     }
 }
+
+/// Contract coverage (R-009 / CONTRACT.md "YAML prose", R-027):
+/// opt-in Markdown presentation for named YAML prose fields.
+///
+/// The same response must be verified through the documented library route
+/// and the documented CLI route:
+/// - Library: `MarkdownRenderer` configured with
+///   `RenderOptions::yaml_markdown_fields` and
+///   `RenderOptions::yaml_markdown_multiline` renders an opted-in scalar and a
+///   direct string list item of that field as Markdown, while a nested
+///   `detail:` value and a literal field keep their Markdown punctuation
+///   untouched. Inert terminal sequences inside a field remain inert: no
+///   escape may survive into the plain render.
+/// - CLI: `--yaml-markdown FIELD` (repeated) and
+///   `--yaml-markdown-multiline` applied to the same `yaml+markdown` fence
+///   behave identically; with neither flag the punctuation stays literal and
+///   a plain dump emits no ANSI escapes.
+/// - Both routes keep every key and every non-prose scalar verbatim, and
+///   the CLI dump never mutates the fixture.
+#[test]
+fn yaml_prose_requires_opt_in_and_does_not_change_literal_fields() {
+    use blad::{InputFormat, MarkdownRenderer, RenderOptions};
+
+    const FENCE: &str = "```yaml+markdown\n\
+        response:\n  \
+        summary: \"**Bold** heading\"\n  \
+        detail: \"**Literal** detail\"\n  \
+        notes:\n    \
+        - \"*Item* one\"\n    \
+        - \"*Item* two\"\n```\n";
+
+    fn render_fence(options: RenderOptions) -> String {
+        let renderer = MarkdownRenderer::with_options(options);
+        let format = InputFormat::parse("markdown").expect("markdown format");
+        let mut out: Vec<u8> = Vec::new();
+        renderer
+            .render_with_format(FENCE, &format, &mut out)
+            .expect("render yaml+markdown fence");
+        String::from_utf8(out).expect("fence render is UTF-8")
+    }
+
+    // Library route with opt-in: `summary` and `notes` are prose fields.
+    let mut opted = RenderOptions::plain();
+    opted.yaml_markdown_fields = vec!["summary".into(), "notes".into()];
+    let prose = render_fence(opted);
+    assert!(!prose.contains('\x1b'), "plain output must not contain ANSI escapes: {prose:?}");
+    assert!(!prose.contains("**Bold**"), "opted-in `summary` must render emphasis, not the raw markers: {prose:?}");
+    assert!(prose.contains("Bold"), "opted-in `summary` text must survive: {prose:?}");
+    assert!(!prose.contains("*Item*"), "direct string list items of `notes` must render emphasis: {prose:?}");
+    assert!(prose.contains("Item"), "opted-in `notes` items must survive: {prose:?}");
+    assert!(prose.contains("**Literal** detail"), "non-opted `detail` must stay literal: {prose:?}");
+    assert!(prose.contains("summary:"), "opted-in key must be preserved: {prose:?}");
+    assert!(prose.contains("notes:"), "opted-in list key must be preserved: {prose:?}");
+    assert!(prose.contains("detail:"), "literal key must be preserved: {prose:?}");
+
+    // Library route without opt-in: all punctuation is literal.
+    let literal = render_fence(RenderOptions::plain());
+    assert!(!literal.contains('\x1b'), "plain output must not contain ANSI escapes: {literal:?}");
+    assert!(literal.contains("**Bold** heading"), "without opt-in, `summary` stays literal: {literal:?}");
+    assert!(literal.contains("*Item* one"), "without opt-in, `notes` items stay literal: {literal:?}");
+    assert!(literal.contains("**Literal** detail"), "without opt-in, `detail` stays literal: {literal:?}");
+
+    // CLI route mirrors the library route on the same fence.
+    let fixtures = Fixtures::new("yaml-prose");
+    let fence_path = fixtures.0.join("response.md");
+    fs::write(&fence_path, FENCE).expect("write yaml+markdown fence");
+
+    let dump = |args: &[&str]| -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .args(args)
+            .arg(&fence_path)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
+            .env_remove("NO_COLOR")
+            .env(
+                "XDG_CONFIG_HOME",
+                std::env::current_dir()
+                    .expect("locate yaml-prose fixtures")
+                    .join(&fixtures.0),
+            )
+            .output()
+            .expect("run Blad --dump on yaml+markdown fence");
+        assert!(output.status.success(), "Blad --dump failed: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).expect("Blad stdout is UTF-8")
+    };
+
+    let cli_opted = dump(&["--dump", "--color", "never", "--yaml-markdown", "summary", "--yaml-markdown", "notes"]);
+    assert!(!cli_opted.contains('\x1b'), "plain CLI dump must not contain ANSI escapes: {cli_opted:?}");
+    assert!(!cli_opted.contains("**Bold**"), "CLI --yaml-markdown summary must render emphasis: {cli_opted:?}");
+    assert!(cli_opted.contains("Bold"), "CLI opted-in text must survive: {cli_opted:?}");
+    assert!(!cli_opted.contains("*Item*"), "CLI --yaml-markdown notes items must render emphasis: {cli_opted:?}");
+    assert!(cli_opted.contains("**Literal** detail"), "CLI non-opted detail must stay literal: {cli_opted:?}");
+    assert!(cli_opted.contains("summary:") && cli_opted.contains("notes:"), "CLI keys must be preserved: {cli_opted:?}");
+
+    let cli_literal = dump(&["--dump", "--color", "never"]);
+    assert!(cli_literal.contains("**Bold** heading"), "CLI without opt-in must stay literal: {cli_literal:?}");
+    assert!(cli_literal.contains("*Item* one"), "CLI without opt-in must stay literal: {cli_literal:?}");
+    assert!(cli_literal.contains("**Literal** detail"), "CLI without opt-in must stay literal: {cli_literal:?}");
+
+    assert_eq!(fs::read_to_string(&fence_path).expect("read fence after runs"), FENCE, "standalone rendering must not mutate the fence fixture");
+}

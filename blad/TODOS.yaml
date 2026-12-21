@@ -36,7 +36,7 @@ tasks:
     purpose: "Pin opt-in, literal-field preservation and inert output."
     expected_outcome: "Independent tests cover nested fields, Markdown and literal text in the same response."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "yaml-prose-implementation"
     requirements:
@@ -45,8 +45,8 @@ tasks:
       - "yaml_prose_requires_opt_in_and_does_not_change_literal_fields"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-18T23:24:39Z"
-      completed_at: null
+      updated_at: "2026-12-21T00:12:33Z"
+      completed_at: "2026-12-21T00:12:33Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -58,15 +58,15 @@ tasks:
     purpose: "Provide independent observations for compliance comparison."
     expected_outcome: "The implementation record describes opt-in selection, isolation and failure handling."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "yaml-prose-contract-tests"
     requirements:
       - "REQUIREMENTS.md#R-009"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-12T10:53:27Z"
-      completed_at: null
+      updated_at: "2026-12-21T00:19:57Z"
+      completed_at: "2026-12-21T00:19:57Z"
     blocked_reason: null
     recovery_state: null
   - id: "yaml-prose-security-audit"
@@ -77,15 +77,15 @@ tasks:
     purpose: "Retain source-derived evidence without certifying the implementation."
     expected_outcome: "The audit records boundaries and concrete evidence gaps."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "yaml-prose-source-review"
     requirements:
       - "REQUIREMENTS.md#R-009"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-12T10:53:27Z"
-      completed_at: null
+      updated_at: "2026-12-21T00:29:50Z"
+      completed_at: "2026-12-21T00:29:50Z"
     blocked_reason: null
     recovery_state: null
   - id: "yaml-prose-compliance-review"
@@ -96,15 +96,15 @@ tasks:
     purpose: "Flag discrepancies for operator arbitration."
     expected_outcome: "Findings and coverage limits are recorded independently."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "yaml-prose-security-audit"
     requirements:
       - "REQUIREMENTS.md#R-009"
     timestamps:
       created_at: "2026-12-12T10:53:27Z"
-      updated_at: "2026-12-12T10:53:27Z"
-      completed_at: null
+      updated_at: "2026-12-21T00:41:03Z"
+      completed_at: "2026-12-21T00:41:03Z"
     blocked_reason: null
     recovery_state: null
   - id: "html-fd-write-tests"
