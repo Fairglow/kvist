@@ -5,9 +5,19 @@ use std::os::unix::fs::MetadataExt;
 
 use super::*;
 
-const FILE_LIMIT: u64 = 1024 * 1024;
-const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
-const ENTRY_LIMIT: usize = 4096;
+// Bounds for one quality candidate. A candidate holds the union of
+// every fixer root, so a project-wide fix stages *all* members'
+// `src/` and `tests/` at once: Kvist's own tree is ~13 MiB across 579
+// files, so the old 1 MiB file / 8 MiB total / 4096 entry bounds made
+// `kvist verify --fix` fail closed on Kvist itself (staging errored,
+// the fix was reported as a no-op, and the lint stage was reported red
+// with the pre-fix diagnostics). The caps are still a DoS bound
+// against pathological staging (for example a `target/` tree ever
+// reaching the candidate), but they must stay comfortably above a
+// whole workspace, not a single component.
+const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 128 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 32768;
 const CANDIDATE: &str = galla::protocol::CARGO_QUALITY_CANDIDATE;
 const GOFMT: &str = "gofmt";
 const GOFMT_ROOT: &str = "/workspace/scratch/quality";
@@ -431,5 +441,42 @@ mod tests {
                 .edits("rs")
                 .is_err_and(|error| error.to_string().contains("unexpected"))
         );
+    }
+
+    #[test]
+    fn candidate_stages_a_workspace_larger_than_the_old_caps() {
+        // Regression for `kvist verify --fix` on Kvist itself: the union
+        // of every member's `src/` and `tests/` (~13 MiB, 579 files)
+        // exceeded the old 1 MiB file / 8 MiB total caps, so staging
+        // errored and the fix silently did nothing. A single candidate
+        // holding several multi-MiB files must stage and diff.
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().join("original");
+        fs::create_dir_all(&root).unwrap();
+        let mut original = Vec::new();
+        for index in 0..5 {
+            let content = format!("// member {index}\n").repeat(600_000);
+            assert!(
+                content.len() > 1024 * 1024,
+                "fixture file must exceed the old file cap"
+            );
+            fs::write(root.join(format!("lib{index}.rs")), &content).unwrap();
+            original.push(content);
+        }
+        let total: usize = original.iter().map(String::len).sum();
+        assert!(
+            total > 8 * 1024 * 1024,
+            "fixture must exceed the old total cap"
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let mut candidate = Candidate::new(scratch.path());
+        candidate.stage(&root, Path::new("src"), None).unwrap();
+        let fixed = candidate.root.join("src/lib0.rs");
+        fs::write(&fixed, format!("{}// fixed\n", original[0])).unwrap();
+        let edits = candidate.edits("rs").unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].relative_path, Path::new("src/lib0.rs"));
+        assert_eq!(edits[0].original_digest, raw_digest(original[0].as_bytes()));
+        assert_eq!(edits[0].contents, format!("{}// fixed\n", original[0]));
     }
 }

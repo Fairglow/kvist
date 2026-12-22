@@ -2817,8 +2817,12 @@ pub(crate) struct RustBaselineCache {
     test: Option<(BaselineInputs, Option<String>)>,
     /// Durable, per-component verification records shared across runs.
     /// A record is only trusted when every tracked input still matches
-    /// its recorded fingerprint, so any change invalidates it.
-    durable: Option<DurableVerificationCache>,
+    /// its recorded fingerprint, so any change invalidates it. This is
+    /// always present (never `Option`): a fresh cache must consult the
+    /// on-disk records from the first lookup, not only after a store
+    /// has created the field, or `verify` (and every other baseline
+    /// caller) would re-run its first stage on every invocation.
+    durable: DurableVerificationCache,
 }
 
 /// A durable record of a component's last *successful* verification.
@@ -3099,15 +3103,15 @@ fn check_rust_test_baseline_inner(
             // tracked inputs; failures are never persisted, so a red
             // baseline is always re-observed rather than remembered.
             if let Some(inputs) = &inputs
-                && cache.durable.as_mut().is_some_and(|durable| {
-                    durable.lookup(
+                && cache
+                    .durable
+                    .lookup(
                         project_root,
                         source.component_dir,
                         inputs,
                         "cargo test --offline --locked",
                     )
                     .is_some()
-                })
             {
                 tracing::debug!(
                     component = %source.component_dir.display(),
@@ -3197,15 +3201,12 @@ fn check_rust_test_baseline_inner(
                 // `None` for ordinary test failures (exit 101), which must
                 // never be remembered as a success.
                 if result.output.status.success() {
-                    cache
-                        .durable
-                        .get_or_insert_with(Default::default)
-                        .store(
-                            project_root,
-                            source.component_dir,
-                            &inputs,
-                            "cargo test --offline --locked",
-                        );
+                    cache.durable.store(
+                        project_root,
+                        source.component_dir,
+                        &inputs,
+                        "cargo test --offline --locked",
+                    );
                 }
                 cache.test = Some((inputs, failure.clone()));
             }
@@ -3442,9 +3443,10 @@ pub(crate) fn check_rust_workspace_stage(
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
             let command = format!("cargo {}", stage.arguments().join(" "));
             if let Some(inputs) = &inputs
-                && cache.durable.as_mut().is_some_and(|durable| {
-                    durable.lookup(project_root, project_root, inputs, &command).is_some()
-                })
+                && cache
+                    .durable
+                    .lookup(project_root, project_root, inputs, &command)
+                    .is_some()
             {
                 tracing::debug!(
                     component = %project_root.display(),
@@ -3506,7 +3508,6 @@ pub(crate) fn check_rust_workspace_stage(
             {
                 cache
                     .durable
-                    .get_or_insert_with(Default::default)
                     .store(project_root, project_root, &inputs, &command);
             }
             Ok(WorkspaceStageOutcome::Ran(result))
@@ -3586,9 +3587,10 @@ fn check_rust_verification_baseline_inner(
             // nothing new. Any change to a tracked input invalidates the
             // record and falls through to a fresh build.
             if let Some(inputs) = &inputs
-                && cache.durable.as_mut().is_some_and(|durable| {
-                    durable.lookup(project_root, source.component_dir, inputs, command).is_some()
-                })
+                && cache
+                    .durable
+                    .lookup(project_root, source.component_dir, inputs, command)
+                    .is_some()
             {
                 tracing::debug!(
                     component = %source.component_dir.display(),
@@ -3664,7 +3666,6 @@ fn check_rust_verification_baseline_inner(
                 if exit == Some(0) {
                     cache
                         .durable
-                        .get_or_insert_with(Default::default)
                         .store(project_root, source.component_dir, inputs, command);
                 }
             }
@@ -5005,6 +5006,51 @@ mod tests {
         assert!(
             read_durable_verification(&project, &component, "cargo build --offline --locked")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn fresh_baseline_cache_consults_the_durable_record() {
+        // Regression: `RustBaselineCache.durable` used to be an
+        // `Option` initialized to `None`, and `lookup` was gated behind
+        // `is_some_and`, so a fresh cache never read the on-disk record
+        // and the first stage of every `kvist verify` re-ran. A cache
+        // built after the record was stored must find it.
+        let root = TempDir::new().unwrap();
+        let project = root.path().join("project");
+        let component = project.join("maerg");
+        fs::create_dir_all(component.join("src")).unwrap();
+        fs::write(component.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let inputs = BaselineInputs {
+            paths: vec![(
+                component.join("src/lib.rs"),
+                rust_environment::fingerprint(
+                    &fs::symlink_metadata(component.join("src/lib.rs")).unwrap(),
+                ),
+            )],
+            lock: "sha256:lock".into(),
+            policy: "sha256:policy".into(),
+            directory: "/rust/project/maerg".into(),
+            toolchain: PathBuf::from("/rust/toolchain"),
+        };
+        DurableVerificationCache::default().store(
+            &project,
+            &component,
+            &inputs,
+            "cargo test --offline --locked",
+        );
+        let mut fresh = RustBaselineCache::default();
+        assert!(
+            fresh
+                .durable
+                .lookup(
+                    &project,
+                    &component,
+                    &inputs,
+                    "cargo test --offline --locked",
+                )
+                .is_some(),
+            "a fresh cache must find the stored durable record"
         );
     }
 

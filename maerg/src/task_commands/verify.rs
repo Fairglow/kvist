@@ -10,9 +10,14 @@
 //!
 //! `--fix` runs the project's own tools first — `cargo clippy --fix`
 //! and then `cargo fmt` — in one staged, digest-pinned pass over the
-//! union of every runnable member's `src/` and `tests/`. Edits are
+//! union of every runnable member's `src/` and `tests/` (the candidate
+//! bounds in `sandbox::quality` are sized for a whole workspace, not a
+//! single component, so the union always fits). Edits are
 //! published only for `.rs` files that already existed and still match
-//! the digest the fixer observed. Intent documents
+//! the digest the fixer observed. A fixer that changed nothing still
+//! leaves the next fixer to try; a fixer that could not run is
+//! reported with its reason instead of being mistaken for a no-op.
+//! Intent documents
 //! (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
 //! `Cargo.toml`) are never staged, never mounted writable and never
 //! published here; a failure that can only be fixed by changing intent
@@ -372,7 +377,7 @@ fn run_stage(
                         stage_detail(&result),
                     ));
                 };
-                let applied = apply_workspace_fix(
+                let outcome = apply_workspace_fix(
                     config,
                     project_dir,
                     admission,
@@ -382,18 +387,37 @@ fn run_stage(
                     contexts,
                 )?;
                 tried.push(next_fix);
-                if applied.is_empty() {
-                    // The fixer changed nothing (or could not run);
-                    // rechecking would only repeat the same verdict.
-                    return Ok(StageOutcome::failed(
-                        stage,
-                        fixes_applied,
-                        changed,
-                        stage_detail(&result),
-                    ));
+                if outcome.published.is_empty() {
+                    // The fixer ran but changed nothing: try the next
+                    // fixer (fmt after clippy --fix) rather than
+                    // reporting failure before it had its turn. A
+                    // fixer that could not run, by contrast, would
+                    // fail the same way for the next fixer, so report
+                    // its reason with the stage diagnostics.
+                    if let Some(failure) = outcome.failure {
+                        return Ok(StageOutcome::failed(
+                            stage,
+                            fixes_applied,
+                            changed,
+                            format!("{failure}\n\n{}", stage_detail(&result)),
+                        ));
+                    }
+                    if next_fix_for(stage, &tried).is_none() {
+                        return Ok(StageOutcome::failed(
+                            stage,
+                            fixes_applied,
+                            changed,
+                            format!(
+                                "the available fixers changed nothing; the stage \
+                                 still fails as observed:\n\n{}",
+                                stage_detail(&result)
+                            ),
+                        ));
+                    }
+                    continue;
                 }
                 fixes_applied += 1;
-                for path in applied {
+                for path in outcome.published {
                     if !changed.contains(&path) {
                         changed.push(path);
                     }
@@ -477,6 +501,34 @@ fn workspace_fix_roots(project_dir: &Path, contexts: &[TaskContext]) -> Vec<Path
     roots
 }
 
+/// What one fixer pass did. A pass that could not run at all is
+/// reported as a failure with a reason, never silently as a no-op:
+/// the stage that follows must say why `--fix` could not help, not
+/// just repeat the pre-fix diagnostics.
+struct FixOutcome {
+    /// Project-relative paths published by this pass (empty when the
+    /// fixer ran but changed nothing).
+    published: Vec<String>,
+    /// Why the pass could not run or its edits could not be trusted.
+    failure: Option<String>,
+}
+
+impl FixOutcome {
+    fn no_change() -> Self {
+        Self {
+            published: Vec::new(),
+            failure: None,
+        }
+    }
+
+    fn failed(reason: String) -> Self {
+        Self {
+            published: Vec::new(),
+            failure: Some(reason),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_workspace_fix(
     config: &ProjectConfig,
@@ -486,10 +538,12 @@ fn apply_workspace_fix(
     cancellation: &sav::CancellationToken,
     fix: crate::sandbox::quality::QualityFix,
     contexts: &[TaskContext],
-) -> Result<Vec<String>> {
+) -> Result<FixOutcome> {
     let roots_owned = workspace_fix_roots(project_dir, contexts);
     if roots_owned.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FixOutcome::failed(
+            "no runnable component has a `src/` or `tests/` directory to fix".to_owned(),
+        ));
     }
     let roots: Vec<&Path> = roots_owned.iter().map(PathBuf::as_path).collect();
     let policy = task_verification_policy(config)?;
@@ -508,12 +562,26 @@ fn apply_workspace_fix(
         cancellation,
         true,
     )?;
-    let crate::sandbox::quality::FixAttempt::Ran(_, edits) = attempt else {
-        return Ok(Vec::new());
+    let edits = match attempt {
+        crate::sandbox::quality::FixAttempt::Unavailable(reason) => {
+            return Ok(FixOutcome::failed(format!(
+                "the {} fixer could not run: {reason}; the stage was left as observed",
+                fix.command()
+            )));
+        }
+        crate::sandbox::quality::FixAttempt::Ran(_, edits) => match edits {
+            Ok(edits) => edits,
+            Err(reason) => {
+                return Ok(FixOutcome::failed(format!(
+                    "the {} fixer produced edits that could not be trusted: {reason}",
+                    fix.command()
+                )));
+            }
+        },
     };
-    let Ok(edits) = edits else {
-        return Ok(Vec::new());
-    };
+    if edits.is_empty() {
+        return Ok(FixOutcome::no_change());
+    }
     let canonical = project_dir
         .canonicalize()
         .map_err(|source_error| KvistError::Io {
@@ -537,7 +605,10 @@ fn apply_workspace_fix(
         quality_fix::publish(&canonical.join(&edit.relative_path), &edit)?;
         published.push(edit.relative_path.to_string_lossy().into_owned());
     }
-    Ok(published)
+    Ok(FixOutcome {
+        published,
+        failure: None,
+    })
 }
 
 #[cfg(test)]
@@ -562,6 +633,31 @@ mod tests {
     fn build_and_test_have_no_automatic_fix() {
         assert_eq!(next_fix_for("build", &[]), None);
         assert_eq!(next_fix_for("test", &[]), None);
+    }
+
+    #[test]
+    fn a_noop_clippy_pass_still_leaves_fmt_to_try() {
+        // `cargo clippy --fix` changing nothing must not end the fix
+        // loop before `cargo fmt` has run: the loop only gives up
+        // when no untried fixer remains or a fixer could not run.
+        let tried = vec![QualityFix::Clippy];
+        assert_eq!(next_fix_for("lint", &tried), Some(QualityFix::Rustfmt));
+        let tried = vec![QualityFix::Clippy, QualityFix::Rustfmt];
+        assert_eq!(next_fix_for("lint", &tried), None);
+    }
+
+    #[test]
+    fn fix_outcome_distinguishes_no_change_from_could_not_run() {
+        let no_change = FixOutcome::no_change();
+        assert!(no_change.published.is_empty());
+        assert!(no_change.failure.is_none());
+
+        let failed = FixOutcome::failed("quality candidate exceeds its source byte limit".into());
+        assert!(failed.published.is_empty());
+        assert_eq!(
+            failed.failure.as_deref(),
+            Some("quality candidate exceeds its source byte limit")
+        );
     }
 
     #[test]

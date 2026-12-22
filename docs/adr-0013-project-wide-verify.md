@@ -70,8 +70,11 @@ One project-wide fixer pass, not per-component fixes:
    by the fixer.
 3. Fixes are staged in a private candidate inside the sandbox and
    published only for `.rs` files that already existed and still
-   match the digest the fixer observed. A fixer that changes nothing
-   ends the loop instead of spinning.
+   match the digest the fixer observed. The candidate bounds are
+   sized for the whole workspace (Kvist's own `src/`/`tests/` union
+   is ~13 MiB), not a single component. A fixer that changes nothing
+   still leaves the next fixer to try; a fixer that could not run is
+   reported with its reason instead of being mistaken for a no-op.
 4. Intent documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`,
    `TODOS.yaml`, `Cargo.toml`) are never staged, never mounted
    writable, and never published. A failure that can only be fixed by
