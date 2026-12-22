@@ -57,6 +57,8 @@ pub(crate) use contract_gate::recovery::recover_contract_suite;
 pub mod decisions;
 #[path = "task_commands/quality_fix.rs"]
 mod quality_fix;
+#[path = "task_commands/verify.rs"]
+pub(crate) mod verify;
 mod refinement;
 mod regression;
 mod repair;

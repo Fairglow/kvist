@@ -435,6 +435,30 @@ pub enum Command {
         #[arg(long, value_name = "COMPONENT_DIR")]
         component: Option<PathBuf>,
     },
+    /// Run lint, build, and tests for the whole project in one pass.
+    ///
+    /// This is a project-wide *operation*, not a queue: per-component
+    /// `TODOS.yaml` queues stay the reviewed authority, and no task is
+    /// created, moved, or completed here. With `--fix`, the project's
+    /// own tools run first — `cargo clippy --fix`, then `cargo fmt` —
+    /// in one staged pass over every component's `src/` and `tests/`.
+    /// Intent documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`,
+    /// `TODOS.yaml`) are never touched; a failure that can only be fixed
+    /// by changing intent needs a component task. A green run records
+    /// the result against unchanged inputs, so completed tasks in
+    /// components that have not changed need no further work and can be
+    /// expedited first.
+    Verify {
+        /// Project directory; defaults to the nearest Kvist project at or
+        /// above the current directory.
+        #[arg(value_name = "PROJECT_DIR")]
+        path: Option<PathBuf>,
+        /// Apply the project's own lint and format fixes (clippy first,
+        /// then fmt) before rechecking. Never schedules model work and
+        /// never edits tests to make them pass.
+        #[arg(long)]
+        fix: bool,
+    },
     /// Diagnose or recover retained workflow state.
     Recover {
         #[arg(
@@ -1382,6 +1406,7 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         Some(Command::Status { .. }) | None => "Project Status",
         Some(Command::Doctor { .. }) => "Project Inspection",
         Some(Command::Validate { .. }) => "Artifact Validation",
+        Some(Command::Verify { .. }) => "Project Verification",
         Some(Command::Tree { .. }) => "Component Tree",
         Some(Command::Help { .. }) => "Kvist Help",
         Some(Command::Task { .. }) => "Task Result",
@@ -1799,6 +1824,22 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Validate { path, component } =>
                 validation_output(path.as_deref(), component.as_deref(), true),
+            Command::Verify { path, fix } => {
+                let project = context::ProjectContext::resolve(path.as_deref())?;
+                let report = task_commands::verify::run(&project, fix)
+                    .map_err(|error| KvistError::JsonCommandFailure {
+                        output: serde_json::json!({
+                            "status": "error", "command": "verify", "error": error.to_string(),
+                        })
+                        .to_string(),
+                    })?;
+                let response = report.to_json().to_string();
+                if report.green() {
+                    Ok(CommandOutput::message(response))
+                } else {
+                    Err(KvistError::JsonCommandFailure { output: response })
+                }
+            }
             Command::Repair { path, dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
                 let report = repair::repair_with_options(&project.project_dir, &repair::RepairOptions {
@@ -2483,6 +2524,17 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Validate { path, component } => {
                 validation_output(path.as_deref(), component.as_deref(), false)
+            }
+            Command::Verify { path, fix } => {
+                let project = context::ProjectContext::resolve(path.as_deref())?;
+                let report = task_commands::verify::run(&project, fix)?;
+                if report.green() {
+                    Ok(CommandOutput::message(report.to_markdown()))
+                } else {
+                    Err(KvistError::JsonCommandFailure {
+                        output: report.to_markdown(),
+                    })
+                }
             }
             Command::Repair {
                 path,
