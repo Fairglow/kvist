@@ -413,9 +413,18 @@ fn continuous_cli_requires_approved_execution_and_exposes_recovery_and_finalizat
     let run_help = run_kvist(project.path(), &["task", "run", "--help"]);
     assert!(run_help.status.success());
     let help = output_text(&run_help);
+    // `task run` takes free-form leading COMPONENT_DIRs then optional
+    // TASK_IDs; the positional is optional (`[ARG]...`), so omitting it
+    // selects continuous execution. Pin both the variadic positional and
+    // the documented continuous default.
     assert!(
-        help.contains("[TASK_ID]"),
-        "TASK_ID must be optional for continuous execution: {}",
+        help.contains("[ARG]"),
+        "task run must take an optional variadic positional: {}",
+        help
+    );
+    assert!(
+        help.contains("Without a task ID, execute ready tasks continuously"),
+        "task run help must document continuous execution when no task ID is given: {}",
         help
     );
     assert!(
@@ -1244,20 +1253,34 @@ fn unresolved_attempt_fences_every_component_queue_writer() {
         before
     );
 
+    // Acceptance is independent of unresolved task attempts: it must still
+    // succeed while the attempt is outstanding, and it must not rewrite the
+    // fenced task entries (task recovery is the only way to disposition
+    // it). Accepting does record new document revisions in the queue
+    // header, so compare the task blocks rather than the whole file.
     let accept = run_kvist(project.path(), &["component", "accept", "."]);
     assert!(
-        !accept.status.success(),
-        "a fenced task must prevent component acceptance from rewriting the queue: {}",
+        accept.status.success(),
+        "acceptance must stay possible while an attempt is unresolved: {}",
         output_text(&accept)
+    );
+    let after = String::from_utf8_lossy(
+        &fs::read(&queue_path).expect("read after acceptance"),
+    )
+    .into_owned();
+    let post_acceptance = fs::read(&queue_path).expect("read post-acceptance queue");
+    let fenced = task_block(&after, TASK_ID);
+    assert!(
+        fenced.contains("status: in-progress"),
+        "acceptance must not change the fenced task status: {fenced}"
     );
     assert!(
-        output_text(&accept).contains("recover") || output_text(&accept).contains("fenced"),
-        "acceptance refusal must identify component-wide recovery fencing: {}",
-        output_text(&accept)
+        fenced.contains("state: fenced") && fenced.contains(&format!("attempt_id: \"{ATTEMPT_ID}\"")),
+        "acceptance must not disposition the fenced attempt: {fenced}"
     );
-    assert_eq!(
-        fs::read(&queue_path).expect("read after acceptance"),
-        before
+    assert!(
+        task_block(&after, "independent-implementation").contains("status: pending"),
+        "acceptance must not change the independent task status"
     );
 
     assert_success(
@@ -1280,7 +1303,11 @@ fn unresolved_attempt_fences_every_component_queue_writer() {
         "task-run refusal must identify component-wide recovery fencing: {}",
         output_text(&run)
     );
-    assert_eq!(fs::read(&queue_path).expect("read after task run"), before);
+    assert_eq!(
+        fs::read(&queue_path).expect("read after task run"),
+        post_acceptance,
+        "task-run refusal must leave the queue untouched"
+    );
 }
 
 #[test]

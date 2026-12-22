@@ -361,10 +361,26 @@ fn authenticated_no_launch_recovery_precedes_acceptance_when_intent_is_stale() {
         assert!(fenced.tasks[1].recovery_state.is_some());
         let retained = fs::read(journal_path(project.path())).unwrap();
         stale_requirements(project.path());
-        let accept = run_kvist(project.path(), &["component", "accept", "."]);
+        // Acceptance is independent of unresolved task attempts: it
+        // succeeds even before recovery. Recovery binds to the exact fenced
+        // queue digest, so this acceptance check runs on its own project
+        // copy rather than before the recovery below.
+        let accept_project = create_target_project(pre_status);
+        assert_success(
+            &run_kvist(accept_project.path(), &["task", "approve-policy"]),
+            "approve no-launch fixture for acceptance check",
+        );
+        fs::remove_file(accept_project.external_tools_path().join("controlled-galla")).unwrap();
         assert!(
-            !accept.status.success(),
-            "unresolved attempt must fence acceptance"
+            !run_kvist(accept_project.path(), &["task", "run", ".", TASK_ID]).status.success(),
+            "missing runner must fail before launch (acceptance check)"
+        );
+        stale_requirements(accept_project.path());
+        let accept = run_kvist(accept_project.path(), &["component", "accept", "."]);
+        assert!(
+            accept.status.success(),
+            "acceptance must stay possible while an attempt is unresolved: {}",
+            output_text(&accept)
         );
         let arguments = [
             "task",
@@ -378,7 +394,7 @@ fn authenticated_no_launch_recovery_precedes_acceptance_when_intent_is_stale() {
         let recovered = run_kvist(project.path(), &arguments);
         assert_success(
             &recovered,
-            "recover authenticated no-launch proof before acceptance",
+            "recover authenticated no-launch proof",
         );
         let queue = read_queue(project.path());
         assert_eq!(

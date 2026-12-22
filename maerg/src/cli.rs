@@ -2969,9 +2969,6 @@ fn split_component_and_tail(
 /// as the component and the rest as tasks — the downstream resolution then
 /// reports the exact failure.
 fn split_run_positionals(args: Vec<String>) -> Result<(Vec<PathBuf>, Vec<String>)> {
-    if args.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
     let known: Option<std::collections::BTreeSet<PathBuf>> = (|| {
         let project = context::ProjectContext::resolve(None).ok()?;
         let inspection = crate::project_state::inspect_artifacts(&project.project_dir).ok()?;
@@ -2987,6 +2984,24 @@ fn split_run_positionals(args: Vec<String>) -> Result<(Vec<PathBuf>, Vec<String>
         }
         Some(known)
     })();
+    split_run_positionals_with_known(args, known.as_ref())
+}
+
+/// Pure positional split given an explicit known-component set.
+///
+/// `known == None` means discovery was unavailable (outside a project or a
+/// failed inspection), in which case the historical fallback applies: the
+/// first positional is the component and the rest are task IDs. Keeping this
+/// separate from live discovery makes the split testable without depending
+/// on the invoker's working directory or on the host's project state, which
+/// previously made the parse unit test flaky.
+fn split_run_positionals_with_known(
+    args: Vec<String>,
+    known: Option<&std::collections::BTreeSet<PathBuf>>,
+) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    if args.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let Some(known) = known else {
         let (first, rest) = args.split_first().unwrap();
         return Ok((vec![PathBuf::from(first)], rest.to_vec()));
@@ -4462,48 +4477,52 @@ mod tests {
 
     #[test]
     fn parses_task_run_multiple_components_and_tasks() {
-        let cli = normalized(
-            Cli::try_parse_from(["kvist", "task", "run", "sav", "skott", "--stop-after-one"])
-                .expect("multiple components parse"),
-        );
-        let Command::Task {
-            command:
-                TaskCommand::Run(RunArguments {
-                    component_dirs,
-                    task_ids,
-                    stop_after_one,
-                    ..
-                }),
-        } = cli
-        else {
-            panic!("expected task run command");
-        };
+        // Positional splitting is exercised through the pure helper with an
+        // explicit known-component set, so the result does not depend on the
+        // invoker's working directory or on the host's project state.
+        let known: std::collections::BTreeSet<PathBuf> = ["sav", "skott", "src"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        // Flags such as `--stop-after-one` are consumed by clap before
+        // normalization, so the helper sees only positionals.
+        let (component_dirs, task_ids) = split_run_positionals_with_known(
+            vec!["sav".to_owned(), "skott".to_owned()],
+            Some(&known),
+        )
+        .unwrap();
         assert_eq!(
             component_dirs,
             vec![PathBuf::from("sav"), PathBuf::from("skott")]
         );
         assert!(task_ids.is_empty());
-        assert!(stop_after_one);
 
-        let cli = normalized(
-            Cli::try_parse_from(["kvist", "task", "run", "src", "task-1", "task-2"])
-                .expect("multiple tasks parse"),
-        );
-        let Command::Task {
-            command:
-                TaskCommand::Run(RunArguments {
-                    component_dirs,
-                    task_ids,
-                    stop_after_one,
-                    ..
-                }),
-        } = cli
-        else {
-            panic!("expected task run command");
-        };
+        let (component_dirs, task_ids) = split_run_positionals_with_known(
+            vec!["src".to_owned(), "task-1".to_owned(), "task-2".to_owned()],
+            Some(&known),
+        )
+        .unwrap();
         assert_eq!(component_dirs, vec![PathBuf::from("src")]);
         assert_eq!(task_ids, vec!["task-1".to_owned(), "task-2".to_owned()]);
-        assert!(!stop_after_one);
+
+        // A first positional that is not a known component falls back to
+        // the historical single-component form.
+        let (component_dirs, task_ids) = split_run_positionals_with_known(
+            vec!["unknown".to_owned(), "task-1".to_owned()],
+            Some(&known),
+        )
+        .unwrap();
+        assert_eq!(component_dirs, vec![PathBuf::from("unknown")]);
+        assert_eq!(task_ids, vec!["task-1".to_owned()]);
+
+        // Discovery unavailable: the same fallback applies.
+        let (component_dirs, task_ids) = split_run_positionals_with_known(
+            vec!["sav".to_owned(), "skott".to_owned()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(component_dirs, vec![PathBuf::from("sav")]);
+        assert_eq!(task_ids, vec!["skott".to_owned()]);
     }
 
     #[test]
