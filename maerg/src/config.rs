@@ -604,13 +604,17 @@ pub struct TaskRunConfig {
     /// (for example continuous ledgers) keep their original form.
     #[serde(
         default = "default_integration",
-        skip_serializing_if = "std::ops::Not::not"
+        skip_serializing_if = "is_default_integration"
     )]
     pub integration: bool,
 }
 
 fn default_integration() -> bool {
     true
+}
+
+fn is_default_integration(value: &bool) -> bool {
+    *value
 }
 
 impl Default for TaskRunConfig {
