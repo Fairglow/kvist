@@ -49,6 +49,10 @@ environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "RUST_
 commit = "item"
 # Opt in after closing all retained shared-checkout runs. Requires Git.
 # detached_shelves = true
+# Run one whole-workspace integration verification after a project-wide
+# drain finishes (default true). The result is reported only; it never
+# blocks completed tasks or dispatches repairs. Set to false to skip it.
+# integration = true
 
 [test_policy]
 schema_version = 1

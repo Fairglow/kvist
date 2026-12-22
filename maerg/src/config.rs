@@ -597,6 +597,15 @@ pub struct TaskRunConfig {
     /// Require a clean publishing checkout before detached task dispatch.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub require_clean_checkout: bool,
+    /// Run one whole-workspace integration verification after a
+    /// project-wide drain finishes, and report (never block on) its
+    /// result. Defaults to enabled; set to `false` to opt out.
+    #[serde(default = "default_integration")]
+    pub integration: bool,
+}
+
+fn default_integration() -> bool {
+    true
 }
 
 impl TaskRunConfig {
@@ -2760,6 +2769,14 @@ fn parse_test_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_run_integration_defaults_to_enabled_and_can_be_disabled() {
+        let parsed: TaskRunConfig = toml::from_str("commit = \"item\"").unwrap();
+        assert!(parsed.integration);
+        let parsed: TaskRunConfig = toml::from_str("commit = \"item\"\nintegration = false").unwrap();
+        assert!(!parsed.integration);
+    }
 
     #[test]
     fn shared_role_redaction_values_are_applied_and_validated() {

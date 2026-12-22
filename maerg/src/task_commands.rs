@@ -8070,6 +8070,10 @@ pub(crate) struct WorkspaceRunSummary {
     readiness: Option<RunReadiness>,
     decisions: Vec<PendingDecisionCount>,
     guidance: String,
+    /// Deferred whole-workspace integration check, when enabled and
+    /// when work actually ran. Never gates task completion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    integration: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -8100,6 +8104,9 @@ impl RunSelectionReport {
             return parts.join("\n\n");
         };
         parts.push(summary.guidance);
+        if let Some(integration) = &summary.integration {
+            parts.push(format!("## Integration\n\n{integration}"));
+        }
         let mut detail = String::from("## Workspace\n\n");
         detail.push_str(&format!(
             "| Queue | Count |\n| --- | --- |\n\
@@ -8173,6 +8180,68 @@ pub(crate) fn run_selection(
         allow_control,
         false,
     )
+}
+
+/// Deferred whole-workspace integration check.
+///
+/// Runs once, after a project-wide drain finishes and only when work
+/// actually ran. The result is reported in the run summary; it never
+/// blocks completed tasks and never dispatches repair work — the
+/// owning component's next task is responsible for fixing any
+/// integration failure it can influence. Returns `None` when the
+/// integration pass is disabled, no root test command is configured,
+/// or the check cannot be run (the drain's own result stands).
+fn run_deferred_integration(
+    project: &context::ProjectContext,
+    config: &crate::config::ProjectConfig,
+    ran_any_work: bool,
+) -> Option<String> {
+    if !ran_any_work || !config.task_run.integration {
+        return None;
+    }
+    let policy = config.test_policy.as_ref()?;
+    let command_str = find_test_command(&project.project_dir, policy)?;
+    let parts: Vec<&str> = command_str.split_whitespace().collect();
+    let (program, arguments) = parts.split_first()?;
+    let (approved, runner) = checked_execution_approval(&project.project_dir, config).ok()?;
+    let sandbox_config = config.sandbox.as_ref()?;
+    let args: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
+    let result = crate::sandbox::execute_with_timeout(
+        sandbox_config,
+        crate::sandbox::ExecutionRequest {
+            project_root: &project.project_dir,
+            vcs_selection: config.vcs,
+            component_dir: &project.project_dir,
+            phase: crate::sandbox::ExecutionPhase::Verification,
+            program,
+            arguments: &args,
+            environment: crate::sandbox::allowed_environment(
+                sandbox_config,
+                Some(&policy.environment_allowlist),
+            ),
+            read_only_mounts: &[],
+            scratch_host_dir: None,
+            backend: &approved.backend(),
+            policy_identity: &approved.approval_digest,
+        },
+        crate::sandbox::ExecutionOptions {
+            timeout: Some(std::time::Duration::from_secs(policy.timeout_seconds)),
+            output_limit: Some(policy.max_output_bytes),
+            live_stdout: None,
+        },
+        &runner,
+    )
+    .ok()?;
+    Some(if result.output.status.success() {
+        format!(
+            "Integration: whole-workspace `{command_str}` passed after the drain."
+        )
+    } else {
+        format!(
+            "Integration: whole-workspace `{command_str}` failed (exit {:?}); completed tasks stand. Inspect the failing component and schedule its fix there — no task was held back by this result.",
+            result.output.status.code()
+        )
+    })
 }
 
 pub(crate) fn run_selection_multi(
@@ -8306,6 +8375,7 @@ pub(crate) fn run_selection_multi(
     let mut stopped = BTreeSet::new();
     let mut first_failure: Option<KvistError> = None;
     let mut stopped_after_one = false;
+    let mut ran_any_work = false;
     let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
         let contexts = workspace_run_components(&project.project_dir)?;
         let mut ran = false;
@@ -8360,6 +8430,7 @@ pub(crate) fn run_selection_multi(
                     Ok(report) => {
                         reports.push(report);
                         ran = true;
+                        ran_any_work = true;
                         if stop_after_one {
                             // One task, project-wide: stop at the end of
                             // the first task actually executed.
@@ -8451,6 +8522,7 @@ pub(crate) fn run_selection_multi(
     if let Some(error) = first_failure {
         return Err(error);
     }
+    let integration = run_deferred_integration(project, &config, ran_any_work);
     Ok(RunSelectionReport {
         component: None,
         message: reports.join("\n\n"),
@@ -8467,6 +8539,7 @@ pub(crate) fn run_selection_multi(
             guidance: format!(
                 "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
             ),
+            integration,
         }),
         stage_summaries: crate::run_reporting::take_stage_summaries(),
     })
@@ -10729,6 +10802,7 @@ mod tests {
                 readiness: None,
                 decisions: Vec::new(),
                 guidance: "Run `kvist status --unfinished` to inspect remaining work.".into(),
+                integration: None,
             }),
             stage_summaries: vec![
                 "- ✅ **cargo build** — passed".into(),
@@ -10762,6 +10836,7 @@ mod tests {
                 readiness: None,
                 decisions: Vec::new(),
                 guidance: String::new(),
+                integration: None,
             }),
             stage_summaries: Vec::new(),
         };
