@@ -24,11 +24,18 @@ impl FailureSites {
             first_located_error: None,
             first_location: None,
         };
-        let mut add = |path| match project_path(source, path) {
-            Some(path) if sites.paths.len() < 32 || sites.paths.contains(&path) => {
+        // Helpers take `&mut FailureSites` as an argument rather than
+        // capturing it, so the main body can mutate `sites` between calls.
+        fn insert(sites: &mut FailureSites, path: PathBuf) {
+            if sites.paths.len() < 32 || sites.paths.contains(&path) {
                 sites.paths.insert(path);
+            } else {
+                sites.unknown = true;
             }
-            _ => sites.unknown = true,
+        }
+        let add = |sites: &mut FailureSites, path: &str| match project_path(source, path) {
+            Some(path) => insert(sites, path),
+            None => sites.unknown = true,
         };
         let format = matches!(command, "cargo fmt" | "cargo fmt --check");
         if format {
@@ -36,7 +43,7 @@ impl FailureSites {
                 .lines()
                 .filter_map(|line| line.strip_prefix("Diff in "))
             {
-                add(location
+                add(&mut sites, location
                     .strip_suffix(':')
                     .and_then(path_before_coordinate)
                     .unwrap_or_default());
@@ -49,7 +56,7 @@ impl FailureSites {
                 let summary = line.starts_with("error: could not compile `")
                     || line.starts_with("error: aborting due to");
                 if format && line.starts_with("Error ") {
-                    add("");
+                    add(&mut sites, "");
                 }
                 if !summary && (line.starts_with("error[") || line.starts_with("error:")) {
                     match lines
@@ -59,14 +66,14 @@ impl FailureSites {
                     {
                         Some((path, row, column)) => {
                             located_error = true;
-                            add(path);
+                            add(&mut sites, path);
                             if sites.first_located_error.is_none() {
                                 sites.first_located_error = Some(line.to_owned());
                                 sites.first_location =
                                     project_path(source, path).map(|path| (path, row, column));
                             }
                         }
-                        None => add(""),
+                        None => add(&mut sites, ""),
                     }
                 }
             }
@@ -74,14 +81,20 @@ impl FailureSites {
                 sites.unknown = true;
             }
         } else if command.starts_with("cargo test ") {
+            // Two classes of test failures are attributable by location:
+            // panics marking an outer host-lane prerequisite, and compile
+            // failures of test targets reported as located `error:`
+            // diagnostics on stderr. An ordinary assertion panic in a
+            // public suite can expose a defect in the implementation
+            // under test, so it stays in scope regardless of where the
+            // assertion lives. A failure whose location cannot be mapped
+            // into the project stays unknown (conservative: treated as
+            // the task's own problem).
             let cases = failed_cases(stdout);
-            if cases.is_empty()
-                || !stdout
-                    .lines()
-                    .any(|line| line.starts_with("test result: FAILED."))
-            {
-                add("");
-            }
+            let has_failed_result = stdout
+                .lines()
+                .any(|line| line.starts_with("test result: FAILED."));
+            let mut located_any = false;
             for evidence in cases.values() {
                 let location = evidence
                     .and_then(|(location, message)| {
@@ -95,7 +108,39 @@ impl FailureSites {
                     .and_then(|location| location.strip_suffix(':'))
                     .and_then(path_before_coordinate)
                     .and_then(path_before_coordinate);
-                add(location.unwrap_or_default());
+                match location.and_then(|path| project_path(source, path)) {
+                    Some(path) => {
+                        located_any = true;
+                        insert(&mut sites, path);
+                    }
+                    None => add(&mut sites, ""),
+                }
+            }
+            // Test targets that do not compile report located `error:`
+            // diagnostics on stderr instead of a `test result: FAILED.`
+            let mut stderr_lines = stderr.lines().peekable();
+            while let Some(line) = stderr_lines.next() {
+                let summary = line.starts_with("error: could not compile `")
+                    || line.starts_with("error: aborting due to");
+                if !summary && (line.starts_with("error[") || line.starts_with("error:")) {
+                    match stderr_lines
+                        .peek()
+                        .and_then(|line| line.trim_start().strip_prefix("--> "))
+                        .and_then(diagnostic_location)
+                    {
+                        Some((path, _, _)) => match project_path(source, path) {
+                            Some(path) => {
+                                located_any = true;
+                                insert(&mut sites, path);
+                            }
+                            None => add(&mut sites, ""),
+                        },
+                        None => add(&mut sites, ""),
+                    }
+                }
+            }
+            if !located_any && (!has_failed_result || cases.is_empty()) {
+                add(&mut sites, "");
             }
         } else {
             sites.unknown = true;
@@ -592,6 +637,51 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn test_compile_failures_outside_the_write_scope_are_external() {
+        let project = tempfile::tempdir().unwrap();
+        let component_dir = project.path().join("maerg");
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir,
+            component_path: "maerg".into(),
+        };
+        std::fs::create_dir_all(project.path().join("tests/maerg")).unwrap();
+        std::fs::write(
+            project.path().join("tests/maerg/contract.rs"),
+            "",
+        )
+        .unwrap();
+        let scope = [AttemptWriteScope {
+            path: "maerg/src".into(),
+            pre_digest: String::new(),
+        }];
+        let observe = |stdout: &str, stderr: &str| {
+            FailureSites::observe(
+                context.source(),
+                "cargo test --offline --locked",
+                stdout,
+                stderr,
+            )
+        };
+        // A compile failure of a test target is attributed by its
+        // diagnostic location, so another component's broken suite does
+        // not hold this task back.
+        let compile = "error[E0308]: mismatched types\n --> /rust/project/tests/maerg/contract.rs:317:2\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\n";
+        let sites = observe("", compile);
+        assert!(
+            sites.external_only(&scope, false),
+            "{}",
+            sites.describe(&scope, false)
+        );
+        assert!(sites.describe(&scope, false).contains("tests/maerg/contract.rs"));
+        // An ordinary assertion panic stays in scope even when it is
+        // located outside the write scope: the suite may expose a defect
+        // in the implementation under test.
+        let assertion = "test suite::case ... FAILED\nthread 'suite::case' (1) panicked at /rust/project/tests/maerg/contract.rs:12:8:\nassertion failed\ntest result: FAILED. 0 passed; 1 failed\n";
+        assert!(!observe(assertion, "").external_only(&scope, false));
     }
 
     fn outcome() -> VerificationResult {

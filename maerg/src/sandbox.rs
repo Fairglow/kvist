@@ -2813,6 +2813,191 @@ pub fn run_offline_cargo_verification(
 pub(crate) struct RustBaselineCache {
     observed: Option<(BaselineInputs, ExecutionResult)>,
     test: Option<(BaselineInputs, Option<String>)>,
+    /// Durable, per-component verification records shared across runs.
+    /// A record is only trusted when every tracked input still matches
+    /// its recorded fingerprint, so any change invalidates it.
+    durable: Option<DurableVerificationCache>,
+}
+
+/// A durable record of a component's last *successful* verification.
+/// Only successes are persisted: a failure must always be re-observed,
+/// never remembered, so a flaky failure is retried rather than cached.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct DurableVerificationRecord {
+    schema_version: u32,
+    /// Project-relative component directory the record belongs to.
+    component: String,
+    /// Identity of the approval policy, lockfile, toolchain and
+    /// projection directory the verification ran under.
+    lock: String,
+    policy: String,
+    directory: String,
+    toolchain: String,
+    /// Fingerprint of every tracked input at verification time.
+    paths: Vec<(String, (u64, u64, u64, i64, i64, i64, i64))>,
+    /// Command whose success this record attests (e.g. `cargo test`).
+    command: String,
+    /// RFC 3339 timestamp of the successful verification.
+    verified_at: String,
+}
+
+impl DurableVerificationRecord {
+    fn from_inputs(
+        component: &Path,
+        inputs: &BaselineInputs,
+        command: &str,
+        verified_at: String,
+    ) -> Option<Self> {
+        let component = component.to_str()?.to_owned();
+        Some(Self {
+            schema_version: 1,
+            component,
+            lock: inputs.lock.clone(),
+            policy: inputs.policy.clone(),
+            directory: inputs.directory.clone(),
+            toolchain: inputs.toolchain.to_string_lossy().into_owned(),
+            paths: inputs
+                .paths
+                .iter()
+                .map(|(path, fingerprint)| {
+                    (
+                        path.to_string_lossy().into_owned(),
+                        (
+                            fingerprint.0,
+                            fingerprint.1,
+                            fingerprint.2,
+                            fingerprint.3,
+                            fingerprint.4,
+                            fingerprint.5,
+                            fingerprint.6,
+                        ),
+                    )
+                })
+                .collect(),
+            command: command.to_owned(),
+            verified_at,
+        })
+    }
+
+    fn matches(&self, component: &Path, inputs: &BaselineInputs) -> bool {
+        if self.component != component.to_string_lossy()
+            || self.lock != inputs.lock
+            || self.policy != inputs.policy
+            || self.directory != inputs.directory
+            || self.toolchain != inputs.toolchain.to_string_lossy()
+            || self.paths.len() != inputs.paths.len()
+        {
+            return false;
+        }
+        self.paths.iter().zip(inputs.paths.iter()).all(
+            |((recorded_path, recorded), (path, fingerprint))| {
+                recorded_path == &path.to_string_lossy()
+                    && *recorded
+                        == (
+                            fingerprint.0,
+                            fingerprint.1,
+                            fingerprint.2,
+                            fingerprint.3,
+                            fingerprint.4,
+                            fingerprint.5,
+                            fingerprint.6,
+                        )
+            },
+        )
+    }
+}
+
+fn durable_verification_cache_path(project_root: &Path, component: &Path) -> PathBuf {
+    let relative = component
+        .strip_prefix(project_root)
+        .map(|relative| relative.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| component.to_string_lossy().into_owned());
+    let key = digest_label(relative.as_bytes());
+    roetter::state_root(Some(project_root))
+        .map(|scope| scope.cache.join("verification").join(format!("{key}.json")))
+        .unwrap_or_else(|_| project_root.join(".kvist").join(format!("{key}.json")))
+}
+
+fn read_durable_verification(
+    project_root: &Path,
+    component: &Path,
+    command: &str,
+) -> Option<DurableVerificationRecord> {
+    let path = durable_verification_cache_path(project_root, component);
+    let contents = fs::read_to_string(&path).ok()?;
+    let record: DurableVerificationRecord = serde_json::from_str(&contents).ok()?;
+    (record.schema_version == 1 && record.command == command).then_some(record)
+}
+
+fn write_durable_verification(
+    project_root: &Path,
+    component: &Path,
+    record: &DurableVerificationRecord,
+) -> Result<()> {
+    let path = durable_verification_cache_path(project_root, component);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| KvistError::Io {
+            operation: "create durable verification cache directory",
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let contents = serde_json::to_string(record).map_err(|error| KvistError::Io {
+        operation: "serialize durable verification record",
+        path: path.clone(),
+        source: io::Error::other(error.to_string()),
+    })?;
+    crate::file_io::replace_file_atomically(&path, &contents)
+}
+
+fn durable_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or_else(|_| String::new(), |duration| {
+            format!("{}s", duration.as_secs())
+        })
+}
+
+#[derive(Default)]
+struct DurableVerificationCache {
+    loaded: bool,
+}
+
+impl DurableVerificationCache {
+    fn load(&mut self) {
+        self.loaded = true;
+    }
+
+    fn lookup(
+        &mut self,
+        project_root: &Path,
+        component: &Path,
+        inputs: &BaselineInputs,
+        command: &str,
+    ) -> Option<DurableVerificationRecord> {
+        self.load();
+        let record = read_durable_verification(project_root, component, command)?;
+        record.matches(component, inputs).then_some(record)
+    }
+
+    fn store(
+        &mut self,
+        project_root: &Path,
+        component: &Path,
+        inputs: &BaselineInputs,
+        command: &str,
+    ) {
+        self.load();
+        let Some(record) = DurableVerificationRecord::from_inputs(
+            component,
+            inputs,
+            command,
+            durable_now(),
+        ) else {
+            return;
+        };
+        let _ = write_durable_verification(project_root, component, &record);
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2879,6 +3064,26 @@ pub(crate) fn check_rust_test_baseline(
                 return failure
                     .as_deref()
                     .map_or(Ok(()), |reason| Err(unavailable(reason)));
+            }
+            // Reuse a durable success for this exact component and
+            // tracked inputs; failures are never persisted, so a red
+            // baseline is always re-observed rather than remembered.
+            if let Some(inputs) = &inputs
+                && cache.durable.as_mut().is_some_and(|durable| {
+                    durable.lookup(
+                        project_root,
+                        source.component_dir,
+                        inputs,
+                        "cargo test --offline --locked",
+                    )
+                    .is_some()
+                })
+            {
+                tracing::debug!(
+                    component = %source.component_dir.display(),
+                    "reusing durable component test verification"
+                );
+                return Ok(());
             }
             let started = Instant::now();
             let run = |request: &OfflineCargoVerification<'_>, timeout, parallelism| {
@@ -2951,6 +3156,20 @@ pub(crate) fn check_rust_test_baseline(
             if let Some(inputs) = inputs {
                 if !inputs.is_current() {
                     return Err(unavailable("inputs changed while running the baseline"));
+                }
+                // Only a green run may be persisted: `failure` is also
+                // `None` for ordinary test failures (exit 101), which must
+                // never be remembered as a success.
+                if result.output.status.success() {
+                    cache
+                        .durable
+                        .get_or_insert_with(Default::default)
+                        .store(
+                            project_root,
+                            source.component_dir,
+                            &inputs,
+                            "cargo test --offline --locked",
+                        );
                 }
                 cache.test = Some((inputs, failure.clone()));
             }
@@ -3172,6 +3391,22 @@ pub(crate) fn check_rust_verification_baseline(
                 }
                 return Ok(());
             }
+            // A previous run verified this exact component under these
+            // exact tracked inputs; re-running the build would prove
+            // nothing new. Any change to a tracked input invalidates the
+            // record and falls through to a fresh build.
+            if let Some(inputs) = &inputs
+                && cache.durable.as_mut().is_some_and(|durable| {
+                    durable.lookup(project_root, source.component_dir, inputs, command).is_some()
+                })
+            {
+                tracing::debug!(
+                    component = %source.component_dir.display(),
+                    command,
+                    "reusing durable component verification"
+                );
+                return Ok(());
+            }
             if timeout.is_zero() {
                 return Err(KvistError::SandboxUnavailable {
                     runner: config.runner.clone(),
@@ -3236,6 +3471,12 @@ pub(crate) fn check_rust_verification_baseline(
                 && inputs.is_current()
             {
                 cache.observed = Some((inputs.clone(), result.clone()));
+                if exit == Some(0) {
+                    cache
+                        .durable
+                        .get_or_insert_with(Default::default)
+                        .store(project_root, source.component_dir, inputs, command);
+                }
             }
             if exit == Some(failure_code) {
                 inspect(command, &result)?;
@@ -4515,6 +4756,61 @@ mod tests {
             path: "/usr/bin/bwrap".to_owned(),
             digest: format!("sha256:{}", "a".repeat(64)),
         }
+    }
+
+    #[test]
+    fn durable_verification_record_round_trips_and_rejects_changed_inputs() {
+        let root = TempDir::new().unwrap();
+        let project = root.path().join("project");
+        let component = project.join("maerg");
+        fs::create_dir_all(component.join("src")).unwrap();
+        fs::write(component.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        let inputs = BaselineInputs {
+            paths: vec![(
+                component.join("src/lib.rs"),
+                rust_environment::fingerprint(
+                    &fs::symlink_metadata(component.join("src/lib.rs")).unwrap(),
+                ),
+            )],
+            lock: "sha256:lock".into(),
+            policy: "sha256:policy".into(),
+            directory: "/rust/project/maerg".into(),
+            toolchain: PathBuf::from("/rust/toolchain"),
+        };
+        let record = DurableVerificationRecord::from_inputs(
+            &component,
+            &inputs,
+            "cargo test --offline --locked",
+            "2026-12-22T00:00:00Z".into(),
+        )
+        .unwrap();
+        assert!(record.matches(&component, &inputs));
+        write_durable_verification(&project, &component, &record).unwrap();
+        let loaded = read_durable_verification(
+            &project,
+            &component,
+            "cargo test --offline --locked",
+        )
+        .expect("durable record loads");
+        assert_eq!(loaded, record);
+        assert!(loaded.matches(&component, &inputs));
+        // A changed tracked input invalidates the record.
+        fs::write(component.join("src/lib.rs"), "pub fn g() {}\n").unwrap();
+        let changed = BaselineInputs {
+            paths: vec![(
+                component.join("src/lib.rs"),
+                rust_environment::fingerprint(
+                    &fs::symlink_metadata(component.join("src/lib.rs")).unwrap(),
+                ),
+            )],
+            ..inputs.clone()
+        };
+        assert!(!loaded.matches(&component, &changed));
+        // A different command is a different record.
+        assert!(
+            read_durable_verification(&project, &component, "cargo build --offline --locked")
+                .is_none()
+        );
     }
 
     #[test]
