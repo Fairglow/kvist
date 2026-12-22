@@ -541,10 +541,29 @@ pub(super) fn prepare_verification(
     )
 }
 
+/// A whole-workspace projection: the component is the project root itself,
+/// so a virtual workspace manifest (no `package` table, `default-members`
+/// selecting other packages) is legitimate. The graph walk already collects
+/// every member; only the component-package guard is skipped.
+pub(super) fn prepare_workspace_verification(
+    config: &SandboxConfig,
+    project: &Path,
+    started: Instant,
+) -> Result<CargoContext> {
+    prepare_with_policy(
+        config,
+        project,
+        project,
+        started,
+        SnapshotPurpose::Workspace,
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotPurpose {
     Authoring,
     Verification,
+    Workspace,
     Admission,
 }
 
@@ -620,6 +639,14 @@ fn prepare_with_policy(
                 ));
             }
         }
+        // A workspace projection is rooted at the project itself: its
+        // manifest is a virtual workspace root by design, and the
+        // `default-members` restriction that guards component checks
+        // does not apply because every member is in scope.
+        debug_assert!(
+            purpose != SnapshotPurpose::Workspace || component == project,
+            "workspace projection must be rooted at the project"
+        );
         if purpose == SnapshotPurpose::Authoring
             && root != component
             && AUTHORING_WRITABLE_ROOTS
@@ -727,7 +754,10 @@ fn prepare_with_policy(
             candidates.insert(root.join("Cargo.lock"));
             metadata.insert(root.join("Cargo.lock"));
         }
-        if purpose == SnapshotPurpose::Verification {
+        if matches!(
+            purpose,
+            SnapshotPurpose::Verification | SnapshotPurpose::Workspace
+        ) {
             for name in [
                 ".rustfmt.toml",
                 "rustfmt.toml",
@@ -788,9 +818,14 @@ fn prepare_with_policy(
             }
             if (excluded(name)
                 && !local_document
-                && !(purpose == SnapshotPurpose::Verification && name == "TODOS.yaml"))
-                || (purpose == SnapshotPurpose::Verification
-                    && matches!(name, "kvist.toml" | "skott.toml"))
+                && !(matches!(
+                    purpose,
+                    SnapshotPurpose::Verification | SnapshotPurpose::Workspace
+                ) && name == "TODOS.yaml"))
+                || (matches!(
+                    purpose,
+                    SnapshotPurpose::Verification | SnapshotPurpose::Workspace
+                ) && matches!(name, "kvist.toml" | "skott.toml"))
                 || roots
                     .keys()
                     .any(|other| other != root && other.starts_with(&path))

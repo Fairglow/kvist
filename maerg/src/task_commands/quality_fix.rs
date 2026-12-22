@@ -75,6 +75,7 @@ impl FixContext<'_> {
                 live_stdout: None,
             },
             sequence.cancellation(),
+            false,
         )?;
         require_current_verification_scopes(source, scopes)?;
         let (output, edits) = match output {
@@ -201,7 +202,9 @@ impl FixContext<'_> {
     }
 }
 
-fn publish(path: &Path, edit: &crate::sandbox::quality::FixEdit) -> Result<()> {
+/// Publish one candidate edit only when the destination still matches
+/// the digest the fixer observed, through a directory-pinned handle.
+pub(super) fn publish(path: &Path, edit: &crate::sandbox::quality::FixEdit) -> Result<()> {
     let invalid_path = || KvistError::AgentEvidenceFailed {
         reason: "automatic repair path has no file or parent directory".into(),
     };

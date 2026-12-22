@@ -2539,6 +2539,7 @@ pub(crate) fn public_rustdoc(
         scope,
         source,
         Some(&cancellation),
+        false,
         |request, projection| {
             let projection = projection.ok_or_else(|| {
                 sandbox_error(
@@ -2805,6 +2806,7 @@ pub fn run_offline_cargo_verification(
             component_dir,
         },
         None,
+        false,
         |request, _| execute_offline_cargo_verification(config, request, options),
     )
 }
@@ -3031,7 +3033,6 @@ impl BaselineInputs {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_rust_test_baseline(
     config: &SandboxConfig,
     project_root: &Path,
@@ -3041,7 +3042,34 @@ pub(crate) fn check_rust_test_baseline(
     output_limit: usize,
     cache: &mut RustBaselineCache,
     retain: impl FnOnce(&ExecutionResult) -> String,
+    attribute: impl FnMut(&ExecutionResult) -> Result<()>,
+) -> Result<()> {
+    check_rust_test_baseline_inner(
+        config,
+        project_root,
+        scope,
+        source,
+        timeout,
+        output_limit,
+        cache,
+        retain,
+        attribute,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_rust_test_baseline_inner(
+    config: &SandboxConfig,
+    project_root: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    timeout: Duration,
+    output_limit: usize,
+    cache: &mut RustBaselineCache,
+    retain: impl FnOnce(&ExecutionResult) -> String,
     mut attribute: impl FnMut(&ExecutionResult) -> Result<()>,
+    workspace: bool,
 ) -> Result<()> {
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
@@ -3050,6 +3078,7 @@ pub(crate) fn check_rust_test_baseline(
         scope,
         source,
         Some(&cancellation),
+        workspace,
         |request, projection| {
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
             let unavailable = |cause: &str| KvistError::SandboxUnavailable {
@@ -3358,7 +3387,133 @@ fn rust_test_baseline_child_signals<'a>(
         })
 }
 
+/// Outcome of one raw workspace stage, distinguished from the baseline
+/// helpers above: a stage that ran and returned a verdict (exit 101 is a
+/// verdict, not an infrastructure error) reports `Ran`; a stage proven
+/// green by a durable record for the same tracked inputs reports
+/// `Cached`.
+pub(crate) enum WorkspaceStageOutcome {
+    Ran(ExecutionResult),
+    Cached,
+}
+
+/// Run one workspace stage (lint, build, or test) and return its raw
+/// verdict. Unlike the task baselines, exit 101 is reported, not
+/// swallowed. A successful stage is recorded in the durable cache so a
+/// later invocation with unchanged tracked inputs skips it; failures
+/// are never recorded, so they are always re-observed.
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn check_rust_workspace_stage(
+    config: &SandboxConfig,
+    project_root: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    stage_name: &str,
+    timeout: Duration,
+    output_limit: usize,
+    cache: &mut RustBaselineCache,
+) -> Result<WorkspaceStageOutcome> {
+    let stage = match stage_name {
+        "lint" => native_cargo::OfflineCommand::Lint,
+        "build" => native_cargo::OfflineCommand::Build,
+        "test" => native_cargo::OfflineCommand::Test,
+        _ => {
+            return Err(KvistError::SandboxUnavailable {
+                runner: config.runner.clone(),
+                reason: format!("unknown workspace stage `{stage_name}`"),
+            });
+        }
+    };
+    let source = TaskSource {
+        project_dir: project_root,
+        component_dir: project_root,
+    };
+    let cancellation = sav::CancellationToken::new();
+    with_offline_cargo_workspace(
+        config,
+        project_root,
+        scope,
+        source,
+        Some(&cancellation),
+        true,
+        |request, projection| {
+            if sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
+            let command = format!("cargo {}", stage.arguments().join(" "));
+            if let Some(inputs) = &inputs
+                && cache.durable.as_mut().is_some_and(|durable| {
+                    durable.lookup(project_root, project_root, inputs, &command).is_some()
+                })
+            {
+                tracing::debug!(
+                    component = %project_root.display(),
+                    %command,
+                    "reusing durable workspace verification"
+                );
+                return Ok(WorkspaceStageOutcome::Cached);
+            }
+            crate::run_reporting::pre_verification_start(&command);
+            let result = execute_offline_cargo_request(
+                config,
+                request,
+                ExecutionOptions {
+                    timeout: Some(timeout),
+                    output_limit: Some(output_limit),
+                    live_stdout: crate::live_verification::verbatim_sink(),
+                },
+                stage,
+                projection,
+                CargoParallelism::Normal,
+                Some(&cancellation),
+            );
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    crate::run_reporting::pre_verification_end(&command, false);
+                    return Err(error);
+                }
+            };
+            crate::run_reporting::pre_verification_end(&command, result.output.status.success());
+            if result.cancelled || sav::take_interrupted() {
+                return Err(KvistError::Sav(sav::Error::Cancelled));
+            }
+            if let Some(reason) = cargo_storage_exhaustion(&result) {
+                return Err(storage_blocker(config, request.scratch_host_dir, reason));
+            }
+            let exit = result.output.status.code();
+            let verdict = if result.timed_out || result.output_limit_exceeded {
+                Err(KvistError::SandboxUnavailable {
+                    runner: config.runner.clone(),
+                    reason: format!(
+                        "workspace stage `{command}` was interrupted by its deadline or output bound (exit {exit:?}); no verdict was obtained. Repair the approved verification lane and retry."
+                    ),
+                })
+            } else if !matches!(exit, Some(0) | Some(101)) {
+                Err(KvistError::SandboxUnavailable {
+                    runner: config.runner.clone(),
+                    reason: format!(
+                        "workspace stage `{command}` returned no verdict (exit {exit:?}); repair the approved verification lane and retry."
+                    ),
+                })
+            } else {
+                Ok(())
+            };
+            verdict?;
+            if let Some(inputs) = inputs
+                && inputs.is_current()
+                && result.output.status.success()
+            {
+                cache
+                    .durable
+                    .get_or_insert_with(Default::default)
+                    .store(project_root, project_root, &inputs, &command);
+            }
+            Ok(WorkspaceStageOutcome::Ran(result))
+        },
+    )
+}
+
 pub(crate) fn check_rust_verification_baseline(
     config: &SandboxConfig,
     project_root: &Path,
@@ -3368,7 +3523,34 @@ pub(crate) fn check_rust_verification_baseline(
     output_limit: usize,
     contract_writer: bool,
     cache: &mut RustBaselineCache,
+    inspect: impl FnMut(&str, &ExecutionResult) -> Result<()>,
+) -> Result<()> {
+    check_rust_verification_baseline_inner(
+        config,
+        project_root,
+        scope,
+        source,
+        timeout,
+        output_limit,
+        contract_writer,
+        cache,
+        inspect,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_rust_verification_baseline_inner(
+    config: &SandboxConfig,
+    project_root: &Path,
+    scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source: TaskSource<'_>,
+    timeout: Duration,
+    output_limit: usize,
+    contract_writer: bool,
+    cache: &mut RustBaselineCache,
     mut inspect: impl FnMut(&str, &ExecutionResult) -> Result<()>,
+    workspace: bool,
 ) -> Result<()> {
     let check_build = contract_writer
         || cargo_context::has_local_dependencies(config, source.project_dir, source.component_dir)?;
@@ -3382,6 +3564,7 @@ pub(crate) fn check_rust_verification_baseline(
         scope,
         source,
         Some(&cancellation),
+        workspace,
         |request, projection| {
             if sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
@@ -3514,6 +3697,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
         scope,
         source,
         Some(cancellation.unwrap_or(&fallback)),
+        false,
         |request, projection| {
             let started = Instant::now();
             let mut verify = |stage: native_cargo::OfflineCommand| {
@@ -3637,6 +3821,7 @@ fn with_offline_cargo_workspace<T>(
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
     source: TaskSource<'_>,
     protected_cancellation: Option<&sav::CancellationToken>,
+    workspace: bool,
     run: impl FnOnce(&OfflineCargoVerification<'_>, Option<&cargo_context::CargoContext>) -> Result<T>,
 ) -> Result<T> {
     // Enforce vendoring readiness against the manifest and lock file. This fails
@@ -3701,13 +3886,17 @@ fn with_offline_cargo_workspace<T>(
     let scratch = cargo_scratch(config, project_workspace.then_some(project_root))?;
     let projection = project_workspace
         .then(|| {
-            cargo_context::prepare_verification(
-                config,
-                source.project_dir,
-                component_dir,
-                Instant::now(),
-            )
-            .or_else(|error| {
+            let result = if workspace && component_dir == project_root {
+                cargo_context::prepare_workspace_verification(config, project_root, Instant::now())
+            } else {
+                cargo_context::prepare_verification(
+                    config,
+                    source.project_dir,
+                    component_dir,
+                    Instant::now(),
+                )
+            };
+            result.or_else(|error| {
                 crate::rust_readiness::require_lockfile(project_root)?;
                 Err(error)
             })

@@ -13,7 +13,7 @@ const GOFMT: &str = "gofmt";
 const GOFMT_ROOT: &str = "/workspace/scratch/quality";
 const GOFMT_ARGS: [&str; 2] = ["-w", GOFMT_ROOT];
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum QualityFix {
     Rustfmt,
     Clippy,
@@ -83,6 +83,7 @@ pub(crate) fn run(
     roots: &[&Path],
     options: ExecutionOptions,
     cancellation: &sav::CancellationToken,
+    workspace: bool,
 ) -> Result<FixAttempt> {
     if let Some(command) = fix.cargo() {
         return with_offline_cargo_workspace(
@@ -91,6 +92,7 @@ pub(crate) fn run(
             admission,
             source,
             Some(cancellation),
+            workspace,
             |request, projection| {
                 let Some(projection) = projection else {
                     return Ok(FixAttempt::Unavailable("no Cargo projection".into()));
