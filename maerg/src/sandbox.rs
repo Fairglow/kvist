@@ -3041,6 +3041,7 @@ pub(crate) fn check_rust_test_baseline(
     output_limit: usize,
     cache: &mut RustBaselineCache,
     retain: impl FnOnce(&ExecutionResult) -> String,
+    mut attribute: impl FnMut(&ExecutionResult) -> Result<()>,
 ) -> Result<()> {
     let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
@@ -3153,6 +3154,12 @@ pub(crate) fn check_rust_test_baseline(
                 let evidence = retain(&result);
                 format!("{cause}{evidence}")
             });
+            // A red baseline whose failures are all outside this task's
+            // write scope must not consume inference or repair rounds;
+            // the caller defers it before authoring starts.
+            if result.output.status.code() == Some(101) {
+                attribute(&result)?;
+            }
             if let Some(inputs) = inputs {
                 if !inputs.is_current() {
                     return Err(unavailable("inputs changed while running the baseline"));

@@ -586,7 +586,7 @@ pub struct ProjectConfig {
 }
 
 /// Approval-bound continuous execution policy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskRunConfig {
     /// Checkpoint complete items by default, never human acceptance.
@@ -599,13 +599,29 @@ pub struct TaskRunConfig {
     pub require_clean_checkout: bool,
     /// Run one whole-workspace integration verification after a
     /// project-wide drain finishes, and report (never block on) its
-    /// result. Defaults to enabled; set to `false` to opt out.
-    #[serde(default = "default_integration")]
+    /// result. Defaults to enabled; set to `false` to opt out. The
+    /// default is omitted from serializations so authenticated records
+    /// (for example continuous ledgers) keep their original form.
+    #[serde(
+        default = "default_integration",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub integration: bool,
 }
 
 fn default_integration() -> bool {
     true
+}
+
+impl Default for TaskRunConfig {
+    fn default() -> Self {
+        Self {
+            commit: CommitFrequency::default(),
+            detached_shelves: false,
+            require_clean_checkout: false,
+            integration: true,
+        }
+    }
 }
 
 impl TaskRunConfig {

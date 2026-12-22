@@ -6482,6 +6482,31 @@ fn execute_task_under_lock(
                             result,
                         )
                     },
+                    |result| {
+                        let sites = repair::FailureSites::observe(
+                            source,
+                            "cargo test --offline --locked",
+                            &String::from_utf8_lossy(&result.output.stdout),
+                            &String::from_utf8_lossy(&result.output.stderr),
+                        );
+                        let write_scope = approved_write_scope(source, task.kind)?;
+                        if sites.external_only(&write_scope, suite.is_some()) {
+                            let redactions = evidence_redactions(&config);
+                            let reason = redact_bounded(
+                                format!(
+                                    "The approved `cargo test --offline --locked` already fails outside this task's write scope; no inference ran.\n{}",
+                                    sites.describe(&write_scope, suite.is_some()),
+                                ),
+                                &redactions,
+                                MAX_VERIFICATION_EVIDENCE_BYTES,
+                            );
+                            return Err(KvistError::TaskDeferred {
+                                task_id: task.public_id().to_owned(),
+                                reason,
+                            });
+                        }
+                        Ok(())
+                    },
                 )
                 .map_err(classify_admission_error)
                 .map_err(|error| match error {

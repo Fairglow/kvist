@@ -244,6 +244,20 @@ surfaces below describe the same authority boundaries for operators and tools.
   host; a refused nested launch is not passing evidence. Failed-suite evidence
   leads with bounded case and assertion details that the repair agent can
   search with `read_file`.
+  Verification is scoped to the active component: checks run with the
+  component as working directory and only the component's dependency
+  closure is mounted, and a task is never held back by a failure located
+  outside its approved write scope. A pre-inference baseline failure
+  outside the write scope defers the task before authoring; a
+  post-authoring failure outside the write scope pauses verification for
+  recovery instead of consuming repair rounds. A component whose inputs
+  are unchanged reuses its last successful verification; any change to a
+  tracked input invalidates the record and verification runs again.
+  Integration across components is Kvist's responsibility, not a task's:
+  after a project-wide drain, one whole-workspace integration check runs
+  (unless `[task_run] integration = false`) and its result is reported
+  without blocking completed tasks. A task is only ever responsible for
+  the tests of what it can modify.
 - **`kvist recover COMPONENT contract TASK_ID --reason REASON [--approve SHA256]`**:
   Previews a corrected public-contract suite for a reconciled failed phase in
   a shared checkout. Review the original failure and fixture diff without
