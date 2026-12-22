@@ -27,17 +27,17 @@ use search::search;
 use stream::read_page;
 
 /// Maximum encoded helper request, checked before parsing.
-pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
 /// Maximum success output including the helper's line terminator. Complete
 /// JSON pages fit below the loop's combined 8 KiB result preview.
 pub const MAX_OUTPUT_BYTES: usize = 7000;
-const MAX_TEXT_BYTES: usize = 64 * 1024;
+const MAX_TEXT_BYTES: usize = 128 * 1024;
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_ENTRIES: usize = 4096;
-const MAX_DEPTH: usize = 32;
-const MAX_SCAN_BYTES: usize = 8 * 1024 * 1024;
-const MAX_LINE_BYTES: usize = 1024;
-const MAX_QUERY_BYTES: usize = 1024;
+const MAX_ENTRIES: usize = 8192;
+const MAX_DEPTH: usize = 64;
+const MAX_SCAN_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LINE_BYTES: usize = 2048;
+const MAX_QUERY_BYTES: usize = 2048;
 static NEXT_REPLACEMENT: AtomicU64 = AtomicU64::new(0);
 
 fn default_read_limit() -> usize {

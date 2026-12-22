@@ -28,7 +28,7 @@ pub const CANONICAL_CRATES_IO_DOWNLOAD_ORIGIN: &str = "https://static.crates.io/
 pub const CANONICAL_CRATES_IO_NAME: &str = "crates-io";
 
 /// Maximum accepted length of a URL string before parsing.
-const MAX_URL_BYTES: usize = 4096;
+const MAX_URL_BYTES: usize = 8192;
 
 /// A URL scheme accepted for a package source or outbound request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

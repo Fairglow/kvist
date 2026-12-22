@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-pub(crate) const SOURCE_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const SOURCE_LIMIT: usize = 32 * 1024 * 1024;
 const READ_SIZE: usize = 64 * 1024;
 const PUMP_READS: usize = 4;
 pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_millis(50);
@@ -362,7 +362,7 @@ mod tests {
         use std::io::Seek;
         assert_eq!(input.stream_position().unwrap(), (SOURCE_LIMIT + 1) as u64);
         assert!(stream.failed());
-        assert!(stream.footer(false).contains("16777216"));
+        assert!(stream.footer(false).contains(&SOURCE_LIMIT.to_string()));
         assert!(!stream.pump_from(&input));
         assert_eq!(input.stream_position().unwrap(), (SOURCE_LIMIT + 1) as u64);
         assert_eq!(

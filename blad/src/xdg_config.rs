@@ -13,7 +13,7 @@ use crate::file_input::read_regular_file;
 
 /// Configuration and custom theme size ceiling, mirroring the explicit
 /// JSON theme limit enforced by [`crate::theme_file`].
-const MAX_CONFIG_BYTES: usize = 65_536;
+const MAX_CONFIG_BYTES: usize = 131_072;
 
 /// The `[ui]` section of `$XDG_CONFIG_HOME/kvist/config.toml`.
 #[derive(Default, Deserialize)]

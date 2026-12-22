@@ -25,7 +25,7 @@ use crate::{CancellationToken, Error, Result, interrupt};
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(3_600);
 const MAX_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(86_400);
 const MAX_RETRIES: u32 = 10;
-const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 const LOOP_BUFFER_BYTES: usize = 4_096;
 const STREAM_CHANNEL_CAPACITY: usize = 16;
 const STREAM_CHUNK_BYTES: usize = 4_096;

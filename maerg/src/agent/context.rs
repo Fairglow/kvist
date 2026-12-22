@@ -20,9 +20,9 @@ use crate::{
     task_commands::MAX_ATTEMPT_JOURNAL_BYTES,
 };
 
-const MAX_CONTEXT_BYTES: usize = 4 * 1024 * 1024;
-pub(super) const MAX_INITIAL_MESSAGE_KIB: usize = 128;
-const MAX_INITIAL_MESSAGE_BYTES: usize = MAX_INITIAL_MESSAGE_KIB * 1024;
+const MAX_CONTEXT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_INITIAL_MESSAGE_KIB: usize = 256;
+pub(super) const MAX_INITIAL_MESSAGE_BYTES: usize = MAX_INITIAL_MESSAGE_KIB * 1024;
 const TASK_BRIEF: &str = "TASK_BRIEF.json";
 const MODEL_GUIDANCE: &str = "MODEL_GUIDANCE.txt";
 const AUTHORING_GUIDANCE: &str = "AUTHORING_GUIDANCE.txt";

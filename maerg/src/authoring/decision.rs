@@ -9,7 +9,7 @@ use super::{MAX_DECISION_BYTES, MAX_PATCH_BYTES, ProposedDecision, ReadOutcome, 
 
 const NAME: &str = "propose_decision";
 const DOCUMENTS: [&str; 4] = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md", "TODOS.yaml"];
-const MAX_REFERENCE_BYTES: usize = 256;
+const MAX_REFERENCE_BYTES: usize = 512;
 const MIN_ALTERNATIVES: usize = 2;
 const MAX_ALTERNATIVES: usize = 4;
 const REQUIRED: [&str; 5] = [

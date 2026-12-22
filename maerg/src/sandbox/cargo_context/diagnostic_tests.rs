@@ -65,7 +65,7 @@ fn diagnostic_metadata_identifies_type_size_links_and_encoding() {
     let path = project.path().join("Cargo.toml");
     for (case, expected) in [
         ("directory", "directory"),
-        ("oversized", "1048577 bytes"),
+        ("oversized", "2097153 bytes"),
         ("hardlink", "2 hard links"),
         ("encoding", "invalid utf-8"),
     ] {
@@ -74,7 +74,7 @@ fn diagnostic_metadata_identifies_type_size_links_and_encoding() {
             fs::create_dir(&path).unwrap();
         } else {
             let bytes = match case {
-                "oversized" => vec![b' '; (1 << 20) + 1],
+                "oversized" => vec![b' '; (1 << 21) + 1],
                 "encoding" => vec![0xff],
                 _ => b"[package]\n".to_vec(),
             };

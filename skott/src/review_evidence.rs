@@ -21,7 +21,7 @@ pub const EVIDENCE_SCHEMA_VERSION: u32 = 1;
 pub const REVIEWS_DIR: &str = ".kvist/reviews";
 
 /// Maximum size for any single review evidence file.
-pub const MAX_EVIDENCE_BYTES: u64 = 64 * 1024;
+pub const MAX_EVIDENCE_BYTES: u64 = 128 * 1024;
 
 /// SHA-256 digest of a review target file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

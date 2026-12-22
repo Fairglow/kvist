@@ -629,7 +629,9 @@ fn checkpoint_subprocess_fixture() {
         std::io::stdout().write_all(&[b'x'; 8192]).unwrap();
     }
     if mode == "stderr-overflow" {
-        std::io::stderr().write_all(&[b'x'; 16384]).unwrap();
+        std::io::stderr()
+            .write_all(&vec![b'x'; process::STDERR_LIMIT + 1])
+            .unwrap();
     }
     if mode == "closed" {
         nix::unistd::close(1).unwrap();

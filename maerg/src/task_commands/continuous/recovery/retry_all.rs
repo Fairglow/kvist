@@ -3,7 +3,7 @@ use crate::file_io::read_text_bounded;
 
 pub(in crate::task_commands) const OPERATION: &str = "bulk-task-retry";
 const PENDING: &str = ".kvist/task-retry-pending.json";
-const MAX_PLAN_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PLAN_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

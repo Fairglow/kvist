@@ -17,8 +17,8 @@ use super::{
     EXCLUDED_READ_DIRS, MAX_CONTENT_BYTES, MAX_DESTINATION_DEPTH, ReadOutcome, ReadRecord,
 };
 
-const MAX_VISITS: usize = 10_000;
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_VISITS: usize = 20_000;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MATCHES: usize = 32;
 const TIME: Duration = Duration::from_secs(2);
 const MAX_QUERY: usize = 256;

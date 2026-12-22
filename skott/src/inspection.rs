@@ -23,9 +23,9 @@ use sav::observation::{ControlRequest, JournalFollower, JournalRecord, send_cont
 
 use crate::error::{Error, Result, terminal_text};
 
-const MAX_VIEW_BYTES: usize = 1024 * 1024;
-const MAX_VIEW_LINES: usize = 2048;
-const MAX_LINE_BYTES: usize = 4096;
+const MAX_VIEW_BYTES: usize = 2 * 1024 * 1024;
+const MAX_VIEW_LINES: usize = 4096;
+const MAX_LINE_BYTES: usize = 8192;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// Inspects a run without provider configuration or any executor.

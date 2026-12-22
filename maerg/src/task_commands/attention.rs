@@ -3,8 +3,8 @@
 use super::*;
 
 const DIRECTORY: &str = ".kvist/attention";
-const MAX_BRIEF_BYTES: usize = 256 * 1024;
-const MAX_EXCERPT_BYTES: usize = 2048;
+const MAX_BRIEF_BYTES: usize = 512 * 1024;
+const MAX_EXCERPT_BYTES: usize = 4096;
 
 fn excerpt(text: &str, redactions: &[String]) -> String {
     let mut summary = crate::presentation::redact(text, redactions);

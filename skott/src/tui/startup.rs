@@ -202,7 +202,7 @@ mod tests {
             super::super::Theme::default(),
         );
         app.settings_path = None;
-        let text = "x".repeat(1_048_577);
+        let text = "x".repeat(super::super::app::MAX_PROMPT_CHARS + 1);
         app.stage_initial_prompt(text.clone());
         assert!(app.take_pending_prompt().is_none());
         assert!(

@@ -6,8 +6,8 @@ use super::{Error, Result};
 use serde::Serialize;
 
 const CAPACITY: usize = 32;
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
-const MAX_QUEUED_BYTES: usize = 1024 * 1024;
+const MAX_MESSAGE_BYTES: usize = 128 * 1024;
+const MAX_QUEUED_BYTES: usize = 2 * 1024 * 1024;
 
 /// Run-owner-local monotonically increasing control identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

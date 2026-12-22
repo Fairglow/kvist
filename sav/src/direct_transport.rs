@@ -15,17 +15,17 @@ use crate::{
 };
 
 const MAX_DEADLINE: Duration = Duration::from_secs(24 * 60 * 60);
-const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_MESSAGES: usize = 1024;
+const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_MESSAGES: usize = 2048;
 const MAX_TOOLS: usize = 128;
-const MAX_OUTPUT_SCHEMA_BYTES: usize = 256 * 1024;
+const MAX_OUTPUT_SCHEMA_BYTES: usize = 512 * 1024;
 const MAX_OUTPUT_SCHEMA_DEPTH: usize = 32;
-const MAX_OUTPUT_SCHEMA_NODES: usize = 4096;
+const MAX_OUTPUT_SCHEMA_NODES: usize = 8192;
 const MAX_OUTPUT_TOKENS: u32 = 1_048_576;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-const MAX_RECORD_BYTES: usize = 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 2 * 1024 * 1024;
 const IO_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Default response-header watchdog for streaming model requests (15 seconds).

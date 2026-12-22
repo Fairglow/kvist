@@ -179,7 +179,7 @@ const SPINNER_FRAME_MS: u128 = 100;
 /// Generous on purpose: very long prompts must run uninterrupted. The bound
 /// stays far below the transport's per-message byte ceiling (8 MiB), and the
 /// real limit for long work is the model's context window, not this cap.
-const MAX_PROMPT_CHARS: usize = 1_048_576;
+pub(super) const MAX_PROMPT_CHARS: usize = 2_097_152;
 /// The selectable thinking effort levels, in ascending order; the UI can only
 /// present these valid choices.
 pub const EFFORTS: [ReasoningEffort; 7] = [

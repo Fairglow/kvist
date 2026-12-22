@@ -5,7 +5,7 @@ const DOCUMENTS: [DocumentKind; 3] = [
     DocumentKind::Contract,
     DocumentKind::Design,
 ];
-const MAX_ENTRIES: usize = 10_000;
+const MAX_ENTRIES: usize = 20_000;
 type Snapshot = (
     TaskQueue,
     BTreeMap<String, String>,
@@ -446,7 +446,7 @@ fn tree(
     bindings: &mut BTreeMap<String, String>,
 ) -> Result<()> {
     let path = root.join(relative);
-    if depth > 64 || relative.as_os_str().len() > 4096 {
+    if depth > 128 || relative.as_os_str().len() > 8192 {
         return Err(fail(&path, "capture path exceeds depth/path bound"));
     }
     let key = relative

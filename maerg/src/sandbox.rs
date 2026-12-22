@@ -52,36 +52,36 @@ const REQUEST_PROTOCOL: &str = "kvist-sandbox-request-v1";
 const PROBE_PROTOCOL: &str = "kvist-sandbox-probe-v1";
 const PROBE_ARGUMENT: &str = "--kvist-sandbox-probe-v1";
 const EXECUTE_ARGUMENT: &str = "--kvist-sandbox-request-v1";
-const MAX_PROBE_BYTES: usize = 64 * 1024;
+const MAX_PROBE_BYTES: usize = 128 * 1024;
 /// These producer bounds mirror `galla::protocol`: both sides accept
-/// at most 1024 argv entries and 4096 bytes per argv/environment value.
-const MAX_ARGV_ENTRIES: usize = 1024;
-const MAX_REQUEST_VALUE_BYTES: usize = 4096;
+/// at most 2048 argv entries and 8192 bytes per argv/environment value.
+const MAX_ARGV_ENTRIES: usize = 2048;
+const MAX_REQUEST_VALUE_BYTES: usize = 8192;
 const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const STREAM_DRAIN_BUDGET: usize = 64 * 1024;
+const STREAM_DRAIN_BUDGET: usize = 128 * 1024;
 
 /// Default resource bounds for a request field the caller does not specify.
 const DEFAULT_MAX_PROCESSES: u64 = galla::protocol::MAX_PROCESSES;
-const DEFAULT_MAX_FILES: u64 = 4096;
-const DEFAULT_MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_MAX_FILES: u64 = 8192;
+const DEFAULT_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// Default payload stack size (32 MiB, `RLIMIT_STACK`). Mirrors the runner's
 /// exec default: generous enough for compiler thread stacks (`RUST_MIN_STACK`)
 /// yet bounded, so the mismatch is fixed rather than silently inherited.
 const DEFAULT_MAX_STACK_BYTES: u64 = 32 * 1024 * 1024;
-const DEFAULT_MAX_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+const DEFAULT_MAX_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_WALL_TIME_MS: u64 = 15 * 60 * 1000;
-const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Explicit safe maxima for each bounded resource limit. These MUST match the
 /// runner's authoritative `protocol::MAX_*` constants: the runner rejects any
 /// request whose limits exceed them, so the maerg never emits a request that
 /// would exceed them and never saturates a converted value to `u64::MAX`.
 const MAX_WALL_TIME_MS: u64 = 24 * 60 * 60 * 1000;
-const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_FILES: u64 = 1 << 20;
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_FILES: u64 = 1 << 21;
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_STACK_BYTES: u64 = galla::protocol::MAX_STACK_BYTES;
-const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+const MAX_SCRATCH_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 
 /// A fixed, short deadline applied to the capability probe so a hostile or
 /// hung runner cannot block task startup indefinitely.
@@ -1746,8 +1746,8 @@ pub(crate) const NATIVE_CARGO_HOME: &str = native_cargo::HOME;
 /// the resolved `cargo` path: `cargo test --offline --locked`.
 const CARGO_VERIFY_ARGS: [&str; 3] = ["test", "--offline", "--locked"];
 /// The read-only bound applied to a vendored, approved Cargo home during
-/// offline verification. Well under the shared runner's 64 GiB maximum.
-const DEFAULT_MAX_CARGO_CACHE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+/// offline verification. Well under the shared runner's 128 GiB maximum.
+const DEFAULT_MAX_CARGO_CACHE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// Sandbox destination of the immutable Rust toolchain, mounted read-only.
 const CARGO_TOOLCHAIN_DEST: &str = "/workspace/toolchain";
 /// Sandbox destination of the approved, read-only Cargo-home cache. The shared

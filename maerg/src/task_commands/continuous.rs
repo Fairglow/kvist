@@ -8,7 +8,7 @@ mod evidence;
 pub(super) mod recovery;
 
 const LEDGER_VERSION: u32 = 1;
-const MAX_LEDGER_BYTES: u64 = 192 * 1024 * 1024;
+const MAX_LEDGER_BYTES: u64 = 384 * 1024 * 1024;
 const LEDGER_PATH: &str = ".kvist/continuous.json";
 pub(in crate::task_commands) const REVIEW_PATH: &str = ".kvist/continuous-reviews";
 const SUFFIXES: [&str; 5] = [

@@ -46,7 +46,9 @@ pub const REQUIRED_ROOT_ARTIFACT_PATHS: [&str; 9] = [
 pub const LOCAL_ROOT_ARTIFACT_PATH: &str = "kvist.toml";
 
 /// Maximum supported size for root contract, TODO queue, and implementation records.
-pub const MAX_ROOT_TEXT_ARTIFACT_BYTES: u64 = 1024 * 1024;
+/// Sanity bound only: a large component's `TODOS.yaml` or `IMPL.md`
+/// must still load.
+pub const MAX_ROOT_TEXT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 struct Artifact {

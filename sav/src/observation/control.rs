@@ -24,8 +24,8 @@ use crate::{Error, Result};
 
 use super::invalid;
 
-const MAX_MESSAGE_BYTES: usize = 20 * 1024;
-const MAX_GUIDANCE_BYTES: usize = 16 * 1024;
+const MAX_MESSAGE_BYTES: usize = 40 * 1024;
+const MAX_GUIDANCE_BYTES: usize = 32 * 1024;
 const SERVER_CLIENT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// A host-interpreted control request; never a tool or grant.

@@ -3,9 +3,9 @@ use std::fmt;
 use crate::MathMode;
 use crate::scripts::{self, Position};
 
-const MAX_INPUT: usize = 16_384;
+const MAX_INPUT: usize = 32_768;
 const MAX_DEPTH: usize = 32;
-const MAX_OUTPUT: usize = 65_536;
+const MAX_OUTPUT: usize = 131_072;
 
 #[derive(Debug)]
 pub(crate) enum Error {

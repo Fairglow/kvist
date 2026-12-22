@@ -23,7 +23,7 @@ pub const GOVERNED_DOCUMENTS: &[&str] = &["VISION.md", "ARCHITECTURE.md", "ROOT_
 pub const ADRS_DIR: &str = "docs/adr";
 
 /// Maximum size for any project document.
-pub const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;
+pub const MAX_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// A governed project document with its current digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

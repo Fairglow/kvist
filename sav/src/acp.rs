@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use crate::{CancellationToken, Error, Result, acp_wire};
 
 const MAX_TURNS: usize = 64;
-const MAX_FRAMES: usize = 4096;
-const MAX_TRAFFIC_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FRAMES: usize = 8192;
+const MAX_TRAFFIC_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_CHUNK: usize = 8 * 1024;
 const MAX_PLAN_ENTRIES: usize = 64;

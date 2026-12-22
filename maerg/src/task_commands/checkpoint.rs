@@ -41,8 +41,8 @@ const ROOTS: [&str; 5] = [
     ".kvist/continuous-reviews",
 ];
 const MAX_PATH: usize = 4096;
-const MAX_GIT_OUTPUT: u64 = 16 * 1024 * 1024;
-const MAX_INDEX: u64 = 64 * 1024 * 1024;
+const MAX_GIT_OUTPUT: u64 = 32 * 1024 * 1024;
+const MAX_INDEX: u64 = 128 * 1024 * 1024;
 const CONTRACT_SCOPE: &str = "@contract";
 type Entries = BTreeMap<String, GitEntry>;
 

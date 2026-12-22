@@ -14,8 +14,10 @@ use types::{Capture, IntentReview, Plan, Selection};
 mod tests;
 
 const DIRECTORY: &str = ".kvist/decisions";
-const MAX_FILE: u64 = 1024 * 1024;
-const MAX_TOTAL: usize = 8 * 1024 * 1024;
+// Sanity bounds for persisted decision records: far above any real
+// decision (a few KiB), only stopping pathological records.
+const MAX_FILE: u64 = 2 * 1024 * 1024;
+const MAX_TOTAL: usize = 16 * 1024 * 1024;
 
 /// Verifies there is no interrupted decision transaction before ordinary mutation.
 pub(crate) fn ensure_no_pending(component_dir: &Path) -> Result<()> {
@@ -506,9 +508,9 @@ fn discuss(project: &Path, component: &Path, task: Option<&str>, message: &str) 
         question: message.to_owned(),
         answer,
     });
-    if encode(&conversation)?.len() > 256 * 1024 {
+    if encode(&conversation)?.len() > 512 * 1024 {
         return Err(decision_error(
-            "discussion exceeds 256 KiB; no history was truncated or overwritten",
+            "discussion exceeds 512 KiB; no history was truncated or overwritten",
         ));
     }
     let mut markdown =
@@ -805,9 +807,9 @@ fn intent_evidence(
                 source,
             })?;
             entries += 1;
-            if entries > 4096 {
+            if entries > 8192 {
                 return Err(decision_error(
-                    "decision evidence exceeds 4096 directory entries",
+                    "decision evidence exceeds 8192 directory entries",
                 ));
             }
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -983,10 +985,10 @@ fn validate_alternatives(value: &Alternatives) -> Result<()> {
 }
 
 fn validate_conversation(value: &Conversation) -> Result<()> {
-    if value.schema_version != 1 || value.exchanges.len() > 32 || encode(value)?.len() > 256 * 1024
+    if value.schema_version != 1 || value.exchanges.len() > 64 || encode(value)?.len() > 512 * 1024
     {
         return Err(decision_error(
-            "discussion must be version 1, at most 32 exchanges and 256 KiB; no history was truncated",
+            "discussion must be version 1, at most 64 exchanges and 512 KiB; no history was truncated",
         ));
     }
     for exchange in &value.exchanges {

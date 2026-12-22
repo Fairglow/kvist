@@ -50,11 +50,11 @@ const REQUEST_ARGUMENT: &str = "--kvist-sandbox-request-v1";
 /// block task startup indefinitely.
 const PROBE_DEADLINE: Duration = Duration::from_secs(30);
 /// The maximum accepted probe response size.
-const MAX_PROBE_BYTES: usize = 64 * 1024;
+const MAX_PROBE_BYTES: usize = 128 * 1024;
 /// The default wall-time limit for a delegated effect (15 minutes).
 const DEFAULT_WALL_TIME_MS: u64 = 15 * 60 * 1000;
 /// The default output capture limit for a delegated effect (1 MiB).
-const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
 /// The poll interval while supervising a delegated effect.
 const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// The canonical absolute sandbox destination for the working directory.

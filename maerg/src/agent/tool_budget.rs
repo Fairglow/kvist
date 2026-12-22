@@ -4,7 +4,7 @@ use sav::{
 };
 
 const MIN_RESULT_BYTES: usize = 512;
-const MAX_READ_PAGE_BYTES: usize = 32 * 1024;
+const MAX_READ_PAGE_BYTES: usize = 64 * 1024;
 const FOLLOW_UP_MARGIN_TOKENS: usize = 256;
 // Includes Sav's process status line and room for a numbered continuation.
 const READ_PREVIEW_OVERHEAD: usize = 256;

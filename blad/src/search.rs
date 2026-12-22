@@ -3,7 +3,7 @@ use regex::RegexBuilder;
 use crate::render_writer::LinkSpan;
 use crate::terminal_text::TerminalLine;
 
-const MAX_QUERY: usize = 4096;
+const MAX_QUERY: usize = 8192;
 
 #[derive(Default)]
 pub(crate) struct Search {

@@ -1,6 +1,6 @@
 use serde::de::DeserializeOwned;
 
-pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_FRAME_BYTES: usize = 128 * 1024;
 
 pub(crate) enum FrameError {
     Oversized,

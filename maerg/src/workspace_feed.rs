@@ -9,7 +9,7 @@ use serde_json::Value;
 
 pub(crate) const ENV: &str = "KVIST_WORKSPACE_FEED";
 const MAX_FRAME: usize = 64 * 1024;
-const MAX_FEED: u64 = 64 * 1024 * 1024;
+const MAX_FEED: u64 = 128 * 1024 * 1024;
 
 pub(crate) fn boundary(value: Value) {
     let result =

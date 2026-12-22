@@ -24,7 +24,7 @@ pub const CANONICAL_CRATES_IO_INDEX_ORIGIN: &str = "https://index.crates.io/";
 pub const CANONICAL_CRATES_IO_DOWNLOAD_ORIGIN: &str = "https://static.crates.io/";
 
 const MAX_EXTRA_SOURCES: usize = 63;
-const MAX_SCALAR_BYTES: usize = 4096;
+const MAX_SCALAR_BYTES: usize = 8192;
 
 /// A lexically canonical, UTF-8, absolute host path. It is intentionally
 /// distinct from [`SandboxPath`] so a plan cannot accidentally serialize host
@@ -717,10 +717,10 @@ fn validate_bounds(bounds: AcquisitionCacheBounds) -> Result<(), PlanError> {
         ));
     }
     // `max_files` bounds the promoted file count, which can never exceed the
-    // protocol promotion-manifest maximum of 4096 entries.
-    if bounds.max_files > 4096
-        || bounds.max_file_bytes > 8 * 1024 * 1024 * 1024
-        || bounds.max_cache_bytes > 64 * 1024 * 1024 * 1024
+    // protocol promotion-manifest maximum of 8192 entries.
+    if bounds.max_files > 8192
+        || bounds.max_file_bytes > 16 * 1024 * 1024 * 1024
+        || bounds.max_cache_bytes > 128 * 1024 * 1024 * 1024
     {
         return Err(PlanError::new(
             "an acquisition cache bound exceeds the runner maximum",

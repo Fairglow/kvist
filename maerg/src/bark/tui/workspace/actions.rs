@@ -31,7 +31,7 @@ impl Workspace {
                 || serde_json::to_string(&self.history)
                     .map_err(io::Error::other)?
                     .len()
-                    > 1_048_576
+                    > 2 * 1_048_576
             {
                 self.history.remove(0);
             }

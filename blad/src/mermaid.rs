@@ -78,19 +78,19 @@ pub enum MermaidTreeMode {
     Merman,
 }
 
-const MAX_SOURCE: usize = 64 * 1024;
-const MAX_LEXICAL_UNITS: usize = 8192;
-const MAX_NODES: usize = 256;
-const MAX_EDGES: usize = 512;
+const MAX_SOURCE: usize = 128 * 1024;
+const MAX_LEXICAL_UNITS: usize = 16384;
+const MAX_NODES: usize = 512;
+const MAX_EDGES: usize = 1024;
 const MAX_NESTING: usize = 32;
 const MAX_MODEL_ITEMS: usize = 32_768;
-const MAX_MODEL_TEXT: usize = 256 * 1024;
-const MAX_GRID: usize = 262_144;
-const MAX_OUTPUT: usize = 2 * 1024 * 1024;
-const MAX_WORK: usize = 2_000_000;
+const MAX_MODEL_TEXT: usize = 512 * 1024;
+const MAX_GRID: usize = 524_288;
+const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+const MAX_WORK: usize = 4_000_000;
 const MAX_GRAPHEME: usize = 256;
-const MAX_TREE_NODES: usize = 4096;
-const MAX_TREE_DEPTH: usize = 64;
+const MAX_TREE_NODES: usize = 8192;
+const MAX_TREE_DEPTH: usize = 128;
 const DEADLINE: Duration = Duration::from_millis(500);
 
 /// Failure categories remain distinct so the host never turns cancellation

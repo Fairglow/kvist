@@ -20,7 +20,7 @@ use super::style::Theme;
 pub const SESSION_JOURNAL: &str = ".kvist/session.log";
 
 /// Maximum bytes read from the journal when loading it into memory.
-const MAX_JOURNAL_BYTES: u64 = 1_048_576;
+const MAX_JOURNAL_BYTES: u64 = 2 * 1_048_576;
 
 /// A single entry in the session journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

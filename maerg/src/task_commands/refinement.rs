@@ -3,7 +3,7 @@
 use super::*;
 use decisions::review_storage as store;
 
-const MAX_FIELD_BYTES: usize = 1024;
+const MAX_FIELD_BYTES: usize = 2048;
 const MAX_STEPS: usize = 6;
 
 #[derive(Deserialize, Serialize)]

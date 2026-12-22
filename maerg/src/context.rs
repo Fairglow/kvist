@@ -56,7 +56,7 @@ pub(crate) fn task_directories(
 pub const PROJECT_MARKER: &str = "kvist.toml";
 
 /// Maximum directory levels searched upward for [`PROJECT_MARKER`].
-pub const MAX_PROJECT_SEARCH_DEPTH: usize = 32;
+pub const MAX_PROJECT_SEARCH_DEPTH: usize = 64;
 
 /// The resolved Kvist project root for one command invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]

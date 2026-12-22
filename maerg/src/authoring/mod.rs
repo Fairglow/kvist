@@ -93,21 +93,23 @@ pub const WRITABLE_ROOTS: &[&str] = &["src", "tests"];
 
 /// Maximum nesting depth (path components below the component root) of an authored
 /// destination. Bounds how deep an agent may write.
-pub const MAX_DESTINATION_DEPTH: usize = 12;
+pub const MAX_DESTINATION_DEPTH: usize = 24;
 
-/// Maximum bytes of authored content permitted per effect.
-pub const MAX_CONTENT_BYTES: usize = 1 << 20;
+/// Maximum bytes of authored content permitted per effect. Sanity
+/// bound only: a single authored file (for example a large generated
+/// fixture) must still be writable.
+pub const MAX_CONTENT_BYTES: usize = 1 << 21;
 
 /// Maximum total authored-content bytes across a single plan.
-pub const MAX_PLAN_CONTENT_BYTES: usize = 8 << 20;
+pub const MAX_PLAN_CONTENT_BYTES: usize = 16 << 20;
 
 /// Maximum bytes of a surfaced-decision summary or `why` justification. Bounds the
 /// evidence recorded for a decision so a hostile model cannot bloat it.
-pub const MAX_DECISION_BYTES: usize = 8 << 10;
+pub const MAX_DECISION_BYTES: usize = 16 << 10;
 
 /// Maximum bytes of a surfaced-decision patch or dependency origin. Bounds the
 /// recorded proposal so a hostile model cannot bloat it.
-pub const MAX_PATCH_BYTES: usize = 64 << 10;
+pub const MAX_PATCH_BYTES: usize = 128 << 10;
 
 /// Maximum length of a dependency crate identity. Bounds the recorded identity.
 pub const MAX_DEPENDENCY_NAME_BYTES: usize = 64;
@@ -1523,13 +1525,15 @@ fn authorize_write(
 }
 
 /// Compose exact replacements before authorizing any write to this destination.
+/// Maximum `edit_file` calls for one destination in a single batch.
+const MAX_EDITS_PER_FILE: usize = 64;
+
 fn authorize_edit_batch(
     component_root: &Path,
     resolved: &Path,
     calls: &[&ToolIntent],
     policy: &BrokerPolicy,
 ) -> Result<CheckedIntent, String> {
-    const MAX_EDITS_PER_FILE: usize = 32;
     let (first, siblings) = calls.split_first().ok_or("empty edit batch")?;
     let destination = authoring_relative(component_root, resolved, policy.flat_contract_suite);
     if calls.iter().any(|call| call.name != "edit_file") {
@@ -1627,11 +1631,11 @@ fn authorize_edit_batch(
 }
 
 const EXCLUDED_READ_DIRS: &[&str] = &[".git", ".kvist", ".kvist-attempts", "target"];
-const MAX_READ_SLICE_BYTES: usize = 64 * 1024;
+const MAX_READ_SLICE_BYTES: usize = 128 * 1024;
 const DEFAULT_READ_LINES: usize = 1200;
-const MAX_LIST_ENTRIES: usize = 512;
-const MAX_LIST_DEPTH: usize = 8;
-const MAX_LIST_VISITS: usize = 4096;
+const MAX_LIST_ENTRIES: usize = 1024;
+const MAX_LIST_DEPTH: usize = 16;
+const MAX_LIST_VISITS: usize = 8192;
 const LIST_SCAN_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn check_manifest_decision(
@@ -2643,16 +2647,26 @@ mod tests {
     #[test]
     fn list_files_marks_a_bounded_result_page() {
         let dir = tempdir().unwrap();
-        for index in 0..513 {
+        for index in 0..MAX_LIST_ENTRIES + 1 {
             fs::write(dir.path().join(format!("entry-{index:03}")), "").unwrap();
         }
         let call = intent("list_files", serde_json::json!({"path":"."}));
         let plan = authorize_intents(dir.path(), &[call], &policy());
         let result = &plan.reads[0];
         assert_eq!(result.outcome, ReadOutcome::Inspection);
-        assert!(result.content.contains("(512 entries)"));
+        assert!(
+            result
+                .content
+                .contains(&format!("({} entries)", MAX_LIST_ENTRIES))
+        );
         assert!(result.content.contains("narrower directory path"));
-        assert!(!result.content.contains("entry-512"));
+        // Exactly the capped number of entry lines, header and notice aside.
+        let entry_lines = result
+            .content
+            .lines()
+            .filter(|line| line.starts_with("entry-"))
+            .count();
+        assert_eq!(entry_lines, MAX_LIST_ENTRIES);
     }
 
     #[test]

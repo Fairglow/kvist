@@ -42,9 +42,9 @@ use super::ToolOutcome;
 
 /// Conservative policy maximum for explicitly privileged host/review runs.
 /// Sandboxed native runs have no default turn ceiling.
-pub const MAX_TURNS: u32 = 500;
+pub const MAX_TURNS: u32 = 1000;
 /// The maximum bytes of a tool result folded back to the model.
-pub const MAX_TOOL_RESULT_BYTES: usize = 8 * 1024;
+pub const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
 
 /// Minimum gap between live progress updates emitted while a turn streams, so
 /// the stats bar tracks progress without flooding the sink on every token.

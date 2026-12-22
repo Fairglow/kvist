@@ -29,11 +29,12 @@ pub const PROPOSAL_SCHEMA_VERSION: u32 = 1;
 /// Relative directory under a project root storing operational Forma proposals.
 pub const PROPOSALS_REL_DIR: &str = ".kvist/proposals";
 
-/// Maximum allowed byte size for `proposal.md`.
-pub const MAX_PROPOSAL_MARKDOWN_BYTES: usize = 1024 * 1024;
+/// Maximum allowed byte size for `proposal.md`. Sanity bound only:
+/// a large proposal must still be recordable.
+pub const MAX_PROPOSAL_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maximum allowed byte size for `metadata.json`.
-pub const MAX_METADATA_JSON_BYTES: usize = 256 * 1024;
+pub const MAX_METADATA_JSON_BYTES: usize = 512 * 1024;
 
 /// Classification of a Forma proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]

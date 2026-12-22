@@ -27,21 +27,21 @@ use nix::{
 };
 use sha2::{Digest, Sha256};
 
-const MAX_STAGING_ATTEMPTS: u64 = 1024;
+const MAX_STAGING_ATTEMPTS: u64 = 2048;
 /// Maximum number of regular files in one generation. It is reconciled with the
 /// protocol promotion-manifest maximum so a configured `max_files` bound can
 /// never exceed the number of manifest entries the protocol admits.
 const MAX_FILES: u64 = MAX_MANIFEST_ENTRIES as u64;
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-const MAX_MANIFEST_ENTRIES: usize = 4096;
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024 * 1024;
+const MAX_MANIFEST_ENTRIES: usize = 8192;
 /// Maximum number of directories traversed in one generation. Bounding this and
 /// the depth keeps descriptor use and identity work well below FD/resource
 /// limits.
-const MAX_DIRECTORY_ENTRIES: u64 = 4096;
+const MAX_DIRECTORY_ENTRIES: u64 = 8192;
 /// Maximum directory nesting depth traversed in one generation.
-const MAX_DIRECTORY_DEPTH: u32 = 64;
-const MAX_PATH_BYTES: usize = 4096;
+const MAX_DIRECTORY_DEPTH: u32 = 128;
+const MAX_PATH_BYTES: usize = 8192;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// One regular Cargo-home file accepted into an immutable generation.

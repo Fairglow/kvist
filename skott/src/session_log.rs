@@ -25,7 +25,7 @@ use crate::session::{Recorder, RunSummary};
 
 /// Interactive history location; this agent-writable history is not evidence.
 pub const DEFAULT_LOG_DIR: &str = ".skott/runs";
-const MAX_TRANSCRIPT_TEXT: usize = 64 * 1024;
+const MAX_TRANSCRIPT_TEXT: usize = 128 * 1024;
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 /// The actual boundary of a workspace session, not maerg task authority.

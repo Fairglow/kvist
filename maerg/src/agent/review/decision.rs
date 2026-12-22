@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::authoring::decision as proposal;
 
-const MAX_DECISION_BYTES: usize = 2048;
+const MAX_DECISION_BYTES: usize = 4096;
 const FIELDS: [&str; 5] = [
     "summary",
     "why",

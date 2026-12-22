@@ -25,7 +25,7 @@ use super::{TaskContext, fail, head_branch, io, reject};
 use crate::Result;
 
 pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
-const STDERR_LIMIT: usize = 8192;
+pub(super) const STDERR_LIMIT: usize = 16384;
 const POLL_INTERVAL: u16 = 25;
 
 #[derive(Clone)]

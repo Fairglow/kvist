@@ -18,10 +18,10 @@ use nix::unistd::Pid;
 
 use crate::protocol::{Access, Grant};
 
-const MAX_METADATA: usize = 1_048_576;
-const MAX_TRACE_ERRORS: usize = 65_536;
+const MAX_METADATA: usize = 2_097_152;
+const MAX_TRACE_ERRORS: usize = 131_072;
 const TRACE_DEADLINE: Duration = Duration::from_secs(3);
-const MAX_SELECTOR_SLOTS: usize = 16_384;
+const MAX_SELECTOR_SLOTS: usize = 32_768;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity {

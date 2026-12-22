@@ -464,7 +464,7 @@ fn stage_detail(result: &crate::sandbox::ExecutionResult) -> String {
     } else {
         stdout
     };
-    const MAX: usize = 4096;
+    const MAX: usize = 8192;
     if text.len() <= MAX {
         text.trim().to_owned()
     } else {

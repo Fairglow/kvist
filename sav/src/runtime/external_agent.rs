@@ -281,7 +281,7 @@ impl ExternalAgentProfile {
 const MAX_COMMAND_ARGUMENTS: usize = 256;
 
 /// The maximum total size of the literal command arguments for one run.
-const MAX_COMMAND_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_COMMAND_ARGUMENT_BYTES: usize = 4 * 1024 * 1024;
 
 /// Whether a reported capability set confirms whole-process sandboxing.
 fn capabilities_complete(capabilities: Option<Capabilities>) -> bool {
@@ -308,7 +308,7 @@ fn bounded_label(value: &str, what: &str) -> Result<String, String> {
 }
 
 /// The maximum accepted size of one profile label.
-const MAX_LABEL_BYTES: usize = 1024;
+const MAX_LABEL_BYTES: usize = 2048;
 
 /// One bounded structured-output record admitted from an external agent.
 ///

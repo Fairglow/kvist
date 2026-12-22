@@ -18,27 +18,31 @@ pub const PROBE_PROTOCOL: &str = "kvist-sandbox-probe-v1";
 /// The single supported version of both protocol messages.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// Maximum accepted request size before parsing.
-pub const MAX_REQUEST_BYTES: usize = 1 << 20;
-/// Maximum grants in one request.
-pub const MAX_GRANTS: usize = 256;
+/// Maximum accepted request size before parsing. Sanity bound only:
+/// a large projection's request must still parse.
+pub const MAX_REQUEST_BYTES: usize = 1 << 21;
+/// Maximum grants in one request. Must stay at least the Cargo
+/// projection's mount ceiling (`MAX_MOUNTS` in
+/// `maerg/src/sandbox/cargo_context.rs`), or a large projection
+/// would be rejected here after being built.
+pub const MAX_GRANTS: usize = 512;
 /// Maximum environment entries in one request.
-pub const MAX_ENVIRONMENT_ENTRIES: usize = 256;
+pub const MAX_ENVIRONMENT_ENTRIES: usize = 512;
 /// Maximum argv entries in one request.
-pub const MAX_ARGV_ENTRIES: usize = 1024;
+pub const MAX_ARGV_ENTRIES: usize = 2048;
 /// Maximum package sources in one request, including crates.io.
-pub const MAX_NETWORK_SOURCES: usize = 64;
+pub const MAX_NETWORK_SOURCES: usize = 128;
 /// Maximum promotion-manifest entries in one request.
-pub const MAX_CACHE_MANIFEST_ENTRIES: usize = 4096;
+pub const MAX_CACHE_MANIFEST_ENTRIES: usize = 8192;
 /// Maximum byte length of one scalar protocol value.
-pub const MAX_VALUE_BYTES: usize = 4096;
+pub const MAX_VALUE_BYTES: usize = 8192;
 
 /// Maximum accepted wall-clock time (24 hours).
 pub const MAX_WALL_TIME_MS: u64 = 24 * 60 * 60 * 1000;
-/// Maximum captured output (256 MiB).
-pub const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum captured output (512 MiB).
+pub const MAX_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum concurrent processes and threads.
-pub const MAX_PROCESSES: u64 = 4096;
+pub const MAX_PROCESSES: u64 = 8192;
 /// Exit status of a non-interactive process-limit kill.
 pub const PROCESS_LIMIT_EXIT: u8 = 3;
 /// Terminal stderr line of a non-interactive process-limit kill.
@@ -75,16 +79,16 @@ pub const SERIAL_CARGO_ENV: [(&str, &str); 2] =
     [("CARGO_BUILD_JOBS", "1"), ("RUST_TEST_THREADS", "1")];
 /// Maximum open files.
 pub const MAX_FILES: u64 = 1 << 20;
-/// Maximum payload stack size (`RLIMIT_STACK`, 16 GiB). A compiler thread
+/// Maximum payload stack size (`RLIMIT_STACK`, 32 GiB). A compiler thread
 /// stack remedy (for example a raised `RUST_MIN_STACK`) is enforceable only
 /// when the rlimit admits it, so the ceiling is generous but bounded.
-pub const MAX_STACK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
-/// Maximum individual file size (8 GiB).
-pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-/// Maximum scratch storage (64 GiB).
-pub const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-/// Maximum mediated Cargo-home storage (64 GiB).
-pub const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+pub const MAX_STACK_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+/// Maximum individual file size (16 GiB).
+pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+/// Maximum scratch storage (128 GiB).
+pub const MAX_SCRATCH_BYTES: u64 = 128 * 1024 * 1024 * 1024;
+/// Maximum mediated Cargo-home storage (128 GiB).
+pub const MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 
 /// The disjoint authority phase of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

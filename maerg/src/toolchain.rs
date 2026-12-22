@@ -27,9 +27,9 @@ pub const PIN_TOML_NAME: &str = "rust-toolchain.toml";
 /// The rustup-native plain-channel pin file.
 pub const PIN_FILE_NAME: &str = "rust-toolchain";
 /// Bound for a pin file.
-const MAX_PIN_BYTES: u64 = 4096;
+const MAX_PIN_BYTES: u64 = 8192;
 /// Bound for captured rustup diagnostics on failure.
-const MAX_RUSTUP_ERROR_BYTES: usize = 4096;
+const MAX_RUSTUP_ERROR_BYTES: usize = 8192;
 pub(crate) const QUALITY_TOOLS: [&str; 4] =
     ["cargo-fmt", "rustfmt", "cargo-clippy", "clippy-driver"];
 

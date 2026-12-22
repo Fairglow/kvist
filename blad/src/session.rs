@@ -15,7 +15,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
 use serde::Deserialize;
 use serde_json::Value;
 
-const MAX_ARTIFACT: usize = 16 * 1024 * 1024;
+const MAX_ARTIFACT: usize = 32 * 1024 * 1024;
 const READ_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK)

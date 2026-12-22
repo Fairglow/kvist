@@ -12,8 +12,8 @@ use crate::{Error, Result};
 
 use super::{identifier, invalid};
 
-const MAX_RECORD_BYTES: usize = 64 * 1024;
-const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 128 * 1024;
+const MAX_JOURNAL_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_POLL_RECORDS: usize = 256;
 
 /// One validated version-one diagnostic event, not an executable checkpoint.

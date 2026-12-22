@@ -10,7 +10,7 @@ use crate::error::{KvistError, Result};
 use crate::language_vendoring::{VendoringReport, lockfile_digest};
 
 pub(crate) const MOUNT: &str = "/workspace/go-modules";
-const INPUT_LIMIT: usize = 1024 * 1024;
+const INPUT_LIMIT: usize = 2 * 1024 * 1024;
 
 fn error(project: &Path, reason: impl Into<String>) -> KvistError {
     KvistError::VendoringUnavailable {

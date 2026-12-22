@@ -5,19 +5,20 @@ use std::os::unix::fs::MetadataExt;
 
 use super::*;
 
-// Bounds for one quality candidate. A candidate holds the union of
-// every fixer root, so a project-wide fix stages *all* members'
-// `src/` and `tests/` at once: Kvist's own tree is ~13 MiB across 579
-// files, so the old 1 MiB file / 8 MiB total / 4096 entry bounds made
-// `kvist verify --fix` fail closed on Kvist itself (staging errored,
-// the fix was reported as a no-op, and the lint stage was reported red
-// with the pre-fix diagnostics). The caps are still a DoS bound
-// against pathological staging (for example a `target/` tree ever
-// reaching the candidate), but they must stay comfortably above a
-// whole workspace, not a single component.
-const FILE_LIMIT: u64 = 16 * 1024 * 1024;
-const TOTAL_LIMIT: usize = 128 * 1024 * 1024;
-const ENTRY_LIMIT: usize = 32768;
+// Sanity bounds for one quality candidate. A candidate holds the
+// union of every fixer root, so a project-wide fix stages *all*
+// members' `src/` and `tests/` at once: Kvist's own tree is ~13 MiB
+// across 579 files, and the old 1 MiB file / 8 MiB total / 4096
+// entry bounds made `kvist verify --fix` fail closed on Kvist itself
+// (staging errored, the fix was reported as a no-op, and the lint
+// stage was reported red with the pre-fix diagnostics). These are
+// only a sanity check against pathological staging (for example a
+// `target/` tree ever reaching the candidate): keep them far above
+// any whole workspace so a large project is never unmanageable
+// because of one of these.
+const FILE_LIMIT: u64 = 32 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 256 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 65_536;
 const CANDIDATE: &str = galla::protocol::CARGO_QUALITY_CANDIDATE;
 const GOFMT: &str = "gofmt";
 const GOFMT_ROOT: &str = "/workspace/scratch/quality";

@@ -12,7 +12,7 @@ use crate::artifacts::TODO_QUEUE_VERSION;
 
 const MAX_TASK_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 120;
-const MAX_DETAIL_CHARS: usize = 4096;
+const MAX_DETAIL_CHARS: usize = 8192;
 const SHA256_PREFIX: &str = "sha256:";
 const SHA256_HEX_LENGTH: usize = 64;
 

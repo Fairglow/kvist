@@ -68,7 +68,7 @@ impl std::fmt::Display for VendorReport {
 }
 
 /// Maximum bytes of a captured package-manager diagnostic retained in an error.
-const MAX_VENDOR_ERROR_BYTES: usize = 4096;
+const MAX_VENDOR_ERROR_BYTES: usize = 8192;
 
 /// Options controlling a vendoring pass.
 #[derive(Debug, Clone, Default)]

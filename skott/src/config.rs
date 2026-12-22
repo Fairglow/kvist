@@ -11,7 +11,7 @@ use crate::error::{Error, Result, io_error};
 use crate::toolchain::{ProfileSetting, ToolProfile};
 
 /// Maximum encoded size of a configuration file.
-pub const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+pub const MAX_CONFIG_BYTES: u64 = 128 * 1024;
 /// The only accepted configuration schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 

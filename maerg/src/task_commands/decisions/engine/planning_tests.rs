@@ -233,18 +233,20 @@ fn large_realistic_queue_can_stage_and_apply_without_exceeding_input_bounds() {
     let fixture = Fixture::new();
     let path = fixture.component().join("TODOS.yaml");
     let mut before = fixture.input().queue;
-    for index in 0..96 {
+    for index in 0..100 {
         let mut task = before.tasks[0].clone();
         task.id = format!("historical-{index}-write-tests");
         task.status = TaskStatus::Completed;
         task.blocked_reason = None;
         task.timestamps.completed_at = Some(task.timestamps.updated_at.clone());
-        task.context = "Prior fixture details. ".repeat(120).trim_end().to_owned();
-        task.expected_outcome = "Prior outcome details. ".repeat(70).trim_end().to_owned();
+        task.context = "Prior fixture details. ".repeat(240).trim_end().to_owned();
+        task.expected_outcome = "Prior outcome details. ".repeat(140).trim_end().to_owned();
         before.tasks.push(task);
     }
     let text = serialize(&before).unwrap();
-    assert!(text.len() > 400 * 1024);
+    // The queue itself must stay readable (within MAX_FILE); the staged
+    // plan embeds the queue and its outputs, so it may exceed it.
+    assert!(text.len() > 800 * 1024 && text.len() <= MAX_FILE as usize);
     fs::write(&path, text).unwrap();
     let staged = stage(&fixture, draft("REQUIREMENTS.md#Functional-requirements")).unwrap();
     let id = staged.plan_id.as_deref().unwrap();

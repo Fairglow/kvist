@@ -4807,14 +4807,18 @@ pub fn commit_accepted(project_dir: &Path, acceptance_id: &str, is_json: bool) -
 
 const ATTEMPT_SCHEMA_VERSION: u32 = 1;
 // Bounded headroom for retained history written with inline verifier output.
-pub(crate) const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 8 * 1_048_576;
-const MAX_ATTEMPT_INVENTORY_BYTES: u64 = 32 * 1_048_576;
-const MAX_ATTEMPT_EVENTS: usize = 1_024;
+pub(crate) const MAX_ATTEMPT_JOURNAL_BYTES: u64 = 16 * 1_048_576;
+const MAX_ATTEMPT_INVENTORY_BYTES: u64 = 64 * 1_048_576;
+const MAX_ATTEMPT_EVENTS: usize = 2_048;
 const MAX_TASK_LOCK_BYTES: u64 = 1_024;
-const MAX_SCOPE_DEPTH: usize = 64;
-pub(crate) const MAX_SCOPE_ENTRIES: usize = 4_096;
-const MAX_SCOPE_FILE_BYTES: u64 = 1_048_576;
-const MAX_SCOPE_TOTAL_BYTES: u64 = 8 * 1_048_576;
+const MAX_SCOPE_DEPTH: usize = 128;
+// Write-scope sanity bounds: a task may legitimately touch a large
+// component (thousands of files, multi-megabyte sources), so these
+// must stay far above ordinary work and only stop pathological
+// scopes. (The task lock is a small fixed record, not a scale cap.)
+pub(crate) const MAX_SCOPE_ENTRIES: usize = 8_192;
+const MAX_SCOPE_FILE_BYTES: u64 = 2 * 1_048_576;
+const MAX_SCOPE_TOTAL_BYTES: u64 = 16 * 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PreparedAttempt {
@@ -9116,7 +9120,7 @@ pub fn replay_task_session(session_file: &Path, max_turns: Option<usize>) -> Res
 const EXECUTION_APPROVAL_VERSION: u32 = 1;
 const APPROVAL_STATE_DIRECTORY: &str = "approval-v1";
 const APPROVAL_SECRET_FILE: &str = "approval-secret";
-const MAX_VERIFICATION_EVIDENCE_BYTES: usize = 65_536;
+const MAX_VERIFICATION_EVIDENCE_BYTES: usize = 131_072;
 
 fn evidence_redactions(config: &crate::config::ProjectConfig) -> Vec<String> {
     let mut values = config.agent.architect.redaction_values.clone();

@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 /// Maximum stored review report size in bytes. Larger reports are rejected so
 /// that evidence stays bounded and inspectable.
-const MAX_REPORT_BYTES: usize = 64 * 1024;
+const MAX_REPORT_BYTES: usize = 128 * 1024;
 
 /// Governed directory (relative to the project root) that holds review
 /// evidence.

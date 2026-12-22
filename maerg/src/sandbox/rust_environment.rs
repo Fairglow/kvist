@@ -158,14 +158,15 @@ fn track_tree(
 ) -> Result<()> {
     check_budget(config, started)?;
     *path_bytes += path.as_os_str().len();
-    if tracked.len() >= 100_000 || *path_bytes > 32 << 20 || depth > 128 {
+    if tracked.len() >= 200_000 || *path_bytes > 64 << 20 || depth > 256 {
         return Err(failure(
             config,
             format!(
-                "installed Rust inventory at `{}` exceeds its bounds: entries={} (limit 100000), path bytes={} (limit 33554432), depth={} (limit 128); narrow host material",
+                "installed Rust inventory at `{}` exceeds its bounds: entries={} (limit 200000), path bytes={} (limit {}), depth={} (limit 256); narrow host material",
                 path.display(),
                 tracked.len(),
                 *path_bytes,
+                64 << 20,
                 depth
             ),
         ));
@@ -377,17 +378,17 @@ impl RustEnvironment {
             tracked.push((root.clone(), fingerprint(&metadata)));
             let manifest = root.join("lib/rustlib/multirust-channel-manifest.toml");
             let metadata = inspect(config, &manifest)?;
-            if !metadata.is_file() || metadata.len() > 256 << 20 {
+            if !metadata.is_file() || metadata.len() > 512 << 20 {
                 return Err(failure(
                     config,
-                    "installed Rust requires a regular rustup target/component manifest no larger than 256 MiB",
+                    "installed Rust requires a regular rustup target/component manifest no larger than 512 MiB",
                 ));
             }
             let mut hash = Sha256::new();
             for tool in ["cargo", "rustc", "rustdoc"] {
                 let path = root.join("bin").join(tool);
                 let metadata = inspect(config, &path)?;
-                if !metadata.is_file() || !is_executable(&metadata) || metadata.len() > 256 << 20 {
+                if !metadata.is_file() || !is_executable(&metadata) || metadata.len() > 512 << 20 {
                     return Err(failure(
                         config,
                         "installed Rust requires bounded regular compiler/Cargo/doc executables",
@@ -415,8 +416,8 @@ impl RustEnvironment {
                         break;
                     }
                     size += count as u64;
-                    if size > 256 << 20 {
-                        return Err(failure(config, "Rust executable exceeds 256 MiB"));
+                    if size > 512 << 20 {
+                        return Err(failure(config, "Rust executable exceeds 512 MiB"));
                     }
                     hash.update(&buffer[..count]);
                 }
@@ -516,17 +517,17 @@ impl RustEnvironment {
                             "local Rust metadata must be a regular non-link file",
                         ));
                     }
-                    if inspect(config, &path)?.len() > 1 << 20 {
-                        return Err(failure(config, "local Rust metadata exceeds 1 MiB"));
+                    if inspect(config, &path)?.len() > 1 << 21 {
+                        return Err(failure(config, "local Rust metadata exceeds 2 MiB"));
                     }
                     let mut bytes = Vec::new();
                     File::open(&path)
-                        .and_then(|file| file.take((1 << 20) + 1).read_to_end(&mut bytes))
+                        .and_then(|file| file.take((1 << 21) + 1).read_to_end(&mut bytes))
                         .map_err(|e| {
                             sandbox_error(config, "read bounded local Rust metadata", e)
                         })?;
-                    if bytes.len() > 1 << 20 {
-                        return Err(failure(config, "local Rust metadata grew beyond 1 MiB"));
+                    if bytes.len() > 1 << 21 {
+                        return Err(failure(config, "local Rust metadata grew beyond 2 MiB"));
                     }
                     let canonical_path = path.canonicalize().map_err(|e| {
                         sandbox_error(config, "canonicalize local Rust metadata", e)

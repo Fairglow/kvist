@@ -26,7 +26,7 @@ use super::{
 
 // JSON can represent one content byte as a six-byte escape.
 const MAX_STAGED_INTENT_BYTES: usize = 6 * MAX_CONTENT_BYTES + 64 * 1024;
-const MAX_ACK_BYTES: usize = 16 * 1024;
+const MAX_ACK_BYTES: usize = 32 * 1024;
 const INTENT_IDENTITY_LEN: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -904,18 +904,21 @@ mod tests {
         let root = component();
         let path = root.path().join("tests/a.txt");
         fs::write(&path, "alpha\n").unwrap();
-        let mut calls = (0..33)
+        let mut calls = (0..65)
             .map(|index| raw_edit(&format!("edit-{index}"), "tests/a.txt", "alpha", "alpha"))
             .collect::<Vec<_>>();
         calls.insert(1, raw_write("independent", "tests/b.txt", "independent\n"));
         let plan = super::super::authorize_intents(root.path(), &calls, &BrokerPolicy::default());
         assert_eq!(plan.effects.len(), 1);
         assert_eq!(plan.effects[0].call_id, "independent");
-        assert_eq!(plan.dropped.len(), 33);
+        assert_eq!(plan.dropped.len(), 65);
         assert!(
             plan.dropped
                 .iter()
-                .all(|drop| drop.reason.contains("32-edit batch bound"))
+                .all(|drop| drop.reason.contains(&format!(
+                    "{}-edit batch bound",
+                    super::super::MAX_EDITS_PER_FILE
+                )))
         );
         assert_eq!(fs::read_to_string(path).unwrap(), "alpha\n");
     }

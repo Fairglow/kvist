@@ -17,8 +17,10 @@ pub const REQUIREMENTS_VERSION: u32 = 1;
 pub const CONTRACT_VERSION: u32 = 1;
 /// Current document version for `DESIGN.md`.
 pub const DESIGN_VERSION: u32 = 1;
-/// Maximum supported size of an intent document read from disk.
-pub const MAX_COMPONENT_DOCUMENT_BYTES: u64 = 1024 * 1024;
+/// Maximum supported size of an intent document read from disk. A
+/// sanity bound only: real intent documents are tens of KiB, but a
+/// large component's requirements should never be unreadable.
+pub const MAX_COMPONENT_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Deterministic template for component requirements.
 pub const COMPONENT_REQUIREMENTS_TEMPLATE: &str = r#"<!-- kvist-requirements-version: 1 -->

@@ -34,17 +34,21 @@ pub struct VendorLimits {
 
 impl Default for VendorLimits {
     fn default() -> Self {
+        // Sanity bounds only: far above any real vendored tree, so a
+        // large dependency graph is never unmanageable because of one
+        // of these. Projects may still tighten them in
+        // `.kvist/vendor.toml`.
         Self {
-            max_packages: 100_000,
-            max_sources: 1024,
-            max_entries: 100_000,
-            max_total_bytes: 1024 * 1024 * 1024,
-            max_file_bytes: 256 * 1024 * 1024,
-            max_path_bytes: 32 * 1024 * 1024,
-            max_depth: 64,
-            max_lockfile_bytes: 16 * 1024 * 1024,
-            max_metadata_bytes: 16 * 1024 * 1024,
-            max_output_bytes: 1024 * 1024,
+            max_packages: 200_000,
+            max_sources: 2048,
+            max_entries: 200_000,
+            max_total_bytes: 2 * 1024 * 1024 * 1024,
+            max_file_bytes: 512 * 1024 * 1024,
+            max_path_bytes: 64 * 1024 * 1024,
+            max_depth: 128,
+            max_lockfile_bytes: 32 * 1024 * 1024,
+            max_metadata_bytes: 32 * 1024 * 1024,
+            max_output_bytes: 2 * 1024 * 1024,
             timeout_secs: 900,
         }
     }

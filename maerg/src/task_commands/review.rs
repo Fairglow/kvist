@@ -7,7 +7,7 @@ use hmac::{KeyInit, Mac};
 use subtle::ConstantTimeEq;
 
 const LOCAL: [&str; 3] = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"];
-const MAX_REPORT_BYTES: usize = 64 * 1024;
+const MAX_REPORT_BYTES: usize = 128 * 1024;
 
 #[derive(Serialize)]
 struct TaskProjection<'a> {

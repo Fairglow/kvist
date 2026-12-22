@@ -23,12 +23,12 @@ pub const HELPER_ARGUMENT: &str = "--internal-session-relay";
 /// private network namespace.
 pub const PORT: u16 = 27453;
 /// Maximum accepted inference request body size.
-pub const REQUEST_LIMIT: usize = 4 * 1024 * 1024;
+pub const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 /// Maximum accepted inference reply size across one exchange.
-pub const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
+pub const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
 /// Maximum relayed inference exchanges before the relay stops.
-pub const MAX_EXCHANGES: usize = 64;
-const HEADER_LIMIT: usize = 8192;
+pub const MAX_EXCHANGES: usize = 128;
+const HEADER_LIMIT: usize = 16384;
 const CHUNK: usize = 8192;
 
 /// Check the descriptor is connected to a Unix peer, not a network socket.

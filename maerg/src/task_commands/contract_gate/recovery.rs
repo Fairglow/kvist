@@ -2,7 +2,7 @@ use super::*;
 use crate::file_io::write_new_bytes_atomically;
 
 const REASON_LIMIT: usize = 512;
-const RECEIPT_LIMIT: u64 = 4096;
+const RECEIPT_LIMIT: u64 = 8192;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

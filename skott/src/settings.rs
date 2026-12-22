@@ -36,7 +36,7 @@ pub const SETTINGS_FILE: &str = "settings.toml";
 
 /// The byte ceiling for the settings file, mirroring the configuration file's
 /// bound: the store is user-owned text and stays small.
-pub const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+pub const MAX_SETTINGS_BYTES: u64 = 128 * 1024;
 
 /// The retained per-user settings. Unknown fields are rejected on load so a
 /// typo in the file is caught rather than silently ignored, but every field

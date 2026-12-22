@@ -32,7 +32,7 @@ const PROTOCOL_ID: &str = "kvist-sandbox-request-v1";
 /// The single supported protocol version.
 const PROTOCOL_VERSION: u32 = 1;
 /// The maximum encoded request size before parsing.
-const MAX_REQUEST_BYTES: usize = 1 << 20;
+const MAX_REQUEST_BYTES: usize = 1 << 21;
 const MAX_PREFLIGHT_TIME: Duration = Duration::from_secs(120);
 
 /// Reasonable, well-bounded execution limits for one tool call.

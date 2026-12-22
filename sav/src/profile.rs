@@ -12,10 +12,10 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
 use crate::{Error, Result, split_raw_command};
 
 /// Maximum encoded size of the standalone profile configuration.
-pub const MAX_PROFILE_CONFIG_BYTES: u64 = 64 * 1024;
+pub const MAX_PROFILE_CONFIG_BYTES: u64 = 128 * 1024;
 const MAX_PROFILES: usize = 128;
 const MAX_PROFILE_NAME_BYTES: usize = 128;
-const MAX_PROFILE_COMMAND_BYTES: usize = 16 * 1024;
+const MAX_PROFILE_COMMAND_BYTES: usize = 32 * 1024;
 
 /// A reusable provider command independent of application-specific roles.
 #[derive(Debug, Clone, PartialEq, Eq)]

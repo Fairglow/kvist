@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 /// Maximum bytes read from one lock file; larger files are treated as
 /// malformed and reported as stale.
-const MAX_LOCK_BYTES: u64 = 4096;
+const MAX_LOCK_BYTES: u64 = 8192;
 
 /// One parsed task-lock record.
 #[derive(Debug, Clone, PartialEq, Eq)]

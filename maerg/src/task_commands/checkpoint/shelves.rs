@@ -33,7 +33,7 @@ pub(in crate::task_commands) use replay::publishing_contract_suite;
 const RECEIPT: &str = "receipt.json";
 const LOCK_REASON: &str = "Kvist detached task shelf";
 const VERSION: u32 = 1;
-const MAX_RECEIPT_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_RECEIPT_BYTES: u64 = 4 * 1024 * 1024;
 const GIT_MARKER_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

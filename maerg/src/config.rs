@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::{KvistError, Result, artifacts::CONFIGURATION_VERSION, filesystem::is_link_like};
 
 /// Maximum supported size of `kvist.toml`.
-pub const MAX_CONFIGURATION_BYTES: u64 = 64 * 1024;
+pub const MAX_CONFIGURATION_BYTES: u64 = 128 * 1024;
 /// Runner-compatible bounds for `[sandbox].environment_allowlist`. These are
 /// deliberately kept with configuration parsing so an invalid environment name
 /// never reaches request construction.
@@ -38,23 +38,24 @@ pub struct DiscoveryLimits {
 impl Default for DiscoveryLimits {
     fn default() -> Self {
         Self {
-            max_depth: 64,
-            max_directories: 10_000,
-            max_components: 10_000,
-            max_entries_per_directory: 10_000,
-            max_relative_path_bytes: 4_096,
+            max_depth: 128,
+            max_directories: 20_000,
+            max_components: 20_000,
+            max_entries_per_directory: 20_000,
+            max_relative_path_bytes: 8_192,
         }
     }
 }
 
 /// Largest accepted discovery limits. These prevent configuration from
-/// disabling resource bounds.
+/// disabling resource bounds, but must stay far above any real
+/// project tree so a large project is discoverable.
 pub const MAX_DISCOVERY_LIMITS: DiscoveryLimits = DiscoveryLimits {
-    max_depth: 256,
-    max_directories: 100_000,
-    max_components: 100_000,
-    max_entries_per_directory: 100_000,
-    max_relative_path_bytes: 32_768,
+    max_depth: 512,
+    max_directories: 200_000,
+    max_components: 200_000,
+    max_entries_per_directory: 200_000,
+    max_relative_path_bytes: 65_536,
 };
 
 /// An agent role (e.g., "architect", "developer", "security-reviewer").
@@ -312,7 +313,7 @@ impl RoleConfig {
 pub const DEFAULT_REVIEW_TIMEOUT_SECONDS: u64 = 2 * 60 * 60;
 pub const MAX_AGENT_TIMEOUT_SECONDS: u64 = 30 * 24 * 60 * 60;
 pub const DEFAULT_AGENT_MAX_OUTPUT_BYTES: usize = MAX_AGENT_OUTPUT_BYTES;
-pub const MAX_AGENT_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_AGENT_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 
 /// The resolved agent configuration input, retained for execution approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -548,7 +549,7 @@ impl Default for AgentConfig {
             discovery: AgentDiscoveryConfig::default(),
             source: AgentConfigSource {
                 identity: "built-in:agent-default-v1".to_owned(),
-                digest: sha256(DEFAULT_GLOBAL_CONFIG_TEMPLATE.as_bytes()),
+                digest: sha256(default_global_config_template().as_bytes()),
             },
         }
     }
@@ -731,20 +732,20 @@ pub struct AcquisitionCacheBounds {
 }
 
 /// Default cache file count. Reconciled with the protocol promotion-manifest
-/// maximum of 4096 entries, which bounds how many files a generation may hold.
-pub const DEFAULT_ACQUISITION_MAX_FILES: u64 = 4096;
-/// Default per-file size bound (256 MiB).
-pub const DEFAULT_ACQUISITION_MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
-/// Default aggregate cache size bound (2 GiB).
-pub const DEFAULT_ACQUISITION_MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// maximum of 8192 entries, which bounds how many files a generation may hold.
+pub const DEFAULT_ACQUISITION_MAX_FILES: u64 = 8192;
+/// Default per-file size bound (512 MiB).
+pub const DEFAULT_ACQUISITION_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Default aggregate cache size bound (4 GiB).
+pub const DEFAULT_ACQUISITION_MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Runner safe maxima the configured bounds must never exceed. `max_cache_files`
-/// is bounded by the protocol promotion-manifest maximum (4096 entries), so a
+/// is bounded by the protocol promotion-manifest maximum (8192 entries), so a
 /// configured file count can never exceed the number of manifest entries the
 /// runner admits; the byte bounds mirror the runner's `MAX_*` resource ceilings.
-const RUNNER_MAX_FILES: u64 = 4096;
-const RUNNER_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const RUNNER_MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+const RUNNER_MAX_FILES: u64 = 8192;
+const RUNNER_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const RUNNER_MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 
 impl Default for AcquisitionCacheBounds {
     fn default() -> Self {
@@ -1560,34 +1561,31 @@ pub fn global_system_config_path() -> Option<PathBuf> {
     Some(PathBuf::from("/etc/kvist/config.toml"))
 }
 
-const DEFAULT_GLOBAL_CONFIG_TEMPLATE: &str = r#"# Kvist Global User Configuration
-
-[agent.providers.claude]
-type = "claude"
-command_template = "claude --non-interactive --dangerously-skip-permissions --message '{prompt}' {context_files}"
-
-[agent.providers.gemini]
-type = "gemini-cli"
-command_template = "gemini-cli --prompt '{prompt}' --files {context_files}"
-
-[agent.profiles.claude-default]
-provider = "claude"
-
-[agent.profiles.gemini-default]
-provider = "gemini"
-
-[agent.roles.architect]
-profile = "claude-default"
-max_output_bytes = 16777216
-
-[agent.roles.developer]
-profile = "gemini-default"
-max_output_bytes = 16777216
-
-[agent.roles.security-reviewer]
-profile = "claude-default"
-max_output_bytes = 16777216
-"#;
+fn default_global_config_template() -> String {
+    format!(
+        "# Kvist Global User Configuration\n\n\
+        [agent.providers.claude]\n\
+        type = \"claude\"\n\
+        command_template = \"claude --non-interactive --dangerously-skip-permissions --message '{{prompt}}' {{context_files}}\"\n\n\
+        [agent.providers.gemini]\n\
+        type = \"gemini-cli\"\n\
+        command_template = \"gemini-cli --prompt '{{prompt}}' --files {{context_files}}\"\n\n\
+        [agent.profiles.claude-default]\n\
+        provider = \"claude\"\n\n\
+        [agent.profiles.gemini-default]\n\
+        provider = \"gemini\"\n\n\
+        [agent.roles.architect]\n\
+        profile = \"claude-default\"\n\
+        max_output_bytes = {}\n\n\
+        [agent.roles.developer]\n\
+        profile = \"gemini-default\"\n\
+        max_output_bytes = {}\n\n\
+        [agent.roles.security-reviewer]\n\
+        profile = \"claude-default\"\n\
+        max_output_bytes = {}\n",
+        MAX_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES,
+    )
+}
 
 fn toml_table_from_str(path: &Path, contents: &str) -> Result<toml::map::Map<String, toml::Value>> {
     let value: toml::Value =
@@ -1789,10 +1787,11 @@ fn load_agent_config(
     }
 
     // The built-in default is a source identity, not an implicit filesystem write.
-    let parsed_table = toml_table_from_str(Path::new("default"), DEFAULT_GLOBAL_CONFIG_TEMPLATE)?;
+    let template = default_global_config_template();
+    let parsed_table = toml_table_from_str(Path::new("default"), &template)?;
     parse_agent_config_from_table(
         Path::new("default"),
-        DEFAULT_GLOBAL_CONFIG_TEMPLATE,
+        &template,
         Path::new("built-in:agent-default-v1"),
         &parsed_table,
     )
@@ -2826,7 +2825,7 @@ mod tests {
     fn runtime_budget_defaults_match_generated_configuration() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
-        std::fs::write(&path, DEFAULT_GLOBAL_CONFIG_TEMPLATE).unwrap();
+        std::fs::write(&path, default_global_config_template()).unwrap();
         let generated = load_agent_file(&path).unwrap();
         for role in [Role::Architect, Role::Developer, Role::SecurityReviewer] {
             for profile in [
@@ -2834,7 +2833,7 @@ mod tests {
                 generated.role(role).clone(),
             ] {
                 assert_eq!(profile.timeout_seconds, None);
-                assert_eq!(profile.max_output_bytes, 16 * 1024 * 1024);
+                assert_eq!(profile.max_output_bytes, MAX_AGENT_OUTPUT_BYTES);
             }
         }
     }
@@ -2843,7 +2842,7 @@ mod tests {
     fn runtime_budget_output_boundary_and_explicit_small_caps_are_preserved() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.toml");
-        for bytes in [1, 65_536, 16 * 1024 * 1024] {
+        for bytes in [1, 65_536, MAX_AGENT_OUTPUT_BYTES] {
             std::fs::write(
                 &path,
                 format!(
@@ -2855,7 +2854,7 @@ mod tests {
             assert_eq!(config.architect.timeout_seconds, Some(17));
             assert_eq!(config.architect.max_output_bytes, bytes);
         }
-        for bytes in [0, 16 * 1024 * 1024 + 1] {
+        for bytes in [0, MAX_AGENT_OUTPUT_BYTES + 1] {
             std::fs::write(
                 &path,
                 format!("[agent.roles.architect]\nmax_output_bytes = {bytes}\n"),

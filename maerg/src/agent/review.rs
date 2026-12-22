@@ -11,7 +11,7 @@ mod decision;
 mod evidence;
 pub(crate) use evidence::{EvidenceRequest, REQUESTS_PER_ROUND, ROUNDS, ReviewEvidence};
 
-const MAX_REPORT_BYTES: usize = 65_536;
+const MAX_REPORT_BYTES: usize = 131_072;
 
 struct ReviewBrief {
     frame: String,
@@ -1522,23 +1522,27 @@ mod tests {
             decision: None,
             evidence_requests: Vec::new(),
         };
-        let boundary = "\u{03bb}".repeat(32768);
+        // λ is two UTF-8 bytes, so this is exactly the byte bound.
+        let boundary = "\u{03bb}".repeat(MAX_REPORT_BYTES / 2);
         let actual = redact_bounded_report(report(boundary.clone()), &[], phase).unwrap();
         assert_eq!(actual.report, boundary);
         assert!(actual.decision_required);
         let error = redact_bounded_report(report(format!("{boundary}x")), &[], phase).unwrap_err();
         assert!(
-            error
-                .to_string()
-                .contains("65537 UTF-8 bytes, exceeding the 65536-byte evidence limit"),
+            error.to_string().contains(&format!(
+                "{} UTF-8 bytes, exceeding the {}-byte evidence limit",
+                MAX_REPORT_BYTES + 1,
+                MAX_REPORT_BYTES
+            )),
             "{error}"
         );
-        let near_boundary = format!("{}x", "\u{03bb}".repeat(32767));
+        let near_boundary = format!("{}x", "\u{03bb}".repeat(MAX_REPORT_BYTES / 2 - 1));
         let error = redact_bounded_report(report(near_boundary), &["x".into()], phase).unwrap_err();
         assert!(
-            error
-                .to_string()
-                .contains("65544 UTF-8 bytes after redaction"),
+            error.to_string().contains(&format!(
+                "{} UTF-8 bytes after redaction",
+                MAX_REPORT_BYTES + 8
+            )),
             "{error}"
         );
         let error = redact_bounded_report(report(" \n".into()), &[], phase).unwrap_err();

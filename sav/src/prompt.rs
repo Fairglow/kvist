@@ -10,7 +10,7 @@ use std::{
 use crate::{Error, Result, split_raw_command};
 
 /// Maximum prompt size accepted from every source.
-pub const MAX_PROMPT_BYTES: u64 = 1024 * 1024;
+pub const MAX_PROMPT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Resolves operator-authored text from a value, private editor buffer, or
 /// standard input. Existing paths are not consumed as instructions.

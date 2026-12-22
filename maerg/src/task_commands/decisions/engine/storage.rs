@@ -2,7 +2,7 @@ use super::*;
 use crate::file_io::{publish_preserving_access, stage_replacement_access};
 use std::fs::{File, Metadata};
 
-pub(super) const MAX_TRANSACTION_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_TRANSACTION_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_PLAN_BYTES: usize = MAX_TRANSACTION_BYTES as usize - 16 * 1024;
 
 struct Parent {

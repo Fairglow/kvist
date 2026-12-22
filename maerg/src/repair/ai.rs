@@ -14,10 +14,10 @@ use super::{Operation, RepairOptions, failure, operation, queue, storage, storag
 use crate::agent::review::{EvidenceRequest, REQUESTS_PER_ROUND, ROUNDS, ReviewEvidence};
 use crate::{Result, component_documents::DocumentKind, file_io, markdown_structure, task_queue};
 
-const MAX_TARGET_BYTES: usize = 64 * 1024;
-const MAX_CONTEXT_BYTES: usize = 256 * 1024;
-const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-const MAX_TARGETS: usize = 8;
+const MAX_TARGET_BYTES: usize = 128 * 1024;
+const MAX_CONTEXT_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_TARGETS: usize = 16;
 const OUTPUT_TOKENS: u32 = 8192;
 const REVIEW_REASON: &str = "AI-proposed replacement requires human review; no recovered intent or independent evidence is certified";
 

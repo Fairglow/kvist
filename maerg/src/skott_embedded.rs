@@ -173,7 +173,7 @@ pub struct SkottEventLog {
 }
 
 /// The maximum retained detailed-view lines; older lines are dropped.
-const MAX_LOG_LINES: usize = 2000;
+const MAX_LOG_LINES: usize = 4000;
 
 impl SkottEventLog {
     /// Appends one event line, keeping the log bounded.

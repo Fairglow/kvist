@@ -505,9 +505,9 @@ fn authenticated_inventory_ledger_can_exceed_source_file_bound() {
         directory.push("p".repeat(240));
     }
     fs::create_dir_all(&directory).unwrap();
-    for index in 0..500 {
+    for index in 0..5000 {
         fs::write(
-            directory.join(format!("{index:04}-{}", "f".repeat(220))),
+            directory.join(format!("{index:05}-{}", "f".repeat(220))),
             "x",
         )
         .unwrap();

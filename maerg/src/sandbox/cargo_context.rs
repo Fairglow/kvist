@@ -26,6 +26,20 @@ pub(super) struct CargoContext {
     metadata: BTreeSet<PathBuf>,
 }
 
+/// Sanity bounds for one Cargo projection. These exist to stop
+/// pathological inputs (a `target/` tree ever reaching the projection,
+/// a pathological member glob), not to cap ordinary projects: a
+/// workspace with thousands of crates or tracked inputs must still
+/// project. Keep them far above any real workspace — doubling them
+/// is always preferable to a project being unmanageable because of
+/// one of these.
+const MAX_CRATES: usize = 256;
+const MAX_TRACKED_ENTRIES: usize = 200_000;
+const MAX_PATH_BYTES: usize = 64 << 20;
+const MAX_PROJECTION_DEPTH: usize = 256;
+const MAX_MOUNTS: usize = 512;
+const MAX_WORKSPACE_EXPANSION_ENTRIES: usize = 200_000;
+
 fn failure(config: &SandboxConfig, reason: impl Into<String>) -> KvistError {
     KvistError::SandboxUnavailable {
         runner: config.runner.clone(),
@@ -103,7 +117,7 @@ pub(super) fn has_local_dependencies(
 }
 
 fn read_metadata(config: &SandboxConfig, path: &Path, expected: Fingerprint) -> Result<Vec<u8>> {
-    read_metadata_bounded(config, path, expected, 1 << 20)
+    read_metadata_bounded(config, path, expected, 1 << 21)
 }
 
 pub(super) fn require_lockfile_identity(
@@ -377,10 +391,12 @@ fn members(
                     })?;
                     check_budget(config, started)?;
                     entries += 1;
-                    if entries > 100_000 {
+                    if entries > MAX_WORKSPACE_EXPANSION_ENTRIES {
                         return Err(failure(
                             config,
-                            "Cargo workspace expansion exceeds 100000 entries",
+                            format!(
+                                "Cargo workspace expansion exceeds {MAX_WORKSPACE_EXPANSION_ENTRIES} entries"
+                            ),
                         ));
                     }
                     let name = entry.file_name();
@@ -400,10 +416,10 @@ fn members(
                     if kind.is_dir() && !name.starts_with('.') {
                         next.push(local_root(config, project, &root, name)?);
                     }
-                    if next.len() > 128 {
+                    if next.len() > MAX_CRATES {
                         return Err(failure(
                             config,
-                            "Cargo workspace expansion exceeds 128 roots",
+                            format!("Cargo workspace expansion exceeds {MAX_CRATES} roots"),
                         ));
                     }
                 }
@@ -448,15 +464,21 @@ fn track(
 ) -> Result<Vec<PathBuf>> {
     check_budget(config, bounds.started)?;
     bounds.path_bytes += path.as_os_str().len();
-    if depth > 128 || tracked.len() >= 100_000 || bounds.path_bytes > 32 << 20 {
+    if depth > MAX_PROJECTION_DEPTH
+        || tracked.len() >= MAX_TRACKED_ENTRIES
+        || bounds.path_bytes > MAX_PATH_BYTES
+    {
         return Err(path_failure(
             config,
             path,
             format!(
-                "source context exceeds its bounds: entries={} (limit 100000), path bytes={} (limit 33554432), depth={} (limit 128); narrow selected source material",
+                "source context exceeds its bounds: entries={} (limit {}), path bytes={} (limit {}), depth={} (limit {}); narrow selected source material",
                 tracked.len(),
+                MAX_TRACKED_ENTRIES,
                 bounds.path_bytes,
-                depth
+                MAX_PATH_BYTES,
+                depth,
+                MAX_PROJECTION_DEPTH,
             ),
         ));
     }
@@ -495,12 +517,12 @@ fn track(
             selected.extend(resources);
         }
         if !complete {
-            if selected.len() > 256 {
+            if selected.len() > MAX_MOUNTS {
                 return Err(path_failure(
                     config,
                     path,
                     format!(
-                        "filtered Cargo context requires {} mounts (limit 256); narrow selected source material",
+                        "filtered Cargo context requires {} mounts (limit {MAX_MOUNTS}); narrow selected source material",
                         selected.len()
                     ),
                 ));
@@ -610,8 +632,11 @@ fn prepare_with_policy(
         if roots.contains_key(&root) {
             continue;
         }
-        if roots.len() >= 128 {
-            return Err(failure(config, "Cargo build context exceeds 128 crates"));
+        if roots.len() >= MAX_CRATES {
+            return Err(failure(
+                config,
+                format!("Cargo build context exceeds {MAX_CRATES} crates"),
+            ));
         }
         let manifest_path = root.join("Cargo.toml");
         let expected = fingerprint(&inspect(config, &manifest_path)?);
@@ -707,10 +732,10 @@ fn prepare_with_policy(
                             && member != root
                         {
                             pending.insert(member);
-                            if pending.len() + roots.len() + 1 > 128 {
+                            if pending.len() + roots.len() + 1 > MAX_CRATES {
                                 return Err(failure(
                                     config,
-                                    "Cargo build context exceeds 128 crates",
+                                    format!("Cargo build context exceeds {MAX_CRATES} crates"),
                                 ));
                             }
                         }
@@ -722,8 +747,11 @@ fn prepare_with_policy(
             let dependency = local_root(config, &project, &root, &path)?;
             if dependency != root && !roots.contains_key(&dependency) {
                 pending.insert(dependency);
-                if pending.len() + roots.len() + 1 > 128 {
-                    return Err(failure(config, "Cargo build context exceeds 128 crates"));
+                if pending.len() + roots.len() + 1 > MAX_CRATES {
+                    return Err(failure(
+                        config,
+                        format!("Cargo build context exceeds {MAX_CRATES} crates"),
+                    ));
                 }
             }
         }
@@ -861,12 +889,12 @@ fn prepare_with_policy(
             0,
             !local_writable_root,
         )?);
-        if selected.len() > 256 {
+        if selected.len() > MAX_MOUNTS {
             return Err(path_failure(
                 config,
                 &path,
                 format!(
-                    "filtered Cargo context requires {} mounts (limit 256); narrow selected source material",
+                    "filtered Cargo context requires {} mounts (limit {MAX_MOUNTS}); narrow selected source material",
                     selected.len()
                 ),
             ));
@@ -992,14 +1020,21 @@ impl NativeSelection<'_> {
         })?;
         self.bounds.path_bytes += path.as_os_str().len();
         let depth = relative.components().count();
-        if depth > 128 || self.tracked.len() >= 100_000 || self.bounds.path_bytes > 32 << 20 {
+        if depth > MAX_PROJECTION_DEPTH
+            || self.tracked.len() >= MAX_TRACKED_ENTRIES
+            || self.bounds.path_bytes > MAX_PATH_BYTES
+        {
             return Err(path_failure(
                 self.config,
                 path,
                 format!(
-                    "Cargo snapshot exceeds bounds: entries={} (limit 100000), path bytes={} (limit 33554432), depth={depth} (limit 128)",
+                    "Cargo snapshot exceeds bounds: entries={} (limit {}), path bytes={} (limit {}), depth={} (limit {})",
                     self.tracked.len(),
+                    MAX_TRACKED_ENTRIES,
                     self.bounds.path_bytes,
+                    MAX_PATH_BYTES,
+                    depth,
+                    MAX_PROJECTION_DEPTH,
                 ),
             ));
         }
@@ -1085,11 +1120,11 @@ impl NativeSelection<'_> {
                 sandbox_path_error(self.config, "read Cargo auto target entry", &directory, e)
             })?;
             self.entries += 1;
-            if self.entries > 100_000 {
+            if self.entries > MAX_TRACKED_ENTRIES {
                 return Err(path_failure(
                     self.config,
                     &directory,
-                    "Cargo auto target discovery exceeds 100000 entries",
+                    format!("Cargo auto target discovery exceeds {MAX_TRACKED_ENTRIES} entries"),
                 ));
             }
             let path = entry.path();
@@ -1295,7 +1330,7 @@ fn stage_native_workspace(
             let limit = if relative == Path::new("Cargo.lock") {
                 limits.max_lockfile_bytes
             } else {
-                1 << 20
+                1 << 21
             };
             read_metadata_bounded(config, source, *expected, limit)?
         } else {

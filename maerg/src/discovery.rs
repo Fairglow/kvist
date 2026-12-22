@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Maximum number of directory levels below the component root to traverse.
-pub const MAX_COMPONENT_DEPTH: usize = 64;
+pub const MAX_COMPONENT_DEPTH: usize = 128;
 
 /// Directory names that are outside the component hierarchy.
 pub const IGNORED_DIRECTORY_NAMES: [&str; 6] = [

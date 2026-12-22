@@ -466,7 +466,11 @@ fn selected_context_is_bounded_and_never_follows_links_or_expands_source() {
     symlink(root.join("outside"), &artifact).expect("link");
     assert!(context::system_context(&request, "").is_err());
     fs::remove_file(&artifact).expect("remove link");
-    fs::write(&artifact, vec![b'a'; 1024 * 1024 + 1]).expect("large artifact");
+    fs::write(
+        &artifact,
+        vec![b'a'; crate::component_documents::MAX_COMPONENT_DOCUMENT_BYTES as usize + 1],
+    )
+    .expect("large artifact");
     assert!(context::system_context(&request, "").is_err());
     fs::write(&artifact, [0xff]).expect("invalid UTF-8");
     assert!(context::system_context(&request, "").is_err());
@@ -542,7 +546,11 @@ fn large_selected_artifacts_fit_a_small_initial_prompt_but_remain_bounded() {
     let names = ["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md", "IMPL.md"];
     let mut selected = Vec::new();
     for name in names {
-        fs::write(root.join(name), vec![b'a'; 1024 * 1024]).expect("artifact");
+        fs::write(
+            root.join(name),
+            vec![b'a'; crate::component_documents::MAX_COMPONENT_DOCUMENT_BYTES as usize],
+        )
+        .expect("artifact");
         selected.push(Path::new("/workspace/component").join(name));
     }
     let mut request = tests::test_execution_request(&root);
@@ -566,6 +574,8 @@ fn large_selected_artifacts_fit_a_small_initial_prompt_but_remain_bounded() {
     assert!(bytes < 10 * 1024, "initial request = {bytes} bytes");
 
     fs::write(root.join("ROOT_CONTRACT.md"), "one byte beyond aggregate").expect("root");
+    // 4 artifacts at the per-document cap fill MAX_CONTEXT_BYTES; any
+    // further document exceeds the aggregate bound.
     let mut extended = selected.clone();
     extended.push("/workspace/context/ROOT_CONTRACT.md".into());
     let mounts = [sandbox::ReadOnlyMount::file(
@@ -691,12 +701,12 @@ fn selected_context_rejects_an_oversize_escaped_task_without_truncating_it() {
     let previously_rejected = "\"".repeat(5000);
     request.prompt = &previously_rejected;
     assert!(context::system_context(&request, "").is_ok());
-    let escaped = "\"".repeat(64 * 1024);
+    let escaped = "\"".repeat(context::MAX_INITIAL_MESSAGE_BYTES / 2 + 1);
     request.prompt = &escaped;
     let error = context::system_context(&request, "")
         .err()
         .expect("reject oversize escaped prompt");
-    assert!(error.to_string().contains("128 KiB"), "{error}");
+    assert!(error.to_string().contains("256 KiB"), "{error}");
 }
 
 #[test]

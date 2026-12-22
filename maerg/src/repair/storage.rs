@@ -21,9 +21,9 @@ use sha2::{Digest, Sha256};
 use super::{Operation, failure};
 use crate::{Result, file_io};
 
-const MAX_SNAPSHOT_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_SNAPSHOT_ENTRIES: usize = 100_000;
-pub(super) const MAX_TEXT_BYTES: u64 = 1024 * 1024;
+const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_SNAPSHOT_ENTRIES: usize = 200_000;
+pub(super) const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -197,9 +197,9 @@ fn snapshot_inner(
     depth: usize,
 ) -> Result<Option<Snapshot>> {
     *entries += 1;
-    if *entries > MAX_SNAPSHOT_ENTRIES || depth > 64 {
+    if *entries > MAX_SNAPSHOT_ENTRIES || depth > 128 {
         return Err(failure(format!(
-            "snapshot of `{}` exceeds 100000 entries or 64 levels; originals remain untouched",
+            "snapshot of `{}` exceeds {MAX_SNAPSHOT_ENTRIES} entries or 128 levels; originals remain untouched",
             path.display()
         )));
     }
@@ -266,7 +266,9 @@ fn snapshot_inner(
             let entry = entry.map_err(|error| failure(error.to_string()))?;
             children.push(entry.file_name());
             if children.len() > MAX_SNAPSHOT_ENTRIES {
-                return Err(failure("recovery directory exceeds 100000 entries"));
+                return Err(failure(format!(
+                    "recovery directory exceeds {MAX_SNAPSHOT_ENTRIES} entries"
+                )));
             }
         }
         children.sort();

@@ -16,9 +16,12 @@ use std::{
     path::Path,
 };
 
-pub(super) const FILE_LIMIT: u64 = 12 * 1024 * 1024;
-const TREE_LIMIT: u64 = 128 * 1024 * 1024;
-const ENTRY_LIMIT: usize = 32_768;
+// Sanity bounds for a shelved worktree tree: far above any real
+// component (Kvist's largest is ~7 MiB across ~280 files), only
+// stopping pathological trees.
+pub(super) const FILE_LIMIT: u64 = 24 * 1024 * 1024;
+const TREE_LIMIT: u64 = 256 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 65_536;
 const BATCH_IDS: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

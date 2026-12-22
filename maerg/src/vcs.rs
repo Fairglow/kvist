@@ -17,7 +17,7 @@ use std::os::unix::ffi::OsStringExt;
 
 use crate::config::VcsSelection;
 
-const MAX_VCS_ARGUMENT_BYTES: usize = 8 * 1024;
+const MAX_VCS_ARGUMENT_BYTES: usize = 16 * 1024;
 
 /// The stable result of a VCS tracking inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]

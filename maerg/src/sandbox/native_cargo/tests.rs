@@ -58,10 +58,16 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         .unwrap();
         let request = galla::validation::parse_and_validate(&encoded).unwrap();
         assert_eq!(&request.argv[1..], command.arguments());
-        assert_eq!(request.resources.max_processes, 4096);
+        assert_eq!(
+            request.resources.max_processes,
+            galla::protocol::MAX_PROCESSES
+        );
         assert_eq!(request.resources.max_file_bytes, None);
         assert_eq!(request.resources.max_cache_bytes, None);
-        assert_eq!(request.resources.max_scratch_bytes, 64 << 30);
+        assert_eq!(
+            request.resources.max_scratch_bytes,
+            galla::protocol::MAX_SCRATCH_BYTES
+        );
         assert_eq!(request.resources.wall_time_ms, 1_800_000);
         assert_eq!(request.resources.max_output_bytes, 16 << 20);
         for (name, value) in galla::protocol::SERIAL_CARGO_ENV {

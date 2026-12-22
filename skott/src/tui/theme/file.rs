@@ -21,7 +21,7 @@ use crate::markdown::MarkdownStyles;
 
 /// Maximum encoded size of a theme file, mirroring `config::MAX_CONFIG_BYTES`:
 /// theme files are untrusted external input like the configuration file.
-pub const MAX_THEME_BYTES: u64 = 64 * 1024;
+pub const MAX_THEME_BYTES: u64 = 128 * 1024;
 
 /// The file-name extension theme files use.
 pub const THEME_FILE_EXTENSION: &str = "toml";

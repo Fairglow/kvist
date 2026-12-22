@@ -17,8 +17,8 @@ use std::path::{Component, Path, PathBuf};
 
 /// Skip transcript files larger than this when building the history list, so a
 /// very long session cannot exhaust memory while merely listing sessions.
-const MAX_LISTED_BYTES: usize = 5 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES: usize = 4096;
+const MAX_LISTED_BYTES: usize = 10 * 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 8192;
 
 fn read_transcript(path: &Path) -> io::Result<Vec<u8>> {
     let path = if path.is_absolute() {
@@ -175,7 +175,7 @@ pub fn list_sessions(log_dir: &Path) -> Vec<SessionEntry> {
     let mut sessions = Vec::new();
     for (index, entry) in read_dir.enumerate() {
         if index >= MAX_DIRECTORY_ENTRIES {
-            tracing::warn!("session history directory exceeds 4096 entries");
+            tracing::warn!("session history directory exceeds {MAX_DIRECTORY_ENTRIES} entries");
             return Vec::new();
         }
         let entry = match entry {

@@ -67,12 +67,12 @@ pub const DEFAULT_USERNAME: &str = "user";
 pub const fn default_resources() -> Resources {
     Resources {
         wall_time_ms: 120_000,
-        max_output_bytes: 1 << 20,
-        max_processes: 256,
-        max_files: 1 << 12,
+        max_output_bytes: 1 << 21,
+        max_processes: 512,
+        max_files: 1 << 13,
         max_file_bytes: None,
-        max_stack_bytes: Some(1 << 25),
-        max_scratch_bytes: 1 << 30,
+        max_stack_bytes: Some(1 << 26),
+        max_scratch_bytes: 1 << 31,
         max_cache_bytes: None,
     }
 }

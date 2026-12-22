@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-const MAX_DIAGNOSTIC: usize = 4096;
+const MAX_DIAGNOSTIC: usize = 8192;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Launcher {

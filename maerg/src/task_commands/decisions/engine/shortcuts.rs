@@ -1,7 +1,7 @@
 use super::*;
 
 const REGISTRY: &str = "shortcuts.json";
-const MAX_ACTIONS: usize = 2048;
+const MAX_ACTIONS: usize = 4096;
 
 /// A host-rendered response; its number refers to exact stored arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -436,8 +436,11 @@ pub(in crate::task_commands::decisions) fn discover(
         .map_err(|error| fail(&directory, error.to_string()))?
         .enumerate()
     {
-        if index >= 4096 {
-            return Err(fail(&directory, "shortcut discovery exceeds 4096 entries"));
+        if index >= MAX_ACTIONS {
+            return Err(fail(
+                &directory,
+                "shortcut discovery exceeds {MAX_ACTIONS} entries",
+            ));
         }
         let path = entry
             .map_err(|error| fail(&directory, error.to_string()))?

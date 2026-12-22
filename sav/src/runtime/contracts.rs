@@ -174,7 +174,7 @@ pub struct ProviderExtension {
 }
 
 /// The maximum accepted serialized size of one provider extension payload.
-pub const MAX_EXTENSION_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_EXTENSION_PAYLOAD_BYTES: usize = 128 * 1024;
 
 impl ProviderExtension {
     /// Validates that the extension name is a stable identifier and the

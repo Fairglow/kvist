@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const ACL: &str = "system.posix_acl_access";
-const MAX_XATTR_BYTES: usize = 64 * 1024;
+const MAX_XATTR_BYTES: usize = 128 * 1024;
 const OWNER_EXECUTE: u32 = 0o100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

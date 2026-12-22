@@ -152,7 +152,7 @@ use crate::validation;
 pub const SESSION_PROTOCOL: &str = "kvist-sandbox-session-v1";
 
 /// Maximum accepted session launch metadata size before parsing.
-pub const MAX_SESSION_BYTES: usize = 1 << 20;
+pub const MAX_SESSION_BYTES: usize = 1 << 21;
 
 /// A precise, non-secret reason a session launch is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
