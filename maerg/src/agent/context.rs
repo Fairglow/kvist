@@ -157,7 +157,14 @@ impl TaskContext {
              isolated temporary working directory and controlled inputs; assert exit status, output \
              and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \
              commands and fixture inputs. This view is the clean-slate reference: it carries the behavioral guarantees and the brief's commands and fixture inputs, so your responsibility is to satisfy them from the described guarantees. If a fixture is not described, request that input \
-             so the described fixture matches the intended behavior."
+             so the described fixture matches the intended behavior. \
+             Before `report_result`, compile-check the test target you edited with \
+             `cargo check --offline --locked --tests` and fix every error it reports: a \
+             compile error in your own new test (a borrow, a missing import, a stale \
+             reference) is this attempt's fault, and catching it here is far cheaper \
+             than failing the host verification gate and burning a repair round on it. \
+             A green check is not proof the assertions are right — it only proves the \
+             suite builds; the host gate still runs the tests."
         ));
         self.message_bytes = check_message_size(&self.system, prompt)?;
         Ok(())
