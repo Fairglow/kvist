@@ -8327,8 +8327,19 @@ fn run_deferred_integration(
     config: &crate::config::ProjectConfig,
     ran_any_work: bool,
 ) -> Option<String> {
-    if !ran_any_work || !config.task_run.integration {
+    if !ran_any_work {
         return None;
+    }
+    if !config.task_run.integration {
+        // Explicit, not silent: a disabled pass must be visible in
+        // the run summary, because integration failures are
+        // otherwise invisible at task level — unit gates never see
+        // integration targets.
+        return Some(
+            "Integration: deferred whole-workspace integration pass is disabled \
+             (`task_run.integration = false`); integration targets were not verified after the drain."
+                .to_owned(),
+        );
     }
     // The Rust workspace lane is the authoritative integration
     // check when it applies: unit gates run per task, and the
@@ -8338,12 +8349,38 @@ fn run_deferred_integration(
     if let Some(report) = run_deferred_workspace_verification(project, config) {
         return Some(report);
     }
-    let policy = config.test_policy.as_ref()?;
-    let command_str = find_test_command(&project.project_dir, policy)?;
+    let Some(policy) = config.test_policy.as_ref() else {
+        return Some(
+            "Integration: deferred whole-workspace integration pass did not run: no test policy is configured. Integration targets were not verified after the drain."
+                .to_owned(),
+        );
+    };
+    let Some(command_str) = find_test_command(&project.project_dir, policy) else {
+        return Some(
+            "Integration: deferred whole-workspace integration pass did not run: no root test command is configured. Integration targets were not verified after the drain."
+                .to_owned(),
+        );
+    };
     let parts: Vec<&str> = command_str.split_whitespace().collect();
-    let (program, arguments) = parts.split_first()?;
-    let (approved, runner) = checked_execution_approval(&project.project_dir, config).ok()?;
-    let sandbox_config = config.sandbox.as_ref()?;
+    let Some((program, arguments)) = parts.split_first() else {
+        return Some(
+            "Integration: deferred whole-workspace integration pass did not run: the configured root test command is empty. Integration targets were not verified after the drain."
+                .to_owned(),
+        );
+    };
+    let Some((approved, runner)) = checked_execution_approval(&project.project_dir, config).ok()
+    else {
+        return Some(
+            "Integration: deferred whole-workspace integration pass did not run: execution approval is unavailable. Integration targets were not verified after the drain."
+                .to_owned(),
+        );
+    };
+    let Some(sandbox_config) = config.sandbox.as_ref() else {
+        return Some(
+            "Integration: deferred whole-workspace integration pass did not run: no sandbox configuration. Integration targets were not verified after the drain."
+                .to_owned(),
+        );
+    };
     let args: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
     let result = crate::sandbox::execute_with_timeout(
         sandbox_config,
@@ -8369,24 +8406,30 @@ fn run_deferred_integration(
             live_stdout: None,
         },
         &runner,
-    )
-    .ok()?;
-    Some(if result.output.status.success() {
-        format!("Integration: whole-workspace `{command_str}` passed after the drain.")
-    } else {
-        format!(
+    );
+    match result {
+        Ok(result) if result.output.status.success() => Some(format!(
+            "Integration: whole-workspace `{command_str}` passed after the drain."
+        )),
+        Ok(result) => Some(format!(
             "Integration: whole-workspace `{command_str}` failed (exit {:?}); completed tasks stand. Inspect the failing component and schedule its fix there — no task was held back by this result.",
             result.output.status.code()
-        )
-    })
+        )),
+        Err(error) => Some(format!(
+            "Integration: deferred whole-workspace integration pass did not run: {error}. Integration targets were not verified after the drain."
+        )),
+    }
 }
 
 /// Whole-workspace verification as the deferred integration pass,
 /// for Rust projects. Returns `None` when the project is not a Rust
-/// workspace (the generic test-command lane below applies instead).
-/// When red and `task_run.cross_component_repair` is enabled, one
-/// cross-component repair session is dispatched and the failing
-/// stage rechecked; the report names what happened.
+/// workspace (the generic test-command lane below applies instead),
+/// or when verification could not run at all — the caller then
+/// reports that the pass did not run instead of omitting it
+/// silently. When red and `task_run.cross_component_repair` is
+/// enabled, one cross-component repair session is dispatched and
+/// the failing stage rechecked; the report names what happened,
+/// including when no session was dispatched.
 fn run_deferred_workspace_verification(
     project: &context::ProjectContext,
     config: &crate::config::ProjectConfig,
@@ -8395,8 +8438,10 @@ fn run_deferred_workspace_verification(
         return None;
     }
     let repair = config.task_run.cross_component_repair;
-    let report =
-        verify::run_with_options(project, repair, verify::TestSelection::Both, repair).ok()?;
+    let Ok(report) = verify::run_with_options(project, repair, verify::TestSelection::Both, repair)
+    else {
+        return None;
+    };
     let mut summary = if report.green() {
         "Integration: whole-workspace verification (lint, build, unit and integration tests) passed after the drain.".to_owned()
     } else {
@@ -8413,6 +8458,12 @@ fn run_deferred_workspace_verification(
     };
     if let Some(repair) = &report.repair {
         summary.push_str(&format!("\nCross-component repair: {repair}"));
+    } else if !report.green() {
+        summary.push_str(if repair {
+            "\nCross-component repair: no session was dispatched for the failing stage (the stage may have failed before the repair lane ran, or repair was unavailable); the failing stage remains for a human or a component task."
+        } else {
+            "\nCross-component repair: disabled (`task_run.cross_component_repair = false`); no session was dispatched."
+        });
     }
     Some(summary)
 }
