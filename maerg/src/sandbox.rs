@@ -2961,9 +2961,10 @@ fn write_durable_verification(
 fn durable_now() -> String {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or_else(|_| String::new(), |duration| {
-            format!("{}s", duration.as_secs())
-        })
+        .map_or_else(
+            |_| String::new(),
+            |duration| format!("{}s", duration.as_secs()),
+        )
 }
 
 #[derive(Default)]
@@ -2996,12 +2997,9 @@ impl DurableVerificationCache {
         command: &str,
     ) {
         self.load();
-        let Some(record) = DurableVerificationRecord::from_inputs(
-            component,
-            inputs,
-            command,
-            durable_now(),
-        ) else {
+        let Some(record) =
+            DurableVerificationRecord::from_inputs(component, inputs, command, durable_now())
+        else {
             return;
         };
         let _ = write_durable_verification(project_root, component, &record);
@@ -5058,12 +5056,9 @@ mod tests {
         .unwrap();
         assert!(record.matches(&component, &inputs));
         write_durable_verification(&project, &component, &record).unwrap();
-        let loaded = read_durable_verification(
-            &project,
-            &component,
-            "cargo test --offline --locked",
-        )
-        .expect("durable record loads");
+        let loaded =
+            read_durable_verification(&project, &component, "cargo test --offline --locked")
+                .expect("durable record loads");
         assert_eq!(loaded, record);
         assert!(loaded.matches(&component, &inputs));
         // A changed tracked input invalidates the record.

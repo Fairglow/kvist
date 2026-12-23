@@ -54,21 +54,21 @@ pub(crate) use continuous::recovery::{
 };
 mod contract_gate;
 pub(crate) use contract_gate::recovery::recover_contract_suite;
+mod cross_component;
 pub mod decisions;
+mod failure_classification;
 #[path = "task_commands/quality_fix.rs"]
 mod quality_fix;
-#[path = "task_commands/verify.rs"]
-pub(crate) mod verify;
 mod refinement;
 mod regression;
-mod cross_component;
-mod failure_classification;
 mod repair;
 pub mod review;
 mod run_reporting;
 pub(crate) mod task_brief;
 mod verification_log;
 mod verification_pause;
+#[path = "task_commands/verify.rs"]
+pub(crate) mod verify;
 
 /// Selects the first ready task in declared queue order, using the same
 /// definition as the overview, the shell, and the blank-task `task run`
@@ -8372,9 +8372,7 @@ fn run_deferred_integration(
     )
     .ok()?;
     Some(if result.output.status.success() {
-        format!(
-            "Integration: whole-workspace `{command_str}` passed after the drain."
-        )
+        format!("Integration: whole-workspace `{command_str}` passed after the drain.")
     } else {
         format!(
             "Integration: whole-workspace `{command_str}` failed (exit {:?}); completed tasks stand. Inspect the failing component and schedule its fix there — no task was held back by this result.",
@@ -8397,13 +8395,8 @@ fn run_deferred_workspace_verification(
         return None;
     }
     let repair = config.task_run.cross_component_repair;
-    let report = verify::run_with_options(
-        project,
-        repair,
-        verify::TestSelection::Both,
-        repair,
-    )
-    .ok()?;
+    let report =
+        verify::run_with_options(project, repair, verify::TestSelection::Both, repair).ok()?;
     let mut summary = if report.green() {
         "Integration: whole-workspace verification (lint, build, unit and integration tests) passed after the drain.".to_owned()
     } else {

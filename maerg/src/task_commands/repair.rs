@@ -43,10 +43,13 @@ impl FailureSites {
                 .lines()
                 .filter_map(|line| line.strip_prefix("Diff in "))
             {
-                add(&mut sites, location
-                    .strip_suffix(':')
-                    .and_then(path_before_coordinate)
-                    .unwrap_or_default());
+                add(
+                    &mut sites,
+                    location
+                        .strip_suffix(':')
+                        .and_then(path_before_coordinate)
+                        .unwrap_or_default(),
+                );
             }
         }
         if format || command.starts_with("cargo clippy ") || command.starts_with("cargo build ") {
@@ -672,11 +675,7 @@ mod tests {
             component_path: "maerg".into(),
         };
         std::fs::create_dir_all(project.path().join("tests/maerg")).unwrap();
-        std::fs::write(
-            project.path().join("tests/maerg/contract.rs"),
-            "",
-        )
-        .unwrap();
+        std::fs::write(project.path().join("tests/maerg/contract.rs"), "").unwrap();
         let scope = [AttemptWriteScope {
             path: "maerg/src".into(),
             pre_digest: String::new(),
@@ -699,7 +698,11 @@ mod tests {
             "{}",
             sites.describe(&scope, false)
         );
-        assert!(sites.describe(&scope, false).contains("tests/maerg/contract.rs"));
+        assert!(
+            sites
+                .describe(&scope, false)
+                .contains("tests/maerg/contract.rs")
+        );
         // An ordinary assertion panic stays in scope even when it is
         // located outside the write scope: the suite may expose a defect
         // in the implementation under test.

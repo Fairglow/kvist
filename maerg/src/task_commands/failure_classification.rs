@@ -87,10 +87,7 @@ impl FailureSignature {
         stdout: &str,
         stderr: &str,
     ) -> Self {
-        let sites = FailureSites::observe(*source, command,
-            stdout,
-            stderr,
-        );
+        let sites = FailureSites::observe(*source, command, stdout, stderr);
         let mut key = format!("{command}\0{exit_code:?}\0");
         for path in sites.located_paths() {
             key.push_str(&path.display().to_string());
@@ -134,12 +131,14 @@ pub(super) struct KnownFailures {
 impl KnownFailures {
     pub(super) fn record(&mut self, source: &TaskSource<'_>, result: &VerificationResult) {
         if !result.success {
-            self.signatures.insert(FailureSignature::of_result(source, result));
+            self.signatures
+                .insert(FailureSignature::of_result(source, result));
         }
     }
 
     pub(super) fn contains(&self, source: &TaskSource<'_>, result: &VerificationResult) -> bool {
-        self.signatures.contains(&FailureSignature::of_result(source, result))
+        self.signatures
+            .contains(&FailureSignature::of_result(source, result))
     }
 }
 
@@ -168,13 +167,9 @@ pub(super) fn classify(
     if known.contains(source, result) {
         return FailureClass::PreExisting;
     }
-    let sites = FailureSites::observe(*source, &result.command,
-        &result.stdout,
-        &result.stderr,
-    );
-    let is_integration_stage = stage.is_some_and(|stage| {
-        stage.contains("integration") || result.command.contains(" --tests")
-    });
+    let sites = FailureSites::observe(*source, &result.command, &result.stdout, &result.stderr);
+    let is_integration_stage = stage
+        .is_some_and(|stage| stage.contains("integration") || result.command.contains(" --tests"));
     if sites.integration_only(write_scope) {
         return FailureClass::Integration;
     }
@@ -239,7 +234,12 @@ mod tests {
             component_dir: Path::new("/project/maerg"),
         };
         let known = KnownFailures::default();
-        let mut r = result("cargo test --offline --locked --lib --bins --workspace", Some(2), "", "");
+        let mut r = result(
+            "cargo test --offline --locked --lib --bins --workspace",
+            Some(2),
+            "",
+            "",
+        );
         assert_eq!(
             classify(&source, None, &r, &scope("maerg/src"), &known),
             FailureClass::Environment
@@ -284,7 +284,13 @@ mod tests {
             "error: contract.md promise not honoured by implementation\n",
         );
         assert_eq!(
-            classify(&source, None, &r, &scope("maerg/src"), &KnownFailures::default()),
+            classify(
+                &source,
+                None,
+                &r,
+                &scope("maerg/src"),
+                &KnownFailures::default()
+            ),
             FailureClass::Intent
         );
     }

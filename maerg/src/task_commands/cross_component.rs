@@ -201,12 +201,7 @@ pub(crate) fn manifest_edit_is_mechanical(before: &str, after: &str) -> bool {
         .as_table()
         .into_iter()
         .flat_map(|table| table.keys())
-        .chain(
-            after
-                .as_table()
-                .into_iter()
-                .flat_map(|table| table.keys()),
-        )
+        .chain(after.as_table().into_iter().flat_map(|table| table.keys()))
         .collect();
     keys.iter().all(|key| {
         matches!(key.as_str(), "test" | "bench" | "example")
@@ -269,9 +264,15 @@ pub(crate) fn classify_test_edit(before: &str, after: &str) -> TestEditVerdict {
         text.lines()
             .map(str::trim)
             .filter(|line| {
-                ["assert!", "assert_eq!", "assert_ne!", "assert_matches!", "assertions!"]
-                    .iter()
-                    .any(|macro_| line.starts_with(macro_))
+                [
+                    "assert!",
+                    "assert_eq!",
+                    "assert_ne!",
+                    "assert_matches!",
+                    "assertions!",
+                ]
+                .iter()
+                .any(|macro_| line.starts_with(macro_))
             })
             .map(str::to_owned)
             .collect()
@@ -440,7 +441,8 @@ mod tests {
     #[test]
     fn test_edits_that_weaken_are_rejected() {
         let before = "#[test]\nfn keeps_passing() {\n    assert_eq!(add(1, 2), 3);\n}\n";
-        let ignored = "#[test]\n#[ignore]\nfn keeps_passing() {\n    assert_eq!(add(1, 2), 3);\n}\n";
+        let ignored =
+            "#[test]\n#[ignore]\nfn keeps_passing() {\n    assert_eq!(add(1, 2), 3);\n}\n";
         assert_eq!(
             classify_test_edit(before, ignored),
             TestEditVerdict::Weakening

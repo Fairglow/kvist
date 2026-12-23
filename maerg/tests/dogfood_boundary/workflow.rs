@@ -1264,10 +1264,8 @@ fn unresolved_attempt_fences_every_component_queue_writer() {
         "acceptance must stay possible while an attempt is unresolved: {}",
         output_text(&accept)
     );
-    let after = String::from_utf8_lossy(
-        &fs::read(&queue_path).expect("read after acceptance"),
-    )
-    .into_owned();
+    let after = String::from_utf8_lossy(&fs::read(&queue_path).expect("read after acceptance"))
+        .into_owned();
     let post_acceptance = fs::read(&queue_path).expect("read post-acceptance queue");
     let fenced = task_block(&after, TASK_ID);
     assert!(
@@ -1275,7 +1273,8 @@ fn unresolved_attempt_fences_every_component_queue_writer() {
         "acceptance must not change the fenced task status: {fenced}"
     );
     assert!(
-        fenced.contains("state: fenced") && fenced.contains(&format!("attempt_id: \"{ATTEMPT_ID}\"")),
+        fenced.contains("state: fenced")
+            && fenced.contains(&format!("attempt_id: \"{ATTEMPT_ID}\"")),
         "acceptance must not disposition the fenced attempt: {fenced}"
     );
     assert!(

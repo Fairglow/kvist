@@ -27,9 +27,7 @@ use sav::{CancellationToken, ModelMessage, ModelRequest, ModelTransport, ToolCho
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{
-    Escalation, MAX_REPAIR_FILES, MAX_REPAIR_FILE_BYTES, repair_roots, validate_proposal,
-};
+use super::{Escalation, MAX_REPAIR_FILE_BYTES, MAX_REPAIR_FILES, repair_roots, validate_proposal};
 use crate::task_commands::{TaskContext, workspace_run_components};
 use crate::{KvistError, Result};
 
@@ -107,12 +105,11 @@ fn developer_native(project_dir: &Path) -> Result<Option<sav::registry::NativeMo
 /// Read one file as bounded UTF-8, through the non-following
 /// bounded reader so a link is never followed.
 fn read_bounded(path: &Path, limit: usize) -> Result<String> {
-    crate::file_io::read_text_bounded(path, limit)
-        .map_err(|source| KvistError::Io {
-            operation: "read file for cross-component repair",
-            path: path.to_path_buf(),
-            source,
-        })
+    crate::file_io::read_text_bounded(path, limit).map_err(|source| KvistError::Io {
+        operation: "read file for cross-component repair",
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn digest_hex(bytes: &[u8]) -> String {
@@ -164,9 +161,10 @@ fn gather_evidence(
         else {
             continue;
         };
-        let Some((file, _)) = location.rsplit_once(':').and_then(|(head, _)| {
-            head.rsplit_once(':').map(|(file, _)| (file, ()))
-        }) else {
+        let Some((file, _)) = location
+            .rsplit_once(':')
+            .and_then(|(head, _)| head.rsplit_once(':').map(|(file, _)| (file, ())))
+        else {
             continue;
         };
         let candidate = Path::new(file.trim());
@@ -179,9 +177,7 @@ fn gather_evidence(
             Some(candidate.to_path_buf())
         };
         let Some(relative) = relative else { continue };
-        if !relative.extension().is_some_and(|ext| ext == "rs")
-            || !seen.insert(relative.clone())
-        {
+        if !relative.extension().is_some_and(|ext| ext == "rs") || !seen.insert(relative.clone()) {
             continue;
         }
         let path = project_dir.join(&relative);
@@ -229,11 +225,7 @@ fn repair_request(model: &str, brief: &Value) -> ModelRequest {
 /// `stage` and `detail` come from the `verify` report. On success
 /// the edits are published and the caller re-verifies; on
 /// `Escalated`/`Unavailable` nothing was changed.
-pub(crate) fn repair_stage(
-    project_dir: &Path,
-    stage: &str,
-    detail: &str,
-) -> Result<RepairOutcome> {
+pub(crate) fn repair_stage(project_dir: &Path, stage: &str, detail: &str) -> Result<RepairOutcome> {
     let Some(native) = developer_native(project_dir)? else {
         return Ok(RepairOutcome::Unavailable(
             "no enabled native Developer model profile is configured; cross-component repair needs one".to_owned(),
@@ -270,7 +262,10 @@ pub(crate) fn repair_stage(
             reason: format!("cross-component repair transport unavailable: {error}"),
         })?;
     let turn = transport
-        .complete(&repair_request(&native.model, &brief), &CancellationToken::new())
+        .complete(
+            &repair_request(&native.model, &brief),
+            &CancellationToken::new(),
+        )
         .map_err(|error| KvistError::AgentEvidenceFailed {
             reason: format!("cross-component repair model call failed: {error}"),
         })?;
@@ -284,11 +279,10 @@ pub(crate) fn repair_stage(
             "model response exceeds the size bound; no proposal was applied".to_owned(),
         ));
     }
-    let response: RepairResponse = serde_json::from_str(&turn.text).map_err(|error| {
-        KvistError::AgentEvidenceFailed {
+    let response: RepairResponse =
+        serde_json::from_str(&turn.text).map_err(|error| KvistError::AgentEvidenceFailed {
             reason: format!("invalid cross-component repair JSON: {error}"),
-        }
-    })?;
+        })?;
     if response.action == "escalate" {
         let Some(escalation) = response.escalation else {
             return Ok(RepairOutcome::Unavailable(

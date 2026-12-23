@@ -370,9 +370,16 @@ fn authenticated_no_launch_recovery_precedes_acceptance_when_intent_is_stale() {
             &run_kvist(accept_project.path(), &["task", "approve-policy"]),
             "approve no-launch fixture for acceptance check",
         );
-        fs::remove_file(accept_project.external_tools_path().join("controlled-galla")).unwrap();
+        fs::remove_file(
+            accept_project
+                .external_tools_path()
+                .join("controlled-galla"),
+        )
+        .unwrap();
         assert!(
-            !run_kvist(accept_project.path(), &["task", "run", ".", TASK_ID]).status.success(),
+            !run_kvist(accept_project.path(), &["task", "run", ".", TASK_ID])
+                .status
+                .success(),
             "missing runner must fail before launch (acceptance check)"
         );
         stale_requirements(accept_project.path());
@@ -392,10 +399,7 @@ fn authenticated_no_launch_recovery_precedes_acceptance_when_intent_is_stale() {
             "execution-did-not-start",
         ];
         let recovered = run_kvist(project.path(), &arguments);
-        assert_success(
-            &recovered,
-            "recover authenticated no-launch proof",
-        );
+        assert_success(&recovered, "recover authenticated no-launch proof");
         let queue = read_queue(project.path());
         assert_eq!(
             queue.component, fenced.component,

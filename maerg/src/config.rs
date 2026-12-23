@@ -2807,7 +2807,8 @@ mod tests {
     fn task_run_integration_defaults_to_enabled_and_can_be_disabled() {
         let parsed: TaskRunConfig = toml::from_str("commit = \"item\"").unwrap();
         assert!(parsed.integration);
-        let parsed: TaskRunConfig = toml::from_str("commit = \"item\"\nintegration = false").unwrap();
+        let parsed: TaskRunConfig =
+            toml::from_str("commit = \"item\"\nintegration = false").unwrap();
         assert!(!parsed.integration);
     }
 

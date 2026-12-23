@@ -39,11 +39,7 @@ use super::{
     task_verification_policy, workspace_run_components,
 };
 use crate::{
-    KvistError, Result,
-    config::ProjectConfig,
-    context,
-    sandbox::TaskSource,
-    task_queue::TaskStatus,
+    KvistError, Result, config::ProjectConfig, context, sandbox::TaskSource, task_queue::TaskStatus,
 };
 
 /// The three stages, in the order a user experiences them: lint first
@@ -114,7 +110,12 @@ pub(crate) struct StageOutcome {
 }
 
 impl StageOutcome {
-    fn green(stage: &'static str, cached: bool, fixes_applied: usize, changed: Vec<String>) -> Self {
+    fn green(
+        stage: &'static str,
+        cached: bool,
+        fixes_applied: usize,
+        changed: Vec<String>,
+    ) -> Self {
         Self {
             stage,
             passed: true,
@@ -125,7 +126,12 @@ impl StageOutcome {
         }
     }
 
-    fn failed(stage: &'static str, fixes_applied: usize, changed: Vec<String>, detail: String) -> Self {
+    fn failed(
+        stage: &'static str,
+        fixes_applied: usize,
+        changed: Vec<String>,
+        detail: String,
+    ) -> Self {
         Self {
             stage,
             passed: false,
@@ -303,7 +309,8 @@ pub(crate) fn run_with_options(
                 .sandbox
                 .as_ref()
                 .map_or_else(|| "<unconfigured>".to_owned(), |value| value.runner.clone()),
-            reason: "`kvist verify` requires a Rust workspace (a `Cargo.toml` at the project root)".to_owned(),
+            reason: "`kvist verify` requires a Rust workspace (a `Cargo.toml` at the project root)"
+                .to_owned(),
         });
     }
     let contexts = workspace_run_components(&project_dir)?;
@@ -327,12 +334,13 @@ pub(crate) fn run_with_options(
     // failure.
     let binary_identity = running_binary_identity();
     let (approval, runner) = checked_execution_approval(&project_dir, &config)?;
-    let sandbox_config = config
-        .sandbox
-        .as_ref()
-        .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
-            reason: "sandbox configuration is absent".to_owned(),
-        })?;
+    let sandbox_config =
+        config
+            .sandbox
+            .as_ref()
+            .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
+                reason: "sandbox configuration is absent".to_owned(),
+            })?;
     let probe = crate::sandbox::ensure_available(
         sandbox_config,
         &project_dir,
@@ -384,74 +392,73 @@ pub(crate) fn run_with_options(
     // full recheck of that stage. Repair never edits intent; an
     // escalation is scheduled as a component task instead.
     let mut repair_report: Option<String> = None;
-    if cross_component && fix && !stages.iter().all(|stage| stage.passed) {
-        if let Some(failed) = stages.iter().find(|stage| !stage.passed) {
-            let stage_name = failed.stage;
-            let detail = failed.detail.clone();
-            match cross_component::session::repair_stage(&project_dir, stage_name, &detail)? {
-                cross_component::session::RepairOutcome::Published(edits) => {
-                    let changed: Vec<String> = edits
-                        .iter()
-                        .map(|edit| edit.relative_path.to_string_lossy().into_owned())
-                        .collect();
-                    let recheck = run_stage(
-                        &config,
-                        &project_dir,
-                        &admission,
-                        stage_name,
-                        tests,
-                        timeout,
-                        output_limit,
-                        &mut cache,
-                        source,
-                        &cancellation,
-                        false,
-                        &contexts,
-                    )?;
-                    let passed = recheck.passed;
-                    if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
-                        let prior_fixes = slot.fixes_applied;
-                        let mut prior_changed = std::mem::take(&mut slot.changed);
-                        *slot = recheck;
-                        slot.fixes_applied = prior_fixes + 1;
-                        for path in prior_changed.into_iter().chain(changed) {
-                            if !slot.changed.contains(&path) {
-                                slot.changed.push(path);
-                            }
+    if cross_component
+        && fix
+        && !stages.iter().all(|stage| stage.passed)
+        && let Some(failed) = stages.iter().find(|stage| !stage.passed)
+    {
+        let stage_name = failed.stage;
+        let detail = failed.detail.clone();
+        match cross_component::session::repair_stage(&project_dir, stage_name, &detail)? {
+            cross_component::session::RepairOutcome::Published(edits) => {
+                let changed: Vec<String> = edits
+                    .iter()
+                    .map(|edit| edit.relative_path.to_string_lossy().into_owned())
+                    .collect();
+                let recheck = run_stage(
+                    &config,
+                    &project_dir,
+                    &admission,
+                    stage_name,
+                    tests,
+                    timeout,
+                    output_limit,
+                    &mut cache,
+                    source,
+                    &cancellation,
+                    false,
+                    &contexts,
+                )?;
+                let passed = recheck.passed;
+                if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
+                    let prior_fixes = slot.fixes_applied;
+                    let prior_changed = std::mem::take(&mut slot.changed);
+                    *slot = recheck;
+                    slot.fixes_applied = prior_fixes + 1;
+                    for path in prior_changed.into_iter().chain(changed) {
+                        if !slot.changed.contains(&path) {
+                            slot.changed.push(path);
                         }
                     }
-                    repair_report = Some(if passed {
-                        format!(
-                            "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
-                            edits.len()
-                        )
-                    } else {
-                        format!(
-                            "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; inspect the retained diagnostics and recover the edits explicitly.",
-                            edits.len()
-                        )
-                    });
                 }
-                cross_component::session::RepairOutcome::Escalated(escalation) => {
-                    let hint = escalation.scheduling_hint();
-                    let staged = cross_component::session::stage_escalation(
-                        &project_dir,
-                        &escalation,
-                    )?;
-                    repair_report = Some(match staged {
-                        Some(plan_id) => format!(
-                            "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
-                        ),
-                        None => format!(
-                            "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
-                        ),
-                    });
-                }
-                cross_component::session::RepairOutcome::Unavailable(reason) => {
-                    repair_report = Some(format!(
-                        "Cross-component repair did not run: {reason}. The failing stage remains for a human or a component task."
-                    ));
-                }
+                repair_report = Some(if passed {
+                    format!(
+                        "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
+                        edits.len()
+                    )
+                } else {
+                    format!(
+                        "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; inspect the retained diagnostics and recover the edits explicitly.",
+                        edits.len()
+                    )
+                });
+            }
+            cross_component::session::RepairOutcome::Escalated(escalation) => {
+                let hint = escalation.scheduling_hint();
+                let staged = cross_component::session::stage_escalation(&project_dir, &escalation)?;
+                repair_report = Some(match staged {
+                    Some(plan_id) => format!(
+                        "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
+                    ),
+                    None => format!(
+                        "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
+                    ),
+                });
+            }
+            cross_component::session::RepairOutcome::Unavailable(reason) => {
+                repair_report = Some(format!(
+                    "Cross-component repair did not run: {reason}. The failing stage remains for a human or a component task."
+                ));
             }
         }
     }
@@ -530,11 +537,12 @@ fn count_completed_tasks(contexts: &[TaskContext]) -> usize {
 }
 
 fn sandbox_config(config: &ProjectConfig) -> Result<&crate::config::SandboxConfig> {
-    config.sandbox.as_ref().ok_or_else(|| {
-        KvistError::UnapprovedExecutionPolicy {
+    config
+        .sandbox
+        .as_ref()
+        .ok_or_else(|| KvistError::UnapprovedExecutionPolicy {
             reason: "sandbox configuration is absent".to_owned(),
-        }
-    })
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

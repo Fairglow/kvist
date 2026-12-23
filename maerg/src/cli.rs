@@ -2564,9 +2564,19 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Validate { path, component } => {
                 validation_output(path.as_deref(), component.as_deref(), false)
             }
-            Command::Verify { path, fix, tests, cross_component } => {
+            Command::Verify {
+                path,
+                fix,
+                tests,
+                cross_component,
+            } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run_with_options(&project, fix, tests.into(), cross_component)?;
+                let report = task_commands::verify::run_with_options(
+                    &project,
+                    fix,
+                    tests.into(),
+                    cross_component,
+                )?;
                 if report.green() {
                     Ok(CommandOutput::message(report.to_markdown()))
                 } else {
@@ -4607,11 +4617,9 @@ mod tests {
         assert_eq!(task_ids, vec!["task-1".to_owned()]);
 
         // Discovery unavailable: the same fallback applies.
-        let (component_dirs, task_ids) = split_run_positionals_with_known(
-            vec!["sav".to_owned(), "skott".to_owned()],
-            None,
-        )
-        .unwrap();
+        let (component_dirs, task_ids) =
+            split_run_positionals_with_known(vec!["sav".to_owned(), "skott".to_owned()], None)
+                .unwrap();
         assert_eq!(component_dirs, vec![PathBuf::from("sav")]);
         assert_eq!(task_ids, vec!["skott".to_owned()]);
     }
