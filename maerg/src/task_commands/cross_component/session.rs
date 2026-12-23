@@ -188,6 +188,40 @@ fn gather_evidence(
     Ok(files)
 }
 
+/// Normalize a model repair response into the canonical
+/// `RepairResponse` shape. Models frequently return the escalation
+/// fields flat — `{"action": "escalate", "kind": "...", "detail":
+/// "..."}` — even when told the fields are nested; the strict
+/// `deny_unknown_fields` parse then rejected a well-meant
+/// escalation as invalid JSON. Move top-level `kind`/`detail` into
+/// `escalation` when `escalation` is absent. Non-JSON input is
+/// returned unchanged so the strict parse reports it.
+fn normalize_repair_response(text: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(text) else {
+        return text.to_owned();
+    };
+    let Some(object) = value.as_object_mut() else {
+        return text.to_owned();
+    };
+    if object.contains_key("escalation") {
+        return text.to_owned();
+    }
+    let (Some(kind), Some(detail)) = (object.get("kind").cloned(), object.get("detail").cloned())
+    else {
+        return text.to_owned();
+    };
+    if object.get("action").and_then(Value::as_str) != Some("escalate") {
+        return text.to_owned();
+    }
+    object.remove("kind");
+    object.remove("detail");
+    object.insert(
+        "escalation".to_owned(),
+        json!({ "kind": kind, "detail": detail }),
+    );
+    value.to_string()
+}
+
 fn repair_request(model: &str, brief: &Value) -> ModelRequest {
     ModelRequest {
         model: model.to_owned(),
@@ -203,10 +237,15 @@ fn repair_request(model: &str, brief: &Value) -> ModelRequest {
                  is wrong is a decision, not a repair. Cargo.toml may change only target \
                  registrations ([[test]]/[[bench]]/[[example]] name, path, harness). If \
                  the fix requires changing intent, a public API, or a dependency, return \
-                 action \"escalate\" with kind \"intent\", \"api\" or \"test\" and a detail \
-                 naming the owning component. Otherwise return action \"repair\" with \
-                 edits: complete replacement contents for each file (project-relative \
-                 paths), and an explanation. Return only JSON. No tools or commands are \
+                 action \"escalate\" with escalation: {\"kind\": \"intent\" | \"api\" | \"test\", \
+                 \"detail\": \"...\"} naming the owning component — kind and detail live \
+                 inside escalation, never at the top level. Otherwise return action \
+                 \"repair\" with edits: complete replacement contents for each file \
+                 (project-relative paths), and an explanation. The response must be \
+                 exactly one of: {\"action\": \"repair\", \"edits\": [{\"path\": \"...\", \
+                 \"contents\": \"...\"}], \"explanation\": \"...\"} or {\"action\": \
+                 \"escalate\", \"escalation\": {\"kind\": \"...\", \"detail\": \"...\"}, \
+                 \"explanation\": \"...\"}. Return only JSON. No tools or commands are \
                  available; the caller validates and publishes your proposal."
                     .to_owned(),
             ),
@@ -279,10 +318,20 @@ pub(crate) fn repair_stage(project_dir: &Path, stage: &str, detail: &str) -> Res
             "model response exceeds the size bound; no proposal was applied".to_owned(),
         ));
     }
-    let response: RepairResponse =
-        serde_json::from_str(&turn.text).map_err(|error| KvistError::AgentEvidenceFailed {
-            reason: format!("invalid cross-component repair JSON: {error}"),
-        })?;
+    // A malformed proposal is not a hard error: the caller still
+    // owes the operator the stage report, and a retry with a
+    // corrected prompt is cheaper than aborting the whole verify.
+    // First normalize the flat escalation shape (`kind`/`detail` at
+    // the top level) into the nested `escalation` object, then parse.
+    let normalized = normalize_repair_response(&turn.text);
+    let response: RepairResponse = match serde_json::from_str(&normalized) {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(RepairOutcome::Unavailable(format!(
+                "model returned invalid repair JSON ({error}); no proposal was applied"
+            )));
+        }
+    };
     if response.action == "escalate" {
         let Some(escalation) = response.escalation else {
             return Ok(RepairOutcome::Unavailable(
@@ -410,4 +459,39 @@ pub(crate) fn stage_escalation(
         None,
     )?;
     Ok(output.plan_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_escalation_shape_is_normalized_into_nested_escalation() {
+        // The 2026-12-23 `kvist verify --cross-component` run failed
+        // with `unknown field 'kind'` because the model returned the
+        // escalation fields at the top level.
+        let flat = r#"{"action": "escalate", "kind": "intent", "detail": "maerg requires an intent change", "explanation": "cannot repair"}"#;
+        let response: RepairResponse =
+            serde_json::from_str(&normalize_repair_response(flat)).expect("flat shape parses");
+        assert_eq!(response.action, "escalate");
+        let escalation = response.escalation.expect("escalation present");
+        assert_eq!(escalation.kind, "intent");
+        assert_eq!(escalation.detail, "maerg requires an intent change");
+    }
+
+    #[test]
+    fn canonical_and_non_escalation_responses_are_unchanged() {
+        let canonical = r#"{"action": "escalate", "escalation": {"kind": "api", "detail": "d"}, "explanation": "e"}"#;
+        assert_eq!(normalize_repair_response(canonical), canonical);
+        let repair = r#"{"action": "repair", "edits": [{"path": "maerg/src/lib.rs", "contents": "x"}], "explanation": "e"}"#;
+        assert_eq!(normalize_repair_response(repair), repair);
+        assert_eq!(normalize_repair_response("not json"), "not json");
+        // A `kind` on a repair response is not an escalation.
+        let repair_with_kind =
+            r#"{"action": "repair", "kind": "intent", "edits": [], "explanation": "e"}"#;
+        assert_eq!(
+            normalize_repair_response(repair_with_kind),
+            repair_with_kind
+        );
+    }
 }
