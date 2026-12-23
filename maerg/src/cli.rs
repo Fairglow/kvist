@@ -464,7 +464,7 @@ pub enum Command {
         /// the external blackbox suites), intent read-only. A fix that
         /// needs intent, a public API, or a dependency is escalated and
         /// staged as a component task instead. Implies `--fix`.
-        #[arg(long, requires = "fix")]
+        #[arg(long)]
         cross_component: bool,
         /// Which tests the test stage runs. `unit` runs only the
         /// `#[cfg(test)]` modules inside `src/` (whitebox, in-crate);
@@ -1865,7 +1865,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 validation_output(path.as_deref(), component.as_deref(), true),
             Command::Verify { path, fix, tests, cross_component } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run_with_options(&project, fix, tests.into(), cross_component)
+                let report = task_commands::verify::run_with_options(&project, fix || cross_component, tests.into(), cross_component)
                     .map_err(|error| KvistError::JsonCommandFailure {
                         output: serde_json::json!({
                             "status": "error", "command": "verify", "error": error.to_string(),
@@ -2573,7 +2573,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
                 let report = task_commands::verify::run_with_options(
                     &project,
-                    fix,
+                    fix || cross_component,
                     tests.into(),
                     cross_component,
                 )?;
