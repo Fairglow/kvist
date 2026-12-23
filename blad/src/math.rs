@@ -3,7 +3,11 @@ use std::fmt;
 use crate::MathMode;
 use crate::scripts::{self, Position};
 
-const MAX_INPUT: usize = 32_768;
+/// Maximum formula input bytes. This is the documented bound (the
+/// error message and the fallback truncation both use it); the
+/// enforced check in `project` must use this same value, or a
+/// 20,000-byte formula would render instead of reporting the limit.
+const MAX_INPUT: usize = 16_384;
 const MAX_DEPTH: usize = 32;
 const MAX_OUTPUT: usize = 131_072;
 
