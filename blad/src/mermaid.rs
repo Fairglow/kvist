@@ -79,6 +79,10 @@ pub enum MermaidTreeMode {
 }
 
 const MAX_SOURCE: usize = 128 * 1024;
+/// Per-line bound: a single line longer than this is a resource error
+/// even when the whole source is within `MAX_SOURCE`, so one giant
+/// comment or label cannot bypass the word-based ceilings.
+const MAX_SOURCE_LINE: usize = 64 * 1024;
 const MAX_LEXICAL_UNITS: usize = 16384;
 const MAX_NODES: usize = 512;
 const MAX_EDGES: usize = 1024;
@@ -243,6 +247,14 @@ fn render_bounded(
     let RenderOutput::Ascii(Some(report)) = artifact.render(target).map_err(render_error)? else {
         return Err(DiagramError::Invalid("no diagram found".into()));
     };
+    if report.text.trim().is_empty() {
+        // A header-only or comment-only source parses to an empty model
+        // and the backend renders nothing. Report it as invalid rather
+        // than succeeding with an empty output, so the caller falls
+        // back to the source with an explanation instead of silently
+        // dropping the diagram.
+        return Err(DiagramError::Invalid("diagram has no content".into()));
+    }
     if tree == MermaidTreeMode::Merman {
         return Ok(report.text);
     }
@@ -351,6 +363,14 @@ fn preflight(
     tree: MermaidTreeMode,
 ) -> Result<(), DiagramError> {
     ceiling("source bytes", source.len(), MAX_SOURCE)?;
+    // A single runaway line (for example one 70 KiB comment) counts as a
+    // single lexical word, so the word-based ceilings never fire on it
+    // and the source would render as an empty diagram. Bound each line
+    // directly so oversized single lines are resource errors, reported
+    // through the source fallback like every other ceiling.
+    for line in source.lines() {
+        ceiling("source line bytes", line.len(), MAX_SOURCE_LINE)?;
+    }
     if source.chars().any(|ch| {
         (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
             || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

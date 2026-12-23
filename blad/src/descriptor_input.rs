@@ -43,7 +43,12 @@ pub(crate) fn snapshot(number: i32) -> io::Result<String> {
             "descriptor requires a regular file or pipe",
         ));
     }
-    let limit = crate::stream_input::SOURCE_LIMIT;
+    // Descriptors feed the same document pipeline as regular files and
+    // stdin, so they share the 16 MiB document limit rather than the
+    // interactive stream's 32 MiB `SOURCE_LIMIT`: a descriptor of
+    // 16 MiB + 1 byte must fail like an oversized file does, not
+    // render.
+    let limit = 16 * 1024 * 1024;
     let bytes = if metadata.is_file() {
         crate::file_input::read_regular_descriptor(file, limit)?
     } else {
@@ -139,14 +144,12 @@ mod tests {
         file.seek(SeekFrom::Start(6)).unwrap();
         assert_eq!(snapshot(file.as_raw_fd()).unwrap(), "# Snapshot");
         assert_eq!(file.stream_position().unwrap(), 16);
-        for size in [
-            crate::stream_input::SOURCE_LIMIT,
-            crate::stream_input::SOURCE_LIMIT + 1,
-        ] {
+        const LIMIT: usize = 16 * 1024 * 1024;
+        for size in [LIMIT, LIMIT + 1] {
             file.set_len(size as u64).unwrap();
             file.rewind().unwrap();
             let result = snapshot(file.as_raw_fd());
-            if size == crate::stream_input::SOURCE_LIMIT {
+            if size == LIMIT {
                 assert_eq!(result.unwrap().len(), size);
             } else {
                 assert_eq!(result.unwrap_err().kind(), io::ErrorKind::FileTooLarge);
