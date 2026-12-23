@@ -320,6 +320,49 @@ mod tests {
     }
 
     #[test]
+    fn compile_error_in_attempts_own_test_file_is_introduced() {
+        // Regression: the 2026-12-23 run blocked
+        // `detached-contract-fixture-retry` because a borrow error in
+        // the attempt's own newly added regression test
+        // (`tests/maerg/detached_task_shelves.rs:681`) was classified
+        // `integration` and no repair model was dispatched. The site
+        // is inside the contract-test attempt's write scope (the
+        // suite directory), so it is this attempt's fault.
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let r = result(
+            "cargo clippy --offline --locked --all-targets -- -D warnings",
+            Some(101),
+            "",
+            "error[E0716]: temporary value dropped while borrowed\n  --> /rust/project/tests/maerg/detached_task_shelves.rs:681:27\n",
+        );
+        assert_eq!(
+            classify(
+                &source,
+                Some("clippy"),
+                &r,
+                &scope("tests/maerg"),
+                &KnownFailures::default()
+            ),
+            FailureClass::Introduced
+        );
+        // The same diagnostic outside the attempt's write scope (a
+        // different component's suite) is still integration.
+        assert_eq!(
+            classify(
+                &source,
+                Some("clippy"),
+                &r,
+                &scope("tests/other"),
+                &KnownFailures::default()
+            ),
+            FailureClass::Integration
+        );
+    }
+
+    #[test]
     fn integration_path_predicate() {
         assert!(is_integration_path(Path::new("maerg/tests/forma.rs")));
         assert!(is_integration_path(Path::new("tests/maerg/contract.rs")));

@@ -20,6 +20,9 @@ const METADATA_ARGS: [&str; 6] = [
 pub(super) enum OfflineCommand {
     FormatFix,
     Lint,
+    /// Unit-only clippy (`--lib --bins --workspace`), for non-contract
+    /// task verification whose test gate is likewise unit-only.
+    LintUnit,
     LintFix,
     Build,
     Test,
@@ -46,7 +49,20 @@ pub(super) enum OfflineCommand {
 }
 
 impl OfflineCommand {
-    pub(super) const PRE_TEST_CHECKS: [Self; 2] = [Self::Lint, Self::Build];
+    /// Pre-test stages for one verification lane. Non-contract tasks
+    /// lint only unit targets (`--lib --bins`): their test gate is
+    /// unit-only, so integration-target lint must not gate them —
+    /// integration lint belongs to the whole-workspace lane and the
+    /// deferred integration pass. Contract-test tasks lint
+    /// `--all-targets`, because the suite they own is an integration
+    /// target and must compile under the same gate.
+    pub(super) fn pre_test_checks(contract_tests: bool) -> [Self; 2] {
+        if contract_tests {
+            [Self::Lint, Self::Build]
+        } else {
+            [Self::LintUnit, Self::Build]
+        }
+    }
 
     /// Integration tests only, for exactly `targets` — one `--test
     /// NAME` pair each, after the approved `test --offline --locked
@@ -91,6 +107,10 @@ impl OfflineCommand {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+            Self::LintUnit => galla::protocol::CARGO_CLIPPY_UNIT_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
             Self::LintFix => galla::protocol::CARGO_CLIPPY_FIX_ARGS
                 .iter()
                 .map(|arg| (*arg).to_owned())

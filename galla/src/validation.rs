@@ -1119,6 +1119,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
                 "-D",
                 "warnings",
             ])
+            || args.clone().eq(crate::protocol::CARGO_CLIPPY_UNIT_ARGS)
             || args.clone().eq(["build", "--offline", "--locked"])
             || args.clone().eq(crate::protocol::CARGO_PUBLIC_DOC_ARGS));
     let metadata = native

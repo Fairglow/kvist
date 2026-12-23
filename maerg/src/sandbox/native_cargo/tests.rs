@@ -164,9 +164,30 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     // Rust formatting is enforced upfront via `cargo fmt` (FormatFix) rather
     // than checked with `--check`; the read-only pre-test verification stages
     // then run strict clippy and build before test in order.
+    // Contract-test tasks lint every target (their suite is an
+    // integration target); non-contract tasks lint only unit
+    // targets, matching their unit-only test gate.
     assert_eq!(
-        OfflineCommand::PRE_TEST_CHECKS,
+        OfflineCommand::pre_test_checks(true),
         [OfflineCommand::Lint, OfflineCommand::Build]
+    );
+    assert_eq!(
+        OfflineCommand::pre_test_checks(false),
+        [OfflineCommand::LintUnit, OfflineCommand::Build]
+    );
+    assert_eq!(
+        OfflineCommand::LintUnit.arguments(),
+        vec![
+            "clippy",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--workspace",
+            "--",
+            "-D",
+            "warnings"
+        ]
     );
     assert_eq!(OfflineCommand::FormatFix.arguments(), vec!["fmt"]);
     assert_eq!(

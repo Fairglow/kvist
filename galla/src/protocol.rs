@@ -96,6 +96,25 @@ pub const CARGO_PUBLIC_DOC_ARGS: [&str; 6] = [
     "--all-features",
     "--lib",
 ];
+/// Unit-only clippy: library and binary targets only, never
+/// integration targets. Task verification uses this for non-contract
+/// tasks, whose test gate is likewise unit-only; integration targets
+/// are linted by the whole-workspace lane (and the deferred
+/// integration pass), so a `tests/` compile error cannot gate a
+/// component task that cannot influence it. `--lib` and `--bins`
+/// together keep bin-only packages in the set, and `--workspace`
+/// selects every member rather than only `default-members`.
+pub const CARGO_CLIPPY_UNIT_ARGS: [&str; 9] = [
+    "clippy",
+    "--offline",
+    "--locked",
+    "--lib",
+    "--bins",
+    "--workspace",
+    "--",
+    "-D",
+    "warnings",
+];
 /// Cargo quality commands permitted to edit only a private candidate.
 pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
 /// Use the full workspace for suggestions and keep all Cargo resolution locked.

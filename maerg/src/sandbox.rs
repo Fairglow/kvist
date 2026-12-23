@@ -3839,7 +3839,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     return Ok(evidence);
                 }
             };
-            for stage in native_cargo::OfflineCommand::PRE_TEST_CHECKS {
+            for stage in native_cargo::OfflineCommand::pre_test_checks(contract_tests) {
                 let (evidence, passed) = verify(stage)?;
                 if !passed {
                     return Ok(evidence);

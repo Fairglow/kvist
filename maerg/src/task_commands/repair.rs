@@ -180,15 +180,22 @@ impl FailureSites {
     }
 
     /// Every located site is an integration target (under a `tests/`
-    /// directory) rather than whitebox unit material in `src/`. An
+    /// directory) rather than whitebox unit material in `src/`, and
+    /// no site is inside the attempt's approved write scope. A site
+    /// the attempt itself may edit is `Introduced` even under
+    /// `tests/` — a compile error in a contract-test task's own
+    /// newly added regression test is this attempt's fault, not
+    /// pre-existing integration breakage, and must be repairable
+    /// here rather than deferred to the whole-workspace pass. An
     /// unlocated failure is not integration-only: it stays the
     /// attempt's own problem.
-    pub(super) fn integration_only(&self, _write_scope: &[AttemptWriteScope]) -> bool {
+    pub(super) fn integration_only(&self, write_scope: &[AttemptWriteScope]) -> bool {
         !self.unknown
             && !self.paths.is_empty()
             && self.paths.iter().all(|path| {
                 path.components()
                     .any(|component| component.as_os_str() == "tests")
+                    && !Self::writable(path, write_scope, false)
             })
     }
 
