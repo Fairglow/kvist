@@ -335,6 +335,7 @@ impl TaskView {
                     self.app.push_event(Event::ToolCall {
                         description: data["description"].as_str().unwrap_or(&name).to_owned(),
                         name,
+                        detail: None,
                     });
                 } else {
                     let not_executed = data["not_executed"].as_bool() == Some(true);
