@@ -61,6 +61,7 @@ mod quality_fix;
 pub(crate) mod verify;
 mod refinement;
 mod regression;
+mod failure_classification;
 mod repair;
 pub mod review;
 mod run_reporting;
@@ -6387,6 +6388,10 @@ fn execute_task_under_lock(
             role,
             policy_identity: &policy_identity,
         };
+        // Failures already red at preflight, before any inference:
+        // the verification loop seeds its known-failure set from
+        // these so pre-existing breakage is classified, not repaired.
+        let mut preflight_failures: Vec<VerificationResult> = Vec::new();
         if !reverification
             && matches!(
                 task.kind,
@@ -6471,6 +6476,9 @@ fn execute_task_under_lock(
                     },
                 )
                 .map_err(classify_admission_error)?;
+                // The attribute closure records failures into
+                // `preflight_failures`; the verification loop seeds
+                // its known-failure set from it.
                 crate::sandbox::check_rust_test_baseline(
                     sandbox_config,
                     project_dir,
@@ -6484,14 +6492,32 @@ fn execute_task_under_lock(
                             &context,
                             &config,
                             "rust-test-baseline",
-                            "cargo test --offline --locked",
+                            "cargo test --offline --locked --lib --bins --workspace",
                             result,
                         )
                     },
                     |result| {
+                        if !result.output.status.success() {
+                            preflight_failures.push(VerificationResult {
+                                success: false,
+                                command: "cargo test --offline --locked --lib --bins --workspace"
+                                    .to_owned(),
+                                exit_code: result.output.status.code(),
+                                timed_out: result.timed_out,
+                                output_limit_exceeded: result.output_limit_exceeded,
+                                cancelled: result.cancelled,
+                                process_limit_exceeded: result.process_limit_exceeded(),
+                                nested_sandbox: false,
+                                tests_failed: true,
+                                stdout: String::from_utf8_lossy(&result.output.stdout)
+                                    .into_owned(),
+                                stderr: String::from_utf8_lossy(&result.output.stderr)
+                                    .into_owned(),
+                            });
+                        }
                         let sites = repair::FailureSites::observe(
                             source,
-                            "cargo test --offline --locked",
+                            "cargo test --offline --locked --lib --bins --workspace",
                             &String::from_utf8_lossy(&result.output.stdout),
                             &String::from_utf8_lossy(&result.output.stderr),
                         );
@@ -6500,7 +6526,7 @@ fn execute_task_under_lock(
                             let redactions = evidence_redactions(&config);
                             let reason = redact_bounded(
                                 format!(
-                                    "The approved `cargo test --offline --locked` already fails outside this task's write scope; no inference ran.\n{}",
+                                    "The approved `cargo test --offline --locked --lib --bins --workspace` already fails outside this task's write scope; no inference ran.\n{}",
                                     sites.describe(&write_scope, suite.is_some()),
                                 ),
                                 &redactions,
@@ -6839,6 +6865,12 @@ fn execute_task_under_lock(
                 const MAX_VERIFICATION_REPAIR_ROUNDS: usize = 4;
                 let mut repair_round = 0usize;
                 let mut history = repair::RepairHistory::default();
+                // Signatures already failing before this attempt's
+                // edits, seeded from the preflight baselines.
+                let mut known_failures = failure_classification::KnownFailures::default();
+                for failure in &preflight_failures {
+                    known_failures.record(&source, failure);
+                }
                 let mut parallelism = crate::sandbox::CargoParallelism::Normal;
                 let mut resource_recovery_started = false;
                 let mut environment_recovery_started = false;
@@ -7021,6 +7053,70 @@ fn execute_task_under_lock(
                     };
                     let mut verification_cause =
                         agent_outcome::verification_cause(&verify_res, &redactions);
+                    // Classify before spending any repair round: a
+                    // pre-existing, external, integration-only,
+                    // environment, or intent failure is not this
+                    // attempt's fault and must not consume its four
+                    // rounds. Only `Introduced` failures are repaired
+                    // here; the rest are recorded and the attempt
+                    // stops with the class named in the cause.
+                    let failure_class = if verify_res.success {
+                        None
+                    } else {
+                        let stage = verify_res
+                            .command
+                            .split_whitespace()
+                            .nth(1)
+                            .filter(|part| *part == "test" || *part == "clippy" || *part == "build")
+                            .map(str::to_owned);
+                        let class = failure_classification::classify(
+                            &source,
+                            stage.as_deref(),
+                            &verify_res,
+                            &write_scope,
+                            &known_failures,
+                        );
+                        known_failures.record(&source, &verify_res);
+                        Some(class)
+                    };
+                    if let Some(class) = failure_class
+                        && !class.repairable()
+                        && !verify_res.process_limit_exceeded
+                    {
+                        let reason = attempt.cause(
+                            Some(&history.cause()),
+                            &format!(
+                                "{verification_cause}\nFailure classified as `{}` before any repair round was spent; no repair model was dispatched. {}",
+                                class.name(),
+                                match class {
+                                    failure_classification::FailureClass::PreExisting => {
+                                        "This failure already existed before this attempt's edits. Recover the task to pending and run cross-component repair or the owning component's fix instead of retrying this attempt."
+                                    }
+                                    failure_classification::FailureClass::External => {
+                                        "Every located failure site is outside this task's write scope. Fix the owning input, recover this task to pending, then rerun."
+                                    }
+                                    failure_classification::FailureClass::Integration => {
+                                        "Integration results gate integration, not this component task. The deferred whole-workspace integration pass owns this failure."
+                                    }
+                                    failure_classification::FailureClass::Environment => {
+                                        "No verdict was obtained or an infrastructure bound fired. Repair the approved verification lane, then retry."
+                                    }
+                                    failure_classification::FailureClass::Intent => {
+                                        "The diagnostic implicates intent or a public contract. Schedule a component task to change intent; do not repair code around it."
+                                    }
+                                    failure_classification::FailureClass::Introduced => {
+                                        unreachable!("Introduced failures are repairable")
+                                    }
+                                }
+                            ),
+                        );
+                        return Err(attempt.block_verification(
+                            &reason,
+                            &run_result.log_path,
+                            &verify_res,
+                            continuous && !sequence.cancellation().is_cancelled(),
+                        )?);
+                    }
                     let process_limit = verify_res.process_limit_exceeded;
                     let quality_fix = rust_verification
                         .then(|| QualityFix::for_failed_check(&verify_res.command))

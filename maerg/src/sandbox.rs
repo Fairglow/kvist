@@ -3111,7 +3111,7 @@ fn check_rust_test_baseline_inner(
                         project_root,
                         source.component_dir,
                         inputs,
-                        "cargo test --offline --locked",
+                        "cargo test --offline --locked --lib --bins --workspace",
                     )
                     .is_some()
             {
@@ -3122,6 +3122,10 @@ fn check_rust_test_baseline_inner(
                 return Ok(());
             }
             let started = Instant::now();
+            // The preflight baseline is the component's unit gate only:
+            // integration targets belong to the deferred whole-workspace
+            // integration pass, so a red integration suite must not defer
+            // this component's tasks before inference runs.
             let run = |request: &OfflineCargoVerification<'_>, timeout, parallelism| {
                 execute_offline_cargo_request(
                     config,
@@ -3131,7 +3135,7 @@ fn check_rust_test_baseline_inner(
                         output_limit: Some(output_limit),
                         live_stdout: None,
                     },
-                    native_cargo::OfflineCommand::Test,
+                    native_cargo::OfflineCommand::TestUnit,
                     projection,
                     parallelism,
                     Some(&cancellation),
@@ -3207,7 +3211,7 @@ fn check_rust_test_baseline_inner(
                         project_root,
                         source.component_dir,
                         &inputs,
-                        "cargo test --offline --locked",
+                        "cargo test --offline --locked --lib --bins --workspace",
                     );
                 }
                 cache.test = Some((inputs, failure.clone()));
@@ -3524,18 +3528,38 @@ pub(crate) fn check_rust_workspace_stage(
                 return Err(storage_blocker(config, request.scratch_host_dir, reason));
             }
             let exit = result.output.status.code();
+            // Preserve the runner's own diagnostic: a non-verdict exit
+            // (for example a stale `galla` rejecting a newer argv shape
+            // with exit 2) is otherwise reported only as "no verdict",
+            // which hides the one line that explains the failure.
+            let runner_diagnostic = {
+                let stderr = String::from_utf8_lossy(&result.output.stderr);
+                let stdout = String::from_utf8_lossy(&result.output.stdout);
+                let text = if stderr.trim().is_empty() {
+                    &stdout
+                } else {
+                    &stderr
+                };
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    String::new()
+                } else {
+                    let excerpt: String = trimmed.chars().take(1024).collect();
+                    format!("\nRunner diagnostic:\n{excerpt}")
+                }
+            };
             let verdict = if result.timed_out || result.output_limit_exceeded {
                 Err(KvistError::SandboxUnavailable {
                     runner: config.runner.clone(),
                     reason: format!(
-                        "workspace stage `{command}` was interrupted by its deadline or output bound (exit {exit:?}); no verdict was obtained. Repair the approved verification lane and retry."
+                        "workspace stage `{command}` was interrupted by its deadline or output bound (exit {exit:?}); no verdict was obtained. Repair the approved verification lane and retry.{runner_diagnostic}"
                     ),
                 })
             } else if !matches!(exit, Some(0) | Some(101)) {
                 Err(KvistError::SandboxUnavailable {
                     runner: config.runner.clone(),
                     reason: format!(
-                        "workspace stage `{command}` returned no verdict (exit {exit:?}); repair the approved verification lane and retry."
+                        "workspace stage `{command}` returned no verdict (exit {exit:?}); repair the approved verification lane and retry.{runner_diagnostic}"
                     ),
                 })
             } else {
@@ -3793,7 +3817,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         &result,
                         matches!(
                             (contract_tests, stage.clone()),
-                            (false, native_cargo::OfflineCommand::Test)
+                            (false, native_cargo::OfflineCommand::TestUnit)
                                 | (true, native_cargo::OfflineCommand::ContractTest)
                         ),
                     )?;
@@ -3825,7 +3849,19 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                 reset_cargo_home_mountpoint(request.scratch_host_dir)?;
             }
             if !contract_tests {
-                return verify(native_cargo::OfflineCommand::Test).map(|(evidence, _)| evidence);
+                // Unit tests are this component's own whitebox gate:
+                // `#[cfg(test)]` modules in its `src/`, run in the
+                // component's own projection (path dependencies are
+                // inputs, not suites). Integration targets — the
+                // component's `tests/` and the external blackbox
+                // `tests/<member>/` suites — exercise cross-component
+                // behaviour and are verified by the deferred
+                // whole-workspace integration pass, never by this
+                // component's task gate. Running them here let one
+                // component's fixture or harness breakage block every
+                // unrelated task in the component.
+                return verify(native_cargo::OfflineCommand::TestUnit)
+                    .map(|(evidence, _)| evidence);
             }
             let (contract_evidence, passed) = verify(native_cargo::OfflineCommand::ContractTest)?;
             if !passed {

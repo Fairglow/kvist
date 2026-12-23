@@ -1,0 +1,322 @@
+//! Failure classification for verification outcomes.
+//!
+//! A verification failure is not one thing. Treating every red stage
+//! as "the agent's fault, repair it" burned repair rounds on
+//! pre-existing breakage, on integration suites a component task
+//! cannot influence, and on environment problems no edit can fix.
+//! Classification happens before any repair round is spent:
+//!
+//! - `Introduced` — the failure involves paths inside the attempt's
+//!   approved write scope. The agent may repair it.
+//! - `PreExisting` — the same failure signature was already recorded
+//!   as failing before this attempt's edits. It is not this task's
+//!   fault; the attempt is deferred, not repaired.
+//! - `External` — every located failure site is outside the approved
+//!   write scope. Fix it in the owning component, or hand it to
+//!   cross-component repair; do not spend this attempt's rounds.
+//! - `Integration` — the failing stage is an integration stage (or a
+//!   test stage whose only located sites are integration targets).
+//!   Integration results gate integration, not component tasks.
+//! - `Environment` — no verdict was obtained, a timeout/output bound
+//!   fired, or the diagnostic is an infrastructure failure. No edit
+//!   is expected to fix it; report the lane problem instead.
+//! - `Intent` — the diagnostic names an intent document or a public
+//!   contract. Only a component task (or a scheduled plan) may change
+//!   intent; a repair session must not.
+//!
+//! Classification is conservative: an unlocated or ambiguous failure
+//! stays `Introduced` (the attempt's own problem), never silently
+//! reclassified as someone else's.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use super::repair::FailureSites;
+use super::{AttemptWriteScope, VerificationResult};
+use crate::sandbox::TaskSource;
+
+/// Where a verification failure belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FailureClass {
+    /// Inside the attempt's approved write scope.
+    Introduced,
+    /// Already failing before this attempt's edits.
+    PreExisting,
+    /// Located only outside the approved write scope.
+    External,
+    /// An integration stage, or integration-only sites.
+    Integration,
+    /// No verdict or an infrastructure failure.
+    Environment,
+    /// An intent document or public contract is implicated.
+    Intent,
+}
+
+impl FailureClass {
+    /// Whether a repair round may be spent on this class.
+    pub(super) fn repairable(self) -> bool {
+        matches!(self, Self::Introduced)
+    }
+
+    /// Human-readable name, for diagnostics and reports.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Introduced => "introduced",
+            Self::PreExisting => "pre-existing",
+            Self::External => "external",
+            Self::Integration => "integration",
+            Self::Environment => "environment",
+            Self::Intent => "intent",
+        }
+    }
+}
+
+/// A stable, content-addressed signature of one verification outcome,
+/// used to tell "already failing before this attempt" from "this
+/// attempt broke it". It hashes the command, the exit code, and the
+/// located failure sites — not the full output, which embeds
+/// timestamps and ephemeral paths.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct FailureSignature(String);
+
+impl FailureSignature {
+    pub(super) fn of(
+        source: &TaskSource<'_>,
+        command: &str,
+        exit_code: Option<i32>,
+        stdout: &str,
+        stderr: &str,
+    ) -> Self {
+        let sites = FailureSites::observe(*source, command,
+            stdout,
+            stderr,
+        );
+        let mut key = format!("{command}\0{exit_code:?}\0");
+        for path in sites.located_paths() {
+            key.push_str(&path.display().to_string());
+            key.push('\0');
+        }
+        // When nothing is located, fall back to the first non-empty
+        // diagnostic line so identical unlocated failures still match.
+        if sites.located_paths().is_empty() {
+            key.push_str(
+                stderr
+                    .lines()
+                    .chain(stdout.lines())
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .unwrap_or(""),
+            );
+        }
+        Self(super::digest(key.as_bytes()))
+    }
+
+    pub(super) fn of_result(source: &TaskSource<'_>, result: &VerificationResult) -> Self {
+        Self::of(
+            source,
+            &result.command,
+            result.exit_code,
+            &result.stdout,
+            &result.stderr,
+        )
+    }
+}
+
+/// Signatures already observed failing before an attempt's edits.
+/// Shared across a whole drain (one instance per `task run`), so a
+/// failure seen in an earlier component is recognised as pre-existing
+/// in a later one instead of being re-diagnosed from scratch.
+#[derive(Default)]
+pub(super) struct KnownFailures {
+    signatures: BTreeSet<FailureSignature>,
+}
+
+impl KnownFailures {
+    pub(super) fn record(&mut self, source: &TaskSource<'_>, result: &VerificationResult) {
+        if !result.success {
+            self.signatures.insert(FailureSignature::of_result(source, result));
+        }
+    }
+
+    pub(super) fn contains(&self, source: &TaskSource<'_>, result: &VerificationResult) -> bool {
+        self.signatures.contains(&FailureSignature::of_result(source, result))
+    }
+}
+
+/// Classify one verification failure. `known` carries signatures
+/// already failing before this attempt; `stage` is the stage label
+/// (`lint`, `build`, `test`, …) so integration stages are named as
+/// such even when their diagnostics locate nothing.
+pub(super) fn classify(
+    source: &TaskSource<'_>,
+    stage: Option<&str>,
+    result: &VerificationResult,
+    write_scope: &[AttemptWriteScope],
+    known: &KnownFailures,
+) -> FailureClass {
+    if result.timed_out || result.output_limit_exceeded || result.process_limit_exceeded {
+        return FailureClass::Environment;
+    }
+    let exit = result.exit_code;
+    if !result.success && !matches!(exit, Some(0) | Some(1) | Some(101)) {
+        return FailureClass::Environment;
+    }
+    let text = format!("{}\n{}", result.stdout, result.stderr);
+    if names_intent(&text) {
+        return FailureClass::Intent;
+    }
+    if known.contains(source, result) {
+        return FailureClass::PreExisting;
+    }
+    let sites = FailureSites::observe(*source, &result.command,
+        &result.stdout,
+        &result.stderr,
+    );
+    let is_integration_stage = stage.is_some_and(|stage| {
+        stage.contains("integration") || result.command.contains(" --tests")
+    });
+    if sites.integration_only(write_scope) {
+        return FailureClass::Integration;
+    }
+    if is_integration_stage && sites.located_paths().is_empty() {
+        return FailureClass::Integration;
+    }
+    if sites.external_only(write_scope, false) {
+        return FailureClass::External;
+    }
+    FailureClass::Introduced
+}
+
+fn names_intent(text: &str) -> bool {
+    text.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("requirements.md")
+            || lower.contains("contract.md")
+            || lower.contains("design.md")
+            || lower.contains("public contract")
+            || lower.contains("intent document")
+    })
+}
+
+/// Whether a located path is an integration target rather than
+/// whitebox unit material: anything under a `tests/` directory.
+fn is_integration_path(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == "tests")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope(path: &str) -> Vec<AttemptWriteScope> {
+        vec![AttemptWriteScope {
+            path: path.to_owned(),
+            pre_digest: String::new(),
+        }]
+    }
+
+    fn result(command: &str, exit: Option<i32>, stdout: &str, stderr: &str) -> VerificationResult {
+        VerificationResult {
+            command: command.to_owned(),
+            exit_code: exit,
+            success: exit == Some(0),
+            timed_out: false,
+            output_limit_exceeded: false,
+            process_limit_exceeded: false,
+            nested_sandbox: false,
+            cancelled: false,
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+            tests_failed: false,
+        }
+    }
+
+    #[test]
+    fn environment_failures_are_not_repaired() {
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let known = KnownFailures::default();
+        let mut r = result("cargo test --offline --locked --lib --bins --workspace", Some(2), "", "");
+        assert_eq!(
+            classify(&source, None, &r, &scope("maerg/src"), &known),
+            FailureClass::Environment
+        );
+        r.timed_out = true;
+        assert_eq!(
+            classify(&source, None, &r, &scope("maerg/src"), &known),
+            FailureClass::Environment
+        );
+    }
+
+    #[test]
+    fn pre_existing_signature_is_recognised() {
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let mut known = KnownFailures::default();
+        let failing = result(
+            "cargo build --offline --locked",
+            Some(101),
+            "",
+            "error: cannot find type `Missing`\n  --> maerg/src/lib.rs:3:5\n",
+        );
+        known.record(&source, &failing);
+        assert_eq!(
+            classify(&source, None, &failing, &scope("maerg/src"), &known),
+            FailureClass::PreExisting
+        );
+    }
+
+    #[test]
+    fn intent_named_diagnostics_are_not_repaired() {
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let r = result(
+            "cargo test --offline --locked --lib --bins --workspace",
+            Some(101),
+            "",
+            "error: contract.md promise not honoured by implementation\n",
+        );
+        assert_eq!(
+            classify(&source, None, &r, &scope("maerg/src"), &KnownFailures::default()),
+            FailureClass::Intent
+        );
+    }
+
+    #[test]
+    fn integration_only_sites_are_integration() {
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let r = result(
+            "cargo test --offline --locked --workspace --test forma",
+            Some(101),
+            "thread 'workspace_dogfood' panicked at maerg/tests/forma.rs:404:5:\nexpected RFCs\n",
+            "",
+        );
+        // A panic site under tests/ is an integration site even when it
+        // is inside the component's own tests/ directory.
+        let class = classify(
+            &source,
+            Some("test (integration only)"),
+            &r,
+            &scope("maerg/src"),
+            &KnownFailures::default(),
+        );
+        assert_eq!(class, FailureClass::Integration);
+    }
+
+    #[test]
+    fn integration_path_predicate() {
+        assert!(is_integration_path(Path::new("maerg/tests/forma.rs")));
+        assert!(is_integration_path(Path::new("tests/maerg/contract.rs")));
+        assert!(!is_integration_path(Path::new("maerg/src/lib.rs")));
+    }
+}

@@ -156,6 +156,10 @@ pub(crate) struct VerifyReport {
     pub(crate) validated_without_change: usize,
     /// Human guidance when anything failed.
     pub(crate) guidance: String,
+    /// Identity of the running `kvist` binary (`path` plus a short
+    /// digest of its bytes), recorded so a stale install is visible
+    /// in the report rather than masquerading as a source failure.
+    pub(crate) binary_identity: String,
 }
 
 impl VerifyReport {
@@ -172,6 +176,7 @@ impl VerifyReport {
             "project_dir": self.project_dir.to_string_lossy(),
             "fix": self.fix,
             "tests": self.tests.stage_label(),
+            "binary": self.binary_identity,
             "green": self.green(),
             "validated_without_change": self.validated_without_change,
             "stages": self.stages.iter().map(|stage| json!({
@@ -287,6 +292,15 @@ pub(crate) fn run(
         });
     }
 
+    // Tooling freshness: the execution approval already binds the
+    // sandbox runner's identity, so a stale `galla` fails approval
+    // (and says so). Nothing bound the running `kvist` binary
+    // itself, so a stale `kvist` could issue argv shapes the runner
+    // never approved and report only "no verdict". Record the
+    // running binary's identity in the report so a stale install is
+    // visible in the output instead of masquerading as a source
+    // failure.
+    let binary_identity = running_binary_identity();
     let (approval, runner) = checked_execution_approval(&project_dir, &config)?;
     let sandbox_config = config
         .sandbox
@@ -377,7 +391,25 @@ pub(crate) fn run(
         stages,
         validated_without_change,
         guidance,
+        binary_identity,
     })
+}
+
+/// `path (sha256:<first 16 hex>)` for the running binary, or
+/// `unknown` when it cannot be resolved or read. Best-effort only:
+/// a failure here must never block verification.
+fn running_binary_identity() -> String {
+    let Ok(exe) = std::env::current_exe() else {
+        return "unknown".to_owned();
+    };
+    match std::fs::read(&exe) {
+        Ok(bytes) => {
+            use sha2::Digest;
+            let digest = hex::encode(sha2::Sha256::digest(&bytes));
+            format!("{} (sha256:{})", exe.display(), &digest[..16])
+        }
+        Err(_) => format!("{} (unreadable)", exe.display()),
+    }
 }
 
 fn is_rust_project(project_dir: &Path) -> bool {
@@ -887,6 +919,7 @@ mod tests {
             stages: vec![StageOutcome::green("test (unit only)", false, 0, vec![])],
             validated_without_change: 0,
             guidance: String::new(),
+            binary_identity: "test".to_owned(),
         };
         assert_eq!(unit_only.to_json()["tests"], "test (unit only)");
         assert!(
@@ -909,6 +942,7 @@ mod tests {
             ],
             validated_without_change: 4,
             guidance: String::new(),
+            binary_identity: "test".to_owned(),
         };
         assert!(green.green());
         assert_eq!(green.to_json()["status"], "success");

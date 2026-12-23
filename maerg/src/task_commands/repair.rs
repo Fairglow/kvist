@@ -166,6 +166,29 @@ impl FailureSites {
                 .all(|path| !Self::writable(path, write_scope, flat))
     }
 
+    /// Located failure sites, project-relative, for failure signatures.
+    /// Empty when nothing could be located (including the unknown
+    /// case), so callers fall back to a diagnostic-line signature.
+    pub(super) fn located_paths(&self) -> Vec<PathBuf> {
+        if self.unknown {
+            return Vec::new();
+        }
+        self.paths.iter().cloned().collect()
+    }
+
+    /// Every located site is an integration target (under a `tests/`
+    /// directory) rather than whitebox unit material in `src/`. An
+    /// unlocated failure is not integration-only: it stays the
+    /// attempt's own problem.
+    pub(super) fn integration_only(&self, _write_scope: &[AttemptWriteScope]) -> bool {
+        !self.unknown
+            && !self.paths.is_empty()
+            && self.paths.iter().all(|path| {
+                path.components()
+                    .any(|component| component.as_os_str() == "tests")
+            })
+    }
+
     pub(super) fn suite_compile_diagnostic(
         &self,
         command: &str,
