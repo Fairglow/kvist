@@ -62,3 +62,6 @@ galla = { package = "kvist-galla", version = "0.3", path = "../galla" }
 # target/debug copy.
 galla = { package = "kvist-galla", version = "0.3", path = "../galla" }
 uuid = { version = "1.29", features = ["v4"] }
+
+[lints]
+workspace = true

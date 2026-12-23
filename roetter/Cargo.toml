@@ -26,3 +26,6 @@ url = "2.5"
 nix = { version = "0.32.0", default-features = false, features = ["fs"] }
 tempfile = "3.27"
 thiserror = "2.0"
+
+[lints]
+workspace = true

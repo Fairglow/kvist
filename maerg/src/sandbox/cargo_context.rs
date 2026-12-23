@@ -1037,13 +1037,12 @@ fn integration_targets(roots: &BTreeMap<PathBuf, toml::Value>) -> Vec<String> {
                         names.insert(stem);
                     }
                 }
-            } else if file_type.is_dir() && file.join("main.rs").is_file() {
-                if !claimed_names.contains(&name)
+            } else if file_type.is_dir() && file.join("main.rs").is_file()
+                && !claimed_names.contains(&name)
                     && !claimed_paths.contains(&format!("tests/{name}/main.rs"))
                 {
                     names.insert(name);
                 }
-            }
         }
     }
     names.into_iter().collect()
@@ -1372,7 +1371,7 @@ fn select_native_metadata(
         directory: "/rust/project".into(),
         local_sources: BTreeSet::new(),
         metadata,
-        integration_targets: integration_targets(&roots),
+        integration_targets: integration_targets(roots),
     })
 }
 

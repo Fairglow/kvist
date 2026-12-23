@@ -62,7 +62,7 @@ impl OfflineCommand {
         arguments.extend(
             targets
                 .into_iter()
-                .flat_map(|target| [format!("--test"), target]),
+                .flat_map(|target| ["--test".to_string(), target]),
         );
         Self::TestIntegration { arguments }
     }

@@ -58,3 +58,6 @@ serial_test = "4"
 vte = "0.15"
 pulldown-cmark = "0.13"
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+
+[lints]
+workspace = true
