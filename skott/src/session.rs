@@ -337,6 +337,9 @@ impl<E: ToolExecutor> sav::runtime::ToolExecutor for ExecutorBridge<'_, E> {
     fn describe(&self, intent: &ToolIntent) -> String {
         crate::tools::describe_tool_call(intent)
     }
+    fn tool_detail(&self, intent: &ToolIntent) -> Option<String> {
+        crate::tools::tool_detail(intent)
+    }
     fn repeatable(&self, intent: &ToolIntent) -> bool {
         matches!(
             intent.name.as_str(),

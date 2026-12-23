@@ -633,6 +633,7 @@ impl NativeRuntime {
                     controls,
                     next_attempt,
                     &|intent| executor.describe(intent),
+                    &|intent| executor.tool_detail(intent),
                 );
                 let driven = driven.and_then(|(value, seconds, index)| {
                     let mut interrupted = false;
@@ -1137,6 +1138,7 @@ impl NativeRuntime {
         controls: &ControlMailbox,
         first_attempt: u32,
         describe: &impl Fn(&crate::ToolIntent) -> String,
+        detail: &impl Fn(&crate::ToolIntent) -> Option<String>,
     ) -> Result<(ModelTurn, f64, Option<usize>)>
     where
         M: ModelTransport,
@@ -1287,6 +1289,7 @@ impl NativeRuntime {
                                 sink.send(Event::ToolCall {
                                     description,
                                     name: intent.name.clone(),
+                                    detail: detail(&intent),
                                 })
                             }
                         };

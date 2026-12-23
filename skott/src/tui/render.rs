@@ -1505,6 +1505,7 @@ mod tests {
             app.push_event(Event::ToolCall {
                 name: "shell".to_owned(),
                 description: format!("run command {turn}"),
+                detail: None,
             });
             app.push_event(Event::ToolResult {
                 name: "shell".to_owned(),

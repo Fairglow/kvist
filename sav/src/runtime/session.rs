@@ -297,8 +297,17 @@ pub enum Event {
     /// A fragment of model answer text.
     Text(String),
     /// A tool call was proposed by the model, with a short human description of
-    /// what it applies to (the file, directory, or command).
-    ToolCall { description: String, name: String },
+    /// what it applies to (the file, directory, or command). `detail` carries
+    /// an optional bounded, display-only preview of the call's payload —
+    /// an edit's removed/added text, or a write's contents — produced by
+    /// the host executor's `tool_detail`. It is presentation only: it is
+    /// never folded back into the model context and never affects the
+    /// executed call. `None` for every tool without a useful preview.
+    ToolCall {
+        description: String,
+        name: String,
+        detail: Option<String>,
+    },
     /// A tool call finished; `failed` marks a non-zero or non-exiting result.
     ToolResult {
         description: String,
@@ -675,6 +684,15 @@ pub trait ToolExecutor: Send + Sync {
     /// Host-facing description, without granting authority.
     fn describe(&self, intent: &ToolIntent) -> String {
         intent.name.clone()
+    }
+    /// Bounded, display-only preview of a proposed call's payload, for
+    /// frontends that show what an edit or write will do before it runs.
+    /// Presentation only: never folded back into the model context, never
+    /// affects the executed call. The default is no preview; hosts that
+    /// want one (for example, a diff of an edit's `old_text`/`new_text`)
+    /// override it. Implementations must bound the returned text.
+    fn tool_detail(&self, _intent: &ToolIntent) -> Option<String> {
+        None
     }
     /// Host-declared observations may repeat without the effect repeat breaker.
     /// This is not a retry permission: the runtime never replays a tool itself.

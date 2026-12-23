@@ -168,6 +168,7 @@ fn drive_turn_retries_transient_timeouts_then_succeeds() {
             &ControlMailbox::default(),
             1,
             &|intent| intent.name.clone(),
+            &|_intent| None,
         )
         .unwrap();
 
@@ -234,6 +235,7 @@ fn drive_turn_exhausts_the_attempt_budget_on_persistent_failures() {
             &ControlMailbox::default(),
             1,
             &|intent| intent.name.clone(),
+            &|_intent| None,
         )
         .err()
         .unwrap();

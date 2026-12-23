@@ -103,6 +103,7 @@ impl Observations {
                     Event::ToolCall {
                         description: title.clone(),
                         name: "external".into(),
+                        detail: None,
                     },
                 )?;
                 if let Some(result) = self

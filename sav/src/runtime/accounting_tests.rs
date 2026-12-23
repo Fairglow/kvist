@@ -218,6 +218,7 @@ fn measured_decode(provider: &TimedProvider, sink: &Sink, backoff: Duration) -> 
             &ControlMailbox::default(),
             1,
             &|intent| intent.name.clone(),
+            &|_intent| None,
         )
         .unwrap()
         .1

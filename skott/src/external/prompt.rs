@@ -362,6 +362,7 @@ impl Copilot {
                         Event::ToolCall {
                             description,
                             name: "external".into(),
+                            detail: None,
                         },
                     )?;
                 }

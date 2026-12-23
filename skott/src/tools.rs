@@ -619,6 +619,58 @@ fn summarize(command: &str) -> String {
     }
 }
 
+/// Maximum bytes of a `tool_detail` preview (edit diff or written
+/// content). Display-only: the preview is truncated with a marker
+/// rather than letting a 64 KiB write flood the transcript.
+const MAX_TOOL_DETAIL_BYTES: usize = 4096;
+
+/// Bounded, display-only preview of a proposed call's payload.
+///
+/// `edit_file` becomes a unified-style diff of `old_text` (removed,
+/// `-`) against `new_text` (added, `+`), so the operator can follow
+/// exactly what the edit changes before it runs. `write_file` and
+/// `append_file` become the content itself, fenced by the caller so
+/// it renders syntax-highlighted; `apply_patch` previews its patch
+/// text. Every other tool has no useful preview and returns `None`.
+/// The text is capped at [`MAX_TOOL_DETAIL_BYTES`] with an explicit
+/// truncation marker; nothing here is folded back into the model
+/// context or affects the executed call.
+pub fn tool_detail(intent: &ToolIntent) -> Option<String> {
+    let body = match intent.name.as_str() {
+        "edit_file" => {
+            let old = string_arg(intent, "old_text").ok()?;
+            let new = string_arg(intent, "new_text").ok()?;
+            let mut diff = String::new();
+            for line in old.split_inclusive('\n') {
+                diff.push('-');
+                diff.push_str(line);
+            }
+            for line in new.split_inclusive('\n') {
+                diff.push('+');
+                diff.push_str(line);
+            }
+            diff
+        }
+        "write_file" | "append_file" => string_arg(intent, "content").ok()?,
+        "apply_patch" => string_arg(intent, "patch").ok()?,
+        _ => return None,
+    };
+    if body.is_empty() {
+        return None;
+    }
+    let truncated = body.len() > MAX_TOOL_DETAIL_BYTES;
+    let preview = if truncated {
+        let mut cut = MAX_TOOL_DETAIL_BYTES;
+        while !body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}… (truncated, {} bytes total)", &body[..cut], body.len())
+    } else {
+        body
+    };
+    Some(preview)
+}
+
 /// A short, human-readable description of a tool call, shown in the UI and logs.
 ///
 /// This is the single source for the `RenderedTool.summary` each renderer
@@ -655,6 +707,87 @@ pub fn describe_tool_call(intent: &ToolIntent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn intent(name: &str, arguments: Value) -> ToolIntent {
+        ToolIntent {
+            id: "test-call".to_owned(),
+            provider_id: None,
+            name: name.to_owned(),
+            arguments,
+        }
+    }
+
+    #[test]
+    fn tool_detail_renders_an_edit_as_removed_and_added_lines() {
+        let detail = tool_detail(&intent(
+            "edit_file",
+            json!({"path": "src/lib.rs", "old_text": "old line\nkeep\n", "new_text": "new line\nkeep\n"}),
+        ))
+        .expect("an edit with both texts has a preview");
+        assert_eq!(detail, "-old line\n-keep\n+new line\n+keep\n");
+    }
+
+    #[test]
+    fn tool_detail_returns_write_and_patch_content_and_none_elsewhere() {
+        assert_eq!(
+            tool_detail(&intent(
+                "write_file",
+                json!({"path": "a.rs", "content": "fn main() {}"})
+            )),
+            Some("fn main() {}".to_owned())
+        );
+        assert_eq!(
+            tool_detail(&intent(
+                "append_file",
+                json!({"path": "a.rs", "content": "// more"})
+            )),
+            Some("// more".to_owned())
+        );
+        assert_eq!(
+            tool_detail(&intent(
+                "apply_patch",
+                json!({"path": "a.rs", "patch": "@@ -1 +1 @@"})
+            )),
+            Some("@@ -1 +1 @@".to_owned())
+        );
+        // Tools without a payload preview, and calls missing their payload,
+        // have nothing to show rather than a placeholder.
+        assert_eq!(
+            tool_detail(&intent("read_file", json!({"path": "a.rs"}))),
+            None
+        );
+        assert_eq!(
+            tool_detail(&intent(
+                "edit_file",
+                serde_json::json!({"path": "a.rs", "old_text": "x"})
+            )),
+            None
+        );
+        assert_eq!(
+            tool_detail(&intent(
+                "write_file",
+                json!({"path": "a.rs", "content": ""})
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn tool_detail_truncates_on_a_char_boundary_with_a_marker() {
+        let content = format!("{}é", "x".repeat(MAX_TOOL_DETAIL_BYTES - 1));
+        let detail = tool_detail(&intent(
+            "write_file",
+            json!({"path": "a.txt", "content": content}),
+        ))
+        .expect("an oversized write still previews");
+        assert!(
+            detail.ends_with("… (truncated, 4097 bytes total)"),
+            "{detail:?}"
+        );
+        assert!(detail.starts_with(&"x".repeat(MAX_TOOL_DETAIL_BYTES - 1)));
+        assert!(detail.is_char_boundary(detail.len()));
+    }
 
     #[test]
     fn default_registry_advertises_only_generic_without_probing() {

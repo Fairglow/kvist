@@ -279,7 +279,9 @@ fn describe_event(event: &Event) -> String {
         Event::AttemptStart { attempt } => format!("attempt {attempt}"),
         Event::Reasoning(text) => format!("reasoning: {}", truncate(text, 200)),
         Event::Text(text) => truncate(text, 400),
-        Event::ToolCall { description, name } => format!("tool call: {name} — {description}"),
+        Event::ToolCall {
+            description, name, ..
+        } => format!("tool call: {name} — {description}"),
         Event::ToolResult {
             description,
             name,
@@ -1195,6 +1197,7 @@ pub(crate) mod tests {
             Event::ToolCall {
                 description: "d".into(),
                 name: "read_file".into(),
+                detail: None,
             },
             Event::ToolResult {
                 description: "d".into(),

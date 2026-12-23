@@ -816,6 +816,7 @@ fn redacted_events_are_bounded_and_replayable() {
         Event::ToolCall {
             description: "secret description".into(),
             name: "workspace.read".into(),
+            detail: None,
         },
         Event::ToolResult {
             description: "secret result description".into(),
