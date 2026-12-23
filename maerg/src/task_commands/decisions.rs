@@ -349,7 +349,10 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         task.phase_label(),
         task.description
     );
+    let brief = saved_brief(task, reason);
     let actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
+    message.push_str("\n\n## Saved brief\n\n");
+    message.push_str(brief["text"].as_str().unwrap_or_default());
     message.push_str("\n\n");
     message.push_str(&instructions(component, task.public_id()));
     let mut output = response(message, None);
@@ -357,9 +360,52 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     output.details = Some(serde_json::json!({
         "task_id": task.public_id(), "phase": task.phase_label(), "status": task.status,
         "title": task.title, "reason": reason, "description": task.description,
+        "brief": brief,
         "guidance": instructions(component, task.public_id()),
     }));
     Ok(output)
+}
+
+/// The saved brief for a paused task: the queue-backed facts an
+/// operator needs to decide without model access, assembled from
+/// the task record alone (no inference). Carried in `show` as
+/// `details.brief` with `saved: true` identifying it as the
+/// persisted brief, and rendered as the `## Saved brief` section of
+/// the human message. Because it is derived from the queue, it is
+/// always current: changing the task's inputs changes the brief,
+/// and no stale brief can be offered.
+fn saved_brief(task: &Task, reason: &str) -> serde_json::Value {
+    let mut text = format!(
+        "Task: `{}` ({})\nState: `{}`\nWhy execution paused: {reason}\nDescription: {}",
+        task.public_id(),
+        task.phase_label(),
+        status_name(task.status),
+        task.description
+    );
+    if !task.context.is_empty() {
+        text.push_str(&format!("\nContext: {}", task.context));
+    }
+    if !task.purpose.is_empty() {
+        text.push_str(&format!("\nPurpose: {}", task.purpose));
+    }
+    if !task.expected_outcome.is_empty() {
+        text.push_str(&format!("\nExpected outcome: {}", task.expected_outcome));
+    }
+    if !task.requirements.is_empty() {
+        text.push_str(&format!("\nRequirements: {}", task.requirements.join(", ")));
+    }
+    if !task.regression_tests.is_empty() {
+        text.push_str(&format!(
+            "\nRegression tests: {}",
+            task.regression_tests.join(", ")
+        ));
+    }
+    serde_json::json!({
+        "saved": true,
+        "task_id": task.public_id(),
+        "title": task.title,
+        "text": text,
+    })
 }
 
 fn instructions(component: &Path, task: &str) -> String {

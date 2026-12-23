@@ -277,7 +277,35 @@ fn decision_responses_only_offer_current_approvals() {
             "{show}"
         );
         assert_eq!(details["reason"].as_str(), Some(REASON), "{show}");
+        // The saved brief is available without model access: the
+        // `saved: true` marker identifies it, and its text carries
+        // the pause reason and the task's purpose from the queue.
+        let brief = details["brief"].as_object().unwrap_or_else(|| {
+            panic!("show must carry a saved brief without model access: {show}")
+        });
+        assert_eq!(brief["saved"].as_bool(), Some(true), "{show}");
+        assert_eq!(brief["task_id"].as_str(), Some(TASK), "{show}");
+        assert_eq!(brief["title"].as_str(), Some(TITLE), "{show}");
+        let text = brief["text"].as_str().unwrap_or("");
+        assert!(text.contains(REASON), "brief text misses reason: {show}");
+        assert!(
+            text.contains("Protect queue consumers from stale approvals."),
+            "brief text misses purpose: {show}"
+        );
     };
+    // The human (non-JSON) show renders the same brief as a
+    // `## Saved brief` section; the JSON payload carries it in
+    // `details.brief` instead of `message`.
+    let human_show = checked(kvist, &["decision", "src", "show", TASK]);
+    let human_text = String::from_utf8_lossy(&human_show.stdout);
+    assert!(
+        human_text.contains("## Saved brief"),
+        "human show must render the saved brief: {human_text}"
+    );
+    assert!(
+        human_text.contains(REASON),
+        "human saved brief must carry the pause reason: {human_text}"
+    );
 
     assert_paused(&decision(&["show", TASK]));
     let old_plan = stage(OBSOLETE_TITLE);

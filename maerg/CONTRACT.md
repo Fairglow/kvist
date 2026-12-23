@@ -352,7 +352,16 @@ by retirement of its private workspace.
 ### Sovra Decision Interface
 
 - **`kvist decision <COMPONENT_DIR> show`**: Displays the active blocker or pause
-  state and any current numbered responses without inference.
+  state and any current numbered responses without inference. For a
+  single paused task, `details.brief` carries the saved brief —
+  `{"saved": true, "task_id": ..., "title": ..., "text": ...}` —
+  assembled from the task record (title, phase, state, pause reason,
+  description, context, purpose, expected outcome, requirement
+  locators, regression tests) with no model access. The `saved:
+  true` marker identifies it as the persisted brief; the same text
+  is rendered as the `## Saved brief` section of the human message.
+  The brief is derived from the queue, so it is always current
+  when inputs change. Tasks that are not paused expose no brief.
 - **`kvist decision <COMPONENT_DIR> options`**: Displays current comparative
   options or generates them for the current pause when needed.
 - **`kvist decision <COMPONENT_DIR> discuss <MESSAGE>`**: Appends operator guidance
