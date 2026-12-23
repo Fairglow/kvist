@@ -567,12 +567,20 @@ struct SandboxGrant {
 /// mount-plan identity can be computed with the runner's own canonical
 /// encoding. The `access` and `purpose` strings are the exact kebab-case wire
 /// names the runner's parser accepts, so the mapping is total.
-fn wire_grant(grant: &SandboxGrant) -> galla::protocol::Grant {
+fn wire_grant(grant: &SandboxGrant) -> Result<galla::protocol::Grant> {
     use galla::protocol::{Access, Purpose};
     let access = match grant.access {
         "read-only" => Access::ReadOnly,
         "read-write" => Access::ReadWrite,
-        other => panic!("unrecognized mount access {other:?}"),
+        other => {
+            return Err(KvistError::SandboxUnavailable {
+                runner: "galla".to_owned(),
+                reason: format!(
+                    "unrecognized mount access {other:?} for grant on {}",
+                    grant.destination
+                ),
+            });
+        }
     };
     let purpose = match grant.purpose {
         "context" => Purpose::Context,
@@ -585,15 +593,23 @@ fn wire_grant(grant: &SandboxGrant) -> galla::protocol::Grant {
         "registry" => Purpose::Registry,
         "cargo-config" => Purpose::CargoConfig,
         "runtime" => Purpose::Runtime,
-        other => panic!("unrecognized mount purpose {other:?}"),
+        other => {
+            return Err(KvistError::SandboxUnavailable {
+                runner: "galla".to_owned(),
+                reason: format!(
+                    "unrecognized mount purpose {other:?} for grant on {}",
+                    grant.destination
+                ),
+            });
+        }
     };
-    galla::protocol::Grant {
+    Ok(galla::protocol::Grant {
         source: grant.source.clone(),
         destination: grant.destination.clone(),
         access,
         purpose,
         identity: grant.identity.clone(),
-    }
+    })
 }
 
 /// The approved toolchain for an execution, serialized to match
@@ -1688,8 +1704,8 @@ fn build_execution_request(
     // recomputation exactly, so derive them with the shared helpers rather
     // than a locally invented encoding.
     let command_identity = galla::protocol::command_identity(&argv);
-    let mount_plan_identity =
-        galla::protocol::mount_plan_identity(&grants.iter().map(wire_grant).collect::<Vec<_>>());
+    let wire_grants = grants.iter().map(wire_grant).collect::<Result<Vec<_>>>()?;
+    let mount_plan_identity = galla::protocol::mount_plan_identity(&wire_grants);
 
     let sandbox_request = SandboxRequest {
         protocol: REQUEST_PROTOCOL,
@@ -2039,8 +2055,8 @@ fn build_offline_cargo_verification_request(
     // recomputation exactly, so derive them with the shared helpers rather
     // than a locally invented encoding.
     let command_identity = galla::protocol::command_identity(&argv);
-    let mount_plan_identity =
-        galla::protocol::mount_plan_identity(&grants.iter().map(wire_grant).collect::<Vec<_>>());
+    let wire_grants = grants.iter().map(wire_grant).collect::<Result<Vec<_>>>()?;
+    let mount_plan_identity = galla::protocol::mount_plan_identity(&wire_grants);
 
     let sandbox_request = SandboxRequest {
         protocol: REQUEST_PROTOCOL,

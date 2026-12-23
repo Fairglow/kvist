@@ -7105,8 +7105,15 @@ fn execute_task_under_lock(
                                     failure_classification::FailureClass::Intent => {
                                         "The diagnostic implicates intent or a public contract. Schedule a component task to change intent; do not repair code around it."
                                     }
+                                    // `repairable()` is true for Introduced,
+                                    // so this arm is unreachable through the
+                                    // guard above; keep a non-panicking
+                                    // fallback in case the guard ever
+                                    // changes, so a classification change
+                                    // degrades to a blocked attempt with an
+                                    // explanation rather than a crash.
                                     failure_classification::FailureClass::Introduced => {
-                                        unreachable!("Introduced failures are repairable")
+                                        "An introduced failure reached the non-repairable path; recover the task to pending and retry it."
                                     }
                                 }
                             ),

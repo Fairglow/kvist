@@ -311,9 +311,8 @@ impl Request<'_> {
         // canonical recomputation exactly, so derive them with the shared
         // helpers rather than a locally invented JSON encoding.
         let command_identity = galla::protocol::command_identity(&arguments);
-        let mount_plan_identity = galla::protocol::mount_plan_identity(
-            &grants.iter().map(wire_grant).collect::<Vec<_>>(),
-        );
+        let wire_grants = grants.iter().map(wire_grant).collect::<Result<Vec<_>>>()?;
+        let mount_plan_identity = galla::protocol::mount_plan_identity(&wire_grants);
         let request = SandboxRequest {
             protocol: REQUEST_PROTOCOL,
             protocol_version: PROTOCOL_VERSION,

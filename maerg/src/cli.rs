@@ -2270,7 +2270,12 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 })))
             }
             Command::Utility(command) => crate::bark::commands::execute(command, true),
-            Command::Run(_) => unreachable!("run was normalized"),
+            // `Run` is normalized to `Task` by `normalize_run_alias` in
+            // `execute`; an unnormalized alias reaching here is a bug in
+            // that normalization, reported as an error rather than a panic.
+            Command::Run(_) => Err(usage_error(
+                "the `run` alias reached dispatch unnormalized".to_owned(),
+            )),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the JSON branch never sees it.
             Command::AuthoringApply {
@@ -2961,7 +2966,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Help { topic } => Ok(CommandOutput::message(crate::help::render(topic))),
             Command::Utility(command) => crate::bark::commands::execute(command, false),
-            Command::Run(_) => unreachable!("run was normalized"),
+            // As in the JSON branch: an unnormalized `run` alias is a
+            // normalization bug, surfaced as an error, not a panic.
+            Command::Run(_) => Err(usage_error(
+                "the `run` alias reached dispatch unnormalized".to_owned(),
+            )),
             // Dispatched above before presentation handling; retained so the
             // match stays total and the plain branch never sees it.
             Command::AuthoringApply {
