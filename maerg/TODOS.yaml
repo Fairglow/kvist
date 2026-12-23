@@ -241,7 +241,7 @@ tasks:
     purpose: "Prove the retry requires neither a fixture approval command nor a source edit."
     expected_outcome: "Status and bulk runs explain the hold. The selected run reverifies the named cases before allowing a later phase."
     kind: contract-test
-    status: blocked
+    status: pending
     depends_on:
       - "detached-contract-fixture-retry-implementation"
     requirements:
@@ -250,10 +250,11 @@ tasks:
       - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-23T14:00:12Z"
+      updated_at: "2026-12-23T14:34:41Z"
       completed_at: null
-    blocked_reason: "test-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n   Compiling libc v0.2.191\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n    Checking cfg-if v1.0.5\n   Compiling siphasher v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n    Checking rustc-hash v2.1.4\n   Compiling pastey v0.1.1\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n   Compiling uncased v0.9.10\n    Checking utf_types v1.0.0\n   Compiling icu_properties_data v2.4.0\n    Checking hashbrown v0.17.2\n   Compiling icu_normalizer_data v2.4.0\n    Checking phf v0.13.1\n   Compiling phf_generator v0.13.1\n   Compiling heck v0.5.0\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n    Checking new_debug_unreachable v1.0.6\n   Compiling phf_codegen v0.13.1\n    Checking utf8_iter v1.1.0\n    Chec\n[... middle omitted ...]\n2.4\n    Checking merman-ascii-structured v0.12.4\n    Checking merman-ascii-sequence v0.12.4\n    Checking merman-core v0.12.4\n    Checking merman-ascii v0.12.4\n    Checking merman v0.12.4\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror[E0716]: temporary value dropped while borrowed\n   --> maerg/../tests/maerg/detached_task_shelves.rs:681:27\n    |\n681 |       let new_bulk_checks = project\n    |  ___________________________^\n682 | |         .checks()\n    | |_________________^ creates a temporary value which is freed while still in use\n683 |           .strip_prefix(&checks_before_bulk)\n684 |           .unwrap_or(\"\");\n    |                         - temporary value is freed at the end of this statement\n685 |       assert!(\n686 |           !new_bulk_checks\n    |            --------------- borrow later used here\n    |\nhelp: consider using a `let` binding to create a longer lived value\n    |\n681 ~     let binding = project\n682 +         .checks();\n683 ~     let new_bulk_checks = binding\n    |\n\nFor more information about this error, try `rustc --explain E0716`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\nFailure classified as `integration` before any repair round was spent; no repair model was dispatched. Integration results gate integration, not this component task. The deferred whole-workspace integration pass owns this failure.\n\nEarlier verification and repair evidence:\n"
+    blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "detached-contract-fixture-retry-source-review"
     item: "detached-contract-fixture-retry"
     title: "Review detached fixture admission and replay"
