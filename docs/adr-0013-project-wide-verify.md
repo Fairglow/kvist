@@ -1,6 +1,8 @@
 # ADR-0013: Project-wide verification as an operation, not a queue
 
-Status: Accepted (implemented in `maerg/src/task_commands/verify.rs`)
+Status: Accepted (implemented in `maerg/src/task_commands/verify.rs`).
+Amended by ADR-0014, which adds cross-component repair for stages
+that remain red after the mechanical `--fix` pass.
 
 ## Context
 

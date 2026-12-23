@@ -434,6 +434,73 @@ strict structural templates:
     contract, including its side of dependency use. A source-blind comparator
     may consult attributed external test helpers, not implementation source.
 
+### REQ-VERIFICATION-STAGES
+
+Verification is staged by ownership, and a stage gates only what it owns:
+
+1. **Unit gate**: A component task verifies its own whitebox unit tests
+   (`#[cfg(test)]` modules in its `src/`, via `cargo test --lib --bins`)
+   plus lint and build. Integration targets — the component's `tests/`
+   and the external blackbox `tests/<member>/` suites — MUST NOT gate a
+   component task, because they exercise cross-component behaviour that
+   the task cannot influence. Build dependencies are inputs, not suites.
+2. **Integration gate**: The deferred whole-workspace integration pass
+   after a drain runs the integration selection over every member and
+   gates integration, not individual component tasks. Completed tasks
+   stand when integration is red.
+3. **Failure classification**: Before any repair round is spent, a
+   verification failure MUST be classified as introduced,
+   pre-existing, external, integration-only, environment, or intent.
+   Only introduced failures may consume repair rounds. Pre-existing
+   failures are recognised by stable failure signatures seeded from the
+   preflight baselines; environment failures (no verdict, timeout,
+   output bound) MUST be reported as lane problems, never as repair
+   work; intent failures MUST be scheduled as component tasks, never
+   repaired around.
+4. **Project-wide verification**: `kvist verify` runs lint, build, and
+   the selected tests for the whole workspace in one projection.
+   `--fix` applies only the project's own mechanical tools (clippy,
+   fmt) over member `src/` and `tests/`; it MUST NOT edit tests to
+   pass, MUST NOT touch intent documents, manifests, or the reserved
+   `tests/<member>/` blackbox suites, and MUST NOT schedule model
+   work. A stage that obtains no verdict MUST preserve the runner's
+   own diagnostic in the report.
+
+### REQ-CROSS-COMPONENT-REPAIR
+
+Cross-component repair restores a red whole-workspace stage against
+existing intent, with a separately authorised write scope:
+
+1. **Write scope**: The repair session MAY replace files across the
+   whole project: every runnable member's `src/` and `tests/`, every
+   `build.rs`, and the external blackbox suites under `tests/<member>/`.
+   It MUST NOT write intent documents (`REQUIREMENTS.md`,
+   `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `ROOT_CONTRACT.md`,
+   `kvist.toml`) under any circumstances. `Cargo.toml` MAY change only
+   target registrations (`[[test]]` / `[[bench]]` / `[[example]]`
+   name, path, harness); dependency, feature, version, or API changes
+   MUST escalate.
+2. **Test integrity**: Test edits MUST NOT weaken a test: no deleting
+   a test, no `#[ignore]`, no removing or loosening an assertion, no
+   changing an expected value. A test that encodes intent and is
+   wrong is a decision, not a repair.
+3. **Digest-pinned publication**: The model returns complete file
+   replacements over frozen excerpts; Kvist validates the proposal
+   against the rules above and publishes only when each preimage
+   still matches. The failing stage is rechecked before success is
+   reported.
+4. **Escalation, not editing**: When a fix requires changing intent,
+   a public API, or a dependency, the session MUST stop and stage a
+   plan on the owning component through the existing task-planning
+   path, reporting the scheduling hint. It MUST NOT edit intent, and
+   MUST NOT replace scheduled component work.
+5. **Automatic invocation**: After a project-wide drain, a red
+   integration stage MUST dispatch one bounded cross-component repair
+   session when `task_run.cross_component_repair` is enabled
+   (default), then recheck. Without an enabled native Developer
+   model, the pass reports the failure and changes nothing. Repair
+   MUST NOT run inside a task's own repair rounds.
+
 ### REQ-DETACHED-TASK-SHELVES
 
 1. **Isolation by delivery task**: With explicit project opt-in to item
@@ -694,6 +761,8 @@ retain authored work for reverification without another model edit.
 | `REQ-ARTIFACT-MODEL`              | Architecture Integrity | Component Docs (`src/component_documents.rs`) | `tests/maerg/contract.rs`               |
 | `REQ-DISCOVERY-STATUS`            | Workspace Visibility   | Discovery Engine (`src/discovery.rs`)         | `tests/maerg/status_test.rs`            |
 | `REQ-TASK-LIFECYCLE`              | Deterministic Workflow | Task Engine (`src/task_queue.rs`)             | `tests/maerg/task_queue_test.rs`        |
+| `REQ-VERIFICATION-STAGES`         | Verification Ownership | Sandbox quality checks, `task_commands/verify.rs`, `task_commands/failure_classification.rs` | Unit tests in `sandbox.rs`, `verify.rs`, `failure_classification.rs` |
+| `REQ-CROSS-COMPONENT-REPAIR`      | Cross-Component Repair | `task_commands/cross_component.rs`, `task_commands/cross_component/session.rs` | Unit tests in `cross_component.rs`; `kvist verify --fix --cross-component` |
 | `REQ-DETACHED-TASK-SHELVES`       | Isolated Task Effects  | Task Execution and Checkpoints               | `contract_detached_task_shelves` (planned) |
 | `REQ-SANDBOX-EXECUTION-BOUNDARY`  | Isolation Boundary     | Galla Connector (`src/sandbox/`)              | `tests/maerg/sandbox_test.rs`           |
 | `REQ-OFFLINE-LANGUAGE-SUPPORT`    | Reproducibility        | Language vendoring and protected authoring   | Language and broker unit tests, `tests/task_commands.rs`, `tests/language_offline_e2e.rs`, and `roetter/tests/cache.rs` |

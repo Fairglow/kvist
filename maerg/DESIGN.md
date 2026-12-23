@@ -2259,6 +2259,18 @@ focus. The menu edits the project TOML
 atomically without changing the execution approval. Read-only embedded agent
 telemetry has no role in task completion.
 
+Verification is staged by ownership (`REQ-VERIFICATION-STAGES`). A component
+task's quality checks run lint, build, and the unit-only test stage
+(`cargo test --lib --bins --workspace`) in the component's own projection;
+integration targets (the component's `tests/` and the external blackbox
+`tests/<member>/` suites) are not part of a task gate. The deferred
+whole-workspace integration pass after a drain runs the integration
+selection once and gates integration, not component tasks. Before any
+repair round, a failure is classified (introduced, pre-existing,
+external, integration-only, environment, intent) from stable failure
+signatures seeded by the preflight baselines; only introduced failures
+consume repair rounds. See ADR-0014 for cross-component repair.
+
 Rust task quality checks use one offline verification workspace and private
 scratch per suite. The host records every completed stage, returns the first
 failed stage to the bounded repair flow, and reruns the suite from the
@@ -2801,6 +2813,28 @@ statuses from `TaskStatus::can_transition_to` — the closed five-state set in
 deterministic declaration order — followed by a pointer to
 `kvist help task-states`, so an illegal move is always paired with the legal
 moves.
+
+### Cross-component repair
+
+`kvist verify --fix --cross-component` (and the deferred post-drain
+integration pass when `task_run.cross_component_repair` is enabled)
+repairs a red whole-workspace stage with one bounded, tool-free model
+session over frozen excerpts (`task_commands/cross_component/session.rs`).
+The policy is pure and separately tested
+(`task_commands/cross_component.rs`): the session may replace files in
+every member's `src/` and `tests/`, every `build.rs`, and the external
+blackbox `tests/<member>/` suites; intent (`REQUIREMENTS.md`,
+`CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `ROOT_CONTRACT.md`,
+`kvist.toml`) is read-only by basename; `Cargo.toml` may change only
+target registrations. Test edits are checked for weakening (dropped
+tests, `#[ignore]`, removed or changed assertions). Proposals are
+validated against live files and published through digest-pinned
+replacement; the stage is rechecked before success is reported. When
+the fix needs intent, a public API, or a dependency, the session
+escalates and stages a plan on the owning component through the
+existing planning path; it never edits intent and never replaces
+scheduled component work. Without an enabled native Developer model
+the pass reports `Unavailable` and changes nothing. See ADR-0014.
 
 ### Project-level diagnostics and bounded repair
 

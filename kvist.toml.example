@@ -50,9 +50,13 @@ commit = "item"
 # Opt in after closing all retained shared-checkout runs. Requires Git.
 # detached_shelves = true
 # Run one whole-workspace integration verification after a project-wide
-# drain finishes (default true). The result is reported only; it never
-# blocks completed tasks or dispatches repairs. Set to false to skip it.
+# drain finishes (default true). It never blocks completed tasks.
 # integration = true
+# When that check is red, dispatch one bounded cross-component repair
+# session automatically (default true; whole-workspace source and test
+# write access, intent read-only; ADR-0014). Requires an enabled native
+# Developer model profile; without one it reports and changes nothing.
+# cross_component_repair = true
 
 [test_policy]
 schema_version = 1

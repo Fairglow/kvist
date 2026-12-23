@@ -394,9 +394,17 @@ Kvist defines four distinct operational roles bound to specific tasks in
 - **Traceability:** Every task in `TODOS.yaml` links directly to a verifiable
   clause in `REQUIREMENTS.md` or `CONTRACT.md` using stable `SOURCE#LOCATOR`
   references.
-- **Verification ownership:** A component task verifies its own component,
-  including public-contract tests for that component. Build dependencies are
-  inputs, not additional suites to run. The architect schedules affected
-  consumer work and cross-component tests separately, with dependencies on
-  the relevant deliveries. Those integration results gate integration, not
-  the individual component tasks.
+- **Verification ownership:** A component task verifies its own component:
+  lint, build, and its whitebox unit tests (`#[cfg(test)]` modules in its
+  `src/`), plus public-contract tests for that component. Build dependencies
+  are inputs, not additional suites to run. Integration targets — the
+  component's `tests/` and the external blackbox `tests/<member>/` suites —
+  gate integration, not individual component tasks: the deferred
+  whole-workspace integration pass after a drain runs them once. Failures
+  are classified before any repair round is spent (introduced, pre-existing,
+  external, integration-only, environment, intent), so a task is never
+  blocked by breakage it did not cause. Cross-component repair
+  (`kvist verify --fix --cross-component`, and the automatic post-drain
+  pass) has whole-workspace source and test write access with intent
+  read-only; a fix that needs intent, a public API, or a dependency is
+  scheduled as a component task instead. See ADR-0013 and ADR-0014.
