@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:8788d25e96f21c798acb3f4d6af32d8980018248ffa4870b751e0f2cd2737421"
+  requirements_revision: "sha256:d6f30c921ec74e5499439f248ebafd42698b7013bd560ff58aabd212a13cdf3f"
   contract_revision: "sha256:47917098ee42a95609d9cd123b512a9e01584e860478c5e2fc84bd3774a61db9"
-  design_revision: "sha256:92d541b69b3b48e59199a49900dc078bcfbf3c40f2cfffc955cafc75925bed81"
+  design_revision: "sha256:85f0436b592940b869f965618b6a92971d12684a9be122550c1ce2ba677b7fae"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-22T17:02:16Z"
+    checked_at: "2026-12-23T12:27:47Z"
     stale_since: null
     causes: []
 tasks:
