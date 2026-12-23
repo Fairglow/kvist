@@ -693,7 +693,18 @@ fn stage_detail(result: &crate::sandbox::ExecutionResult) -> String {
     if text.len() <= MAX {
         text.trim().to_owned()
     } else {
-        format!("{}…", &text[..MAX])
+        // Keep the tail, not the head: a cold-scratch build fills the
+        // first 8 KiB with `Compiling …` progress lines, while the
+        // diagnostic that explains the failure (compiler errors, the
+        // failing test's assertion) is always at the end. Truncating
+        // the head made a red stage report look like it stopped
+        // mid-compile, so repair could not identify an owning
+        // component and had to escalate without evidence.
+        let mut start = text.len() - MAX;
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        format!("…{}", text[start..].trim())
     }
 }
 
@@ -870,6 +881,49 @@ mod tests {
         assert_eq!(
             next_fix_for("lint", &[QualityFix::Clippy, QualityFix::Rustfmt]),
             None
+        );
+    }
+
+    #[test]
+    fn stage_detail_keeps_the_failure_at_the_end_of_a_long_log() {
+        // A cold-scratch test build emits thousands of `Compiling`
+        // lines before the diagnostic; the report must show the tail
+        // (the error and failing test), not the head.
+        let mut stderr = String::new();
+        for i in 0..400 {
+            stderr.push_str(&format!("   Compiling crate-{i} v1.0.0\n"));
+        }
+        stderr.push_str("error: test `some_test` failed: assertion `left == right` failed\n");
+        let result = crate::sandbox::ExecutionResult {
+            output: std::process::Output {
+                status: {
+                    use std::os::unix::process::ExitStatusExt;
+                    std::process::ExitStatus::from_raw(256)
+                },
+                stdout: Vec::new(),
+                stderr: stderr.into_bytes(),
+            },
+            timed_out: false,
+            output_limit_exceeded: false,
+            cancelled: false,
+        };
+        let detail = stage_detail(&result);
+        assert!(
+            detail.starts_with('…'),
+            "long details are marked truncated: {detail:?}"
+        );
+        assert!(
+            detail.contains("error: test `some_test` failed"),
+            "the diagnostic at the end survives: {detail:?}"
+        );
+        assert!(
+            !detail.contains("Compiling crate-0 "),
+            "the head of the log is dropped: {detail:?}"
+        );
+        assert!(
+            detail.len() <= 8192 + 4,
+            "detail stays bounded: {}",
+            detail.len()
         );
     }
 
