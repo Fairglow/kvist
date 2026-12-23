@@ -740,12 +740,25 @@ impl App {
                 self.pending_text.push(&text);
                 self.flush_paragraphs();
             }
-            Event::ToolCall { description, .. } => {
+            Event::ToolCall {
+                description,
+                name,
+                detail,
+            } => {
                 self.flush_pending();
                 // New tool input supersedes a result-arrival collapse.
                 self.tool_result_collapsed = false;
                 self.status = "running tool".to_owned();
                 self.note_tool(self.theme.info, &format!("→ tool: {description}"));
+                // An edit's diff / a write's contents ride along with the
+                // tool notice, classified as tool input so the
+                // tool-output setting governs them exactly like the
+                // notice itself: shown when tool output is visible,
+                // collapsed/hidden with the rest of the tool region
+                // otherwise.
+                if let Some(detail) = detail {
+                    self.push_tool_detail(&name, &detail);
+                }
             }
             Event::ToolResult {
                 description,
@@ -1231,7 +1244,18 @@ impl App {
                 _ => ModeDecision::Open,
             };
             match decision {
-                ModeDecision::Open => presented.extend(self.lines[index..end].iter().cloned()),
+                ModeDecision::Open => {
+                    // Clone row by row rather than via `iter().cloned()` +
+                    // `extend`: the latter dispatches through the trusted-len
+                    // specialization, which reserves from the iterator's
+                    // `size_hint` and writes assuming it is exact. A plain
+                    // push loop makes no such assumption, so a future
+                    // iterator change cannot turn this render path into an
+                    // out-of-bounds write.
+                    for line in &self.lines[index..end] {
+                        presented.push(line.clone());
+                    }
+                }
                 ModeDecision::Collapsed => {
                     // Read the sequence number from the run's first row (the
                     // block edge), which `attach_sequence` bound it to.
@@ -1599,8 +1623,40 @@ impl App {
             if !matches!(stats.telemetry.capacity_source, "" | "provider") {
                 parts.push(format!("limit: {}", stats.telemetry.capacity_source));
             }
+            // Phase one-liners, mirroring the prefill figure: each phase
+            // reports its own tokens and rate, so the operator can see
+            // whether a slow turn spent its time thinking, generating
+            // answer, or evaluating the prompt — not just one blended
+            // speed. Prefill shows its evaluation time always (the
+            // pre-existing figure), with the evaluated (non-cached)
+            // token rate appended only when a token count was actually
+            // reported and the time is positive; the answer rate is the
+            // provider's generation rate (the same basis as the `⚡`
+            // column); the thinking rate reuses that rate over the
+            // generation-token count, which is the only token split the
+            // provider reports. A phase with no measurement yet is
+            // omitted rather than shown as a misleading zero.
             if let Some(seconds) = stats.telemetry.prompt_seconds {
-                parts.push(format!("prefill {seconds:.1}s"));
+                match stats.telemetry.prompt_eval_tokens.filter(|_| seconds > 0.0) {
+                    Some(eval_tokens) => parts.push(format!(
+                        "prefill {seconds:.1}s · {} t/s",
+                        format_number(eval_tokens as f64 / seconds)
+                    )),
+                    None => parts.push(format!("prefill {seconds:.1}s")),
+                }
+            }
+            if let Some(rate) = stats.generation_tokens_per_sec {
+                parts.push(format!("output {} t/s", format_number(rate)));
+            }
+            if let (Some(rate), Some(generated)) = (
+                stats.generation_tokens_per_sec,
+                stats.telemetry.generation_tokens,
+            ) {
+                parts.push(format!(
+                    "thinking {} tok · {} t/s",
+                    format_number(generated as f64),
+                    format_number(rate)
+                ));
             }
             if let Some(cached) = stats.telemetry.cached_input_tokens {
                 parts.push(format!("{} cached", format_number(cached as f64)));
@@ -2001,16 +2057,24 @@ impl App {
         }
     }
 
-    /// Flushes every complete block in the pending buffer. A block is either a
-    /// paragraph (terminated by a blank line, `\n\n`) or a fenced code block
-    /// (terminated by its closing fence). Lone newlines are soft breaks kept in
-    /// the buffer until a flush trigger, so a streamed sentence flows on rows
-    /// rather than one short row per token. Fences are matched so a code block
-    /// is never split across flushes even when it contains blank lines.
+    /// Flushes every complete block in the pending buffer as ONE Markdown
+    /// block, not one render per paragraph. A block is either a paragraph
+    /// (terminated by a blank line, `\n\n`) or a fenced code block
+    /// (terminated by its closing fence). Lone newlines are soft breaks kept
+    /// in the buffer until a flush trigger, so a streamed sentence flows on
+    /// rows rather than one short row per token. Fences are matched so a
+    /// code block is never split across flushes even when it contains blank
+    /// lines. Joining the completed blocks before rendering keeps a single
+    /// task's streamed answer together: rendering each paragraph separately
+    /// spaced every paragraph out with blank rows (each render's code
+    /// padding and the paragraph separator), so one answer read as many
+    /// disconnected blocks instead of one block of output.
     fn flush_paragraphs(&mut self) {
-        for block in self.pending_text.flush_completed() {
-            self.push_markdown_block(block);
+        let blocks = self.pending_text.flush_completed();
+        if blocks.is_empty() {
+            return;
         }
+        self.push_markdown_block(blocks.concat());
     }
 
     /// Renders one Markdown block and appends its styled rows to the transcript.
@@ -2026,21 +2090,13 @@ impl App {
         renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
         renderer.set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
         let rows = renderer.render(&md);
-        // Determine if this is a code block (starts with a code row).
-        let is_code_block = rows.first().is_some_and(|row| row.is_code);
-        // Add a blank line before code blocks if the transcript isn't empty and
-        // the last line isn't already blank.
-        if is_code_block && !self.lines.is_empty() {
-            let last = &self.lines[self.lines.len() - 1];
-            if !last.line.to_string().is_empty() {
-                self.lines.push(ScreenLine::plain(
-                    "",
-                    Style::default(),
-                    LineKind::Normal,
-                    self.theme.panel_bg,
-                ));
-            }
-        }
+        // No blank row is added before or after the block: the renderer's
+        // own paragraph spacing (the blank rows between Markdown blocks
+        // inside `md`) is the only spacing. Padding every code block with
+        // an extra blank row on both sides spaced one task's output out
+        // into disconnected blocks with an empty line before and after
+        // each, so consecutive blocks read as separate items rather than
+        // one block of output.
         for (index, row) in rows.into_iter().enumerate() {
             // Highlighted code keeps its indentation and gets the theme's code
             // patch; everything else sits on the plain panel background so the
@@ -2066,15 +2122,6 @@ impl App {
                 reasoning_first: false,
                 sequence: None,
             });
-        }
-        // Add a blank line after code blocks.
-        if is_code_block {
-            self.lines.push(ScreenLine::plain(
-                "",
-                Style::default(),
-                LineKind::Normal,
-                self.theme.panel_bg,
-            ));
         }
         self.maybe_truncate();
         self.follow();
@@ -2281,6 +2328,56 @@ impl App {
         self.push_wrapped(color, text);
         // Classify exactly the rows this notice pushed as the tool-input region;
         // earlier rows keep their classification.
+        for line in &mut self.lines[before..] {
+            line.kind = LineKind::Tool;
+        }
+    }
+
+    /// Renders a proposed call's payload preview directly under its tool
+    /// notice, as tool-input rows so the tool-output setting governs it
+    /// like the notice. An `edit_file` diff renders as a fenced `diff`
+    /// block (`-` removed / `+` added); a `write_file` / `append_file`
+    /// preview renders as a fenced block tagged with the target file's
+    /// extension, so Blad syntax-highlights the written contents; a
+    /// patch preview renders as a fenced `diff` block. Blank lines are
+    /// preserved by the fence, and the rows keep the tool-input
+    /// classification, so collapsing the tool region collapses the
+    /// preview with it.
+    fn push_tool_detail(&mut self, name: &str, detail: &str) {
+        let language: String = match name {
+            "edit_file" | "apply_patch" => "diff".to_owned(),
+            "write_file" | "append_file" => {
+                // The detail is the file content; the fence language
+                // comes from the description's path, which the notice
+                // already printed. Fall back to plain text when the
+                // extension is unknown — highlighting is best-effort.
+                // The notice `note_tool` just pushed may wrap over several
+                // rows; the path is on its first row, so walk back over the
+                // whole contiguous Tool run and take the earliest row rather
+                // than the last (a wrapped continuation fragment need not
+                // end with the path at all).
+                let notice = self
+                    .lines
+                    .iter()
+                    .rev()
+                    .take_while(|line| line.kind == LineKind::Tool)
+                    .last()
+                    .map(|line| line.line.to_string());
+                notice
+                    .as_deref()
+                    .and_then(|text| text.split_whitespace().last())
+                    .and_then(|path| {
+                        std::path::Path::new(path)
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "text".to_owned())
+            }
+            _ => "text".to_owned(),
+        };
+        let before = self.lines.len();
+        self.push_markdown_block(blad::presentation::fenced(detail, &language));
         for line in &mut self.lines[before..] {
             line.kind = LineKind::Tool;
         }
@@ -3140,17 +3237,18 @@ impl App {
                     // later resize. A prompt block carries the prompt voice
                     // and its kind so the voice survives the resize too.
                     let is_prompt = self.lines[index].kind == LineKind::Prompt;
+                    // Preserve the block's own kind: a tool-detail preview
+                    // rides as `Tool` so the tool-output visibility setting
+                    // keeps governing it after a resize, exactly as it did
+                    // when first pushed. Demoting it to `Normal` here would
+                    // silently un-hide it under Hidden/Collapsed.
+                    let kind = self.lines[index].kind;
                     let mut renderer = MarkdownRenderer::new();
                     renderer.set_width(target);
                     renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
                     renderer
                         .set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
                     let rows = renderer.render(&source);
-                    let kind = if is_prompt {
-                        LineKind::Prompt
-                    } else {
-                        LineKind::Normal
-                    };
                     for (offset, row) in rows.into_iter().enumerate() {
                         let bg = if row.is_code {
                             self.theme
@@ -3557,8 +3655,8 @@ fn bargraph(fraction: f64, width: u16) -> String {
 mod tests {
     use super::{
         App, Color, KeyAction, LineKind, MAX_LINES, MENU_ITEMS, MENU_QUIT_INDEX,
-        MENU_THINKING_INDEX, MENU_TOOL_INDEX, Overlay, REASONING_EDGE_CONT, REASONING_EDGE_FIRST,
-        ScreenLine, Style, VisibilityMode, format_number, wrap,
+        MENU_THINKING_INDEX, MENU_TOOL_INDEX, MarkdownRow, Overlay, REASONING_EDGE_CONT,
+        REASONING_EDGE_FIRST, ScreenLine, Style, VisibilityMode, format_number, wrap,
     };
     use crate::blocks::next_block_end;
     use crate::session::Event;
@@ -3677,11 +3775,13 @@ mod tests {
         app.push_event(Event::ToolCall {
             description: "first tool".to_owned(),
             name: "shell".to_owned(),
+            detail: None,
         });
         app.push_event(Event::Text("an answer".to_owned()));
         app.push_event(Event::ToolCall {
             description: "second tool".to_owned(),
             name: "shell".to_owned(),
+            detail: None,
         });
         let presented = presented_text(&app);
         assert!(
@@ -3707,6 +3807,101 @@ mod tests {
     }
 
     #[test]
+    fn tool_detail_preview_renders_as_a_tool_region_governed_by_tool_visibility() {
+        // An edit's diff rides directly under its tool notice as Tool
+        // rows, so the tool-output setting governs it exactly like the
+        // notice: presented under Expanded, hidden (with no placeholder)
+        // under Hidden, and still logged either way.
+        let mut app = clean_app();
+        app.push_event(Event::ToolCall {
+            description: "edit_file src/lib.rs".to_owned(),
+            name: "edit_file".to_owned(),
+            detail: Some("-old line\n+new line\n".to_owned()),
+        });
+        assert!(
+            app.lines
+                .iter()
+                .any(|row| row.kind == LineKind::Tool && row.line.to_string().contains("-old line"))
+                && app
+                    .lines
+                    .iter()
+                    .any(|row| row.kind == LineKind::Tool
+                        && row.line.to_string().contains("+new line")),
+            "the diff is logged as Tool rows: {:?}",
+            app.lines
+                .iter()
+                .map(|row| (row.kind, row.line.to_string()))
+                .collect::<Vec<_>>()
+        );
+        let mut expanded = clean_app();
+        expanded.visibility = VisibilityMode::Expanded;
+        expanded.push_event(Event::ToolCall {
+            description: "edit_file src/lib.rs".to_owned(),
+            name: "edit_file".to_owned(),
+            detail: Some("-old line\n+new line\n".to_owned()),
+        });
+        assert!(
+            presented_text(&expanded)
+                .iter()
+                .any(|row| row.contains("-old line")),
+            "expanded presents the diff: {:?}",
+            presented_text(&expanded)
+        );
+
+        let mut hidden = clean_app();
+        hidden.visibility = VisibilityMode::Hidden;
+        hidden.push_event(Event::ToolCall {
+            description: "edit_file src/lib.rs".to_owned(),
+            name: "edit_file".to_owned(),
+            detail: Some("-old line\n+new line\n".to_owned()),
+        });
+        let presented = presented_text(&hidden);
+        assert!(
+            !presented.iter().any(|row| row.contains("old line")),
+            "hidden presents no diff: {presented:?}"
+        );
+        assert!(
+            hidden.lines.iter().any(|row| row.kind == LineKind::Tool
+                && row.line.to_string().contains("-old line")),
+            "hidden still logs the diff: {:?}",
+            hidden.lines.iter().map(|row| row.line.to_string()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn tool_detail_preview_keeps_its_tool_kind_across_resize() {
+        // Regression: `resize` re-renders Markdown blocks; it must
+        // preserve the block's own kind. A tool-detail preview demoted
+        // to `Normal` would escape the tool-output visibility setting
+        // after any resize.
+        let mut app = clean_app();
+        app.push_event(Event::ToolCall {
+            description: "write_file src/main.rs".to_owned(),
+            name: "write_file".to_owned(),
+            detail: Some("fn main() {}\n".to_owned()),
+        });
+        app.resize(60, 24);
+        assert!(
+            app.lines
+                .iter()
+                .any(|row| row.kind == LineKind::Tool && row.line.to_string().contains("fn main()")),
+            "the preview stays a Tool row after resize: {:?}",
+            app.lines
+                .iter()
+                .map(|row| (row.kind, row.line.to_string()))
+                .collect::<Vec<_>>()
+        );
+        app.visibility = VisibilityMode::Hidden;
+        assert!(
+            !presented_text(&app)
+                .iter()
+                .any(|row| row.contains("fn main()")),
+            "hidden still hides the preview after a resize: {:?}",
+            presented_text(&app)
+        );
+    }
+
+    #[test]
     fn expanded_and_hidden_modes_apply_to_reasoning_and_tool_in_the_same_manner() {
         // Under Expanded every region of both classes stays open; under Hidden
         // neither is presented at all (no placeholder), yet everything is
@@ -3717,6 +3912,7 @@ mod tests {
             app.push_event(Event::ToolCall {
                 description: "a tool".to_owned(),
                 name: "shell".to_owned(),
+                detail: None,
             });
         };
         let mut expanded = clean_app();
@@ -3841,6 +4037,7 @@ mod tests {
         app.push_event(Event::ToolCall {
             description: "ls".to_owned(),
             name: "shell".to_owned(),
+            detail: None,
         });
         app.push_event(Event::ToolResult {
             description: "ls".to_owned(),
@@ -3864,6 +4061,7 @@ mod tests {
         app.push_event(Event::ToolCall {
             description: "ls".to_owned(),
             name: "shell".to_owned(),
+            detail: None,
         });
         app.push_event(Event::ToolResult {
             description: "ls".to_owned(),
@@ -4180,6 +4378,7 @@ a\n\nb\n```\n"
         app.push_event(Event::ToolCall {
             description: "ls".to_owned(),
             name: "shell".to_owned(),
+            detail: None,
         });
         let before: Vec<String> = app.lines.iter().map(|line| line.line.to_string()).collect();
         let first_bg = app.theme.panel_bg;
@@ -4682,6 +4881,51 @@ table_sep = { fg = "gray" }
     }
 
     #[test]
+    fn one_tasks_streamed_answer_renders_as_a_single_markdown_block() {
+        // A single task's answer — prose, a code block, more prose — is
+        // flushed as ONE Markdown render, so it reads as one block of
+        // output, not disconnected paragraphs each padded with blank
+        // rows. The whole answer occupies a single `MarkdownRow::Start`
+        // block, and no blank row is inserted around the code block.
+        let mut app = clean_app();
+        app.push_event(Event::Text(
+            "Para one.\n\n```rust\nlet x = 1;\n```\n\nPara two.\n\n".to_owned(),
+        ));
+        let starts = app
+            .lines
+            .iter()
+            .filter(|line| matches!(line.md, Some(MarkdownRow::Start(_))))
+            .count();
+        assert_eq!(
+            starts,
+            1,
+            "one answer is one Markdown block: {:?}",
+            rendered_text(&app)
+        );
+        let rows = rendered_text(&app);
+        assert!(
+            rows.iter().any(|row| row.contains("Para one."))
+                && rows.iter().any(|row| row.contains("let x = 1;"))
+                && rows.iter().any(|row| row.contains("Para two.")),
+            "all parts of the answer are present: {rows:?}"
+        );
+        let code_at = rows
+            .iter()
+            .position(|row| row.contains("let x = 1;"))
+            .unwrap();
+        assert!(
+            !rows[..code_at].last().is_some_and(|row| row.is_empty()),
+            "no blank row is inserted before the code block: {rows:?}"
+        );
+        assert!(
+            !rows[code_at + 1..]
+                .first()
+                .is_some_and(|row| row.is_empty()),
+            "no blank row is inserted after the code block: {rows:?}"
+        );
+    }
+
+    #[test]
     fn text_newlines_flush_complete_paragraphs() {
         let mut app = app();
         let before = app.lines.len();
@@ -4801,6 +5045,7 @@ table_sep = { fg = "gray" }
         app.push_event(Event::ToolCall {
             description: "inspect a file".into(),
             name: "read_file".into(),
+            detail: None,
         });
         app.push_event(Event::Reasoning("second reason".into()));
         app.push_event(Event::Text("second answer".into()));
@@ -5058,6 +5303,103 @@ table_sep = { fg = "gray" }
         assert!(second.contains("350 t/s"));
         assert!(!second.contains("avg"));
         assert!(second.contains("9k/32.77k"));
+    }
+
+    #[test]
+    fn stats_line_reports_phase_one_liners_for_prefill_output_and_thinking() {
+        // With provider phase measurements present, the line reports each
+        // phase separately: prefill (time and evaluated-token rate),
+        // output (the generation rate), and thinking (generation tokens
+        // at that rate) — mirroring the prefill figure rather than one
+        // blended speed.
+        let mut app = app();
+        let telemetry = sav::runtime::ProgressTelemetry {
+            prompt_seconds: Some(2.0),
+            prompt_eval_tokens: Some(300),
+            generation_tokens: Some(200),
+            ..Default::default()
+        };
+        app.push_event(Event::Progress {
+            token_accounting: crate::session::TokenAccounting::Provider,
+            input_tokens: 300,
+            output_tokens: 200,
+            context_tokens: 500,
+            context_limit: 8192,
+            context_utilization: 0.06,
+            compaction_progress: 0.0,
+            telemetry,
+            compactions: 0,
+            generation_tokens_per_sec: 95.0,
+            average_tokens_per_sec: 95.0,
+            total_tokens: 500,
+            elapsed_secs: 12.0,
+        });
+        let line = app.stats_line();
+        assert!(line.contains("prefill 2.0s · 150 t/s"), "{line}");
+        assert!(line.contains("output 95 t/s"), "{line}");
+        assert!(line.contains("thinking 200 tok · 95 t/s"), "{line}");
+    }
+
+    #[test]
+    fn stats_line_omits_phase_one_liners_without_measurements() {
+        // A phase with no measurement is omitted rather than shown as a
+        // misleading zero: no telemetry at all means no phase figures.
+        // A prefill time is still shown on its own, but without an
+        // evaluated-token count (or with a zero time) it does not
+        // fabricate a rate.
+        let mut unmeasured = app();
+        unmeasured.push_event(Event::Progress {
+            token_accounting: crate::session::TokenAccounting::Provider,
+            input_tokens: 0,
+            output_tokens: 0,
+            context_tokens: 100,
+            context_limit: 8192,
+            context_utilization: 0.02,
+            compaction_progress: 0.0,
+            telemetry: Default::default(),
+            compactions: 0,
+            generation_tokens_per_sec: 0.0,
+            average_tokens_per_sec: 0.0,
+            total_tokens: 0,
+            elapsed_secs: 1.0,
+        });
+        let line = unmeasured.stats_line();
+        assert!(!line.contains("prefill"), "{line}");
+        assert!(!line.contains("output"), "{line}");
+        assert!(!line.contains("thinking"), "{line}");
+
+        let mut zero_time = app();
+        let telemetry = sav::runtime::ProgressTelemetry {
+            prompt_seconds: Some(0.0),
+            prompt_eval_tokens: Some(300),
+            ..Default::default()
+        };
+        zero_time.push_event(Event::Progress {
+            token_accounting: crate::session::TokenAccounting::Provider,
+            input_tokens: 0,
+            output_tokens: 0,
+            context_tokens: 100,
+            context_limit: 8192,
+            context_utilization: 0.02,
+            compaction_progress: 0.0,
+            telemetry,
+            compactions: 0,
+            generation_tokens_per_sec: 0.0,
+            average_tokens_per_sec: 0.0,
+            total_tokens: 0,
+            elapsed_secs: 1.0,
+        });
+        // The time is shown, but no rate is fabricated from a zero time.
+        assert!(
+            zero_time.stats_line().contains("prefill 0.0s"),
+            "{}",
+            zero_time.stats_line()
+        );
+        assert!(
+            !zero_time.stats_line().contains("prefill 0.0s ·"),
+            "{}",
+            zero_time.stats_line()
+        );
     }
 
     #[test]
@@ -5444,6 +5786,7 @@ table_sep = { fg = "gray" }
             app.push_event(Event::ToolCall {
                 name: "shell".to_owned(),
                 description: format!("command {turn}"),
+                detail: None,
             });
             app.push_event(Event::ToolResult {
                 name: "shell".to_owned(),
