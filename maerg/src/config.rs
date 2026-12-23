@@ -608,6 +608,19 @@ pub struct TaskRunConfig {
         skip_serializing_if = "is_default_integration"
     )]
     pub integration: bool,
+    /// When the deferred whole-workspace integration check is red,
+    /// dispatch one bounded cross-component repair session
+    /// automatically (whole-workspace source and test write access,
+    /// intent read-only) and recheck the failing stage. Defaults to
+    /// enabled; set to `false` to report only. Requires an enabled
+    /// native Developer model profile; without one the pass reports
+    /// the failure and does nothing. The default is omitted from
+    /// serializations so authenticated records keep their form.
+    #[serde(
+        default = "default_integration",
+        skip_serializing_if = "is_default_integration"
+    )]
+    pub cross_component_repair: bool,
 }
 
 fn default_integration() -> bool {
@@ -625,6 +638,7 @@ impl Default for TaskRunConfig {
             detached_shelves: false,
             require_clean_checkout: false,
             integration: true,
+            cross_component_repair: true,
         }
     }
 }

@@ -35,8 +35,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{
-    TaskContext, checked_execution_approval, quality_fix, read_queue, task_verification_policy,
-    workspace_run_components,
+    TaskContext, checked_execution_approval, cross_component, quality_fix, read_queue,
+    task_verification_policy, workspace_run_components,
 };
 use crate::{
     KvistError, Result,
@@ -160,6 +160,10 @@ pub(crate) struct VerifyReport {
     /// digest of its bytes), recorded so a stale install is visible
     /// in the report rather than masquerading as a source failure.
     pub(crate) binary_identity: String,
+    /// Whether cross-component repair was requested.
+    pub(crate) cross_component: bool,
+    /// Outcome of the cross-component repair session, when one ran.
+    pub(crate) repair: Option<String>,
 }
 
 impl VerifyReport {
@@ -177,6 +181,8 @@ impl VerifyReport {
             "fix": self.fix,
             "tests": self.tests.stage_label(),
             "binary": self.binary_identity,
+            "cross_component": self.cross_component,
+            "repair": self.repair,
             "green": self.green(),
             "validated_without_change": self.validated_without_change,
             "stages": self.stages.iter().map(|stage| json!({
@@ -234,6 +240,9 @@ impl VerifyReport {
              these first before starting new development.",
             count = self.validated_without_change
         ));
+        if let Some(repair) = &self.repair {
+            parts.push(format!("## Cross-component repair\n\n{repair}"));
+        }
         if !self.green() {
             parts.push(format!("## Next step\n\n{}", self.guidance));
         }
@@ -244,10 +253,26 @@ impl VerifyReport {
 /// Run the whole-project verification. With `fix`, apply the project's
 /// own lint/fmt tools (clippy first, then fmt) in one project-wide
 /// staged pass before each recheck; never schedule model work.
+/// With `cross_component`, a stage that is still red after the
+/// mechanical fixers gets one bounded cross-component repair
+/// session (whole-workspace source and test write access, intent
+/// read-only), then the stage is rechecked. Repair is for restoring
+/// green against existing intent; a fix that needs intent, a public
+/// API, or a dependency is escalated and scheduled as a component
+/// task instead.
 pub(crate) fn run(
     project: &context::ProjectContext,
     fix: bool,
     tests: TestSelection,
+) -> Result<VerifyReport> {
+    run_with_options(project, fix, tests, false)
+}
+
+pub(crate) fn run_with_options(
+    project: &context::ProjectContext,
+    fix: bool,
+    tests: TestSelection,
+    cross_component: bool,
 ) -> Result<VerifyReport> {
     // Normalize once, to a canonical absolute path, before anything
     // derives a child from it: `ProjectContext::resolve` joins an
@@ -354,6 +379,83 @@ pub(crate) fn run(
         )?);
     }
 
+    // Cross-component repair: one bounded session for the first
+    // stage that is still red after the mechanical fixers, then a
+    // full recheck of that stage. Repair never edits intent; an
+    // escalation is scheduled as a component task instead.
+    let mut repair_report: Option<String> = None;
+    if cross_component && fix && !stages.iter().all(|stage| stage.passed) {
+        if let Some(failed) = stages.iter().find(|stage| !stage.passed) {
+            let stage_name = failed.stage;
+            let detail = failed.detail.clone();
+            match cross_component::session::repair_stage(&project_dir, stage_name, &detail)? {
+                cross_component::session::RepairOutcome::Published(edits) => {
+                    let changed: Vec<String> = edits
+                        .iter()
+                        .map(|edit| edit.relative_path.to_string_lossy().into_owned())
+                        .collect();
+                    let recheck = run_stage(
+                        &config,
+                        &project_dir,
+                        &admission,
+                        stage_name,
+                        tests,
+                        timeout,
+                        output_limit,
+                        &mut cache,
+                        source,
+                        &cancellation,
+                        false,
+                        &contexts,
+                    )?;
+                    let passed = recheck.passed;
+                    if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
+                        let prior_fixes = slot.fixes_applied;
+                        let mut prior_changed = std::mem::take(&mut slot.changed);
+                        *slot = recheck;
+                        slot.fixes_applied = prior_fixes + 1;
+                        for path in prior_changed.into_iter().chain(changed) {
+                            if !slot.changed.contains(&path) {
+                                slot.changed.push(path);
+                            }
+                        }
+                    }
+                    repair_report = Some(if passed {
+                        format!(
+                            "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
+                            edits.len()
+                        )
+                    } else {
+                        format!(
+                            "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; inspect the retained diagnostics and recover the edits explicitly.",
+                            edits.len()
+                        )
+                    });
+                }
+                cross_component::session::RepairOutcome::Escalated(escalation) => {
+                    let hint = escalation.scheduling_hint();
+                    let staged = cross_component::session::stage_escalation(
+                        &project_dir,
+                        &escalation,
+                    )?;
+                    repair_report = Some(match staged {
+                        Some(plan_id) => format!(
+                            "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
+                        ),
+                        None => format!(
+                            "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
+                        ),
+                    });
+                }
+                cross_component::session::RepairOutcome::Unavailable(reason) => {
+                    repair_report = Some(format!(
+                        "Cross-component repair did not run: {reason}. The failing stage remains for a human or a component task."
+                    ));
+                }
+            }
+        }
+    }
+
     // Only a fully green run is evidence about tasks. A stage that was
     // cached is itself proof that its tracked inputs are unchanged
     // since the last green check; a stage that just ran green proves
@@ -392,6 +494,8 @@ pub(crate) fn run(
         validated_without_change,
         guidance,
         binary_identity,
+        cross_component,
+        repair: repair_report,
     })
 }
 
@@ -920,6 +1024,8 @@ mod tests {
             validated_without_change: 0,
             guidance: String::new(),
             binary_identity: "test".to_owned(),
+            cross_component: false,
+            repair: None,
         };
         assert_eq!(unit_only.to_json()["tests"], "test (unit only)");
         assert!(
@@ -943,6 +1049,8 @@ mod tests {
             validated_without_change: 4,
             guidance: String::new(),
             binary_identity: "test".to_owned(),
+            cross_component: false,
+            repair: None,
         };
         assert!(green.green());
         assert_eq!(green.to_json()["status"], "success");

@@ -61,6 +61,7 @@ mod quality_fix;
 pub(crate) mod verify;
 mod refinement;
 mod regression;
+mod cross_component;
 mod failure_classification;
 mod repair;
 pub mod review;
@@ -8313,11 +8314,14 @@ pub(crate) fn run_selection(
 ///
 /// Runs once, after a project-wide drain finishes and only when work
 /// actually ran. The result is reported in the run summary; it never
-/// blocks completed tasks and never dispatches repair work — the
-/// owning component's next task is responsible for fixing any
-/// integration failure it can influence. Returns `None` when the
-/// integration pass is disabled, no root test command is configured,
-/// or the check cannot be run (the drain's own result stands).
+/// blocks completed tasks. When the integration stage is red and
+/// `task_run.cross_component_repair` is enabled, one bounded
+/// cross-component repair session is dispatched automatically for
+/// the failing stage (whole-workspace source and test write access,
+/// intent read-only), then the stage is rechecked; an escalation is
+/// staged as a component task. Returns `None` when the integration
+/// pass is disabled, no root test command is configured, or the
+/// check cannot be run (the drain's own result stands).
 fn run_deferred_integration(
     project: &context::ProjectContext,
     config: &crate::config::ProjectConfig,
@@ -8325,6 +8329,14 @@ fn run_deferred_integration(
 ) -> Option<String> {
     if !ran_any_work || !config.task_run.integration {
         return None;
+    }
+    // The Rust workspace lane is the authoritative integration
+    // check when it applies: unit gates run per task, and the
+    // whole-workspace integration selection (unit + integration,
+    // including the external blackbox suites) runs here, once.
+    // A red stage may be repaired cross-component.
+    if let Some(report) = run_deferred_workspace_verification(project, config) {
+        return Some(report);
     }
     let policy = config.test_policy.as_ref()?;
     let command_str = find_test_command(&project.project_dir, policy)?;
@@ -8369,6 +8381,47 @@ fn run_deferred_integration(
             result.output.status.code()
         )
     })
+}
+
+/// Whole-workspace verification as the deferred integration pass,
+/// for Rust projects. Returns `None` when the project is not a Rust
+/// workspace (the generic test-command lane below applies instead).
+/// When red and `task_run.cross_component_repair` is enabled, one
+/// cross-component repair session is dispatched and the failing
+/// stage rechecked; the report names what happened.
+fn run_deferred_workspace_verification(
+    project: &context::ProjectContext,
+    config: &crate::config::ProjectConfig,
+) -> Option<String> {
+    if !project.project_dir.join("Cargo.toml").is_file() {
+        return None;
+    }
+    let repair = config.task_run.cross_component_repair;
+    let report = verify::run_with_options(
+        project,
+        repair,
+        verify::TestSelection::Both,
+        repair,
+    )
+    .ok()?;
+    let mut summary = if report.green() {
+        "Integration: whole-workspace verification (lint, build, unit and integration tests) passed after the drain.".to_owned()
+    } else {
+        let failed: Vec<&str> = report
+            .stages
+            .iter()
+            .filter(|stage| !stage.passed)
+            .map(|stage| stage.stage)
+            .collect();
+        format!(
+            "Integration: whole-workspace verification failed at: {}. Completed tasks stand; the failing stage is the next work.",
+            failed.join(", ")
+        )
+    };
+    if let Some(repair) = &report.repair {
+        summary.push_str(&format!("\nCross-component repair: {repair}"));
+    }
+    Some(summary)
 }
 
 pub(crate) fn run_selection_multi(

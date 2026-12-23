@@ -458,6 +458,14 @@ pub enum Command {
         /// never edits tests to make them pass.
         #[arg(long)]
         fix: bool,
+        /// After the mechanical fixers, run one bounded
+        /// cross-component repair session for a stage that is still
+        /// red: whole-workspace source and test write access (including
+        /// the external blackbox suites), intent read-only. A fix that
+        /// needs intent, a public API, or a dependency is escalated and
+        /// staged as a component task instead. Implies `--fix`.
+        #[arg(long, requires = "fix")]
+        cross_component: bool,
         /// Which tests the test stage runs. `unit` runs only the
         /// `#[cfg(test)]` modules inside `src/` (whitebox, in-crate);
         /// `integration` runs only integration-target files (`tests/`
@@ -1855,9 +1863,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Validate { path, component } =>
                 validation_output(path.as_deref(), component.as_deref(), true),
-            Command::Verify { path, fix, tests } => {
+            Command::Verify { path, fix, tests, cross_component } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run(&project, fix, tests.into())
+                let report = task_commands::verify::run_with_options(&project, fix, tests.into(), cross_component)
                     .map_err(|error| KvistError::JsonCommandFailure {
                         output: serde_json::json!({
                             "status": "error", "command": "verify", "error": error.to_string(),
@@ -2556,9 +2564,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Validate { path, component } => {
                 validation_output(path.as_deref(), component.as_deref(), false)
             }
-            Command::Verify { path, fix, tests } => {
+            Command::Verify { path, fix, tests, cross_component } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run(&project, fix, tests.into())?;
+                let report = task_commands::verify::run_with_options(&project, fix, tests.into(), cross_component)?;
                 if report.green() {
                     Ok(CommandOutput::message(report.to_markdown()))
                 } else {
