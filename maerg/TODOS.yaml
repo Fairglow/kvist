@@ -117,7 +117,7 @@ tasks:
     purpose: "Prevent obsolete offers and avoid blocking work due only to incomplete review input."
     expected_outcome: "Stale response numbers are absent and cannot be reused, malformed plans never reach advisory review, and source-aware review can inspect files without authority to change them."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-OFFLINE-LANGUAGE-SUPPORT"
@@ -125,8 +125,8 @@ tasks:
       - "REQUIREMENTS.md#REQ-SOVRA-DECISION-ENGINE"
     timestamps:
       created_at: "2026-12-09T21:00:27Z"
-      updated_at: "2026-12-22T17:02:42Z"
-      completed_at: null
+      updated_at: "2026-12-23T13:00:10Z"
+      completed_at: "2026-12-23T13:00:10Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -147,7 +147,7 @@ tasks:
       - "decision_responses_only_offer_current_approvals"
     timestamps:
       created_at: "2026-12-09T21:00:27Z"
-      updated_at: "2026-12-09T21:00:27Z"
+      updated_at: "2026-12-23T13:08:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -219,7 +219,7 @@ tasks:
     purpose: "Unblock real fixture defects without waiving public assertions or scheduling a dummy source change."
     expected_outcome: "An explicit retry verifies only the corrected suite; original assertion evidence and unrelated private work survive."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
@@ -228,8 +228,8 @@ tasks:
       - "task_commands::contract_gate::tests::selected_detached_retry_pins_a_correction_not_the_pre_authoring_suite"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-21T21:54:51Z"
-      completed_at: null
+      updated_at: "2026-12-23T13:40:09Z"
+      completed_at: "2026-12-23T13:40:09Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -241,7 +241,7 @@ tasks:
     purpose: "Prove the retry requires neither a fixture approval command nor a source edit."
     expected_outcome: "Status and bulk runs explain the hold. The selected run reverifies the named cases before allowing a later phase."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "detached-contract-fixture-retry-implementation"
     requirements:
@@ -250,9 +250,9 @@ tasks:
       - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-09T19:35:57Z"
+      updated_at: "2026-12-23T14:00:12Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "test-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n   Compiling libc v0.2.191\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n    Checking cfg-if v1.0.5\n   Compiling siphasher v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n    Checking rustc-hash v2.1.4\n   Compiling pastey v0.1.1\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n   Compiling uncased v0.9.10\n    Checking utf_types v1.0.0\n   Compiling icu_properties_data v2.4.0\n    Checking hashbrown v0.17.2\n   Compiling icu_normalizer_data v2.4.0\n    Checking phf v0.13.1\n   Compiling phf_generator v0.13.1\n   Compiling heck v0.5.0\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n    Checking new_debug_unreachable v1.0.6\n   Compiling phf_codegen v0.13.1\n    Checking utf8_iter v1.1.0\n    Chec\n[... middle omitted ...]\n2.4\n    Checking merman-ascii-structured v0.12.4\n    Checking merman-ascii-sequence v0.12.4\n    Checking merman-core v0.12.4\n    Checking merman-ascii v0.12.4\n    Checking merman v0.12.4\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror[E0716]: temporary value dropped while borrowed\n   --> maerg/../tests/maerg/detached_task_shelves.rs:681:27\n    |\n681 |       let new_bulk_checks = project\n    |  ___________________________^\n682 | |         .checks()\n    | |_________________^ creates a temporary value which is freed while still in use\n683 |           .strip_prefix(&checks_before_bulk)\n684 |           .unwrap_or(\"\");\n    |                         - temporary value is freed at the end of this statement\n685 |       assert!(\n686 |           !new_bulk_checks\n    |            --------------- borrow later used here\n    |\nhelp: consider using a `let` binding to create a longer lived value\n    |\n681 ~     let binding = project\n682 +         .checks();\n683 ~     let new_bulk_checks = binding\n    |\n\nFor more information about this error, try `rustc --explain E0716`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\nFailure classified as `integration` before any repair round was spent; no repair model was dispatched. Integration results gate integration, not this component task. The deferred whole-workspace integration pass owns this failure.\n\nEarlier verification and repair evidence:\n"
     recovery_state: null
   - id: "detached-contract-fixture-retry-source-review"
     item: "detached-contract-fixture-retry"
@@ -329,7 +329,7 @@ tasks:
       - "src/task_commands/contract_gate/recovery.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-21T22:55:39Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -432,7 +432,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-21T23:57:58Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -533,7 +533,7 @@ tasks:
       - "rust_quality_repair_applies_fixes_or_continues_after_agent_repair"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
-      updated_at: "2026-12-22T17:02:42Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -633,7 +633,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-22T02:00:55Z"
+      updated_at: "2026-12-23T04:50:55Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2488,7 +2488,7 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-22T03:02:32Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -6735,7 +6735,7 @@ tasks:
       - "task_commands::tests::verification_pause_requires_recovery_and_the_same_inputs"
     timestamps:
       created_at: "2026-12-03T16:48:26Z"
-      updated_at: "2026-12-22T17:02:42Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -7833,7 +7833,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-22T20:37:40Z"
-      updated_at: "2026-12-22T17:02:42Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8078,7 +8078,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-22T17:02:42Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8177,7 +8177,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-12-22T06:40:20Z"
+      updated_at: "2026-12-23T08:53:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8276,7 +8276,7 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-22T07:42:52Z"
+      updated_at: "2026-12-23T12:28:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
