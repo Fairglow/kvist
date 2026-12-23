@@ -25,6 +25,17 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         [
             (OfflineCommand::Test, CargoParallelism::Normal),
             (OfflineCommand::Test, CargoParallelism::Serial),
+            // The three `kvist verify` test selections must round-trip
+            // through Galla validation, not just be spelled correctly.
+            (OfflineCommand::TestUnit, CargoParallelism::Normal),
+            (
+                OfflineCommand::test_integration(vec![
+                    "alpha".to_owned(),
+                    "kvist-contract".to_owned(),
+                ]),
+                CargoParallelism::Normal,
+            ),
+            (OfflineCommand::TestAll, CargoParallelism::Normal),
             (OfflineCommand::PublicDoc, CargoParallelism::Normal),
             (OfflineCommand::Metadata, CargoParallelism::Normal),
         ]
@@ -44,7 +55,7 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
             registry: present.then(|| root.path().join("registry")).as_deref(),
             git: present.then(|| root.path().join("git")).as_deref(),
             phase: Phase::Verification {
-                command,
+                command: command.clone(),
                 lockfile_identity: &digest_label(b"lock"),
                 projection: None,
                 parallelism,
@@ -57,7 +68,7 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
         })
         .unwrap();
         let request = galla::validation::parse_and_validate(&encoded).unwrap();
-        assert_eq!(&request.argv[1..], command.arguments());
+        assert_eq!(request.argv[1..], command.clone().arguments());
         assert_eq!(
             request.resources.max_processes,
             galla::protocol::MAX_PROCESSES
@@ -157,10 +168,10 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
         OfflineCommand::PRE_TEST_CHECKS,
         [OfflineCommand::Lint, OfflineCommand::Build]
     );
-    assert_eq!(OfflineCommand::FormatFix.arguments(), &["fmt"]);
+    assert_eq!(OfflineCommand::FormatFix.arguments(), vec!["fmt"]);
     assert_eq!(
         OfflineCommand::Lint.arguments(),
-        &[
+        vec![
             "clippy",
             "--offline",
             "--locked",
@@ -172,11 +183,57 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     );
     assert_eq!(
         OfflineCommand::Build.arguments(),
-        &["build", "--offline", "--locked"]
+        vec!["build", "--offline", "--locked"]
     );
     assert_eq!(
         OfflineCommand::Test.arguments(),
-        &["test", "--offline", "--locked"]
+        vec!["test", "--offline", "--locked"]
+    );
+    // The `kvist verify` test-stage selections are distinct, exact
+    // argv shapes: unit-only never selects integration targets,
+    // integration-only never selects unit tests, and the combined
+    // selection is the union of the two in one invocation. All three
+    // carry `--workspace` because the stage runs from the workspace
+    // root, whose `default-members` need not cover every member.
+    assert_eq!(
+        OfflineCommand::TestUnit.arguments(),
+        vec![
+            "test",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--workspace",
+        ]
+    );
+    // Integration-only names every target, after the approved
+    // prefix; the bare `--tests` flag is not used, because it is a
+    // kind filter, not a restriction.
+    assert_eq!(
+        OfflineCommand::test_integration(vec!["alpha".to_owned(), "kvist-contract".to_owned()])
+            .arguments(),
+        vec![
+            "test",
+            "--offline",
+            "--locked",
+            "--workspace",
+            "--test",
+            "alpha",
+            "--test",
+            "kvist-contract",
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::TestAll.arguments(),
+        vec![
+            "test",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--tests",
+            "--workspace",
+        ]
     );
 }
 
@@ -223,7 +280,7 @@ fn native_repair_requires_writes_to_match_private_scratch() {
         .iter()
         .position(|grant| grant.destination == "/rust/project/src")
         .unwrap();
-    let check = |projection: &cargo_context::CargoContext, command| {
+    let check = |projection: &cargo_context::CargoContext, command: OfflineCommand| {
         let encoded = Request {
             config: &config,
             runner_identity: &digest_label(b"runner"),
@@ -238,7 +295,7 @@ fn native_repair_requires_writes_to_match_private_scratch() {
             registry: None,
             git: None,
             phase: Phase::Verification {
-                command,
+                command: command.clone(),
                 lockfile_identity: &digest_label(b"lock"),
                 projection: Some(projection),
                 parallelism: CargoParallelism::Normal,

@@ -24,6 +24,11 @@ pub(super) struct CargoContext {
     pub directory: String,
     pub local_sources: BTreeSet<PathBuf>,
     metadata: BTreeSet<PathBuf>,
+    /// Integration-target names, deduplicated and sorted, over
+    /// every package in the projection: the names an integration-only
+    /// `cargo test --test NAME` invocation must list to run exactly
+    /// the targets `--tests` would. See `integration_targets`.
+    pub integration_targets: Vec<String>,
 }
 
 /// Sanity bounds for one Cargo projection. These exist to stop
@@ -813,7 +818,16 @@ fn prepare_with_policy(
             continue;
         }
         let local_verification = purpose == SnapshotPurpose::Verification && root == &component;
-        if local_verification
+        // A workspace projection is rooted at the project, so `root ==
+        // &component` is false for every member: gate the registered-suite
+        // mount on the purpose, not on the component, or every member's
+        // `../tests/<member>/contract.rs` target is missing inside the
+        // sandbox and `cargo clippy --all-targets` / `cargo test` fail
+        // with "can't find integration-test `kvist-contract`" even though
+        // the file exists on the host. Single-component verification
+        // still mounts only its own component's suite.
+        let mounts_registered_suite = purpose == SnapshotPurpose::Workspace || local_verification;
+        if mounts_registered_suite
             && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
         {
             // The registered external suite is mounted as its whole directory,
@@ -944,7 +958,95 @@ fn prepare_with_policy(
         directory,
         local_sources,
         metadata,
+        integration_targets: integration_targets(&roots),
     })
+}
+
+/// Integration-target names, deduplicated and sorted, over every
+/// package in the projection — the exact set an integration-only
+/// `cargo test --test NAME` invocation must name to run the same
+/// targets `cargo test --tests` would.
+///
+/// The rules mirror Cargo's `--tests` selection: explicit `[[test]]`
+/// targets contribute their `name` (required by Cargo; a `path` alone
+/// is an error, and a missing target file fails the run), except
+/// targets with `test = false` (named `--test` would force them to
+/// run, unlike `--tests`) or `required-features` (named `--test`
+/// errors when the features are off, unlike `--tests`). With
+/// `autotests` (the default), the package's `tests/` directory also
+/// contributes each `*.rs` file and each `<dir>/main.rs`, named by
+/// stem — hidden files and nested plain files are not targets.
+/// Explicit targets are authoritative: an explicit entry claims its
+/// name, so an auto-discovered file with the same stem is not
+/// counted twice. Enumeration is best-effort: a name that Cargo
+/// would reject (for example a duplicate) is still enumerated, and
+/// the run then fails the same way `--tests` would.
+fn integration_targets(roots: &BTreeMap<PathBuf, toml::Value>) -> Vec<String> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for (root, value) in roots {
+        let Some(package) = value.get("package") else {
+            continue;
+        };
+        // Explicit targets claim both their name and their path:
+        // auto-discovery must not re-add a file an explicit target
+        // already owns, even when that target is excluded below
+        // (`test = false` or `required-features`).
+        let mut claimed_names: BTreeSet<String> = BTreeSet::new();
+        let mut claimed_paths: BTreeSet<String> = BTreeSet::new();
+        if let Some(targets) = value.get("test").and_then(toml::Value::as_array) {
+            for target in targets {
+                if let Some(name) = target.get("name").and_then(toml::Value::as_str) {
+                    claimed_names.insert(name.to_owned());
+                }
+                if let Some(path) = target.get("path").and_then(toml::Value::as_str) {
+                    claimed_paths.insert(path.to_owned());
+                }
+                let Some(name) = target.get("name").and_then(toml::Value::as_str) else {
+                    continue;
+                };
+                if target.get("test").and_then(toml::Value::as_bool) == Some(false)
+                    || target.get("required-features").is_some()
+                {
+                    continue;
+                }
+                names.insert(name.to_owned());
+            }
+        }
+        if package.get("autotests").and_then(toml::Value::as_bool) == Some(false) {
+            continue;
+        }
+        let tests_dir = root.join("tests");
+        let Ok(entries) = fs::read_dir(&tests_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let file = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_file() && file.extension().is_some_and(|ext| ext == "rs") {
+                if let Some(stem) = Path::new(&name).file_stem() {
+                    let stem = stem.to_string_lossy().into_owned();
+                    if !claimed_names.contains(&stem)
+                        && !claimed_paths.contains(&format!("tests/{name}"))
+                    {
+                        names.insert(stem);
+                    }
+                }
+            } else if file_type.is_dir() && file.join("main.rs").is_file() {
+                if !claimed_names.contains(&name)
+                    && !claimed_paths.contains(&format!("tests/{name}/main.rs"))
+                {
+                    names.insert(name);
+                }
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 struct NativeSelection<'a> {
@@ -1270,6 +1372,7 @@ fn select_native_metadata(
         directory: "/rust/project".into(),
         local_sources: BTreeSet::new(),
         metadata,
+        integration_targets: integration_targets(&roots),
     })
 }
 

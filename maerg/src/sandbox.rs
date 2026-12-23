@@ -2172,11 +2172,13 @@ fn execute_offline_cargo_request(
 ) -> Result<ExecutionResult> {
     let environment: BTreeMap<String, String> = BTreeMap::new();
     let program = request.cargo_path.to_string_lossy().into_owned();
-    let arguments = match request.sources {
-        CargoSources::Native { .. } => command.arguments(),
-        CargoSources::Directory { .. } => CARGO_VERIFY_ARGS.as_slice(),
+    let verify_args: Vec<String> = match request.sources {
+        CargoSources::Native { .. } => command.clone().arguments(),
+        CargoSources::Directory { .. } => CARGO_VERIFY_ARGS
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect(),
     };
-    let verify_args: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
     validate_request_inputs(config, &program, &verify_args, &environment)?;
 
     // Rehash and revalidate the approval-bound enforcement backend immediately
@@ -3398,6 +3400,18 @@ pub(crate) enum WorkspaceStageOutcome {
     Cached,
 }
 
+/// Which tests the `test` stage of `kvist verify` runs: unit tests
+/// only, integration tests only, or both (the default). The variants
+/// map to distinct Cargo argv shapes, so the durable cache key (the
+/// exact command string) never lets a green unit-only run stand in
+/// for an unrun integration suite, or vice versa.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorkspaceTestSelection {
+    UnitOnly,
+    IntegrationOnly,
+    Both,
+}
+
 /// Run one workspace stage (lint, build, or test) and return its raw
 /// verdict. Unlike the task baselines, exit 101 is reported, not
 /// swallowed. A successful stage is recorded in the durable cache so a
@@ -3409,14 +3423,28 @@ pub(crate) fn check_rust_workspace_stage(
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
     stage_name: &str,
+    test_selection: WorkspaceTestSelection,
     timeout: Duration,
     output_limit: usize,
     cache: &mut RustBaselineCache,
 ) -> Result<WorkspaceStageOutcome> {
+    // The caller passes the report label for the test stage
+    // ("test (unit only)" and friends, from
+    // `task_commands::verify::TestSelection`), not the bare "test":
+    // recognize all three labels here and let the explicit
+    // `test_selection` argument pick the Cargo command. The
+    // integration-only command names every integration target, which
+    // only the projection knows, so it is built inside the closure
+    // below; the other commands are fixed argv shapes.
     let stage = match stage_name {
-        "lint" => native_cargo::OfflineCommand::Lint,
-        "build" => native_cargo::OfflineCommand::Build,
-        "test" => native_cargo::OfflineCommand::Test,
+        "lint" => Some(native_cargo::OfflineCommand::Lint),
+        "build" => Some(native_cargo::OfflineCommand::Build),
+        "test" | "test (unit only)" | "test (unit and integration)" => match test_selection {
+            WorkspaceTestSelection::UnitOnly => Some(native_cargo::OfflineCommand::TestUnit),
+            WorkspaceTestSelection::IntegrationOnly => None,
+            WorkspaceTestSelection::Both => Some(native_cargo::OfflineCommand::TestAll),
+        },
+        "test (integration only)" => None,
         _ => {
             return Err(KvistError::SandboxUnavailable {
                 runner: config.runner.clone(),
@@ -3440,8 +3468,20 @@ pub(crate) fn check_rust_workspace_stage(
             if sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            // Resolve the integration-only command from the
+            // projection's target enumeration: naming every
+            // integration target is the only Cargo spelling that
+            // runs exactly those and no unit tests.
+            let stage = match stage {
+                Some(stage) => stage,
+                None => native_cargo::OfflineCommand::test_integration(
+                    projection
+                        .map(|projection| projection.integration_targets.clone())
+                        .unwrap_or_default(),
+                ),
+            };
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
-            let command = format!("cargo {}", stage.arguments().join(" "));
+            let command = format!("cargo {}", stage.clone().arguments().join(" "));
             if let Some(inputs) = &inputs
                 && cache
                     .durable
@@ -3702,7 +3742,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
         |request, projection| {
             let started = Instant::now();
             let mut verify = |stage: native_cargo::OfflineCommand| {
-                let command = format!("cargo {}", stage.arguments().join(" "));
+                let command = format!("cargo {}", stage.clone().arguments().join(" "));
                 loop {
                     let remaining = timeout.saturating_sub(started.elapsed());
                     if remaining.is_zero() {
@@ -3727,7 +3767,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                             output_limit: Some(output_limit),
                             live_stdout: live.sink(),
                         },
-                        stage,
+                        stage.clone(),
                         projection,
                         *parallelism,
                         cancellation,
@@ -3752,7 +3792,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         &command,
                         &result,
                         matches!(
-                            (contract_tests, stage),
+                            (contract_tests, stage.clone()),
                             (false, native_cargo::OfflineCommand::Test)
                                 | (true, native_cargo::OfflineCommand::ContractTest)
                         ),

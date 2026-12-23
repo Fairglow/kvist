@@ -995,6 +995,55 @@ fn native_contract_verification_accepts_only_the_fixed_external_target() {
 }
 
 #[test]
+fn native_integration_only_verification_accepts_named_targets_only() {
+    // The integration-only shape is the approved prefix plus one
+    // `--test NAME` pair per target. A bare `--tests`, a `--test`
+    // without a name, a name carrying a path or flag, or any extra
+    // flag must all be rejected: each would run unit tests as well
+    // or smuggle authority past the closed argv set.
+    let prefix = [
+        "/workspace/toolchain/bin/cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--workspace",
+    ];
+    let with = |suffix: &[&str]| {
+        let mut value = request(false, false, false);
+        value["argv"] = json!(
+            prefix
+                .iter()
+                .copied()
+                .chain(suffix.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        value
+    };
+    assert!(validate(&with(&["--test", "kvist-contract"])).is_ok());
+    assert!(validate(&with(&["--test", "alpha", "--test", "beta"])).is_ok());
+    for rejected in [
+        Vec::new(),
+        vec!["--test"],
+        vec!["--tests"],
+        vec!["--tests", "--test", "kvist-contract"],
+        vec!["--test", "kvist-contract", "--tests"],
+        vec!["--test", "../kvist-contract"],
+        vec!["--test", "sub/kvist-contract"],
+        vec!["--test", "--no-fail-fast"],
+        vec!["--test", ""],
+        vec!["--test", "."],
+        vec!["--test", ".."],
+        vec!["--workspace", "--test", "kvist-contract"],
+        vec!["--test", "kvist-contract", "--offline"],
+    ] {
+        assert!(
+            validate(&with(&rejected)).is_err(),
+            "accepted non-integration-only argv: {rejected:?}"
+        );
+    }
+}
+
+#[test]
 fn native_cache_rejects_nonexact_home_scratch_runtime_and_cargo_argv() {
     for acquisition in [false, true] {
         let original = request(acquisition, false, false);

@@ -50,6 +50,43 @@ pub const PROCESS_LIMIT_DIAGNOSTIC: &str = "galla: process count limit exceeded"
 /// The sole additional native Cargo test target allowed for contract evidence.
 pub const CARGO_CONTRACT_TEST_ARGS: [&str; 5] =
     ["test", "--offline", "--locked", "--test", "kvist-contract"];
+/// Workspace unit tests only: the `#[cfg(test)]` modules inside
+/// `src/` of every member, in library and binary targets. `--lib` and
+/// `--bins` together (rather than `--lib` alone) keep bin-only
+/// packages in the set, and `--workspace` selects every member rather
+/// than only the workspace's `default-members`.
+pub const CARGO_UNIT_TEST_ARGS: [&str; 6] = [
+    "test",
+    "--offline",
+    "--locked",
+    "--lib",
+    "--bins",
+    "--workspace",
+];
+/// The fixed prefix of an integration-only invocation. The caller
+/// appends one `--test NAME` pair per integration target it wants
+/// to run: a bare `--tests` is a kind filter, not a restriction,
+/// and would also run the unit tests, while `--test NAME` only adds
+/// targets, so the target list is the only thing that makes an
+/// invocation integration-only.
+pub const CARGO_TEST_INTEGRATION_PREFIX: [&str; 4] =
+    ["test", "--offline", "--locked", "--workspace"];
+/// Workspace unit and integration tests: `--lib --bins` plus every
+/// integration target. The explicit `--tests` is required here, not
+/// redundant: without it, `--lib --bins` alone already runs the
+/// integration targets too, and adding `--test kvist-contract` would
+/// only *add* that one target to the set rather than restrict it.
+/// `--workspace` selects every member. This is the default `kvist
+/// verify` test stage.
+pub const CARGO_ALL_TEST_ARGS: [&str; 7] = [
+    "test",
+    "--offline",
+    "--locked",
+    "--lib",
+    "--bins",
+    "--tests",
+    "--workspace",
+];
 /// The workspace public library documentation profile, including dependencies.
 pub const CARGO_PUBLIC_DOC_ARGS: [&str; 6] = [
     "doc",

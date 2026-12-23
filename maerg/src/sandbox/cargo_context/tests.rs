@@ -126,6 +126,138 @@ fn verification_projects_only_the_registered_external_suite_read_only() {
 }
 
 #[test]
+fn workspace_integration_targets_mirror_cargo_tests_selection() {
+    // The integration-only `kvist verify --tests integration` stage
+    // names every integration target explicitly, because Cargo's
+    // `--tests` is a kind filter, not a restriction. The
+    // enumeration must therefore mirror `--tests` exactly: explicit
+    // `[[test]]` names (except `test = false` and
+    // `required-features` targets), plus auto-discovered `tests/*.rs`
+    // and `tests/<dir>/main.rs` unless `autotests = false`, over
+    // every package in the projection including a root package.
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let member = root.join("member");
+    let other = root.join("other");
+    fs::create_dir_all(member.join("src")).unwrap();
+    fs::create_dir_all(member.join("tests/nested")).unwrap();
+    fs::create_dir_all(other.join("src")).unwrap();
+    fs::create_dir_all(other.join("tests")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.1.0'\n[workspace]\nmembers=['member','other']\ndefault-members=[]\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n[[test]]\nname='explicit'\npath='tests/explicit.rs'\n[[test]]\nname='disabled'\npath='tests/disabled.rs'\ntest = false\n[[test]]\nname='needsfeat'\npath='tests/feat.rs'\nrequired-features=['feat']\n[features]\nfeat=[]\n",
+    )
+    .unwrap();
+    fs::write(
+        other.join("Cargo.toml"),
+        "[package]\nname='peer'\nversion='0.1.0'\nautotests = false\n[[test]]\nname='only-explicit'\npath='tests/only.rs'\n",
+    )
+    .unwrap();
+    for path in [
+        "member/src/lib.rs",
+        "member/tests/explicit.rs",
+        "member/tests/disabled.rs",
+        "member/tests/feat.rs",
+        "member/tests/auto.rs",
+        "member/tests/.hidden.rs",
+        "member/tests/nested/main.rs",
+        "member/tests/nested/inner.rs",
+        "other/src/lib.rs",
+        "other/tests/only.rs",
+        "other/tests/auto-ignored.rs",
+        "src/lib.rs",
+    ] {
+        fs::write(root.join(path), "").unwrap();
+    }
+    let workspace = prepare_workspace_verification(&config(), root, Instant::now()).unwrap();
+    assert_eq!(
+        workspace.integration_targets,
+        vec!["auto", "explicit", "nested", "only-explicit"],
+        "explicit, auto-discovered, and root-package targets only; `test = false`, \
+         `required-features`, hidden, nested plain files, and autotests-off files excluded"
+    );
+}
+
+#[test]
+fn workspace_verification_projects_every_registered_external_suite() {
+    // Regression test for `kvist verify --fix` failing with
+    // "can't find integration-test `kvist-contract` at path
+    // `/rust/project/maerg/../tests/maerg/contract.rs`" even though the
+    // file exists on the host: the workspace projection is rooted at the
+    // project, so the old `root == &component` gate mounted no member's
+    // external suite. Every member's suite must be mounted, read-only,
+    // and a missing entry must fail closed (as single-component
+    // verification already does).
+    let project = tempfile::tempdir().unwrap();
+    let member = project.path().join("member");
+    let peer = project.path().join("other");
+    let suite = project.path().join("tests/member");
+    let other = project.path().join("tests/other");
+    let child = suite.join("child");
+    for path in [
+        &member.join("src"),
+        &peer.join("src"),
+        &suite,
+        &other,
+        &child,
+    ] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['member','other']\ndefault-members=['other']",
+    )
+    .unwrap();
+    fs::write(
+        peer.join("Cargo.toml"),
+        "[package]\nname='peer'\nversion='0.1.0'\n[[test]]\nname='kvist-contract'\npath='../tests/other/contract.rs'\n",
+    )
+    .unwrap();
+    fs::write(peer.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\n[[test]]\nname='kvist-contract'\npath='../tests/member/contract.rs'\n",
+    )
+    .unwrap();
+    fs::write(member.join("src/lib.rs"), "").unwrap();
+    fs::write(suite.join("contract.rs"), "").unwrap();
+    fs::write(other.join("contract.rs"), "").unwrap();
+    fs::write(child.join("contract.rs"), "").unwrap();
+
+    let workspace =
+        prepare_workspace_verification(&config(), project.path(), Instant::now()).unwrap();
+    let external: Vec<_> = workspace
+        .grants
+        .iter()
+        .filter(|grant| grant.destination.contains("/tests/"))
+        .collect();
+    assert_eq!(external.len(), 2, "both members' suites must be mounted");
+    let destinations: Vec<_> = external
+        .iter()
+        .map(|grant| grant.destination.as_str())
+        .collect();
+    assert!(
+        destinations.contains(&"/rust/project/tests/member"),
+        "the member suite directory is a workspace grant: {destinations:?}"
+    );
+    assert!(
+        destinations.contains(&"/rust/project/tests/other"),
+        "the peer suite directory is a workspace grant: {destinations:?}"
+    );
+    assert!(external.iter().all(|grant| grant.access == "read-only"));
+    assert_eq!(workspace.directory, "/rust/project");
+
+    fs::remove_file(other.join("contract.rs")).unwrap();
+    assert!(prepare_workspace_verification(&config(), project.path(), Instant::now()).is_err());
+}
+
+#[test]
 fn verification_refuses_workspace_default_targets_outside_the_component() {
     let project = tempfile::tempdir().unwrap();
     let manifest = project.path().join("Cargo.toml");

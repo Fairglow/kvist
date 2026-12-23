@@ -48,13 +48,47 @@ tasks in those components need no further work.
 2. Discovers runnable components and projects the whole workspace in
    one Cargo context (`SnapshotPurpose::Workspace`), so a virtual
    workspace root — no `package` table, `default-members` selecting
-   other packages — is legitimate.
+   other packages — is legitimate. The projection mounts every member's
+   registered external `tests/<member>/` contract suite read-only
+   (single-component verification mounts only its own), because every
+   member's `[[test]] kvist-contract` target points outside its
+   package directory; omitting them made `cargo clippy --all-targets`
+   and `cargo test` fail inside the sandbox with "can't find
+   integration-test `kvist-contract`" although the files exist on the
+   host. The suites stay in `tests/<member>/`, outside the components,
+   as intentionally blackbox tests that cannot reach component
+   internals, and only their manifest-relative `[[test]] path`
+   declaration (`../tests/<member>/contract.rs`) contains `..` — all
+   paths Kvist itself constructs are normalized absolute paths.
 3. Runs, in order: `cargo clippy --offline --locked --all-targets --
-   -D warnings`, `cargo build --offline --locked`, and `cargo test
-   --offline --locked`. Each stage reuses the durable success cache
-   for identical tracked inputs; failures are never cached, so a red
-   stage is always re-observed. Exit 101 is reported as a verdict,
-   not swallowed as if it were an infrastructure error.
+   -D warnings`, `cargo build --offline --locked`, and a test stage
+   selected with `--tests`. Unit tests are the `#[cfg(test)]` modules
+   inside a component's `src/` (whitebox, in-crate); integration
+   tests are the integration-target files (`tests/` inside a
+   component, plus the external blackbox `tests/<member>/` suites).
+   The three selections are exact, distinct Cargo argv shapes:
+   `unit` is `cargo test --offline --locked --lib --bins --workspace`
+   (both `--lib` and `--bins` together, so bin-only packages are not
+   dropped); `integration` is `cargo test --offline --locked
+   --workspace` followed by one `--test NAME` pair per integration
+   target the projection enumerates — explicit `[[test]]` names and
+   auto-discovered `tests/` targets, excluding `test = false` and
+   `required-features` targets, exactly as `--tests` would select
+   them. Naming the targets is what makes it integration-only:
+   Cargo's `--tests` is a kind filter, not a restriction, and
+   `--test NAME` only adds targets, so an un-named invocation would
+   run the unit tests too. `both` (the default) is `cargo test
+   --offline --locked --lib --bins --tests --workspace`. All three
+   carry `--workspace` because the stage runs from the workspace
+   root, whose `default-members` need not cover every member. The
+   report names the selection on the `test` stage and in its JSON
+   `tests` field, and the durable cache keys success
+   on the exact command string, so a green unit-only run never stands
+   in for an unrun integration suite, or vice versa. Each stage reuses
+   the durable success cache for identical tracked inputs; failures
+   are never cached, so a red stage is always re-observed. Exit 101 is
+   reported as a verdict, not swallowed as if it were an
+   infrastructure error.
 4. Reports which completed tasks are validated without change (only
    when every stage is green) and fails the command if any stage is
    red.
@@ -65,7 +99,12 @@ One project-wide fixer pass, not per-component fixes:
 
 1. Lint first: `cargo clippy --fix` over the union of every runnable
    member's `src/` and `tests/`, then `cargo fmt`. Clippy runs first
-   because its output is the most likely to require reformatting.
+   because its output is the most likely to require reformatting. The
+   fixer roots never include the reserved `tests/<member>/` blackbox
+   external suites at the project root: the root's `src/` and `tests/`
+   count only when the root manifest is itself a package (a `package`
+   table), so a bare virtual workspace cannot turn the suite
+   namespace into a writable fixer root.
 2. Build and test have no safe automatic fix. Tests are never edited
    by the fixer.
 3. Fixes are staged in a private candidate inside the sandbox and
@@ -112,7 +151,10 @@ project-wide fixer's reach.
 
 - Unit tests cover the fix ordering (clippy before fmt), the absence
   of automatic fixes for build/test, the fix-root computation, and
-  the green/red report rendering.
+  the green/red report rendering. The test-selection argv shapes are
+  pinned in the native-Cargo tests and round-trip through Galla
+  validation; the selection labels and CLI-to-workspace mapping are
+  pinned in the `verify` tests.
 - The full `kvist-maerg` library test suite passes.
 - An end-to-end `kvist verify` run against this project is blocked
   in the sandbox environment by missing host provisioning (the

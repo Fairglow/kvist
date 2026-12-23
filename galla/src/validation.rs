@@ -1046,14 +1046,65 @@ fn validate_acquisition(request: &SandboxRequest) -> Result<(), ProtocolError> {
     )
 }
 
+/// Whether `args` (the argv after `cargo`) is an integration-only
+/// invocation: the approved `CARGO_TEST_INTEGRATION_PREFIX` followed
+/// by one or more `--test NAME` pairs, with no other flags. The
+/// target name must be a single path segment — never empty, never
+/// `.`/`..`, and never containing `/`, `\\` or a NUL — matching
+/// Cargo's own target-name rule, so a request cannot smuggle a path
+/// or a second flag in through a name. At least one pair is required:
+/// the bare prefix alone would run every target, unit tests
+/// included.
+fn is_integration_only_test<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    let mut args = args.peekable();
+    if !args
+        .by_ref()
+        .take(crate::protocol::CARGO_TEST_INTEGRATION_PREFIX.len())
+        .eq(crate::protocol::CARGO_TEST_INTEGRATION_PREFIX)
+    {
+        return false;
+    }
+    let mut pairs = 0;
+    while let Some(flag) = args.next() {
+        if flag != "--test" {
+            return false;
+        }
+        let Some(name) = args.next() else {
+            return false;
+        };
+        if name.is_empty()
+            || name.starts_with('-')
+            || name.contains(['/', '\\', '\0'])
+            || matches!(name, "." | "..")
+        {
+            return false;
+        }
+        pairs += 1;
+    }
+    pairs > 0
+}
+
 fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolError> {
     let native = request
         .cache
         .as_ref()
         .is_some_and(|cache| cache.native.is_some());
     let args = request.argv.iter().skip(1).map(String::as_str);
+    // The test selections are exact, distinct argv shapes, except
+    // the integration-only one, which is parameterized: the
+    // approved `test --offline --locked --workspace` prefix plus
+    // one `--test NAME` pair per integration target. Naming the
+    // targets is what makes it integration-only — Cargo's
+    // `--tests` is a kind filter, not a restriction, and
+    // `--test NAME` only adds targets, so a bare `--tests`
+    // invocation (or one with a single `--test`) would silently
+    // also run the unit tests.
     let test = args.clone().eq(["test", "--offline", "--locked"])
-        || (native && args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS));
+        || (native
+            && (args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS)
+                || args.clone().eq(crate::protocol::CARGO_UNIT_TEST_ARGS)
+                || args.clone().eq(crate::protocol::CARGO_ALL_TEST_ARGS)
+                || is_integration_only_test(args.clone())));
     let fix = native
         && (args.clone().eq(crate::protocol::CARGO_FMT_FIX_ARGS)
             || args.clone().eq(crate::protocol::CARGO_CLIPPY_FIX_ARGS));

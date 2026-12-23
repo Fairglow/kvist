@@ -12,7 +12,12 @@
 //! and then `cargo fmt` — in one staged, digest-pinned pass over the
 //! union of every runnable member's `src/` and `tests/` (the candidate
 //! bounds in `sandbox::quality` are sized for a whole workspace, not a
-//! single component, so the union always fits). Edits are
+//! single component, so the union always fits). The reserved
+//! `tests/<member>/` blackbox external suites at the project root are
+//! read-only for the check stages and are never fixer roots, even
+//! though a member's `[[test]]` path reaches them through a relative
+//! `../tests/<member>/` declaration; only the root's own `src/` and
+//! `tests/` count when the root manifest itself is a package. Edits are
 //! published only for `.rs` files that already existed and still match
 //! the digest the fixer observed. A fixer that changed nothing still
 //! leaves the next fixer to try; a fixer that could not run is
@@ -45,6 +50,46 @@ use crate::{
 /// (it is the cheapest and its `--fix` output is the most likely to
 /// require reformatting), then build, then tests.
 const STAGES: [&str; 3] = ["lint", "build", "test"];
+
+/// Which tests the `test` stage runs, selectable with `--tests`.
+///
+/// Unit tests are the `#[cfg(test)]` modules inside a component's
+/// `src/` — whitebox, in-crate. Integration tests are the
+/// integration-target files: `tests/` inside a component, plus the
+/// external `tests/<member>/` blackbox suites kept outside their
+/// components. `Both` (the default) runs each exactly once, in a
+/// single Cargo invocation, so a green run is evidence about both
+/// kinds; a single-kind run is evidence only about that kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum TestSelection {
+    /// Unit tests only.
+    UnitOnly,
+    /// Integration tests only.
+    IntegrationOnly,
+    /// Unit and integration tests (the default).
+    #[default]
+    Both,
+}
+
+impl TestSelection {
+    fn workspace(self) -> crate::sandbox::WorkspaceTestSelection {
+        match self {
+            Self::UnitOnly => crate::sandbox::WorkspaceTestSelection::UnitOnly,
+            Self::IntegrationOnly => crate::sandbox::WorkspaceTestSelection::IntegrationOnly,
+            Self::Both => crate::sandbox::WorkspaceTestSelection::Both,
+        }
+    }
+
+    /// The `test` stage name as reported, so a run's report says which
+    /// selection it actually exercised.
+    fn stage_label(self) -> &'static str {
+        match self {
+            Self::UnitOnly => "test (unit only)",
+            Self::IntegrationOnly => "test (integration only)",
+            Self::Both => "test (unit and integration)",
+        }
+    }
+}
 
 /// Maximum fixer passes per stage. A fixer that makes no progress
 /// must not loop forever.
@@ -99,6 +144,8 @@ pub(crate) struct VerifyReport {
     pub(crate) project_dir: PathBuf,
     /// Whether `--fix` was requested.
     pub(crate) fix: bool,
+    /// Which tests the `test` stage ran.
+    pub(crate) tests: TestSelection,
     /// Stage outcomes, in STAGES order.
     pub(crate) stages: Vec<StageOutcome>,
     /// Completed tasks in components whose inputs are unchanged since
@@ -124,6 +171,7 @@ impl VerifyReport {
             "command": "verify",
             "project_dir": self.project_dir.to_string_lossy(),
             "fix": self.fix,
+            "tests": self.tests.stage_label(),
             "green": self.green(),
             "validated_without_change": self.validated_without_change,
             "stages": self.stages.iter().map(|stage| json!({
@@ -146,6 +194,7 @@ impl VerifyReport {
             if self.fix { " --fix" } else { "" },
             self.project_dir.display()
         ));
+        parts.push(format!("Test selection: {}.", self.tests.stage_label()));
         for stage in &self.stages {
             let status = if stage.passed {
                 if stage.cached {
@@ -190,8 +239,29 @@ impl VerifyReport {
 /// Run the whole-project verification. With `fix`, apply the project's
 /// own lint/fmt tools (clippy first, then fmt) in one project-wide
 /// staged pass before each recheck; never schedule model work.
-pub(crate) fn run(project: &context::ProjectContext, fix: bool) -> Result<VerifyReport> {
-    let project_dir = project.project_dir.clone();
+pub(crate) fn run(
+    project: &context::ProjectContext,
+    fix: bool,
+    tests: TestSelection,
+) -> Result<VerifyReport> {
+    // Normalize once, to a canonical absolute path, before anything
+    // derives a child from it: `ProjectContext::resolve` joins an
+    // explicit argument onto the current directory without resolving
+    // it, so `kvist verify --fix ../kvist` would otherwise feed
+    // `..`-bearing paths into the projection, the fixer roots and
+    // publication. Only relative manifest declarations (for example a
+    // `[[test]] path = "../tests/<member>/contract.rs"` registration)
+    // may contain `..`; every path this command constructs is absolute
+    // and normalized. A nonexistent root then fails here, as it would
+    // have at `config::load` anyway.
+    let project_dir = project
+        .project_dir
+        .canonicalize()
+        .map_err(|source| KvistError::Io {
+            operation: "resolve project root",
+            path: project.project_dir.clone(),
+            source,
+        })?;
     let config = crate::config::load(&project_dir)?;
     let policy = task_verification_policy(&config)?.clone();
     let timeout = Duration::from_secs(policy.timeout_seconds);
@@ -247,11 +317,19 @@ pub(crate) fn run(project: &context::ProjectContext, fix: bool) -> Result<Verify
 
     let mut stages = Vec::new();
     for stage in STAGES {
+        // The report names the test selection on the `test` stage;
+        // lint and build outcomes keep their bare stage names.
+        let report_stage = if stage == "test" {
+            tests.stage_label()
+        } else {
+            stage
+        };
         stages.push(run_stage(
             &config,
             &project_dir,
             &admission,
-            stage,
+            report_stage,
+            tests,
             timeout,
             output_limit,
             &mut cache,
@@ -295,6 +373,7 @@ pub(crate) fn run(project: &context::ProjectContext, fix: bool) -> Result<Verify
     Ok(VerifyReport {
         project_dir,
         fix,
+        tests,
         stages,
         validated_without_change,
         guidance,
@@ -328,6 +407,7 @@ fn run_stage(
     project_dir: &Path,
     admission: &crate::vendor_command::ProtectedCargoAdmission<'_>,
     stage: &'static str,
+    tests: TestSelection,
     timeout: Duration,
     output_limit: usize,
     cache: &mut crate::sandbox::RustBaselineCache,
@@ -349,6 +429,7 @@ fn run_stage(
             project_dir,
             *admission,
             stage,
+            tests.workspace(),
             timeout,
             output_limit,
             cache,
@@ -489,7 +570,14 @@ fn workspace_fix_roots(project_dir: &Path, contexts: &[TaskContext]) -> Vec<Path
             }
         }
     }
-    if project_dir.join("Cargo.toml").is_file() {
+    // The project root itself is a fixer root only when it is a
+    // package, not a bare virtual workspace: the root `tests/`
+    // directory is the reserved home of the blackbox external suites
+    // (`tests/<member>/contract.rs`), mounted read-only for the check
+    // stages, and the fixer must never stage or publish into it. Only
+    // a manifest with a `package` table makes the root's own `src/` and
+    // `tests/` local package material.
+    if project_dir.join("Cargo.toml").is_file() && root_is_package(project_dir) {
         for sub in ["src", "tests"] {
             let root = PathBuf::from(sub);
             if project_dir.join(sub).is_dir() && seen.insert(root.clone()) {
@@ -499,6 +587,18 @@ fn workspace_fix_roots(project_dir: &Path, contexts: &[TaskContext]) -> Vec<Path
     }
     roots.sort();
     roots
+}
+
+/// Whether the manifest at `project_dir` declares a `package` table.
+/// A read error (missing, unreadable or non-UTF-8 manifest) is not a
+/// package: the root `tests/` directory is then never treated as local
+/// material. The manifest is read through the non-following bounded
+/// reader so a link is never followed here either.
+fn root_is_package(project_dir: &Path) -> bool {
+    crate::file_io::read_text_bounded(&project_dir.join("Cargo.toml"), 1 << 20)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .is_some_and(|value| value.get("package").is_some())
 }
 
 /// What one fixer pass did. A pass that could not run at all is
@@ -672,7 +772,11 @@ mod tests {
             }
         }
         std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='root'\nversion='0.1.0'",
+        )
+        .unwrap();
         let contexts = vec![
             TaskContext {
                 project_dir: root.to_path_buf(),
@@ -698,14 +802,110 @@ mod tests {
     }
 
     #[test]
+    fn fix_roots_exclude_the_reserved_external_suite_directory() {
+        // `tests/<member>/` at the project root is the reserved home of
+        // the blackbox external contract suites: a virtual workspace
+        // manifest (no `package` table) must not make the root `tests/`
+        // a writable fixer root, and a package-root's own `tests/`
+        // must not be confused with the reserved suite directory.
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        for member in ["a", "b"] {
+            std::fs::create_dir_all(root.join(member).join("src")).unwrap();
+        }
+        std::fs::create_dir_all(root.join("tests/a")).unwrap();
+        std::fs::create_dir_all(root.join("tests/b")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\", \"b\"]\n",
+        )
+        .unwrap();
+        let contexts = vec![
+            TaskContext {
+                project_dir: root.to_path_buf(),
+                component_path: PathBuf::from("a"),
+                component_dir: root.join("a"),
+            },
+            TaskContext {
+                project_dir: root.to_path_buf(),
+                component_path: PathBuf::from("b"),
+                component_dir: root.join("b"),
+            },
+        ];
+        assert_eq!(
+            workspace_fix_roots(root, &contexts),
+            vec![PathBuf::from("a/src"), PathBuf::from("b/src"),],
+            "a virtual workspace root owns no local src/tests; tests/ is the reserved suite directory"
+        );
+        // Adding a `package` table makes the root's own `src/`/`tests/`
+        // local package material, still distinct from `tests/<member>/`.
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='root'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            workspace_fix_roots(root, &contexts),
+            vec![
+                PathBuf::from("a/src"),
+                PathBuf::from("b/src"),
+                PathBuf::from("src"),
+                PathBuf::from("tests"),
+            ],
+            "only the root package's own tests/ is a fixer root, never tests/<member>/"
+        );
+    }
+
+    #[test]
+    fn test_selection_labels_and_workspace_mapping_cover_each_kind() {
+        assert_eq!(TestSelection::default(), TestSelection::Both);
+        for (selection, label, workspace) in [
+            (
+                TestSelection::UnitOnly,
+                "test (unit only)",
+                crate::sandbox::WorkspaceTestSelection::UnitOnly,
+            ),
+            (
+                TestSelection::IntegrationOnly,
+                "test (integration only)",
+                crate::sandbox::WorkspaceTestSelection::IntegrationOnly,
+            ),
+            (
+                TestSelection::Both,
+                "test (unit and integration)",
+                crate::sandbox::WorkspaceTestSelection::Both,
+            ),
+        ] {
+            assert_eq!(selection.stage_label(), label);
+            assert_eq!(selection.workspace(), workspace);
+        }
+        let unit_only = VerifyReport {
+            project_dir: PathBuf::from("/project"),
+            fix: false,
+            tests: TestSelection::UnitOnly,
+            stages: vec![StageOutcome::green("test (unit only)", false, 0, vec![])],
+            validated_without_change: 0,
+            guidance: String::new(),
+        };
+        assert_eq!(unit_only.to_json()["tests"], "test (unit only)");
+        assert!(
+            unit_only
+                .to_markdown()
+                .contains("Test selection: test (unit only).")
+        );
+    }
+
+    #[test]
     fn green_report_counts_only_when_all_stages_pass() {
         let green = VerifyReport {
             project_dir: PathBuf::from("/project"),
             fix: false,
+            tests: TestSelection::default(),
             stages: vec![
                 StageOutcome::green("lint", true, 0, vec![]),
                 StageOutcome::green("build", false, 0, vec![]),
-                StageOutcome::green("test", false, 0, vec![]),
+                StageOutcome::green("test (unit and integration)", false, 0, vec![]),
             ],
             validated_without_change: 4,
             guidance: String::new(),
@@ -718,7 +918,7 @@ mod tests {
             stages: vec![
                 StageOutcome::green("lint", false, 0, vec![]),
                 StageOutcome::failed("build", 0, vec![], "error".to_owned()),
-                StageOutcome::green("test", false, 0, vec![]),
+                StageOutcome::green("test (unit and integration)", false, 0, vec![]),
             ],
             ..green.clone()
         };

@@ -16,13 +16,30 @@ const METADATA_ARGS: [&str; 6] = [
     "--all-features",
 ];
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
     FormatFix,
     Lint,
     LintFix,
     Build,
     Test,
+    /// Unit tests only: the `#[cfg(test)]` modules inside `src/` of
+    /// every member, in library and binary targets.
+    TestUnit,
+    /// Integration tests only, restricted to the named integration
+    /// targets. `--test NAME` only *adds* targets to the selected
+    /// set (and `--tests` is a kind filter, not a restriction), so
+    /// this variant must name every integration target the stage is
+    /// to run. `arguments` is the complete, ready-to-execute argv
+    /// (prefix plus one `--test NAME` pair per target), built by
+    /// `TestIntegration::new`, so no call site can drop the prefix
+    /// or the targets by using the wrong accessor.
+    TestIntegration {
+        arguments: Vec<String>,
+    },
+    /// Unit and integration tests, in one Cargo invocation. The
+    /// default `kvist verify` test stage.
+    TestAll,
     ContractTest,
     PublicDoc,
     Metadata,
@@ -31,10 +48,38 @@ pub(super) enum OfflineCommand {
 impl OfflineCommand {
     pub(super) const PRE_TEST_CHECKS: [Self; 2] = [Self::Lint, Self::Build];
 
-    pub(super) fn arguments(self) -> &'static [&'static str] {
+    /// Integration tests only, for exactly `targets` — one `--test
+    /// NAME` pair each, after the approved `test --offline --locked
+    /// --workspace` prefix. Naming the targets is what makes this
+    /// integration-only: Cargo's `--tests` is a kind filter, not a
+    /// restriction, and `--test NAME` only adds targets, so an
+    /// un-named invocation would run the unit tests as well.
+    pub(super) fn test_integration(targets: Vec<String>) -> Self {
+        let mut arguments: Vec<String> = galla::protocol::CARGO_TEST_INTEGRATION_PREFIX
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        arguments.extend(
+            targets
+                .into_iter()
+                .flat_map(|target| [format!("--test"), target]),
+        );
+        Self::TestIntegration { arguments }
+    }
+
+    /// The complete argv for this command. Every variant carries
+    /// its full argument list: the integration-only variant because
+    /// it must name every integration target the stage is to run
+    /// (see `TestIntegration::new`), the rest because their argv is
+    /// a fixed, approved shape.
+    pub(super) fn arguments(self) -> Vec<String> {
         match self {
-            Self::FormatFix => &galla::protocol::CARGO_FMT_FIX_ARGS,
-            Self::Lint => &[
+            Self::TestIntegration { arguments } => arguments,
+            Self::FormatFix => galla::protocol::CARGO_FMT_FIX_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::Lint => vec![
                 "clippy",
                 "--offline",
                 "--locked",
@@ -42,13 +87,36 @@ impl OfflineCommand {
                 "--",
                 "-D",
                 "warnings",
-            ],
-            Self::LintFix => &galla::protocol::CARGO_CLIPPY_FIX_ARGS,
-            Self::Build => &["build", "--offline", "--locked"],
-            Self::Test => &VERIFY_ARGS,
-            Self::ContractTest => &galla::protocol::CARGO_CONTRACT_TEST_ARGS,
-            Self::PublicDoc => &galla::protocol::CARGO_PUBLIC_DOC_ARGS,
-            Self::Metadata => &METADATA_ARGS,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            Self::LintFix => galla::protocol::CARGO_CLIPPY_FIX_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::Build => ["build", "--offline", "--locked"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            Self::Test => VERIFY_ARGS.into_iter().map(str::to_owned).collect(),
+            Self::TestUnit => galla::protocol::CARGO_UNIT_TEST_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::TestAll => galla::protocol::CARGO_ALL_TEST_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::ContractTest => galla::protocol::CARGO_CONTRACT_TEST_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::PublicDoc => galla::protocol::CARGO_PUBLIC_DOC_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::Metadata => METADATA_ARGS.into_iter().map(str::to_owned).collect(),
         }
     }
 }

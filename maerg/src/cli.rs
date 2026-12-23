@@ -458,6 +458,14 @@ pub enum Command {
         /// never edits tests to make them pass.
         #[arg(long)]
         fix: bool,
+        /// Which tests the test stage runs. `unit` runs only the
+        /// `#[cfg(test)]` modules inside `src/` (whitebox, in-crate);
+        /// `integration` runs only integration-target files (`tests/`
+        /// inside a component, plus the external blackbox
+        /// `tests/<member>/` suites); `both` runs each exactly once.
+        /// Defaults to `both`.
+        #[arg(long, value_enum, default_value_t = VerifyTestsArgument::default())]
+        tests: VerifyTestsArgument,
     },
     /// Diagnose or recover retained workflow state.
     Recover {
@@ -1298,6 +1306,29 @@ pub enum TaskStatusArgument {
     Completed,
 }
 
+/// Command-line spelling of the `kvist verify` test selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum VerifyTestsArgument {
+    /// Unit tests only: the `#[cfg(test)]` modules inside `src/`.
+    Unit,
+    /// Integration tests only: integration-target files, including
+    /// the external blackbox `tests/<member>/` suites.
+    Integration,
+    /// Unit and integration tests. The default.
+    #[default]
+    Both,
+}
+
+impl From<VerifyTestsArgument> for task_commands::verify::TestSelection {
+    fn from(selection: VerifyTestsArgument) -> Self {
+        match selection {
+            VerifyTestsArgument::Unit => Self::UnitOnly,
+            VerifyTestsArgument::Integration => Self::IntegrationOnly,
+            VerifyTestsArgument::Both => Self::Both,
+        }
+    }
+}
+
 impl From<TaskStatusArgument> for TaskStatus {
     fn from(status: TaskStatusArgument) -> Self {
         match status {
@@ -1824,9 +1855,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             }
             Command::Validate { path, component } =>
                 validation_output(path.as_deref(), component.as_deref(), true),
-            Command::Verify { path, fix } => {
+            Command::Verify { path, fix, tests } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run(&project, fix)
+                let report = task_commands::verify::run(&project, fix, tests.into())
                     .map_err(|error| KvistError::JsonCommandFailure {
                         output: serde_json::json!({
                             "status": "error", "command": "verify", "error": error.to_string(),
@@ -2525,9 +2556,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             Command::Validate { path, component } => {
                 validation_output(path.as_deref(), component.as_deref(), false)
             }
-            Command::Verify { path, fix } => {
+            Command::Verify { path, fix, tests } => {
                 let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run(&project, fix)?;
+                let report = task_commands::verify::run(&project, fix, tests.into())?;
                 if report.green() {
                     Ok(CommandOutput::message(report.to_markdown()))
                 } else {
