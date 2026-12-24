@@ -147,10 +147,11 @@ tasks:
       - "decision_responses_only_offer_current_approvals"
     timestamps:
       created_at: "2026-12-09T21:00:27Z"
-      updated_at: "2026-12-23T13:08:16Z"
+      updated_at: "2026-12-24T11:45:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
+    disposition: reset
   - id: "current-decisions-review-evidence-source-review"
     item: "current-decisions-review-evidence"
     title: "Review decision freshness and evidence collection"
@@ -250,7 +251,7 @@ tasks:
       - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-23T14:34:41Z"
+      updated_at: "2026-12-23T23:36:54Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -320,7 +321,7 @@ tasks:
     purpose: "Unblock corrected fixtures without rewriting attempt history."
     expected_outcome: "Only the approved suite reaches fresh verification; failed retries and stale or untrusted evidence remain held."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
@@ -330,8 +331,8 @@ tasks:
       - "src/task_commands/contract_gate/recovery.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-23T12:28:10Z"
-      completed_at: null
+      updated_at: "2026-12-24T00:51:05Z"
+      completed_at: "2026-12-24T00:51:05Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -355,7 +356,7 @@ tasks:
       - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-06T22:44:44Z"
+      updated_at: "2026-12-24T01:10:11Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -433,7 +434,7 @@ tasks:
       - "inherited_rust_failures_defer_or_resume_verification_without_inference"
     timestamps:
       created_at: "2026-12-05T18:39:48Z"
-      updated_at: "2026-12-23T12:28:10Z"
+      updated_at: "2026-12-24T11:45:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
