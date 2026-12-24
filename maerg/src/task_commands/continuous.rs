@@ -907,8 +907,7 @@ fn run_locked(
                     holds.values().cloned().collect::<Vec<_>>().join("\n")
                 )
             };
-            let waiting = current
-                .into_iter()
+            let waiting = current.clone().into_iter()
                 .filter(|task| admits(task) && task.status != TaskStatus::Completed)
                 .map(|task| {
                     let separator = if task.item.is_some() { " — " } else { ": " };
@@ -1004,6 +1003,21 @@ fn run_locked(
             }
             if let Some(failure) = first_hard_failure {
                 return Err(failure);
+            }
+            // A selection whose admitted tasks are all complete is
+            // done, even when unselected tasks remain: report success
+            // (matching the detached schedule path) instead of
+            // claiming the run cannot advance.
+            if let Some(items) = items
+                && current
+                    .iter()
+                    .filter(|task| items.contains(task.public_id()))
+                    .all(|task| task.status == TaskStatus::Completed)
+            {
+                return Ok(format!(
+                    "Selected tasks in component `{}` are complete; no work was accepted automatically.",
+                    context.component_path.display()
+                ));
             }
             return Err(error(
                 context,

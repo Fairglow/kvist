@@ -699,7 +699,7 @@ fn contract_test_writer_preflights_before_inference() {
             .args(args)
             .env("PATH", WRITER_SYSTEM_PATH)
             // Exceeds the sandbox request's value bound, not the OS environment limit.
-            .env(WRITER_ENV, "x".repeat(4097))
+            .env(WRITER_ENV, "x".repeat(8193))
             .output()
             .unwrap()
     };
@@ -712,7 +712,7 @@ fn contract_test_writer_preflights_before_inference() {
     assert!(!scoped.status.success(), "{scoped:?}");
     let diagnostic = String::from_utf8_lossy(&scoped.stderr);
     let invalid_environment =
-        |text: &str| text.contains("environment value") && text.contains("4096");
+        |text: &str| text.contains("environment value") && text.contains("8192");
     assert!(invalid_environment(&diagnostic), "{diagnostic}");
     assert_not_started();
 
