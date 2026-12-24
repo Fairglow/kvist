@@ -160,14 +160,37 @@ pub(super) fn classify(
     if !result.success && !matches!(exit, Some(0) | Some(1) | Some(101)) {
         return FailureClass::Environment;
     }
-    let text = format!("{}\n{}", result.stdout, result.stderr);
-    if names_intent(&text) {
+    // A located site naming an intent document is intent; a bare
+    // mention of one in captured output is not. `FailureSites`
+    // only locates `--> path:line:col` diagnostics and panic
+    // locations, so a test whose assertion text mentions
+    // "public contract" (or a fixture that prints a document
+    // name) must not pre-empt site-based classification. The
+    // check runs over the raw diagnostic lines as well as the
+    // located paths: `FailureSites` maps only `.rs` locations,
+    // so a `--> maerg/CONTRACT.md:12:3` diagnostic would
+    // otherwise be unlocated and fall through to Introduced.
+    let sites = FailureSites::observe(*source, &result.command, &result.stdout, &result.stderr);
+    let located_intent = sites.located_paths().iter().any(|path| {
+        path.file_name().is_some_and(|name| {
+            matches!(
+                name.to_string_lossy().as_ref(),
+                "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "ROOT_CONTRACT.md"
+            )
+        })
+    });
+    let diagnostic_intent = result.stdout.lines().chain(result.stderr.lines()).any(|line| {
+        line.trim_start().starts_with("--> ")
+            && ["requirements.md", "contract.md", "design.md", "root_contract.md"]
+                .iter()
+                .any(|name| line.to_ascii_lowercase().contains(name))
+    });
+    if located_intent || diagnostic_intent {
         return FailureClass::Intent;
     }
     if known.contains(source, result) {
         return FailureClass::PreExisting;
     }
-    let sites = FailureSites::observe(*source, &result.command, &result.stdout, &result.stderr);
     let is_integration_stage = stage
         .is_some_and(|stage| stage.contains("integration") || result.command.contains(" --tests"));
     if sites.integration_only(write_scope) {
@@ -182,14 +205,28 @@ pub(super) fn classify(
     FailureClass::Introduced
 }
 
+/// Whether a diagnostic *line* directly names an intent document
+/// as the thing that failed (a located `--> REQUIREMENTS.md:…`
+/// diagnostic, or a message stating the document's promise is not
+/// honoured). Bare mentions — assertion text quoting a document
+/// name, or a test named `…_public_contract_…` — do not count:
+/// they are evidence about a test, not about intent. Kept for
+/// callers that only have captured text; `classify` prefers
+/// located sites.
+#[allow(dead_code)]
 fn names_intent(text: &str) -> bool {
     text.lines().any(|line| {
         let lower = line.to_ascii_lowercase();
-        lower.contains("requirements.md")
+        (lower.contains("requirements.md")
             || lower.contains("contract.md")
             || lower.contains("design.md")
-            || lower.contains("public contract")
-            || lower.contains("intent document")
+            || lower.contains("root_contract.md"))
+            && (lower.contains("promise")
+                || lower.contains("not honoured")
+                || lower.contains("not honored")
+                || lower.contains("violates")
+                || lower.contains("stale")
+                || line.trim_start().starts_with("-->"))
     })
 }
 
@@ -224,6 +261,7 @@ mod tests {
             stdout: stdout.to_owned(),
             stderr: stderr.to_owned(),
             tests_failed: false,
+            named_unobserved: Vec::new(),
         }
     }
 
@@ -277,11 +315,12 @@ mod tests {
             project_dir: Path::new("/project"),
             component_dir: Path::new("/project/maerg"),
         };
+        // A diagnostic located in an intent document itself is intent.
         let r = result(
             "cargo test --offline --locked --lib --bins --workspace",
             Some(101),
             "",
-            "error: contract.md promise not honoured by implementation\n",
+            "error: contract.md promise not honoured by implementation\n  --> maerg/CONTRACT.md:12:3\n",
         );
         assert_eq!(
             classify(
@@ -292,6 +331,24 @@ mod tests {
                 &KnownFailures::default()
             ),
             FailureClass::Intent
+        );
+        // A bare mention of a document name in assertion text is not:
+        // the failure stays with the attempt's own sites.
+        let r = result(
+            "cargo test --offline --locked --lib --bins --workspace",
+            Some(101),
+            "thread 'decision_responses_only_offer_current_approvals' panicked at maerg/../tests/maerg/contract.rs:376:5:\nassertion failed: public contract fixture title edit did not change the queue\n",
+            "",
+        );
+        assert_eq!(
+            classify(
+                &source,
+                None,
+                &r,
+                &scope("maerg/src"),
+                &KnownFailures::default()
+            ),
+            FailureClass::Introduced
         );
     }
 

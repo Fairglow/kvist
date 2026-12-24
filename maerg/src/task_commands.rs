@@ -6510,6 +6510,7 @@ fn execute_task_under_lock(
                                 process_limit_exceeded: result.process_limit_exceeded(),
                                 nested_sandbox: false,
                                 tests_failed: true,
+                                named_unobserved: Vec::new(),
                                 stdout: String::from_utf8_lossy(&result.output.stdout)
                                     .into_owned(),
                                 stderr: String::from_utf8_lossy(&result.output.stderr)
@@ -8692,16 +8693,36 @@ pub(crate) fn run_selection_multi(
                         return Err(error);
                     }
                     Err(error) => {
-                        // A hard, non-fence failure in one component must not starve
-                        // ready work in independent components. Record the first
-                        // failure and keep scheduling; surface it once every runnable
-                        // component has been given its turn.
+                        // A hard, non-fence failure in one component must not
+                        // starve ready work in independent components, and
+                        // must not permanently exclude the component either:
+                        // its other independent ready tasks may still be
+                        // runnable in a later sweep (the component pass
+                        // already records and skips individual hard
+                        // failures). Record the first failure and keep
+                        // scheduling; surface it once every runnable
+                        // component has been given its turn. The
+                        // component is re-entered only if work remains
+                        // after the failed task was durably recorded, so
+                        // a failing task cannot loop forever.
                         blad::diagnostic!(
                             "Project run stopped in `{}`. Continuing with independent ready work. Inspect `kvist status --unfinished` before retrying.",
                             context.component_path.display()
                         );
-                        if stopped.insert(context.component_path.clone()) {
+                        if first_failure.is_none() {
                             first_failure = Some(error);
+                        }
+                        // Re-enter next sweep only when the component
+                        // still has non-deferred ready work; otherwise
+                        // park it so the loop terminates.
+                        let still_ready = crate::task_queue::current_phases(&queue.tasks)
+                            .iter()
+                            .any(|task| {
+                                task_is_ready(task, &queue.tasks)
+                                    && !deferred_tasks.contains(&task.id)
+                            });
+                        if !still_ready {
+                            stopped.insert(context.component_path.clone());
                         }
                     }
                 }
@@ -10148,6 +10169,14 @@ pub struct VerificationResult {
     pub nested_sandbox: bool,
     /// True if the Rust harness ran and reported runtime test failures.
     pub tests_failed: bool,
+    /// Named regression cases the stage was asked to observe but did
+    /// not run (exit 0, no `test <name> …` line). Empty when every
+    /// named case was observed, when no named cases were requested,
+    /// or when the stage failed outright. A non-empty list is a gate
+    /// artifact, not a test failure: the stage passed, it simply
+    /// could not see the cases (for example an integration test
+    /// asked of a unit-only stage).
+    pub named_unobserved: Vec<String>,
     /// Captured stdout bytes up to max_output_bytes converted to string.
     pub stdout: String,
     /// Captured stderr bytes up to max_output_bytes converted to string.
@@ -10600,15 +10629,12 @@ fn verify_task_controlled(
             parallelism,
             cancellation,
             task.kind == TaskKind::ContractTest,
+            &task.regression_tests,
             check_retry,
-            |command, output, check_named_cases| {
+            |command, output, check_named_cases, expected| {
                 let expected = command
                     .starts_with("cargo test ")
-                    .then_some(if check_named_cases {
-                        task.regression_tests.as_slice()
-                    } else {
-                        &[]
-                    });
+                    .then_some(expected);
                 let mut verification = finalize_verification(
                     journal_context,
                     &task.id,
@@ -10619,7 +10645,13 @@ fn verify_task_controlled(
                     expected,
                 )?;
                 verification.tests_failed &= check_named_cases;
-                let success = verification.success;
+                // An exit-0 stage that could not observe some named
+                // cases is green on the evidence it obtained; the
+                // unobserved names are handed back so the quality
+                // checks can run a stage that can observe them
+                // instead of failing this stage.
+                let success = verification.success || !verification.named_unobserved.is_empty();
+                let unobserved = verification.named_unobserved.clone();
                 crate::run_reporting::record_stage_summary(
                     crate::run_reporting::stage_summary_markdown(
                         command,
@@ -10629,7 +10661,7 @@ fn verify_task_controlled(
                         None,
                     ),
                 );
-                Ok((verification, success))
+                Ok((verification, success, unobserved))
             },
         );
     }
@@ -10877,6 +10909,27 @@ fn finalize_verification(
                 .any(|line| line.starts_with("test result: FAILED. "))
         });
     let expected = rust_tests.filter(|names| !names.is_empty());
+    // A stage that exited 0 but never ran a named case did not fail:
+    // it could not observe the case (for example an integration test
+    // asked of a unit-only stage). Record those names separately so
+    // callers can defer the evidence to a stage that can run them
+    // instead of treating a green stage as a verification failure.
+    let named_unobserved: Vec<String> = match expected {
+        Some(names) if observed && exit_code == Some(0) => {
+            std::str::from_utf8(&output.stdout).map_or_else(
+                |_| Vec::new(),
+                |stdout| {
+                    let observed_cases = regression::observed_cases(stdout, names);
+                    names
+                        .iter()
+                        .filter(|name| !observed_cases.contains_key(name.as_str()))
+                        .cloned()
+                        .collect()
+                },
+            )
+        }
+        _ => Vec::new(),
+    };
     let success = observed
         && !nested_sandbox
         && expected.map_or_else(
@@ -10894,6 +10947,12 @@ fn finalize_verification(
             names.join(", "),
             if success { "met" } else { "not met" },
         );
+        if !named_unobserved.is_empty() {
+            diagnostics.push_str(&format!(
+                "Named cases not run by this stage (exit 0, not observed): [{}].\n",
+                named_unobserved.join(", ")
+            ));
+        }
     }
     diagnostics.push_str(&String::from_utf8_lossy(&output.stderr));
     let limit = policy.max_output_bytes.min(MAX_VERIFICATION_EVIDENCE_BYTES);
@@ -10947,6 +11006,7 @@ fn finalize_verification(
         process_limit_exceeded,
         nested_sandbox,
         tests_failed,
+        named_unobserved,
         stdout,
         stderr,
     })

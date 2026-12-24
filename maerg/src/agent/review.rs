@@ -129,7 +129,12 @@ pub(crate) struct ReviewSession<'a> {
     finished: bool,
     decision_support: bool,
     min_reserve: u32,
-    corrected_repetition: bool,
+    /// Repetition corrections already spent on this session. A
+    /// review frame gets up to two: the first reuses the prompt
+    /// with focused guidance, the second starts from a fresh
+    /// context (see the correction arm below). A third stall
+    /// blocks the task instead of looping forever.
+    corrected_repetition: u8,
 }
 
 enum SessionPurpose {
@@ -274,7 +279,7 @@ impl<'a> ReviewSession<'a> {
             stream,
             finished: false,
             min_reserve: 0,
-            corrected_repetition: false,
+            corrected_repetition: 0,
         };
         session.log(&serde_json::json!({
             "type":if decision_support {"advisory_decision"} else {"independent_review"}, "task_id":task, "role":role.as_str(),
@@ -934,12 +939,23 @@ impl<'a> ReviewSession<'a> {
             let turn = match result {
                 Err(KvistError::Sav(ModelError::RepetitiveGeneration { report }))
                     if !decision_support
-                        && !self.corrected_repetition
+                        && self.corrected_repetition < 2
                         && attempts < retry_policy.max_attempts
                         && !self.cancellation.is_cancelled()
                         && !self.budget.remaining().is_zero() =>
                 {
-                    if let Some(sav::ModelMessage::System(prompt)) = request.messages.first_mut() {
+                    // Second correction starts from a fresh context:
+                    // the first correction reuses the prompt, and a
+                    // model that repeats on the same context needs a
+                    // clean slate rather than more guidance appended
+                    // to it.
+                    let fresh_context = self.corrected_repetition == 1;
+                    if fresh_context {
+                        request.messages.truncate(1);
+                    }
+                    if let Some(sav::ModelMessage::System(prompt)) =
+                        request.messages.first_mut()
+                    {
                         prompt.push_str(
                             "\nThe previous generation repeated and was discarded. Use a short \
                              evidence-first analysis: state each distinct observation once, then \
@@ -956,13 +972,21 @@ impl<'a> ReviewSession<'a> {
                         );
                         return Err(ModelError::RepetitiveGeneration { report }.into());
                     }
-                    self.corrected_repetition = true;
+                    self.corrected_repetition = self.corrected_repetition.saturating_add(1);
                     self.log(&serde_json::json!({
                         "type":"review_repetition_correction", "phase":phase,
                         "failed_attempt":attempts, "cause":report.to_string(),
+                        "fresh_context":fresh_context,
                     }))?;
                     blad::diagnostic!(
-                        "Independent review: {phase}; repetitive generation ({report}). Discarded the response; regenerating this frame once with focused guidance."
+                        "Independent review: {phase}; repetitive generation ({report}). Discarded the response; regenerating this frame (correction {}/{}) with focused guidance{}.",
+                        self.corrected_repetition,
+                        2,
+                        if fresh_context {
+                            " from a fresh context"
+                        } else {
+                            ""
+                        },
                     );
                     continue;
                 }

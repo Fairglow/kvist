@@ -728,6 +728,7 @@ mod tests {
             process_limit_exceeded: false,
             nested_sandbox: false,
             tests_failed: false,
+            named_unobserved: Vec::new(),
             stdout: "failure".into(),
             stderr: String::new(),
         }

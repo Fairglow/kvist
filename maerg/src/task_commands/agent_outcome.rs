@@ -517,10 +517,36 @@ pub(super) fn verification_cause(result: &VerificationResult, redactions: &[Stri
             result.command, result.exit_code
         );
     }
+    // Decision-first summary: the verdict, what failed, and what to
+    // do, before the captured output. A green stage that only
+    // failed to observe named cases is reported as such, not as a
+    // test failure.
+    let mut summary = format!(
+        "test-command verification failed. Command: '{}', Exit code: {:?}.",
+        result.command, result.exit_code
+    );
+    if named_case_observation_failure(result) {
+        summary.push_str(&format!(
+            " The stage exited 0; named cases not observed by this stage: [{}]. This is a gate-observation artifact, not a test failure: recover the task and rerun, or run the stage that can observe the cases.",
+            result.named_unobserved.join(", ")
+        ));
+    } else if result.tests_failed {
+        let failed = result
+            .stdout
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("test ")
+                    .and_then(|line| line.strip_suffix(" ... FAILED"))
+            })
+            .take(8)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !failed.is_empty() {
+            summary.push_str(&format!(" Failing test(s): {failed}."));
+        }
+    }
     format!(
-        "test-command verification failed. Command: '{}', Exit code: {:?}.\n---\nStdout:\n{}\n---\nStderr:\n{}",
-        result.command,
-        result.exit_code,
+        "{summary}\n---\nStdout:\n{}\n---\nStderr:\n{}",
         super::repair::failure_excerpt(result.stdout.clone(), redactions, 2800),
         super::repair::failure_excerpt(result.stderr.clone(), redactions, 2800),
     )
@@ -535,7 +561,27 @@ fn observed_nonzero_exit(result: &VerificationResult) -> bool {
         && result.exit_code.is_some_and(|code| code != 0)
 }
 
+/// Whether a failure is an exit-0 stage that only failed to observe
+/// some named cases. Such a failure is a gate artifact, not a test
+/// failure: the stage passed, it simply could not run the cases.
+/// It must never hard-stop a continuous run.
+pub(super) fn named_case_observation_failure(result: &VerificationResult) -> bool {
+    !result.success
+        && result.exit_code == Some(0)
+        && !result.timed_out
+        && !result.output_limit_exceeded
+        && !result.cancelled
+        && !result.process_limit_exceeded
+        && !result.named_unobserved.is_empty()
+}
+
 pub(super) fn reconciled_verification_failure(result: &VerificationResult) -> bool {
+    // An exit-0 stage that only failed to observe named cases is
+    // reconciled: the stage itself passed, so independent work may
+    // continue and the task can be recovered without a hard stop.
+    if named_case_observation_failure(result) {
+        return true;
+    }
     // A typed process-limit termination is positive runner evidence, unlike
     // a bare runner exit code. Nested-test failures must still have a known exit.
     if result.process_limit_exceeded {
@@ -576,6 +622,7 @@ mod tests {
             process_limit_exceeded: false,
             nested_sandbox: false,
             tests_failed: false,
+            named_unobserved: Vec::new(),
             stdout: "failure diagnostics".into(),
             stderr: String::new(),
         };

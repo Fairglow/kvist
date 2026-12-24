@@ -302,6 +302,49 @@ pub(super) fn run_with_selection(
     })
 }
 
+/// The last agent explanation recorded for a component's most
+/// recent attempt, if any. Attention briefs prefer this over
+/// "no usable agent explanation": the task-level brief written
+/// by `run_task_under_lock` already carries it, and the
+/// component-level `run.md` should not pretend it does not
+/// exist. The explanation is the `stdout` of the latest
+/// `agent-execution` record in the most recently modified
+/// attempt journal; the caller bounds it.
+fn last_agent_explanation(component_dir: &Path) -> Option<String> {
+    let attempts = component_dir.join(".kvist-attempts");
+    let mut latest: Option<(std::time::SystemTime, String)> = None;
+    for entry in fs::read_dir(&attempts).ok()?.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext == "jsonl") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        if latest.as_ref().is_some_and(|(when, _)| modified <= *when) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let explanation = text.lines().rev().find_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).ok()?;
+            (value.get("phase")?.as_str()? == "agent-execution")
+                .then(|| value.get("stdout")?.as_str())
+                .flatten()
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        });
+        if let Some(explanation) = explanation {
+            latest = Some((modified, explanation));
+        }
+    }
+    latest.map(|(_, explanation)| explanation)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_inner_with_selection(
     project_dir: &Path,
@@ -373,12 +416,13 @@ pub(super) fn run_workspace_component_with_stop(
         {
             return error;
         }
+        let explanation = last_agent_explanation(&context.component_dir);
         attention::failure(
             &context.project_dir,
             &context.component_path,
             None,
             error,
-            None,
+            explanation.as_deref(),
             None,
         )
     })
@@ -719,6 +763,14 @@ fn run_locked(
             .map_err(|failure| retained_run_error(context, &failure.to_string()))?;
     }
     let mut reported_holds = BTreeSet::new();
+    // Tasks whose hard failure already ended this component's pass
+    // once. A second hard failure on a *different* task in the same
+    // pass is recorded and skipped rather than aborting the pass:
+    // one blocked task must not starve the component's other
+    // independent ready work. The first hard failure is still
+    // surfaced as the pass's error at the end of the loop.
+    let mut hard_failed: BTreeSet<String> = BTreeSet::new();
+    let mut first_hard_failure: Option<KvistError> = None;
     loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -938,10 +990,20 @@ fn run_locked(
                     )
                 };
                 deferred.extend(holds.into_keys());
+                // A hard failure recorded earlier in this pass is
+                // surfaced now that no ready work remains, so the
+                // pass still reports the failure instead of
+                // claiming clean exhaustion.
+                if let Some(failure) = first_hard_failure {
+                    return Err(failure);
+                }
                 return Ok(format!(
                     "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}{held_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
                     context.component_path.display(),
                 ));
+            }
+            if let Some(failure) = first_hard_failure {
+                return Err(failure);
             }
             return Err(error(
                 context,
@@ -1100,6 +1162,32 @@ fn run_locked(
                 },
             ),
             _ => {
+                // A hard failure on an already-failed task, or a
+                // second hard failure in this pass, must not abort
+                // the remaining independent ready work. Record the
+                // first hard failure and keep going; the caller
+                // surfaces it once no ready work remains. The
+                // failing task itself is durably blocked (or
+                // otherwise recorded), so it will not be retried
+                // in this pass.
+                if hard_failed.insert(task.id.clone()) {
+                    if first_hard_failure.is_none() {
+                        first_hard_failure = Some(error(
+                            context,
+                            &format!(
+                                "continuous task `{}` stopped in {}; later tasks were not started.\n{output}",
+                                task.id,
+                                status_name(status),
+                            ),
+                        ));
+                    }
+                    blad::diagnostic!(
+                        "Task `{}` hard-failed in component `{}`; continuing with independent ready work. The first hard failure will be reported when the pass drains.",
+                        task.public_id(),
+                        context.component_path.display(),
+                    );
+                    continue;
+                }
                 return Err(error(
                     context,
                     &format!(

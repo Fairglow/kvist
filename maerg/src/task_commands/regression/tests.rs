@@ -21,6 +21,25 @@ fn named_cases_must_pass_and_no_other_case_may_fail() {
 }
 
 #[test]
+fn observed_cases_distinguishes_unobserved_from_failed() {
+    let expected = vec![
+        "unit::case".to_owned(),
+        "integration::case".to_owned(),
+        "other::case".to_owned(),
+    ];
+    // A unit-only run observes the unit case and never runs the
+    // integration case: the latter is absent, not failed.
+    let stdout =
+        "test unit::case ... ok\ntest other::case ... FAILED\ntest result: ok. 1 passed; 0 failed;";
+    let observed = observed_cases(stdout, &expected);
+    assert_eq!(observed.get("unit::case"), Some(&"ok"));
+    assert_eq!(observed.get("other::case"), Some(&"FAILED"));
+    assert!(!observed.contains_key("integration::case"));
+    // An empty run observes nothing.
+    assert!(observed_cases("", &expected).is_empty());
+}
+
+#[test]
 fn ambiguous_case_names_across_test_binaries_are_not_evidence() {
     let case = "test tests::empty_queue ... ok\n";
     let stdout = format!("{case}{case}\ntest result: ok. 2 passed; 0 failed;");

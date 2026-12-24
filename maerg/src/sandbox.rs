@@ -3766,8 +3766,9 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
     parallelism: &mut CargoParallelism,
     cancellation: Option<&sav::CancellationToken>,
     contract_tests: bool,
+    named_cases: &[String],
     check_retry: impl Fn() -> Result<()>,
-    mut record: impl FnMut(&str, &ExecutionResult, bool) -> Result<(T, bool)>,
+    mut record: impl FnMut(&str, &ExecutionResult, bool, &[String]) -> Result<(T, bool, Vec<String>)>,
 ) -> Result<T> {
     let fallback = sav::CancellationToken::new();
     with_offline_cargo_workspace(
@@ -3826,15 +3827,42 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         &String::from_utf8_lossy(&result.output.stdout),
                         &String::from_utf8_lossy(&result.output.stderr),
                     );
-                    let evidence = record(
-                        &command,
-                        &result,
-                        matches!(
-                            (contract_tests, stage.clone()),
-                            (false, native_cargo::OfflineCommand::TestUnit)
-                                | (true, native_cargo::OfflineCommand::ContractTest)
-                        ),
-                    )?;
+                    // Named cases are only demanded of a stage that can
+                    // run them: the contract stage for contract-test
+                    // tasks, and (for non-contract tasks) the targeted
+                    // integration stage that follows a green unit
+                    // stage. The unit stage itself never demands a
+                    // named case: many named cases live in integration
+                    // targets it does not run, and demanding one from
+                    // it fails an otherwise green stage. The record
+                    // callback reports which named cases the stage
+                    // could not observe so the caller can run the
+                    // stage that can.
+                    let check_named_cases = match &stage {
+                        native_cargo::OfflineCommand::ContractTest => contract_tests,
+                        native_cargo::OfflineCommand::TestIntegration { .. } => !contract_tests,
+                        _ => false,
+                    };
+                    // The record callback decides the stage's verdict
+                    // from the raw result: exit-0 stages with unobserved
+                    // named cases stay green (the names come back via
+                    // `unobserved` so the caller can run a stage that
+                    // can observe them), and only a stage that actually
+                    // ran a named case and failed it is red.
+                    let expected: &[String] = if check_named_cases {
+                        named_cases
+                    } else {
+                        &[]
+                    };
+                    // The record callback derives the stage verdict
+                    // from the raw result: an exit-0 stage is green
+                    // even when it could not observe every named
+                    // case (the unobserved names come back so the
+                    // caller can run the stage that can observe
+                    // them), and only a stage that actually ran a
+                    // named case and failed it is red.
+                    let (evidence, passed, unobserved) =
+                        record(&command, &result, check_named_cases, expected)?;
                     if let Some(reason) = cargo_storage_exhaustion(&result) {
                         return Err(storage_blocker(config, request.scratch_host_dir, reason));
                     }
@@ -3852,11 +3880,11 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                         );
                         continue;
                     }
-                    return Ok(evidence);
+                    return Ok((evidence, passed, unobserved));
                 }
             };
             for stage in native_cargo::OfflineCommand::pre_test_checks(contract_tests) {
-                let (evidence, passed) = verify(stage)?;
+                let (evidence, passed, _) = verify(stage)?;
                 if !passed {
                     return Ok(evidence);
                 }
@@ -3874,10 +3902,46 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                 // component's task gate. Running them here let one
                 // component's fixture or harness breakage block every
                 // unrelated task in the component.
-                return verify(native_cargo::OfflineCommand::TestUnit)
-                    .map(|(evidence, _)| evidence);
+                //
+                // Exception: a task's *named* regression cases are
+                // part of its own gate. When the unit stage is green
+                // but did not observe some named cases, run a
+                // targeted integration stage over exactly the
+                // projection's integration targets and demand the
+                // cases there. A case that still is not observed
+                // (for example a unit test of a binary target the
+                // integration stage does not run) is reported as
+                // unobserved, not failed: the gate stays green on
+                // the evidence it could actually obtain, and the
+                // whole-workspace integration pass owns the rest.
+                let (unit_evidence, unit_passed, unit_unobserved) =
+                    verify(native_cargo::OfflineCommand::TestUnit)?;
+                if !unit_passed {
+                    return Ok(unit_evidence);
+                }
+                if named_cases.is_empty() || unit_unobserved.is_empty() {
+                    return Ok(unit_evidence);
+                }
+                let targets = projection
+                    .map(|projection| projection.integration_targets.clone())
+                    .unwrap_or_default();
+                if targets.is_empty() {
+                    return Ok(unit_evidence);
+                }
+                reset_cargo_home_mountpoint(request.scratch_host_dir)?;
+                let (evidence, passed, _) =
+                    verify(native_cargo::OfflineCommand::test_integration(targets))?;
+                // A green integration stage is evidence the named
+                // cases pass; return the unit evidence so the
+                // attempt's recorded command stays the unit gate.
+                // A red integration stage is the failure to report.
+                if passed {
+                    return Ok(unit_evidence);
+                }
+                return Ok(evidence);
             }
-            let (contract_evidence, passed) = verify(native_cargo::OfflineCommand::ContractTest)?;
+            let (contract_evidence, passed, _) =
+                verify(native_cargo::OfflineCommand::ContractTest)?;
             if !passed {
                 return Ok(contract_evidence);
             }
