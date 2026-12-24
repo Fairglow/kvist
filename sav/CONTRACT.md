@@ -49,6 +49,8 @@ adapter uses `blad.library/v1`; machine and transport framing do not.
 3. **Secret protection:** API keys and credentials are never emitted to logs or transcripts.
 4. **Local runtime isolation:** A local control endpoint does not use the caller's
    working directory or `TMPDIR`. Sav removes the endpoint on normal shutdown.
+5. **External-agent enforcement is probe-confirmed, never attested:** An external-agent launch advertises a coarse assurance tier (`HostAcknowledged` or `Sandboxed`). The tier's required enforcement — whole-process mediation for `Sandboxed`, credential and network exclusion for every tier — is checked against a verified execution-backend capability probe (`Capabilities`). A missing or incomplete probe fails closed; host-supplied capability flags are not accepted as evidence. Launch evidence records the probe that established the exclusions.
+6. **Role-parameterized execution:** The four core roles (`navigator`, `developer`, `architect`, `security-reviewer`) bind to registry profiles through `[roles.*]` bindings. Only the navigator has implicit execution defaults (Low effort, 512 response reserve) when the caller omits them; other roles require explicit effort and reserve.
 
 ## Errors and failure semantics
 

@@ -132,6 +132,54 @@ fn render_context(inspection: &ProjectInspection, scoped: bool) -> String {
     output
 }
 
+/// Whether a DESIGN.md "Internal structure" section lists a
+/// top-level module. A listing counts when the section names the
+/// module by its path (`src/runtime/`, `src/agent.rs`, `src/agent`)
+/// or by its backticked bare name in an area table
+/// (`` `task_commands` ``). Bare prose mentions do not count: the
+/// word "runtime" appears in almost every design, and crediting it
+/// would hide exactly the drift this lint exists to surface.
+fn design_mentions_module(section: &str, name: &str) -> bool {
+    let lower = section.to_ascii_lowercase();
+    let stem = name.trim_end_matches(".rs").to_ascii_lowercase();
+    lower.contains(&format!("src/{stem}")) || lower.contains(&format!("`{stem}`"))
+}
+
+/// DESIGN.md drift lint: a top-level `src/<name>.rs` file or
+/// `src/<name>/` directory that is not mentioned at all in the
+/// DESIGN.md "Internal structure" section. This catches whole
+/// subsystems that grew without a design update (for example
+/// `src/runtime/` in sav, which existed for months before its
+/// DESIGN.md listed it), while leaving fine-grained listings —
+/// area tables, directory groups — to the component's own style.
+fn design_structure_drift(component_dir: &Path) -> Option<Vec<String>> {
+    let design = std::fs::read_to_string(component_dir.join("DESIGN.md")).ok()?;
+    let section = design
+        .split("## Internal structure")
+        .nth(1)?
+        .split("\n## ")
+        .next()
+        .unwrap_or_default();
+    let src = component_dir.join("src");
+    let mut missing = Vec::new();
+    let entries = std::fs::read_dir(&src).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_module = entry.path().is_file()
+            && name.ends_with(".rs")
+            && name != "main.rs"
+            && name != "lib.rs";
+        let is_dir = entry.path().is_dir();
+        if (is_module || is_dir) && !design_mentions_module(&section, &name) {
+            missing.push(format!("src/{name}"));
+        }
+    }
+    (!missing.is_empty()).then(|| {
+        missing.sort();
+        missing
+    })
+}
+
 fn render_details(
     inspection: &ProjectInspection,
     only_documents: bool,
@@ -366,6 +414,36 @@ fn render_details(
                 "\n**Execution unavailable:** {}",
                 literal(blocker.detail())
             );
+        }
+        // DESIGN.md internal-structure drift: modules present in
+        // `src/` but absent from the DESIGN.md listing. Advisory
+        // and capped: the documents stay valid, but a compliance
+        // review should not have to rediscover the topology.
+        // Render only the first few entries so a long tail of
+        // small helper modules does not drown the report.
+        if !only_impls {
+            let component_dir = inspection
+                .project_dir
+                .join(crate::project_state::component_relative_dir(
+                    inspection,
+                    &component.path,
+                ));
+            if let Some(missing) = design_structure_drift(&component_dir) {
+                let shown = if missing.len() > 5 {
+                    format!(
+                        "{} (and {} more)",
+                        missing[..5].join(", "),
+                        missing.len() - 5
+                    )
+                } else {
+                    missing.join(", ")
+                };
+                let _ = writeln!(
+                    output,
+                    "\n**DESIGN.md internal-structure drift:** not listed: {}. Update DESIGN.md or remove the module.",
+                    literal(&shown)
+                );
+            }
         }
         for (task, reason) in run.contract_holds {
             let _ = writeln!(
@@ -1064,4 +1142,46 @@ fn render_checkpoint(output: &mut String, blocker: &CheckpointBlocker, component
         "\n{prefix}{}",
         checkpoint_guidance(blocker, component)
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn design_mentions_module_matches_listings_not_prose() {
+        let section = "- `src/runtime/`: host-neutral runtime.\n\
+                       - `src/agent`: agent integration.\n\
+                       | Area | Modules |\n| `task_commands`, `sandbox` | queue |\n\
+                       The runtime talks to the model.";
+        assert!(design_mentions_module(section, "runtime"));
+        assert!(design_mentions_module(section, "agent.rs"));
+        assert!(design_mentions_module(section, "task_commands"));
+        assert!(!design_mentions_module(section, "wizard"));
+        // Prose mentions of a stem do not count as a listing.
+        assert!(!design_mentions_module(
+            "The runtime talks to the model.",
+            "runtime"
+        ));
+    }
+
+    #[test]
+    fn design_structure_drift_reports_unlisted_modules() {
+        let root = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/lib.rs"), "").unwrap();
+        std::fs::write(root.path().join("src/known.rs"), "").unwrap();
+        std::fs::create_dir(root.path().join("src/unlisted")).unwrap();
+        std::fs::write(
+            root.path().join("DESIGN.md"),
+            "# Design\n\n## Internal structure\n\n- `src/known.rs`: known.\n\n## Next\n",
+        )
+        .unwrap();
+        assert_eq!(
+            design_structure_drift(root.path()),
+            Some(vec!["src/unlisted".to_owned()])
+        );
+        // A component without a DESIGN.md reports nothing.
+        assert_eq!(design_structure_drift(&root.path().join("missing")), None);
+    }
 }

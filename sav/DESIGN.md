@@ -9,9 +9,13 @@ Sav realizes provider-neutral LLM transport, streaming response decoders, loop d
 ## Internal structure
 
 - `src/direct_transport.rs`: HTTP/SSE streaming client for model APIs.
-- `src/registry.rs` and `src/registry_toml.rs`: XDG `providers.toml` loader and resolver.
+- `src/registry.rs` and `src/registry_toml.rs`: XDG `providers.toml` loader and resolver, including `[roles.*]` profile bindings.
 - `src/supervisor.rs`: Subprocess supervision and timeout watchdog.
 - `src/catalog.rs`: Model profiles and context bound calculations.
+- `src/runtime/`: Host-neutral native conversation, bounded execution, and correlated controls. `context.rs` (context fitting), `driver.rs` (turn driver), `session.rs` (session lifecycle), `control.rs` (bounded controls), `contracts.rs` (backend classification and event redaction), `execution_backend.rs` (verified runner capability probe), `external_agent.rs` (external-agent tier admission against probe-confirmed enforcement), `roles.rs` (role-parameterized execution), and `retry.rs`.
+- `src/acp.rs` and `src/acp_wire.rs`: Bounded ACP v1 session backend and framing.
+- `src/observation/`: Versioned live journals, control sockets, and journal following.
+- `src/trajectory.rs`: Recorded model-turn trajectory capture.
 
 ## Interactions and state
 

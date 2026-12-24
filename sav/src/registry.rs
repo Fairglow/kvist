@@ -439,12 +439,28 @@ struct Document {
     schema_version: u32,
     #[serde(default)]
     profiles: BTreeMap<String, Profile>,
+    #[serde(default)]
+    roles: BTreeMap<String, RoleBinding>,
+}
+
+/// One role's profile binding in a registry document.
+///
+/// ```toml
+/// [roles.navigator]
+/// profile = "nav-model"
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleBinding {
+    /// The named profile this role resolves to.
+    pub profile: String,
 }
 
 /// Validated ordered profiles. Loading is a pure filesystem operation.
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
     profiles: BTreeMap<String, ResolvedProfile>,
+    roles: BTreeMap<String, RoleBinding>,
 }
 
 impl Registry {
@@ -469,12 +485,12 @@ impl Registry {
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| invalid("invalid registry TOML"))?;
         if embedded {
-            if document.get("profiles").is_none() {
+            if document.get("profiles").is_none() && document.get("roles").is_none() {
                 return Ok(Self::default());
             }
             document
                 .as_table_mut()
-                .retain(|name, _| matches!(name, "schema_version" | "profiles"));
+                .retain(|name, _| matches!(name, "schema_version" | "profiles" | "roles"));
         }
         let decoded: Document = serde_json::from_value(encoding::decode(document.as_item())?)
             .map_err(|_| {
@@ -505,7 +521,25 @@ impl Registry {
                 },
             );
         }
-        Ok(Self { profiles })
+        // Role bindings must name a valid profile; a dangling binding
+        // is a configuration error, not a silent fallback.
+        for (role, binding) in &decoded.roles {
+            if !crate::profile::is_valid_profile_name(role)
+                || !crate::profile::is_valid_profile_name(&binding.profile)
+            {
+                return Err(invalid("invalid role binding"));
+            }
+            if !profiles.contains_key(&binding.profile) {
+                return Err(invalid(format!(
+                    "role `{role}` binds unknown profile `{}`",
+                    binding.profile
+                )));
+            }
+        }
+        Ok(Self {
+            profiles,
+            roles: decoded.roles,
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -526,6 +560,26 @@ impl Registry {
     /// Includes disabled profiles for configuration inspection, in name order.
     pub fn profiles(&self) -> impl Iterator<Item = &ResolvedProfile> {
         self.profiles.values()
+    }
+
+    /// Resolve a role name (for example `"navigator"`) to the profile
+    /// it binds, through the same enabled check as [`Registry::resolve`].
+    ///
+    /// ```toml
+    /// [roles.navigator]
+    /// profile = "nav-model"
+    /// ```
+    pub fn resolve_role(&self, role: &str) -> Result<ResolvedProfile> {
+        let binding = self
+            .roles
+            .get(role)
+            .ok_or_else(|| invalid(format!("role `{role}` is not bound in this registry")))?;
+        self.resolve(&binding.profile)
+    }
+
+    /// The role bindings in this registry, in name order.
+    pub fn role_bindings(&self) -> impl Iterator<Item = (&str, &RoleBinding)> {
+        self.roles.iter().map(|(name, binding)| (name.as_str(), binding))
     }
 }
 
@@ -565,6 +619,7 @@ impl RegistryPaths {
             let source =
                 Registry::parse_source(path, &crate::profile::read_configuration(path)?, embedded)?;
             registry.profiles.extend(source.profiles);
+            registry.roles.extend(source.roles);
             if registry.profiles.len() > MAX_PROFILES {
                 return Err(invalid("merged registry exceeds 128 profiles"));
             }

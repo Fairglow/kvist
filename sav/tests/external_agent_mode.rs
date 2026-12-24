@@ -24,6 +24,21 @@ use sav::runtime::{
 };
 
 /// The capability set a real backend must confirm to confine a whole process.
+fn exclusion_capabilities() -> Capabilities {
+    Capabilities {
+        namespaces: Namespaces {
+            mount: true,
+            network: true,
+            pid: false,
+            ipc: false,
+            uts: false,
+            user: true,
+        },
+        new_session: false,
+        parent_death_signal: false,
+    }
+}
+
 fn complete_capabilities() -> Capabilities {
     Capabilities {
         namespaces: Namespaces {
@@ -84,7 +99,7 @@ fn sandboxed_tier_refuses_when_the_backend_cannot_confine_the_process() {
     let profile = sandboxed_profile();
 
     // No capability probe succeeded at all.
-    let error = profile.admit(None, true, true).unwrap_err();
+    let error = profile.admit(None).unwrap_err();
     assert!(error.contains("whole-process sandboxing"));
     assert!(error.contains("no unconstrained host execution"));
 
@@ -98,22 +113,33 @@ fn sandboxed_tier_refuses_when_the_backend_cannot_confine_the_process() {
     ] {
         let mut capabilities = complete_capabilities();
         degrade(&mut capabilities);
-        assert!(profile.admit(Some(capabilities), true, true).is_err());
+        assert!(profile.admit(Some(capabilities)).is_err());
     }
 }
 
 #[test]
 fn credential_and_network_exclusion_are_mandatory() {
-    let profile = sandboxed_profile();
+    // Use the host-acknowledged tier so the exclusion checks are
+    // exercised independently of whole-process mediation.
+    let profile = ExternalAgentProfile::new(
+        "gemini",
+        "/usr/bin/gemini",
+        None::<&str>,
+        Vec::new(),
+        "/workspace",
+        ExternalAgentTier::HostAcknowledged,
+        "kvist-external-host-acknowledged",
+    )
+    .unwrap();
 
-    let error = profile
-        .admit(Some(complete_capabilities()), false, true)
-        .unwrap_err();
+    let mut no_user = exclusion_capabilities();
+    no_user.namespaces.user = false;
+    let error = profile.admit(Some(no_user)).unwrap_err();
     assert!(error.contains("credential exclusion"));
 
-    let error = profile
-        .admit(Some(complete_capabilities()), true, false)
-        .unwrap_err();
+    let mut no_network = exclusion_capabilities();
+    no_network.namespaces.network = false;
+    let error = profile.admit(Some(no_network)).unwrap_err();
     assert!(error.contains("network exclusion"));
 
     // Exclusions are required even on the tier that needs no sandbox.
@@ -127,14 +153,19 @@ fn credential_and_network_exclusion_are_mandatory() {
         "kvist-external-host-acknowledged",
     )
     .unwrap();
-    assert!(host.admit(None, false, true).is_err());
-    assert!(host.admit(None, true, false).is_err());
+    assert!(host.admit(None).is_err());
+    let mut no_user = exclusion_capabilities();
+    no_user.namespaces.user = false;
+    assert!(host.admit(Some(no_user)).is_err());
+    let mut no_network = exclusion_capabilities();
+    no_network.namespaces.network = false;
+    assert!(host.admit(Some(no_network)).is_err());
 }
 
 #[test]
 fn admission_records_the_exact_executable_version_arguments_policy_and_workspace() {
     let evidence = sandboxed_profile()
-        .admit(Some(complete_capabilities()), true, true)
+        .admit(Some(complete_capabilities()))
         .unwrap()
         .launch(&CancellationToken::new())
         .expect("admitted run");
@@ -174,9 +205,7 @@ fn there_is_no_provider_auto_approval_default() {
         None,
         Vec::new(),
         "/workspace".to_owned(),
-        true,
-        true,
-        true,
+        Some(complete_capabilities()),
         Vec::new(),
         None,
     );
@@ -302,7 +331,7 @@ fn artifacts_and_vcs_diff_are_captured_as_bounded_evidence() {
     );
 
     let evidence = sandboxed_profile()
-        .admit(Some(complete_capabilities()), true, true)
+        .admit(Some(complete_capabilities()))
         .unwrap()
         .launch(&CancellationToken::new())
         .unwrap();
@@ -332,9 +361,7 @@ fn artifacts_and_vcs_diff_are_captured_as_bounded_evidence() {
         Some("1.22.0".to_owned()),
         vec!["--prompt".to_owned()],
         root.to_string_lossy().into_owned(),
-        true,
-        true,
-        true,
+        Some(complete_capabilities()),
         artifacts.clone(),
         diff.clone(),
     )
@@ -374,7 +401,7 @@ fn cancellation_precedes_the_capability_checks() {
     // Even a profile whose tier and exclusions would otherwise be satisfied
     // reports cancellation first: a cancelled run never reaches a launch.
     let error = sandboxed_profile()
-        .admit(Some(complete_capabilities()), true, true)
+        .admit(Some(complete_capabilities()))
         .unwrap()
         .launch(&cancellation)
         .unwrap_err();
@@ -392,7 +419,7 @@ fn cancellation_precedes_the_capability_checks() {
     )
     .unwrap();
     assert!(
-        host.admit(None, true, true)
+        host.admit(Some(exclusion_capabilities()))
             .unwrap()
             .launch(&cancellation)
             .is_err()

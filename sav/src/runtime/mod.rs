@@ -13,6 +13,7 @@ pub mod execution_backend;
 pub mod external_agent;
 mod outcome;
 pub mod retry;
+pub mod roles;
 mod session;
 
 pub use context::{
@@ -41,6 +42,10 @@ pub use external_agent::{
 pub use outcome::ToolOutcome;
 pub use retry::{
     DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY, DEFAULT_RETRY_MAX_DELAY, RetryPolicy,
+};
+pub use roles::{
+    NAVIGATOR_DEFAULT_EFFORT, NAVIGATOR_DEFAULT_RESPONSE_RESERVE, Role, RoleExecution,
+    resolve_role_execution,
 };
 pub use session::validate_turn;
 pub use session::{

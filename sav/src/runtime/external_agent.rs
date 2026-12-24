@@ -108,7 +108,7 @@ impl ExternalAgentTier {
 /// assert_eq!(profile.class(), BackendClass::ExternalAgent);
 /// assert!(!profile.class().mediates_tool_intents());
 /// // Without the required sandbox the profile refuses; no host fallback runs.
-/// assert!(profile.admit(None, true, true).is_err());
+/// assert!(profile.admit(None).is_err());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExternalAgentProfile {
@@ -198,20 +198,19 @@ impl ExternalAgentProfile {
     /// Performs the mandatory execution-backend capability check and returns the
     /// [`ExternalAgentLaunch`] for this profile, or refuses.
     ///
-    /// `capabilities` is what the installed execution backend reported through
-    /// its capability probe; `None` means no probe succeeded. `credentials_excluded`
-    /// and `network_excluded` are the host's attested exclusions.
-    ///
-    /// The check fails closed when the selected tier cannot enforce its required
-    /// policy: a [`ExternalAgentTier::Sandboxed`] run needs a backend whose
-    /// verified capabilities are complete (mount, network, pid, ipc, uts, user
-    /// namespaces plus session and parent-death signalling, so the whole process
-    /// is confined), and every run needs both credential and network exclusion.
-    /// No unconstrained host execution is ever substituted.
+    /// `capabilities` is what the installed execution backend reported
+    /// through its capability probe; `None` means no probe succeeded.
+    /// Exclusions are derived from the probe, never from a host
+    /// attestation: a [`ExternalAgentTier::Sandboxed`] run needs a
+    /// backend whose verified capabilities are complete (mount,
+    /// network, pid, ipc, uts, user namespaces plus session and
+    /// parent-death signalling, so the whole process is confined),
+    /// and every run needs a probe confirming credential and
+    /// network exclusion. No unconstrained host execution is ever
+    /// substituted.
     ///
     /// ```rust
-    /// use sav::runtime::{ExternalAgentProfile, ExternalAgentTier, Namespaces};
-    /// use sav::runtime::Capabilities;
+    /// use sav::runtime::{Capabilities, ExternalAgentProfile, ExternalAgentTier, Namespaces};
     ///
     /// let profile = ExternalAgentProfile::new(
     ///     "copilot", "/usr/bin/copilot", None::<&str>, Vec::new(), "/workspace",
@@ -219,7 +218,7 @@ impl ExternalAgentProfile {
     /// )
     /// .unwrap();
     /// // A backend that cannot confine the whole process is refused.
-    /// assert!(profile.admit(None, true, true).is_err());
+    /// assert!(profile.admit(None).is_err());
     /// let complete = Capabilities {
     ///     namespaces: Namespaces {
     ///         mount: true, network: true, pid: true, ipc: true, uts: true, user: true,
@@ -227,16 +226,19 @@ impl ExternalAgentProfile {
     ///     new_session: true,
     ///     parent_death_signal: true,
     /// };
-    /// let launch = profile.admit(Some(complete), true, true).unwrap();
+    /// let launch = profile.admit(Some(complete)).unwrap();
     /// assert!(launch.launch(&sav::CancellationToken::new()).is_ok());
     /// ```
-    pub fn admit(
-        &self,
-        capabilities: Option<Capabilities>,
-        credentials_excluded: bool,
-        network_excluded: bool,
-    ) -> Result<ExternalAgentLaunch, String> {
-        if self.tier.requires_sandbox() && !capabilities_complete(capabilities) {
+    pub fn admit(&self, capabilities: Option<Capabilities>) -> Result<ExternalAgentLaunch, String> {
+        let Some(capabilities) = capabilities else {
+            return Err(format!(
+                "the external-agent profile `{}` advertises the {:?} tier, but no verified \
+                 backend capability probe was supplied, so whole-process sandboxing cannot \
+                 be confirmed; no unconstrained host execution is substituted",
+                self.name, self.tier
+            ));
+        };
+        if self.tier.requires_sandbox() && !capabilities.complete() {
             return Err(format!(
                 "the external-agent profile `{}` advertises the {:?} tier, but the selected \
                  execution backend cannot confirm whole-process sandboxing; no unconstrained \
@@ -244,17 +246,17 @@ impl ExternalAgentProfile {
                 self.name, self.tier
             ));
         }
-        if !credentials_excluded {
+        if !capabilities.enforces_credential_exclusion() {
             return Err(format!(
-                "the external-agent profile `{}` requires credential exclusion, which this \
-                 execution boundary does not provide",
+                "the external-agent profile `{}` requires credential exclusion, which the \
+                 verified backend capabilities do not confirm",
                 self.name
             ));
         }
-        if !network_excluded {
+        if !capabilities.enforces_network_exclusion() {
             return Err(format!(
-                "the external-agent profile `{}` requires network exclusion, which this \
-                 execution boundary does not provide",
+                "the external-agent profile `{}` requires network exclusion, which the \
+                 verified backend capabilities do not confirm",
                 self.name
             ));
         }
@@ -264,9 +266,7 @@ impl ExternalAgentProfile {
             self.version.clone(),
             self.arguments.clone(),
             self.workspace.clone(),
-            capabilities_complete(capabilities),
-            credentials_excluded,
-            network_excluded,
+            Some(capabilities),
             Vec::new(),
             None,
         )
@@ -282,11 +282,6 @@ const MAX_COMMAND_ARGUMENTS: usize = 256;
 
 /// The maximum total size of the literal command arguments for one run.
 const MAX_COMMAND_ARGUMENT_BYTES: usize = 4 * 1024 * 1024;
-
-/// Whether a reported capability set confirms whole-process sandboxing.
-fn capabilities_complete(capabilities: Option<Capabilities>) -> bool {
-    capabilities.is_some_and(|capabilities| capabilities.complete())
-}
 
 /// Validates a non-blank, control-free, bounded label.
 fn bounded_label(value: &str, what: &str) -> Result<String, String> {
@@ -575,6 +570,10 @@ pub struct LaunchEvidence {
     pub credentials_excluded: bool,
     /// Whether network access is excluded.
     pub network_excluded: bool,
+    /// The verified backend capabilities that established the
+    /// exclusions above, when a probe confirmed them. `None` when
+    /// the run is host-acknowledged and no backend probe ran.
+    pub capabilities: Option<Capabilities>,
     /// The bounded artifacts (file paths or digests).
     pub artifacts: Vec<String>,
     /// The bounded VCS diff, if available.
@@ -582,32 +581,55 @@ pub struct LaunchEvidence {
 }
 
 /// A fail-closed external-agent launch that checks the tier's requirements
-/// against the available capabilities and returns bounded launch evidence.
+/// against verified backend capabilities and returns bounded launch evidence.
 ///
-/// The launch fails closed when the selected tier cannot enforce its required
-/// policy: a [`ExternalAgentTier::Sandboxed`] tier without a sandbox, or any
-/// tier without credential or network exclusion. Cancellation is checked before
-/// the capability checks, so a cancelled run never reaches the capability
-/// checks.
+/// Exclusions are never taken on the caller's word: a [`Capabilities`]
+/// probe result is required, and the tier's requirements are checked
+/// against what the probe actually confirmed (complete namespace and
+/// session mediation for the [`ExternalAgentTier::Sandboxed`] tier;
+/// network and user/mount namespaces for credential and network
+/// exclusion). A launch with no probe, or a probe that does not
+/// confirm a required capability, fails closed. Host-acknowledged
+/// runs, which have no sandbox, still require a probe confirming
+/// the exclusions they claim. Cancellation is checked before the
+/// capability checks, so a cancelled run never reaches them.
 ///
 /// ```rust
-/// use sav::runtime::{ExternalAgentLaunch, ExternalAgentTier};
+/// use sav::runtime::{Capabilities, ExternalAgentLaunch, ExternalAgentTier, Namespaces};
 /// use sav::CancellationToken;
 ///
-/// // A sandboxed tier without a sandbox fails closed.
+/// // A sandboxed tier without a confirmed probe fails closed.
 /// let launch = ExternalAgentLaunch::new(
 ///     ExternalAgentTier::Sandboxed,
 ///     "/usr/bin/copilot".into(),
 ///     None,
 ///     Vec::new(),
 ///     "/workspace".into(),
-///     false, // no sandbox
-///     true,
-///     true,
+///     None,
 ///     Vec::new(),
 ///     None,
 /// );
 /// assert!(launch.launch(&CancellationToken::new()).is_err());
+///
+/// // A complete probe confirms the sandboxed tier.
+/// let complete = Capabilities {
+///     namespaces: Namespaces {
+///         mount: true, network: true, pid: true, ipc: true, uts: true, user: true,
+///     },
+///     new_session: true,
+///     parent_death_signal: true,
+/// };
+/// let launch = ExternalAgentLaunch::new(
+///     ExternalAgentTier::Sandboxed,
+///     "/usr/bin/copilot".into(),
+///     None,
+///     Vec::new(),
+///     "/workspace".into(),
+///     Some(complete),
+///     Vec::new(),
+///     None,
+/// );
+/// assert!(launch.launch(&CancellationToken::new()).is_ok());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalAgentLaunch {
@@ -617,22 +639,22 @@ pub struct ExternalAgentLaunch {
     arguments: Vec<String>,
     policy: String,
     workspace: String,
-    sandbox_available: bool,
-    credentials_excluded: bool,
-    network_excluded: bool,
+    capabilities: Option<Capabilities>,
     artifacts: Vec<String>,
     vcs_diff: Option<String>,
 }
 
 impl ExternalAgentLaunch {
-    /// Creates a new launch with the given tier, executable, version, arguments,
-    /// workspace, sandbox availability, credential and network exclusion state,
-    /// artifacts, and VCS diff.
+    /// Creates a new launch with the given tier, executable, version,
+    /// arguments, workspace, verified backend capabilities (from a
+    /// runner probe; `None` when no probe ran), artifacts, and VCS
+    /// diff.
     ///
-    /// The policy defaults to the conservative [`ExternalAgentTier`] policy name.
-    /// A host with a separately authorized policy uses
-    /// [`ExternalAgentLaunch::with_policy`] so the evidence records the exact
-    /// policy that was approved, never an implied auto-approval.
+    /// The policy defaults to the conservative [`ExternalAgentTier`]
+    /// policy name. A host with a separately authorized policy uses
+    /// [`ExternalAgentLaunch::with_policy`] so the evidence records
+    /// the exact policy that was approved, never an implied
+    /// auto-approval.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         tier: ExternalAgentTier,
@@ -640,9 +662,7 @@ impl ExternalAgentLaunch {
         version: Option<String>,
         arguments: Vec<String>,
         workspace: String,
-        sandbox_available: bool,
-        credentials_excluded: bool,
-        network_excluded: bool,
+        capabilities: Option<Capabilities>,
         artifacts: Vec<String>,
         vcs_diff: Option<String>,
     ) -> Self {
@@ -653,9 +673,7 @@ impl ExternalAgentLaunch {
             arguments,
             policy: tier.default_policy().to_owned(),
             workspace,
-            sandbox_available,
-            credentials_excluded,
-            network_excluded,
+            capabilities,
             artifacts,
             vcs_diff,
         }
@@ -671,34 +689,49 @@ impl ExternalAgentLaunch {
         Ok(self)
     }
 
-    /// Checks the tier's requirements against the available capabilities and
-    /// returns bounded launch evidence, or fails closed.
+    /// Checks the tier's requirements against the verified backend
+    /// capabilities and returns bounded launch evidence, or fails
+    /// closed.
     ///
-    /// Cancellation is checked first: a cancelled run never reaches the
-    /// capability checks. Then the tier's requirements are checked: a
-    /// [`ExternalAgentTier::Sandboxed`] tier without a sandbox, or any tier
-    /// without credential or network exclusion, is a refusal.
+    /// Cancellation is checked first: a cancelled run never reaches
+    /// the capability checks. Then the tier's requirements are
+    /// checked against the probe: a [`ExternalAgentTier::Sandboxed`]
+    /// tier needs a complete probe (whole-process mediation);
+    /// every tier needs a probe confirming credential and network
+    /// exclusion. A missing probe is a refusal, not an attestation.
     pub fn launch(&self, cancellation: &CancellationToken) -> Result<LaunchEvidence, String> {
         if cancellation.is_cancelled() {
             return Err("the external-agent run was cancelled before launch".to_owned());
         }
-        if self.tier.requires_sandbox() && !self.sandbox_available {
+        let Some(capabilities) = self.capabilities else {
             return Err(format!(
-                "the selected tier {:?} requires a sandbox, but no sandbox is available",
+                "the selected tier {:?} requires a verified backend capability probe, \
+                 but no probe result was supplied; no unconstrained host execution is substituted",
+                self.tier
+            ));
+        };
+        if self.tier.requires_sandbox() && !capabilities.complete() {
+            return Err(format!(
+                "the selected tier {:?} requires a sandbox, but the verified backend \
+                 capabilities do not confirm whole-process sandboxing",
                 self.tier
             ));
         }
-        if self.tier.requires_credential_exclusion() && !self.credentials_excluded {
+        if self.tier.requires_credential_exclusion()
+            && !capabilities.enforces_credential_exclusion()
+        {
             return Err(format!(
                 "the selected tier {:?} requires credential exclusion, \
-                 but credentials are not excluded",
+                 but the verified backend capabilities do not confirm it",
                 self.tier
             ));
         }
-        if self.tier.requires_network_exclusion() && !self.network_excluded {
+        if self.tier.requires_network_exclusion()
+            && !capabilities.enforces_network_exclusion()
+        {
             return Err(format!(
                 "the selected tier {:?} requires network exclusion, \
-                 but network is not excluded",
+                 but the verified backend capabilities do not confirm it",
                 self.tier
             ));
         }
@@ -709,8 +742,9 @@ impl ExternalAgentLaunch {
             tier: self.tier,
             policy: self.policy.clone(),
             workspace: self.workspace.clone(),
-            credentials_excluded: self.credentials_excluded,
-            network_excluded: self.network_excluded,
+            credentials_excluded: true,
+            network_excluded: true,
+            capabilities: Some(capabilities),
             artifacts: self.artifacts.clone(),
             vcs_diff: self.vcs_diff.clone(),
         })
@@ -732,16 +766,30 @@ mod tests {
     }
 
     #[test]
-    fn sandboxed_tier_fails_closed_without_sandbox() {
+    fn sandboxed_tier_fails_closed_without_a_probe() {
         let launch = ExternalAgentLaunch::new(
             ExternalAgentTier::Sandboxed,
             "/usr/bin/copilot".to_owned(),
             Some("1.0".to_owned()),
             vec!["--prompt".to_owned(), "hello".to_owned()],
             "/workspace".to_owned(),
-            false,
-            true,
-            true,
+            None,
+            Vec::new(),
+            None,
+        );
+        let error = launch.launch(&CancellationToken::new()).unwrap_err();
+        assert!(error.contains("requires a verified backend capability probe"));
+    }
+
+    #[test]
+    fn sandboxed_tier_fails_closed_without_complete_mediation() {
+        let launch = ExternalAgentLaunch::new(
+            ExternalAgentTier::Sandboxed,
+            "/usr/bin/copilot".to_owned(),
+            Some("1.0".to_owned()),
+            vec!["--prompt".to_owned(), "hello".to_owned()],
+            "/workspace".to_owned(),
+            Some(exclusion_capabilities()),
             Vec::new(),
             None,
         );
@@ -750,16 +798,14 @@ mod tests {
     }
 
     #[test]
-    fn host_acknowledged_tier_succeeds_without_sandbox() {
+    fn host_acknowledged_tier_succeeds_with_a_confirmed_probe() {
         let launch = ExternalAgentLaunch::new(
             ExternalAgentTier::HostAcknowledged,
             "/usr/bin/copilot".to_owned(),
             Some("1.0".to_owned()),
             vec!["--prompt".to_owned(), "hello".to_owned()],
             "/workspace".to_owned(),
-            false,
-            true,
-            true,
+            Some(exclusion_capabilities()),
             Vec::new(),
             None,
         );
@@ -775,15 +821,15 @@ mod tests {
 
     #[test]
     fn credential_exclusion_is_mandatory() {
+        let mut capabilities = exclusion_capabilities();
+        capabilities.namespaces.user = false;
         let launch = ExternalAgentLaunch::new(
             ExternalAgentTier::HostAcknowledged,
             "/usr/bin/copilot".to_owned(),
             None,
             Vec::new(),
             "/workspace".to_owned(),
-            false,
-            false,
-            true,
+            Some(capabilities),
             Vec::new(),
             None,
         );
@@ -793,15 +839,15 @@ mod tests {
 
     #[test]
     fn network_exclusion_is_mandatory() {
+        let mut capabilities = exclusion_capabilities();
+        capabilities.namespaces.network = false;
         let launch = ExternalAgentLaunch::new(
             ExternalAgentTier::HostAcknowledged,
             "/usr/bin/copilot".to_owned(),
             None,
             Vec::new(),
             "/workspace".to_owned(),
-            false,
-            true,
-            false,
+            Some(capabilities),
             Vec::new(),
             None,
         );
@@ -819,9 +865,7 @@ mod tests {
             None,
             Vec::new(),
             "/workspace".to_owned(),
-            false,
-            true,
-            true,
+            None,
             Vec::new(),
             None,
         );
@@ -855,9 +899,7 @@ mod tests {
             Some("1.0".to_owned()),
             vec!["--prompt".to_owned(), "hello".to_owned()],
             "/workspace".to_owned(),
-            true,
-            true,
-            true,
+            Some(complete_capabilities()),
             vec!["/workspace/note.txt".to_owned()],
             Some("diff --git a/note.txt b/note.txt".to_owned()),
         );
@@ -867,6 +909,24 @@ mod tests {
             evidence.vcs_diff.as_deref(),
             Some("diff --git a/note.txt b/note.txt")
         );
+    }
+
+
+    /// A capability set confirming credential and network exclusion
+    /// but not whole-process mediation.
+    fn exclusion_capabilities() -> Capabilities {
+        Capabilities {
+            namespaces: super::super::execution_backend::Namespaces {
+                mount: true,
+                network: true,
+                pid: false,
+                ipc: false,
+                uts: false,
+                user: true,
+            },
+            new_session: false,
+            parent_death_signal: false,
+        }
     }
 
     /// A capability set that confirms whole-process sandboxing.
@@ -984,22 +1044,20 @@ mod tests {
     fn profile_refuses_a_tier_that_cannot_enforce_its_policy() {
         let profile = sandboxed_profile();
         // No probe at all: the backend cannot confirm whole-process sandboxing.
-        let error = profile.admit(None, true, true).unwrap_err();
+        let error = profile.admit(None).unwrap_err();
         assert!(error.contains("whole-process sandboxing"));
         assert!(error.contains("no unconstrained host execution"));
 
         // A partial probe is not a sandbox either.
         let mut partial = complete_capabilities();
         partial.namespaces.user = false;
-        assert!(profile.admit(Some(partial), true, true).is_err());
+        assert!(profile.admit(Some(partial)).is_err());
         let mut no_session = complete_capabilities();
         no_session.new_session = false;
-        assert!(profile.admit(Some(no_session), true, true).is_err());
+        assert!(profile.admit(Some(no_session)).is_err());
 
         // With the required capabilities the profile admits the run.
-        let launch = profile
-            .admit(Some(complete_capabilities()), true, true)
-            .unwrap();
+        let launch = profile.admit(Some(complete_capabilities())).unwrap();
         let evidence = launch.launch(&CancellationToken::new()).unwrap();
         assert_eq!(evidence.tier, ExternalAgentTier::Sandboxed);
         assert_eq!(evidence.executable, "/usr/bin/copilot");
@@ -1012,14 +1070,25 @@ mod tests {
 
     #[test]
     fn profile_refuses_without_credential_or_network_exclusion() {
-        let profile = sandboxed_profile();
-        let error = profile
-            .admit(Some(complete_capabilities()), false, true)
-            .unwrap_err();
+        // A host-acknowledged profile isolates the exclusion checks
+        // from the whole-process mediation check.
+        let profile = ExternalAgentProfile::new(
+            "gemini",
+            "/usr/bin/gemini",
+            None::<&str>,
+            Vec::new(),
+            "/workspace",
+            ExternalAgentTier::HostAcknowledged,
+            "kvist-external-host-acknowledged",
+        )
+        .unwrap();
+        let mut no_user = exclusion_capabilities();
+        no_user.namespaces.user = false;
+        let error = profile.admit(Some(no_user)).unwrap_err();
         assert!(error.contains("credential exclusion"));
-        let error = profile
-            .admit(Some(complete_capabilities()), true, false)
-            .unwrap_err();
+        let mut no_network = exclusion_capabilities();
+        no_network.namespaces.network = false;
+        let error = profile.admit(Some(no_network)).unwrap_err();
         assert!(error.contains("network exclusion"));
     }
 
@@ -1035,10 +1104,11 @@ mod tests {
             "kvist-external-host-acknowledged",
         )
         .unwrap();
-        // The host-acknowledged tier needs no sandbox, but the run still
-        // advertises an opaque external agent and its exclusion requirements.
+        // The host-acknowledged tier needs no sandbox, but it still
+        // requires a probe confirming the exclusions it claims.
+        assert!(profile.admit(None).is_err());
         let evidence = profile
-            .admit(None, true, true)
+            .admit(Some(exclusion_capabilities()))
             .unwrap()
             .launch(&CancellationToken::new())
             .unwrap();
@@ -1056,9 +1126,7 @@ mod tests {
             None,
             Vec::new(),
             "/workspace".to_owned(),
-            true,
-            true,
-            true,
+            Some(complete_capabilities()),
             Vec::new(),
             None,
         );
@@ -1219,9 +1287,7 @@ mod tests {
             Some("1.0".to_owned()),
             vec!["--prompt".to_owned()],
             workspace.path().to_string_lossy().into_owned(),
-            true,
-            true,
-            true,
+            Some(complete_capabilities()),
             artifacts,
             diff,
         );

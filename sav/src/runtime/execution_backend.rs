@@ -85,7 +85,7 @@ pub struct BackendIdentity {
 }
 
 /// Kernel namespace capabilities verified by the runner's probe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Namespaces {
     pub mount: bool,
     pub network: bool,
@@ -96,7 +96,7 @@ pub struct Namespaces {
 }
 
 /// Verified backend capabilities confirmed by the runner's probe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Capabilities {
     pub namespaces: Namespaces,
     pub new_session: bool,
@@ -104,6 +104,19 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    /// Whether the credential environment can be excluded by this
+    /// backend: user and mount namespaces confine the process so
+    /// the host can scrub the environment it is launched with.
+    pub const fn enforces_credential_exclusion(self) -> bool {
+        self.namespaces.user && self.namespaces.mount
+    }
+
+    /// Whether the network can be excluded by this backend: a
+    /// network namespace isolates the process from host networking.
+    pub const fn enforces_network_exclusion(self) -> bool {
+        self.namespaces.network
+    }
+
     /// Whether every capability required for complete mediation is confirmed.
     pub fn complete(&self) -> bool {
         self.namespaces.mount

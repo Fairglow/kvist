@@ -54,6 +54,7 @@ pub use profile::{
     load_profiles, upsert_profile,
 };
 pub use prompt::{MAX_PROMPT_BYTES, resolve_prompt};
+pub use runtime::resolve_role_execution;
 pub use setup::{
     SETUP_TEST_PROMPT, SetupOptions, collect_profile, collect_profile_with_options,
     qualify_registry_profile, run_registry_setup, run_setup_wizard, run_setup_wizard_with_options,

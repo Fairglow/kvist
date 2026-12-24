@@ -1478,13 +1478,17 @@ fn contract_sa_10() {
 
 #[test]
 fn contract_sa_11() {
-    // Public contract: the selected external-agent tier fails closed when its
-    // required enforcement capability is unavailable, and records bounded
-    // launch evidence for a successful fixture. The fixture does not spawn an
-    // agent; capability flags describe host-supplied evidence, not a request to
-    // execute anything (tests/public-inputs.md: ExternalAgentLaunch).
+    // Public contract: the selected external-agent tier fails closed
+    // unless a verified backend capability probe confirms the
+    // enforcement it claims, and records bounded launch evidence
+    // for a successful fixture. The fixture does not spawn an agent;
+    // probe values describe verified backend capabilities, not a
+    // request to execute anything (tests/public-inputs.md:
+    // ExternalAgentLaunch).
     use sav::CancellationToken;
-    use sav::runtime::{ExternalAgentLaunch, ExternalAgentTier, LaunchEvidence};
+    use sav::runtime::{
+        Capabilities, ExternalAgentLaunch, ExternalAgentTier, LaunchEvidence, Namespaces,
+    };
 
     // Classification: the Sandboxed tier requires sandbox, credential and
     // network exclusion; the HostAcknowledged tier requires credential and
@@ -1496,68 +1500,112 @@ fn contract_sa_11() {
     assert!(ExternalAgentTier::HostAcknowledged.requires_network_exclusion());
     assert!(!ExternalAgentTier::HostAcknowledged.requires_sandbox());
 
+    let complete = || Capabilities {
+        namespaces: Namespaces {
+            mount: true,
+            network: true,
+            pid: true,
+            ipc: true,
+            uts: true,
+            user: true,
+        },
+        new_session: true,
+        parent_death_signal: true,
+    };
+    let exclusion_only = || Capabilities {
+        namespaces: Namespaces {
+            mount: true,
+            network: true,
+            pid: false,
+            ipc: false,
+            uts: false,
+            user: true,
+        },
+        new_session: false,
+        parent_death_signal: false,
+    };
+
     let executable = "/usr/bin/fixture-agent".to_owned();
     let version = Some("1.0".to_owned());
     let arguments = vec!["--run".to_owned(), "fixture-task".to_owned()];
-    let workspace = "/workspace/fixture".to_owned();
+    let workspace = "/opt/proj/kvist/fixture".to_owned();
     let artifacts = vec!["artifact-1.txt".to_owned(), "artifact-2.txt".to_owned()];
     let vcs_diff = Some("diff-1".to_owned());
 
-    // Capability refusal: a Sandboxed tier without a sandbox fails closed.
-    let no_sandbox = ExternalAgentLaunch::new(
+    // Capability refusal: a Sandboxed tier with no probe at all fails
+    // closed; host-supplied flags are not enforcement.
+    let no_probe = ExternalAgentLaunch::new(
         ExternalAgentTier::Sandboxed,
         executable.clone(),
         version.clone(),
         arguments.clone(),
         workspace.clone(),
-        false,
-        true,
-        true,
+        None,
         artifacts.clone(),
         vcs_diff.clone(),
     );
     let token = CancellationToken::new();
-    let refusal = no_sandbox
+    let refusal = no_probe
         .launch(&token)
-        .expect_err("Sandboxed without a sandbox must refuse");
+        .expect_err("Sandboxed without a probe must refuse");
     assert!(
-        refusal.contains("requires a sandbox") && refusal.contains("no sandbox is available"),
-        "the Sandboxed tier refuses when no sandbox is available; got {refusal}"
+        refusal.contains("verified backend capability probe"),
+        "the Sandboxed tier refuses without a probe; got {refusal}"
     );
 
-    // Capability refusal: a Sandboxed tier without credential exclusion fails
-    // closed.
-    let no_credentials = ExternalAgentLaunch::new(
+    // Capability refusal: a Sandboxed tier whose probe confirms
+    // exclusions but not whole-process mediation fails closed.
+    let incomplete = ExternalAgentLaunch::new(
         ExternalAgentTier::Sandboxed,
         executable.clone(),
         version.clone(),
         arguments.clone(),
         workspace.clone(),
-        true,
-        false,
-        true,
+        Some(exclusion_only()),
+        artifacts.clone(),
+        vcs_diff.clone(),
+    );
+    let refusal = incomplete
+        .launch(&token)
+        .expect_err("Sandboxed without complete mediation must refuse");
+    assert!(
+        refusal.contains("requires a sandbox"),
+        "the Sandboxed tier refuses without whole-process mediation; got {refusal}"
+    );
+
+    // Capability refusal: a tier whose probe does not confirm
+    // credential exclusion fails closed.
+    let mut no_credentials = exclusion_only();
+    no_credentials.namespaces.user = false;
+    let no_credentials = ExternalAgentLaunch::new(
+        ExternalAgentTier::HostAcknowledged,
+        executable.clone(),
+        version.clone(),
+        arguments.clone(),
+        workspace.clone(),
+        Some(no_credentials),
         artifacts.clone(),
         vcs_diff.clone(),
     );
     let refusal = no_credentials
         .launch(&token)
-        .expect_err("Sandboxed without credential exclusion must refuse");
+        .expect_err("a tier without credential exclusion must refuse");
     assert!(
         refusal.contains("requires credential exclusion"),
         "the tier refuses when credentials are not excluded; got {refusal}"
     );
 
-    // Capability refusal: a HostAcknowledged tier without network exclusion
-    // fails closed.
+    // Capability refusal: a HostAcknowledged tier whose probe does
+    // not confirm network exclusion fails closed.
+    let mut no_network = exclusion_only();
+    no_network.namespaces.network = false;
     let no_network = ExternalAgentLaunch::new(
         ExternalAgentTier::HostAcknowledged,
         executable.clone(),
         version.clone(),
         arguments.clone(),
         workspace.clone(),
-        false,
-        true,
-        false,
+        Some(no_network),
         artifacts.clone(),
         vcs_diff.clone(),
     );
@@ -1579,9 +1627,7 @@ fn contract_sa_11() {
         version.clone(),
         arguments.clone(),
         workspace.clone(),
-        true,
-        true,
-        true,
+        Some(complete()),
         artifacts.clone(),
         vcs_diff.clone(),
     );
@@ -1593,11 +1639,11 @@ fn contract_sa_11() {
         "cancellation is checked first; got {refusal}"
     );
 
-    // Successful fixture: a Sandboxed tier with all three capabilities records
-    // bounded launch evidence echoing the exact inputs.
+    // Successful fixture: a Sandboxed tier with a complete probe
+    // records bounded launch evidence echoing the exact inputs.
     let evidence: LaunchEvidence = sandboxed
         .launch(&CancellationToken::new())
-        .expect("a Sandboxed tier with all capabilities launches and records evidence");
+        .expect("a Sandboxed tier with a complete probe launches and records evidence");
     assert_eq!(evidence.executable, executable);
     assert_eq!(evidence.version, version);
     assert_eq!(evidence.arguments, arguments);
@@ -1605,6 +1651,7 @@ fn contract_sa_11() {
     assert_eq!(evidence.workspace, workspace);
     assert!(evidence.credentials_excluded);
     assert!(evidence.network_excluded);
+    assert_eq!(evidence.capabilities, Some(complete()));
     assert_eq!(evidence.artifacts, artifacts);
     assert_eq!(evidence.vcs_diff, vcs_diff);
     // The default sandboxed-tier policy is the conservative baseline name, not
@@ -1620,4 +1667,72 @@ fn contract_sa_11() {
         .expect("the explicit-policy run records evidence");
     assert_eq!(evidence.policy, "kvist-external-custom-policy");
     assert_eq!(evidence.tier, ExternalAgentTier::Sandboxed);
+}
+
+#[test]
+fn test_sav_navigator_role_configuration() {
+    // Public contract: role bindings in the registry fixture resolve
+    // through `Registry::resolve_role`, and `sav::resolve_role_execution`
+    // applies the navigator's implicit Low effort and 512 reserve
+    // only when the caller omits them, while the developer keeps
+    // caller-provided settings (tests/public-inputs.md: Navigator
+    // role parameters).
+    use sav::runtime::Role;
+    use sav::{ReasoningEffort, registry::Registry};
+
+    let root = tempfile::tempdir().unwrap();
+    let registry_path = root.path().join("providers.toml");
+    let toml = "schema_version = 1\n\
+                [profiles.nav.backend]\n\
+                kind = \"native\"\n\
+                provider = \"llama-server\"\n\
+                model = \"navigator-model\"\n\
+                base_url = \"http://127.0.0.1:12345\"\n\
+                [profiles.dev.backend]\n\
+                kind = \"native\"\n\
+                provider = \"llama-server\"\n\
+                model = \"developer-model\"\n\
+                base_url = \"http://127.0.0.1:12345\"\n\
+                [roles.navigator]\n\
+                profile = \"nav\"\n\
+                [roles.developer]\n\
+                profile = \"dev\"\n";
+    fs::write(&registry_path, toml).unwrap();
+    let registry = Registry::parse(&registry_path, toml).expect("role fixture must parse");
+
+    let navigator = registry
+        .resolve_role("navigator")
+        .expect("navigator role must resolve");
+    let developer = registry
+        .resolve_role("developer")
+        .expect("developer role must resolve");
+    assert_eq!(navigator.name, "nav");
+    assert_eq!(developer.name, "dev");
+
+    // Navigator with omitted settings gets the documented defaults.
+    let execution = sav::resolve_role_execution(
+        Role::Navigator,
+        navigator.native().expect("navigator is a native profile"),
+        None,
+        0,
+    )
+    .expect("navigator execution resolves");
+    assert_eq!(execution.model, "navigator-model");
+    assert_eq!(execution.reasoning_effort, ReasoningEffort::Low);
+    assert_eq!(execution.response_reserve, 512);
+
+    // Developer keeps its caller-provided settings verbatim.
+    let execution = sav::resolve_role_execution(
+        Role::Developer,
+        developer.native().expect("developer is a native profile"),
+        Some(ReasoningEffort::High),
+        4096,
+    )
+    .expect("developer execution resolves");
+    assert_eq!(execution.model, "developer-model");
+    assert_eq!(execution.reasoning_effort, ReasoningEffort::High);
+    assert_eq!(execution.response_reserve, 4096);
+
+    // An unbound role is a configuration error, not a fallback.
+    assert!(registry.resolve_role("architect").is_err());
 }

@@ -136,22 +136,24 @@ literal `tests/contract.rs` path to `search_files`.
 `sav::runtime::{ExternalAgentLaunch, ExternalAgentTier}` exposes launch
 admission without spawning a process. Construct with
 `ExternalAgentLaunch::new(tier, executable: String, version: Option<String>,
-arguments: Vec<String>, workspace: String, sandbox_available: bool,
-credentials_excluded: bool, network_excluded: bool, artifacts: Vec<String>,
+arguments: Vec<String>, workspace: String,
+capabilities: Option<sav::runtime::Capabilities>, artifacts: Vec<String>,
 vcs_diff: Option<String>)`, then call `launch(&sav::CancellationToken) ->
-Result<LaunchEvidence, String>`. `ExternalAgentTier::Sandboxed` requires all
-three capabilities; when absent, check the refusal. Also check prior
-cancellation and a successful fixture with a small literal argv and matching
-evidence fields. Fixture capability flags describe host-supplied evidence,
-not a request to execute anything.
+Result<LaunchEvidence, String>`. Exclusions are never host attestations:
+`capabilities` is a verified backend probe result (`None` when no probe
+ran). `ExternalAgentTier::Sandboxed` requires a complete probe
+(`Capabilities::complete`); every tier requires a probe confirming
+credential and network exclusion. A missing or incomplete probe is a
+refusal. Also check prior cancellation and a successful fixture with a
+small literal argv and matching evidence fields. Probe values describe
+verified backend capabilities, not a request to execute anything.
 
 `LaunchEvidence` echoes `executable: String`, `version: Option<String>`,
 `arguments: Vec<String>`, `tier: ExternalAgentTier`, `workspace: String`,
-`credentials_excluded: bool`, `network_excluded: bool`, `artifacts:
-Vec<String>`, and `vcs_diff: Option<String>`. It also exposes `policy: String`;
-for the default sandboxed tier this is `"kvist-external-sandboxed"`. There is
-no `sandbox_available` field; availability is a launch prerequisite, not an
-attribute of successful evidence.
+`credentials_excluded: bool`, `network_excluded: bool`, `capabilities:
+Option<sav::runtime::Capabilities>`, `artifacts: Vec<String>`, and
+`vcs_diff: Option<String>`. It also exposes `policy: String`; for the
+default sandboxed tier this is `"kvist-external-sandboxed"`.
 
 ## Isolated turn stream (`contract_sa_15`)
 
