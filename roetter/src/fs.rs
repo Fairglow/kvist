@@ -27,6 +27,26 @@ pub struct StateScope {
 }
 
 /// Selects Kvist state paths without creating them.
+///
+/// `Some(project)` selects `<project>/.kvist/` for both `cache` and `state`.
+/// `None` resolves separate XDG cache and state roots, with absolute
+/// `HOME/.cache` and `HOME/.local/state` defaults when the corresponding
+/// variable is unset or empty. This is a pure selector: it creates nothing
+/// and grants no filesystem access.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] when a standalone root is
+/// relative, a filesystem root, or contains traversal, or when `HOME` is
+/// missing while a fallback root is required. An invalid configured root
+/// fails rather than falling back to the working directory.
+///
+/// ```
+/// use std::path::Path;
+/// let scope = roetter::state_root(Some(Path::new("/work/project"))).unwrap();
+/// assert_eq!(scope.cache, Path::new("/work/project/.kvist"));
+/// assert_eq!(scope.state, Path::new("/work/project/.kvist"));
+/// ```
 pub fn state_root(project: Option<&Path>) -> Result<StateScope> {
     state_root_with(project, |name| std::env::var_os(name))
 }

@@ -34,11 +34,48 @@ const OPERATION: &str = "cargo-cache-operation.lock";
 const CRATES_IO: &str = "https://github.com/rust-lang/crates.io-index";
 
 /// Location of the native cache receipt for the selected execution scope.
+///
+/// Pure selector over [`crate::state_root`]: the receipt is a cache-scope
+/// file (`<project>/.kvist/cargo-cache.json` in project scope) and the
+/// selector neither creates it nor grants filesystem access. A receipt is
+/// evidence of a previous preparation, never a cache-root authority.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] when the selected scope has an
+/// invalid root; see [`crate::state_root`].
+///
+/// ```
+/// use std::path::Path;
+/// assert_eq!(
+///     roetter::cache_receipt(Some(Path::new("/work/project"))).unwrap(),
+///     Path::new("/work/project/.kvist/cargo-cache.json")
+/// );
+/// ```
 pub fn cache_receipt(project: Option<&Path>) -> Result<PathBuf> {
     Ok(crate::state_root(project)?.cache.join(RECEIPT))
 }
 
 /// Location of the native cache operation lock for the selected execution scope.
+///
+/// Pure selector over [`crate::state_root`]: the lock is a state-scope file
+/// (`<project>/.kvist/cargo-cache-operation.lock` in project scope). The
+/// selector creates nothing; native provisioning holds the lock by process
+/// advisory ownership, not file existence, and never deletes the retained
+/// lock file.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] when the selected scope has an
+/// invalid root; see [`crate::state_root`].
+///
+/// ```
+/// use std::path::Path;
+/// assert_eq!(
+///     roetter::cache_operation_lock(Some(Path::new("/work/project"))).unwrap(),
+///     Path::new("/work/project/.kvist/cargo-cache-operation.lock")
+/// );
+/// ```
 pub fn cache_operation_lock(project: Option<&Path>) -> Result<PathBuf> {
     Ok(crate::state_root(project)?.state.join(OPERATION))
 }
@@ -68,6 +105,16 @@ pub struct LockedSources {
 }
 
 /// Choose operator authority without consulting project configuration or receipts.
+///
+/// Selects an explicit absolute `CARGO_HOME`, otherwise absolute
+/// `HOME/.cargo`. The returned path is the operator's native Cargo home,
+/// never a receipt-derived grant; this selector creates nothing.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] when `CARGO_HOME` is present but
+/// relative or a filesystem root, or when both variables are unset. An
+/// invalid explicit selection fails rather than falling back.
 pub fn home() -> Result<PathBuf> {
     let path = if let Some(home) = std::env::var_os("CARGO_HOME") {
         PathBuf::from(home)
@@ -396,6 +443,28 @@ fn catalogue_package(
 }
 
 /// Process-, write- and network-free catalogue inspection, not a cache pin.
+///
+/// Inspects the bounded `Cargo.lock` graph against the selected native
+/// Cargo home and returns only observed locked crate directories (relative
+/// to `registry/src`) and Git revisions (relative to `git/checkouts`) in
+/// [`CacheView::locked_sources`]. The `registry` and `git` selectors may be
+/// symbolic links to shared native data; they are resolved to canonical
+/// directories suitable for no-follow mounts, while links beneath them are
+/// rejected. Absent data roots or an absent home below a safe parent are
+/// valid observations: external entries are missing and local-only graphs
+/// require no external cache. Presence is not content integrity or
+/// provenance attestation.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled,
+/// [`Error::UnsupportedCacheSource`] for sources whose native identity
+/// cannot be established cheaply (use [`admit`] or [`admit_with`] for
+/// bounded Cargo validation), and [`Error::VendoringUnavailable`] or
+/// [`Error::Io`] for unsafe, malformed, or unreadable state.
+///
+/// [`admit`]: crate::rust::cache::admit
+/// [`admit_with`]: crate::rust::cache::admit_with
 pub fn view(project: &Path, home: &Path, cancellation: &CancellationToken) -> Result<CacheView> {
     control(cancellation)?;
     let project = Dir::open(project)?;
@@ -545,6 +614,20 @@ impl AcquisitionLease {
 
 /// Acquire native exclusive locks in Cargo's mutation-before-download order.
 /// Busy/unsupported locking fails; no best-effort frozen-cache claim is made.
+///
+/// Holds Cargo's retained `.package-cache-mutate` then `.package-cache`
+/// locks in the selected operator home. The lease coordinates cooperating
+/// native writers and garbage collection during its interval only; it does
+/// not freeze arbitrary host edits and is released when the returned guard
+/// drops. Do not hold it while spawning Cargo with the same home: Cargo
+/// would wait on these locks.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled,
+/// [`Error::OperationLocked`] when a cooperating native writer holds a
+/// lock, and [`Error::VendoringUnavailable`] or [`Error::Io`] for an unsafe
+/// or unreadable home.
 pub fn acquisition_lease(
     home: &Path,
     cancellation: &CancellationToken,
@@ -628,6 +711,23 @@ fn provision_using(
 
 /// Reuse complete live material, or invoke a locked native acquisition once.
 /// Failed callbacks leave acquired material intact; legacy export state is untouched.
+///
+/// Holds `<project>/.kvist/cargo-cache-operation.lock` by process advisory
+/// ownership for the whole transaction. Complete warm material bypasses
+/// `acquire`; otherwise the once-only callback receives the live selected
+/// Cargo home, after which the graph is rechecked and validated. On
+/// success only a minimal receipt (`schema_version` and `lockfile_digest`)
+/// is written, and only when the previous receipt did not already match or
+/// `force` is set. `force` refreshes the receipt, not otherwise complete
+/// cached packages. This function never runs `cargo vendor`.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when the project operation lock is held,
+/// [`Error::VendoringIncomplete`] when material remains missing after
+/// acquisition, [`Error::VendoringStale`] on lock drift, and propagates
+/// callback, [`Error::NativeCargo`], or [`Error::Io`] failures.
 pub fn provision_with(
     project: &Path,
     home: &Path,
@@ -657,6 +757,22 @@ pub fn provision_with(
 /// The validator runs bounded literal offline/locked Cargo metadata and returns
 /// stdout with fixed native sandbox endpoint paths. Only an explicitly classified
 /// missing-source error permits acquisition; no host process/config fallback runs.
+///
+/// Both callback roots exist before validation or acquisition, and warm reuse
+/// invokes neither callback. Absent required native directories
+/// (`registry/index`, `registry/cache`, `registry/src`, `git/db`,
+/// `git/checkouts`) establish missing external sources without a speculative
+/// failed metadata call. An explicitly classified
+/// [`Error::VendoringIncomplete`] from `validate` permits the once-only
+/// `acquire` callback, after which metadata is verified again.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when the project operation lock is held,
+/// [`Error::VendoringIncomplete`] when material remains missing after
+/// acquisition, [`Error::VendoringStale`] on lock drift, and propagates
+/// callback, [`Error::NativeCargo`], or [`Error::Io`] failures.
 pub fn provision_with_validation(
     project: &Path,
     home: &Path,
@@ -688,6 +804,17 @@ pub fn provision_with_validation(
 
 /// One bounded literal `cargo fetch --locked`, offline only when selected.
 /// Cargo itself coordinates its native writer/GC locks; no private lock pins it.
+///
+/// Runs in the project directory with only operator-owned `CARGO_HOME` set.
+/// The lockfile identity is rechecked before and after the run. This is the
+/// acquisition step; use [`provision`] or [`provision_with`] to hold the
+/// project operation lock and write the receipt.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation, [`Error::NativeCargo`]
+/// for bounded process failures, and [`Error::VendoringUnavailable`] or
+/// [`Error::Io`] for an unsafe home, executable, or drifted lock.
 pub fn populate(
     project: &Path,
     home: &Path,
@@ -719,6 +846,20 @@ pub fn populate(
 
 /// Host-authorized native preparation. Explicit export destinations use
 /// [`super::provision`] instead; this function never runs Cargo vendor.
+///
+/// Host entry point for native preparation with `vendored_dir: None`:
+/// selects [`home`] and acquires with [`populate`], reusing complete warm
+/// material without invoking Cargo. The caller owns the Cargo executable
+/// and offline selection in `options`.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] when `options.vendored_dir` is
+/// set or the executable or home selection is invalid,
+/// [`Error::Cancelled`] on cancellation, [`Error::OperationLocked`] when
+/// the project operation lock is held, [`Error::VendoringIncomplete`] when
+/// material remains missing after acquisition, and propagates
+/// [`Error::NativeCargo`] or [`Error::Io`] failures.
 pub fn provision(
     project: &Path,
     options: ProvisionOptions,

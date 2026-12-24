@@ -3,6 +3,7 @@
 //! No application configuration is read. Host Cargo inherits operator policy;
 //! `--offline` constrains Cargo, not the operating system.
 
+/// Native Cargo cache selectors, catalogue, admission, and provisioning.
 pub mod cache;
 
 use crate::{
@@ -28,6 +29,9 @@ use std::{
 const OPERATION_LOCK: &str = "vendor-operation.lock";
 
 /// Explicit host acquisition controls. There are deliberately no defaults.
+///
+/// Every field is operator-selected; no default acquisition authority is
+/// inferred from configuration or receipts.
 #[derive(Debug, Clone)]
 pub struct ProvisionOptions {
     /// Absolute executable outside the project, selected by the operator.
@@ -51,6 +55,12 @@ pub struct ReadLease {
 
 impl ReadLease {
     /// Confirm the opened directory still occupies its original non-link path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Cancelled`] on cancellation and
+    /// [`Error::VendoringUnavailable`] or [`Error::Io`] when the directory
+    /// identity changed or the path became unsafe.
     pub fn check(&self, cancellation: &CancellationToken) -> Result<()> {
         control(cancellation)?;
         self.directory.still_at_path()
@@ -58,6 +68,18 @@ impl ReadLease {
 }
 
 /// Hold shared read ownership through mount preparation and tool completion.
+///
+/// Opens `vendor` as a non-link directory and holds a shared advisory lock
+/// until the returned [`ReadLease`] drops. Publication takes an exclusive
+/// lock before replacement, so readers retain the read owner through mount
+/// preparation and subprocess completion. Idle sessions must not hold a
+/// lease.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation, [`Error::InUse`] when a
+/// publisher holds the directory, and [`Error::VendoringUnavailable`] or
+/// [`Error::Io`] for a missing, linked, or unsafe vendor directory.
 pub fn read_lease(vendor: &Path, cancellation: &CancellationToken) -> Result<ReadLease> {
     control(cancellation)?;
     let directory = Dir::open(vendor)?;
@@ -211,6 +233,23 @@ fn check_at(
 }
 
 /// Process-free, write-free metadata coherence and required package presence.
+///
+/// Returns a lightweight coherent Rust readiness report without reading
+/// application configuration or starting subprocesses. Checks project
+/// control state (publication fences, manifest/lock binding, resolver
+/// binding) and the default `.kvist/vendored` catalogue, refusing a
+/// present operation lock. A report with missing entries is not ready;
+/// call [`VendoringReport::enforce`] to turn that into an error.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when a vendor operation is held,
+/// [`Error::VendoringStale`] on lock drift, [`Error::VendoringIncomplete`]
+/// for missing locked packages, and [`Error::VendoringUnavailable`] or
+/// [`Error::Io`] for unsafe, malformed, or unreadable state.
+///
+/// [`VendoringReport::enforce`]: crate::vendoring::VendoringReport::enforce
 pub fn check(project: &Path, cancellation: &CancellationToken) -> Result<VendoringReport> {
     control(cancellation)?;
     let project = Dir::open(project)?;
@@ -226,6 +265,18 @@ pub fn check(project: &Path, cancellation: &CancellationToken) -> Result<Vendori
 /// This catalogue-only check needs no application manifest or generated resolver.
 /// Git locks must name immutable revisions; source replacement binding is checked
 /// separately by project readiness and resolver validation.
+///
+/// Holds a shared [`read_lease`] on `vendor` while inspecting the package
+/// catalogue, so publication cannot replace the tree mid-check. The report
+/// is enforced: missing locked packages are an error, not a partial result.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation, [`Error::InUse`] when the
+/// vendor directory is held by a publisher, [`Error::VendoringStale`] on
+/// lock drift, [`Error::VendoringIncomplete`] for missing locked packages,
+/// and [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe,
+/// malformed, or unreadable state.
 pub fn check_catalogue(
     project: &Path,
     vendor: &Path,
@@ -247,6 +298,20 @@ pub fn check_catalogue(
 /// sanitized and retains the managed `/workspace/vendored` destination.
 /// Unmanaged legacy catalogues may omit it only for crates.io/local locked graphs.
 /// Partial managed state and missing locks always fail; nothing is written or run.
+///
+/// Holds a shared [`read_lease`] on `vendor` while the caller-owned view
+/// is inspected, then returns the enforced catalogue report together with
+/// the optional sanitized resolver configuration.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when a vendor operation is held,
+/// [`Error::InUse`] when the vendor directory is held by a publisher,
+/// [`Error::VendoringStale`] on lock drift,
+/// [`Error::VendoringIncomplete`] for missing locked packages, and
+/// [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe, malformed,
+/// or unreadable state.
 pub fn check_view(
     project: &Path,
     vendor: &Path,
@@ -266,11 +331,25 @@ pub fn check_view(
 
 /// Parse closed Cargo-vendor source tables, retargeting directory sources only.
 /// Build/env/alias/credential keys, replacement cycles, and unsafe destinations fail.
+///
+/// Convenience wrapper over [`resolver_config_with_limits`] using the
+/// default [`VendorLimits`]. Only directory sources are retargeted; every
+/// other source-table key is rejected.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] for an unsafe destination,
+/// malformed or unsupported source tables, or invalid limits.
 pub fn resolver_config(config: &str, destination: &str) -> Result<String> {
     resolver_config_with_limits(config, destination, &crate::VendorLimits::default())
 }
 
 /// Retarget safe source tables using an explicitly loaded project policy.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] for an unsafe destination,
+/// malformed or unsupported source tables, or invalid limits.
 pub fn resolver_config_with_limits(
     config: &str,
     destination: &str,
@@ -327,6 +406,18 @@ fn process_error(error: sav::Error) -> Error {
 /// `cargo_home` is an explicit cache capability, never read from an application
 /// manifest. A fixed `/usr/bin/env` applies that one assignment without a shell.
 /// This helper does not publish. Use inside [`provision_with`] for transactions.
+///
+/// Runs `cargo vendor --locked` (adding `--offline` when selected) with
+/// bounded supervision and output, then binds the returned source tables to
+/// the locked graph. An empty external graph yields the standard
+/// crates.io-only configuration instead of Cargo's empty output.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation, [`Error::Process`] for
+/// bounded process failures, [`Error::VendoringStale`] on lock drift, and
+/// [`Error::VendoringUnavailable`] or [`Error::Io`] for an unsafe
+/// executable, destination, or source table.
 pub fn populate(
     project: &Path,
     destination: &Path,
@@ -397,6 +488,24 @@ pub fn populate(
 }
 
 /// Explicit host Cargo provisioning, with no retry or offline/online fallback.
+///
+/// Directory-export transaction entry point: acquires via
+/// [`populate`] into private staging, validates the candidate against the
+/// locked graph, rechecks the lock, and publishes under
+/// `<project>/.kvist/vendor-operation.lock` to `.kvist/vendored` (or
+/// `options.vendored_dir`). Complete matching material is reused without
+/// acquisition. For native cache preparation use
+/// [`cache::provision`] instead.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when a vendor operation is held,
+/// [`Error::VendoringStale`] on lock drift,
+/// [`Error::VendoringIncomplete`] for a candidate that fails catalogue
+/// validation, [`Error::Publication`] when multi-file publication is
+/// interrupted, and [`Error::VendoringUnavailable`], [`Error::Process`], or
+/// [`Error::Io`] for unsafe or unreadable state.
 pub fn provision(
     project: &Path,
     options: ProvisionOptions,
@@ -474,6 +583,22 @@ impl Drop for Operation<'_> {
 /// Empty external graphs publish standard empty state without acquisition.
 /// Partial publication retains
 /// an explicit `.kvist/vendor-publication` fence and owned old/new material.
+///
+/// The `populate` callback receives only the private staged vendor path and
+/// returns Cargo's source-replacement TOML. Concurrent writers are excluded
+/// by `<project>/.kvist/vendor-operation.lock`; publication is not a
+/// multi-file atomic transaction, so intermediate states fail readiness
+/// rather than appearing complete.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] on cancellation,
+/// [`Error::OperationLocked`] when a vendor operation is held,
+/// [`Error::VendoringStale`] on lock drift,
+/// [`Error::VendoringIncomplete`] for a candidate that fails catalogue
+/// validation, [`Error::Publication`] when multi-file publication is
+/// interrupted, and [`Error::VendoringUnavailable`] or [`Error::Io`] for
+/// unsafe or unreadable state. Callback failures propagate unchanged.
 pub fn provision_with(
     project: &Path,
     destination: Option<&Path>,

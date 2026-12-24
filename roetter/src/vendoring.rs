@@ -75,6 +75,16 @@ struct RawLockPackage {
 
 /// Parse the cheap catalogue; unknown keys and absent packages retain legacy semantics.
 /// Parse diagnostics never include untrusted TOML snippets.
+///
+/// This is a name/version observation only: it does not validate checksums,
+/// source identities, or package contents. Use [`crate::rust`] for coherent
+/// locked metadata readiness.
+///
+/// # Errors
+///
+/// Returns a bounded diagnostic string when the input exceeds the default
+/// size or package limits, is not valid TOML, or contains unsafe package
+/// identities.
 pub fn parse_cargo_lock(contents: &str) -> std::result::Result<Vec<LockPackage>, String> {
     parse_lock(contents, &VendorLimits::default())
 }
@@ -106,6 +116,12 @@ fn parse_lock(
 }
 
 /// SHA-256 identity of exact lock bytes, with a readable prefix.
+///
+/// ```
+/// let digest = roetter::vendoring::lockfile_digest(b"version = 4\n");
+/// assert!(digest.starts_with("sha256:"));
+/// assert_eq!(digest.len(), "sha256:".len() + 64);
+/// ```
 pub fn lockfile_digest(contents: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(contents)))
 }
@@ -203,6 +219,9 @@ impl std::fmt::Display for VendoringReport {
 }
 impl VendoringReport {
     /// Whether every required catalogue entry was observed.
+    ///
+    /// Presence alone: a ready report is not content integrity, immutable
+    /// readiness, or source provenance attestation.
     pub fn ready(&self) -> bool {
         self.missing_dependencies.is_empty()
     }
@@ -211,6 +230,11 @@ impl VendoringReport {
         self.missing_dependencies.join(", ")
     }
     /// Refuse an incomplete catalogue.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringIncomplete`] when
+    /// [`VendoringReport::missing_dependencies`] is non-empty.
     pub fn enforce(&self) -> Result<()> {
         if self.ready() {
             return Ok(());
@@ -225,6 +249,16 @@ impl VendoringReport {
 
 /// Observe exact name/version presence with the legacy flat/numbered layouts.
 /// This helper is not full integrity validation.
+///
+/// Reads project vendor policy, parses the bounded `Cargo.lock`, and
+/// reports which durable (registry/Git) packages are present under
+/// `vendored_dir`. An absent registry is an incomplete catalogue, not a
+/// success.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe,
+/// malformed, or unreadable lock, policy, or vendor state.
 pub fn enforce_offline_readiness(
     project_root: &Path,
     vendored_dir: &Path,
@@ -275,6 +309,12 @@ pub fn enforce_offline_readiness(
 }
 
 /// Find stale name/version catalogue directories, retaining legacy observation semantics.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe,
+/// malformed, or unreadable lock, policy, or vendor state, including a
+/// catalogue entry that is a symbolic link.
 pub fn find_stale_vendored_packages(
     project_root: &Path,
     vendored_dir: &Path,
@@ -319,6 +359,16 @@ pub fn find_stale_vendored_packages(
 }
 
 /// Explicitly remove named stale catalogue directories; traversal and links are refused.
+///
+/// Holds an exclusive lock on `vendored_dir` while validating each named
+/// entry against `limits` before removal. Returns the number of directories
+/// actually removed.
+///
+/// # Errors
+///
+/// Returns [`Error::InUse`] when the vendor directory is held,
+/// [`Error::VendoringUnavailable`] for an unsafe package name or tree, and
+/// [`Error::Io`] for filesystem failures.
 pub fn remove_stale_vendored_packages(
     vendored_dir: &Path,
     stale_packages: &[String],
@@ -363,6 +413,11 @@ impl VendorManifest {
         project_dir.join(".kvist").join(VENDOR_MANIFEST_FILENAME)
     }
     /// Load a bounded regular manifest, or return None when absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringUnavailable`] or [`Error::Io`] for a
+    /// malformed manifest, invalid project policy, or unreadable state.
     pub fn load(project_dir: &Path) -> Result<Option<Self>> {
         let project = Dir::open(project_dir)?;
         if !project.exists(".kvist")? {
@@ -381,6 +436,12 @@ impl VendorManifest {
             .map_err(|_| unavailable(project_dir, "cannot parse vendoring manifest"))
     }
     /// Atomically persist this manifest with file/directory synchronization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringUnavailable`] when the serialized receipt
+    /// exceeds the configured metadata limit, and [`Error::Io`] for
+    /// filesystem failures.
     pub fn save(&self, project_dir: &Path) -> Result<()> {
         let state = Dir::open(project_dir)?.ensure_child(".kvist")?;
         let bytes = serde_json::to_vec_pretty(self)
@@ -394,6 +455,11 @@ impl VendorManifest {
         state.atomic(VENDOR_MANIFEST_FILENAME, &bytes)
     }
     /// Digest of current bounded regular lock bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringUnavailable`] or [`Error::Io`] when the
+    /// lockfile is absent, unsafe, or exceeds the configured size limit.
     pub fn current_digest(project_dir: &Path) -> Result<String> {
         Ok(lockfile_digest(&lock(
             project_dir,
@@ -411,10 +477,23 @@ impl VendorManifest {
             .join(SANDBOX_CARGO_CONFIG_DIRNAME)
     }
     /// Recompute the cheap catalogue report.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the errors of [`enforce_offline_readiness`].
     pub fn report(&self, project_dir: &Path) -> Result<VendoringReport> {
         enforce_offline_readiness(project_dir, &self.vendored_registry(project_dir))
     }
     /// Enforce the expected lock binding and coherent current managed readiness.
+    ///
+    /// Recomputes the lock digest, requires it to match this manifest, then
+    /// runs [`crate::rust::check`] and enforces its report.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringStale`] when the current lock digest
+    /// differs, [`Error::VendoringIncomplete`] for missing locked packages,
+    /// and propagates [`crate::rust::check`] errors.
     pub fn assert_ready(&self, project_dir: &Path) -> Result<VendoringReport> {
         let current = Self::current_digest(project_dir)?;
         if current != self.lockfile_digest {
@@ -431,6 +510,17 @@ impl VendorManifest {
 }
 
 /// Legacy crates.io-only resolver renderer. Full consumers must gate it structurally.
+///
+/// Renders a `[source.crates-io]` replacement pointing at `directory`.
+/// The caller is responsible for validating that the directory is a safe,
+/// bounded destination; use [`crate::rust::resolver_config`] for validated
+/// retargeting of generated source tables.
+///
+/// ```
+/// let config = roetter::vendoring::offline_cargo_config("/workspace/vendored");
+/// assert!(config.contains("[source.crates-io]"));
+/// assert!(config.contains("directory = \"/workspace/vendored\""));
+/// ```
 pub fn offline_cargo_config(directory: &str) -> String {
     format!(
         "# Managed by `kvist vendor` (ADR-0011). Do not edit by hand.\n\

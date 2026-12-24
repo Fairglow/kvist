@@ -12,6 +12,20 @@ use std::{collections::BTreeSet, path::Path};
 /// Cargo exit 101 and a bounded anchored missing-source chain tied to the lock
 /// permit acquisition. All other failures retain their class/code without raw
 /// diagnostics; this helper grants no process, source or network authority.
+///
+/// Applies exclusively to an independently observed native
+/// `metadata --offline --locked --format-version 1 --all-features`
+/// invocation. Only `ProcessFailure::Exit`, Cargo exit 101, and an anchored
+/// offline missing registry package or exact locked Git URL/revision chain
+/// yield [`Error::VendoringIncomplete`]. Diagnostic inspection is bounded to
+/// 64 KiB.
+///
+/// # Errors
+///
+/// Returns [`Error::VendoringIncomplete`] only for the classified
+/// missing-source chain above; every other failure returns
+/// [`Error::NativeCargo`] with the preserved class and exit code, or
+/// [`Error::Cancelled`] when `cancellation` is cancelled.
 pub fn classify_metadata_failure(
     project: &Path,
     failure: ProcessFailure,

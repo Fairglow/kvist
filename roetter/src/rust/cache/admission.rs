@@ -46,6 +46,20 @@ pub struct SourceView {
 
 /// Select only native data roots with an explicit offline-resolution obligation.
 /// Does not run Cargo, create paths, require a lock, or turn receipts into readiness.
+///
+/// Returns safe runtime data selection for the selected home, even with no
+/// lock: use the returned [`SourceView::admission`] to decide what action,
+/// if any, is needed — [`SourceAdmission::Catalogue`] for current canonical
+/// observation, [`SourceAdmission::CargoOfflineRequired`] when actual
+/// offline Cargo resolution must establish the identities, or
+/// [`SourceAdmission::NoLock`] when runtime Cargo owns locking. A
+/// historical receipt never upgrades admission to current readiness.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled, and
+/// [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe, malformed,
+/// or unreadable project or home state.
 pub fn sources(
     project: &Path,
     home: &Path,
@@ -131,6 +145,19 @@ pub fn sources(
 /// Explicit native CLI admission. Canonical warm catalogues start no process;
 /// other supported sources use bounded actual offline/locked Cargo metadata.
 /// Missing sources remain a missing report, never a receipt-only success.
+///
+/// A current readiness check: exact locked source identities and manifest
+/// locations in selected native roots are validated. It does not acquire
+/// missing sources or mint receipts, and a returned missing report is not
+/// readiness.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled,
+/// [`Error::NativeCargo`] for bounded metadata process failures,
+/// [`Error::UnsupportedCacheSource`] for unresolved identities, and
+/// [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe, malformed,
+/// or unreadable state.
 pub fn admit(
     project: &Path,
     home: &Path,
@@ -156,6 +183,22 @@ pub fn admit(
 /// Callback execution authority and offline/locked supervision are caller-owned.
 /// Only fixed native sandbox endpoints are mapped to selected host data roots;
 /// no host Cargo, config fallback, or portable directory export runs here.
+///
+/// The once-only `validate` callback receives the selected home and returns
+/// actual bounded native Cargo metadata stdout from an independently
+/// authorized private-admin invocation. It runs only when the process-free
+/// catalogue cannot establish source identities; metadata paths must use
+/// fixed `/workspace/cargo-registry/src` or `/workspace/cargo-git/checkouts`
+/// and are mapped only to the selected home's corresponding native data
+/// roots. Absent required native directories establish missing external
+/// sources without a speculative failed metadata call.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled,
+/// [`Error::UnsupportedCacheSource`] for unresolved identities,
+/// [`Error::VendoringUnavailable`] or [`Error::Io`] for unsafe, malformed,
+/// or unreadable state, and propagates callback failures.
 pub fn admit_with(
     project: &Path,
     home: &Path,
@@ -183,6 +226,20 @@ pub fn admit_with(
 /// Normalize only private-home aliases from the independently approved request.
 /// Input is actual successful native metadata; no paths are inferred from JSON.
 /// Subsequent admission still validates exact lock sources and actual host files.
+///
+/// Rewrites each external package's `manifest_path` from the exact private
+/// administrative `cargo_home` (its `registry/src` and `git/checkouts`
+/// prefixes) or an already-fixed native endpoint to the fixed endpoints
+/// `/workspace/cargo-registry/src` and `/workspace/cargo-git/checkouts`.
+/// Output, package count, depth, and traversal are bounded by project
+/// policy. Local packages are left untouched.
+///
+/// # Errors
+///
+/// Returns [`Error::Cancelled`] when `cancellation` is cancelled,
+/// [`Error::UnsupportedCacheSource`] for unrelated aliases, traversal,
+/// over-budget output, or unsupported source kinds, and
+/// [`Error::VendoringUnavailable`] for malformed metadata or lock drift.
 pub fn normalize_metadata_paths(
     project: &Path,
     cargo_home: &Path,

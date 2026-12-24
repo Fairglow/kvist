@@ -5,6 +5,11 @@ use std::path::Path;
 const CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// Project-wide vendor quotas from optional `.kvist/vendor.toml`.
+///
+/// Bounds package counts, tree entries and bytes, path lengths and depth,
+/// lock and metadata sizes, acquisition output, and acquisition time. All
+/// values must be positive. [`VendorLimits::default`] supplies sanity
+/// bounds far above real vendored trees.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VendorLimits {
@@ -63,6 +68,16 @@ struct Config {
 
 impl VendorLimits {
     /// Load bounded, non-link project policy; omissions use defaults.
+    ///
+    /// Reads the optional `.kvist/vendor.toml` under `project`; absent
+    /// policy or absent fields fall back to the deterministic defaults.
+    /// Unknown fields are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::VendoringUnavailable`] or [`Error::Io`] for a
+    /// malformed, non-UTF-8, linked, or oversized policy file, or for
+    /// non-positive limit values.
     pub fn load(project: &Path) -> Result<Self> {
         let project = Dir::open(project)?;
         if !project.exists(".kvist")? {

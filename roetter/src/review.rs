@@ -109,6 +109,11 @@ impl ReviewConfig {
     }
 
     /// Persist the configuration to the governed path under the project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReviewError::Storage`] or [`ReviewError::Serialization`]
+    /// when the governed directory or file cannot be written.
     pub fn save(&self, project: &Path) -> Result<(), ReviewError> {
         let dir = project.join(REVIEW_DIR);
         fs::create_dir_all(&dir)?;
@@ -120,6 +125,11 @@ impl ReviewConfig {
 
     /// Load the configuration from the governed path, defaulting to required
     /// when absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReviewError::Storage`] or [`ReviewError::Serialization`]
+    /// when the configuration exists but cannot be read or parsed.
     pub fn load(project: &Path) -> Result<Self, ReviewError> {
         let path = project.join(REVIEW_DIR).join("config.json");
         match fs::read_to_string(path) {
@@ -135,16 +145,27 @@ impl ReviewConfig {
 pub enum ReviewError {
     /// The bundle digest does not match the document bytes.
     #[error("review digest mismatch: expected {expected}, found {found}")]
-    DigestMismatch { expected: String, found: String },
+    DigestMismatch {
+        /// Digest claimed by the review bundle.
+        expected: String,
+        /// Digest computed from the document bytes.
+        found: String,
+    },
     /// The report exceeds the bounded size.
     #[error("review report exceeds {limit} bytes")]
-    ReportTooLarge { limit: usize },
+    ReportTooLarge {
+        /// Maximum report size in bytes.
+        limit: usize,
+    },
     /// The acknowledgement identity is empty.
     #[error("acknowledgement requires a non-empty identity")]
     EmptyIdentity,
     /// The review is not registered.
     #[error("review not registered for {digest}")]
-    NotRegistered { digest: String },
+    NotRegistered {
+        /// Digest with no stored review.
+        digest: String,
+    },
     /// A filesystem or serialization failure.
     #[error("review storage failed: {0}")]
     Storage(#[from] std::io::Error),
@@ -154,6 +175,12 @@ pub enum ReviewError {
 }
 
 /// Compute the `sha256:`-prefixed digest of a document.
+///
+/// ```
+/// let digest = roetter::review::document_digest(b"contract");
+/// assert!(digest.starts_with("sha256:"));
+/// assert_eq!(digest.len(), "sha256:".len() + 64);
+/// ```
 pub fn document_digest(document: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(document);
@@ -224,6 +251,14 @@ fn load_record(project: &Path, digest: &str) -> Result<Option<StoredReview>, Rev
 
 /// Register a review for a document, verifying the digest and storing a
 /// bounded, redacted report under the governed path.
+///
+/// # Errors
+///
+/// Returns [`ReviewError::DigestMismatch`] when
+/// `bundle.document_digest` does not match `bundle.document`,
+/// [`ReviewError::ReportTooLarge`] when the report exceeds 128 KiB, and
+/// [`ReviewError::Storage`] or [`ReviewError::Serialization`] on
+/// persistence failure.
 pub fn register_review(project: &Path, bundle: ReviewBundle) -> Result<(), ReviewError> {
     let found = document_digest(&bundle.document);
     if found != bundle.document_digest {
@@ -260,6 +295,12 @@ pub fn register_review(project: &Path, bundle: ReviewBundle) -> Result<(), Revie
 
 /// Load the stored (redacted) review record for a digest, exposing the report,
 /// the optional agent, and the current lifecycle status.
+///
+/// # Errors
+///
+/// Returns [`ReviewError::NotRegistered`] when no review is stored for
+/// `digest`, and [`ReviewError::Storage`] or
+/// [`ReviewError::Serialization`] on read or parse failure.
 pub fn load_review(project: &Path, digest: String) -> Result<Review, ReviewError> {
     let record = load_record(project, &digest)?.ok_or(ReviewError::NotRegistered {
         digest: digest.clone(),
@@ -273,6 +314,13 @@ pub fn load_review(project: &Path, digest: String) -> Result<Review, ReviewError
 }
 
 /// Explicitly acknowledge a review with a non-empty identity.
+///
+/// # Errors
+///
+/// Returns [`ReviewError::EmptyIdentity`] for a blank `identity`,
+/// [`ReviewError::NotRegistered`] when no review is stored for `digest`,
+/// and [`ReviewError::Storage`] or [`ReviewError::Serialization`] on
+/// persistence failure.
 pub fn acknowledge_review(
     project: &Path,
     digest: String,
@@ -294,6 +342,11 @@ pub fn acknowledge_review(
 /// Record a deliberate per-bundle exception for a digest. The exception is
 /// bound to the exact digest and overrides the review requirement for that
 /// bundle alone; it does not require a prior registration.
+///
+/// # Errors
+///
+/// Returns [`ReviewError::Storage`] or [`ReviewError::Serialization`] on
+/// persistence failure.
 pub fn add_review_exception(
     project: &Path,
     digest: String,
