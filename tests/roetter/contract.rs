@@ -33,8 +33,10 @@ fn test_roetter_xdg_cache_root_resolution() {
 /// isolated child, and fail if the child does not pass. The parent's own
 /// environment is never modified.
 fn run_parent() {
-    let sandbox = tempfile::tempdir().expect("temporary sandbox");
-    let sandbox = sandbox.path();
+    // Keep the `TempDir` guard alive for the whole function: shadowing it
+    // with `.path()` would drop it immediately and delete the sandbox.
+    let sandbox_guard = tempfile::tempdir().expect("temporary sandbox");
+    let sandbox = sandbox_guard.path().to_path_buf();
 
     // Distinct absolute temporary roots for every variable the selectors read.
     let xdg_cache = absolute(sandbox.join("xdg-cache"));
@@ -71,9 +73,10 @@ fn run_parent() {
 
     assert!(
         child.status.success(),
-        "child fixture process failed with status {:?}:\n{}",
+        "child fixture process failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
         child.status,
-        String::from_utf8_lossy(&child.stdout)
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
     );
 }
 
