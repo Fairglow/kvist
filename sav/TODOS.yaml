@@ -1,12 +1,12 @@
 schema_version: 1
 component:
   requirements_revision: "sha256:7c52ab5835cce152561a8bf94e9e0808477969142578bf92f5835c40fd228afc"
-  contract_revision: "sha256:bace733c272f98d210191fb592dfb924703f12392827b123b214d50a7e718123"
-  design_revision: "sha256:201f81435bb03b34595fd36a0627f5ae25e5f212e4b199976efbc59c3a7bd3c2"
+  contract_revision: "sha256:cc1d4ae00e201b44365faee5e5b824e30830d44999bc9ae05ee08c5122a33e76"
+  design_revision: "sha256:f8d40d793672edde9fc107ea87b7e7aa8d6c3c7665e89fe6cf371cb3a5068998"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-12T14:50:56Z"
+    checked_at: "2026-12-24T11:43:25Z"
     stale_since: null
     causes: []
 tasks:
@@ -2421,23 +2421,22 @@ tasks:
     recovery_state: null
   - id: "sa-11-compliance-review"
     item: "sa-11"
-    title: "Review external-agent compliance"
-    description: "Derive external-agent launch, containment, event, and artifact behavior without intended component documents, then compare it with the opaque-backend contract and declared assurance tiers."
-    context: "Compare classification, capability refusal, cancellation, and launch evidence using a clean-slate implementation record and attributed verification."
-    purpose: "Provide independent evidence for each supported external-agent adapter and execution tier."
-    expected_outcome: "The review approves or rejects each agent/backend combination and records every non-equivalent capability or containment guarantee."
+    title: "Compliance review: external-agent enforcement"
+    description: "Re-run the sa-11 compliance review against the probe-confirmed enforcement model: ExternalAgentLaunch and ExternalAgentProfile::admit accept only a verified backend capability probe; the Sandboxed tier requires complete mediation; every tier requires probe-confirmed credential and network exclusion; missing or incomplete probes fail closed; launch evidence records the probe. DESIGN.md internal structure lists src/runtime and the other runtime, ACP, observation, and trajectory modules."
+    context: "Human decision: enforcement (probe-confirmed), not flag validation. The compliance review must verify the new model against contract_sa_11 and record every non-equivalent capability or containment guarantee."
+    purpose: "Establish that external-agent assurance tiers rest on verified enforcement, not host attestation."
+    expected_outcome: "The review approves or rejects each agent/backend combination on probe-confirmed enforcement evidence and records every non-equivalent capability or containment guarantee."
     kind: compliance-review
-    status: awaiting-decision
+    status: pending
     depends_on:
       - "sa-11-security-audit"
     requirements:
-      - "DESIGN.md#Internal-structure"
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-08-30T07:05:12Z"
-      updated_at: "2026-12-24T03:29:31Z"
+      updated_at: "2026-12-24T11:43:25Z"
       completed_at: null
-    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/sav/.kvist/attention/sa-11-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./sav/.kvist/continuous-reviews."
+    blocked_reason: null
     recovery_state: null
     disposition: reset
   - id: "sa-13-implement-code"
