@@ -179,12 +179,21 @@ pub(super) fn classify(
             )
         })
     });
-    let diagnostic_intent = result.stdout.lines().chain(result.stderr.lines()).any(|line| {
-        line.trim_start().starts_with("--> ")
-            && ["requirements.md", "contract.md", "design.md", "root_contract.md"]
+    let diagnostic_intent = result
+        .stdout
+        .lines()
+        .chain(result.stderr.lines())
+        .any(|line| {
+            line.trim_start().starts_with("--> ")
+                && [
+                    "requirements.md",
+                    "contract.md",
+                    "design.md",
+                    "root_contract.md",
+                ]
                 .iter()
                 .any(|name| line.to_ascii_lowercase().contains(name))
-    });
+        });
     if located_intent || diagnostic_intent {
         return FailureClass::Intent;
     }

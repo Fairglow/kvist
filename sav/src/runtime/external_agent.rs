@@ -726,9 +726,7 @@ impl ExternalAgentLaunch {
                 self.tier
             ));
         }
-        if self.tier.requires_network_exclusion()
-            && !capabilities.enforces_network_exclusion()
-        {
+        if self.tier.requires_network_exclusion() && !capabilities.enforces_network_exclusion() {
             return Err(format!(
                 "the selected tier {:?} requires network exclusion, \
                  but the verified backend capabilities do not confirm it",
@@ -910,7 +908,6 @@ mod tests {
             Some("diff --git a/note.txt b/note.txt")
         );
     }
-
 
     /// A capability set confirming credential and network exclusion
     /// but not whole-process mediation.

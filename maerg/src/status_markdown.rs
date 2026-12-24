@@ -422,12 +422,13 @@ fn render_details(
         // Render only the first few entries so a long tail of
         // small helper modules does not drown the report.
         if !only_impls {
-            let component_dir = inspection
-                .project_dir
-                .join(crate::project_state::component_relative_dir(
-                    inspection,
-                    &component.path,
-                ));
+            let component_dir =
+                inspection
+                    .project_dir
+                    .join(crate::project_state::component_relative_dir(
+                        inspection,
+                        &component.path,
+                    ));
             if let Some(missing) = design_structure_drift(&component_dir) {
                 let shown = if missing.len() > 5 {
                     format!(

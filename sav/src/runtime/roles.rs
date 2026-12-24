@@ -180,13 +180,15 @@ mod tests {
         assert_eq!(execution.response_reserve, 1024);
 
         assert!(resolve_role_execution(Role::Developer, &native("dev"), None, 1024).is_err());
-        assert!(resolve_role_execution(
-            Role::Developer,
-            &native("dev"),
-            Some(ReasoningEffort::Medium),
-            0
-        )
-        .is_err());
+        assert!(
+            resolve_role_execution(
+                Role::Developer,
+                &native("dev"),
+                Some(ReasoningEffort::Medium),
+                0
+            )
+            .is_err()
+        );
     }
 
     #[test]

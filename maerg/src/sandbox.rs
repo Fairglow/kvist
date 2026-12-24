@@ -3849,11 +3849,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     // `unobserved` so the caller can run a stage that
                     // can observe them), and only a stage that actually
                     // ran a named case and failed it is red.
-                    let expected: &[String] = if check_named_cases {
-                        named_cases
-                    } else {
-                        &[]
-                    };
+                    let expected: &[String] = if check_named_cases { named_cases } else { &[] };
                     // The record callback derives the stage verdict
                     // from the raw result: an exit-0 stage is green
                     // even when it could not observe every named

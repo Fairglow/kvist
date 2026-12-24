@@ -10632,9 +10632,7 @@ fn verify_task_controlled(
             &task.regression_tests,
             check_retry,
             |command, output, check_named_cases, expected| {
-                let expected = command
-                    .starts_with("cargo test ")
-                    .then_some(expected);
+                let expected = command.starts_with("cargo test ").then_some(expected);
                 let mut verification = finalize_verification(
                     journal_context,
                     &task.id,
@@ -10915,8 +10913,8 @@ fn finalize_verification(
     // callers can defer the evidence to a stage that can run them
     // instead of treating a green stage as a verification failure.
     let named_unobserved: Vec<String> = match expected {
-        Some(names) if observed && exit_code == Some(0) => {
-            std::str::from_utf8(&output.stdout).map_or_else(
+        Some(names) if observed && exit_code == Some(0) => std::str::from_utf8(&output.stdout)
+            .map_or_else(
                 |_| Vec::new(),
                 |stdout| {
                     let observed_cases = regression::observed_cases(stdout, names);
@@ -10926,8 +10924,7 @@ fn finalize_verification(
                         .cloned()
                         .collect()
                 },
-            )
-        }
+            ),
         _ => Vec::new(),
     };
     let success = observed

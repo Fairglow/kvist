@@ -579,7 +579,9 @@ impl Registry {
 
     /// The role bindings in this registry, in name order.
     pub fn role_bindings(&self) -> impl Iterator<Item = (&str, &RoleBinding)> {
-        self.roles.iter().map(|(name, binding)| (name.as_str(), binding))
+        self.roles
+            .iter()
+            .map(|(name, binding)| (name.as_str(), binding))
     }
 }
 

@@ -953,9 +953,7 @@ impl<'a> ReviewSession<'a> {
                     if fresh_context {
                         request.messages.truncate(1);
                     }
-                    if let Some(sav::ModelMessage::System(prompt)) =
-                        request.messages.first_mut()
-                    {
+                    if let Some(sav::ModelMessage::System(prompt)) = request.messages.first_mut() {
                         prompt.push_str(
                             "\nThe previous generation repeated and was discarded. Use a short \
                              evidence-first analysis: state each distinct observation once, then \
