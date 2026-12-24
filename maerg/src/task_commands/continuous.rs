@@ -907,7 +907,9 @@ fn run_locked(
                     holds.values().cloned().collect::<Vec<_>>().join("\n")
                 )
             };
-            let waiting = current.clone().into_iter()
+            let waiting = current
+                .clone()
+                .into_iter()
                 .filter(|task| admits(task) && task.status != TaskStatus::Completed)
                 .map(|task| {
                     let separator = if task.item.is_some() { " — " } else { ": " };
