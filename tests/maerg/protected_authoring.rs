@@ -486,11 +486,17 @@ fn contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch() {
             if let Some(blocker) = blocker {
                 assert!(toolchain.to_string().contains(blocker), "{toolchain}");
             }
+            // Inspection (and the provisioning it follows) is read-only:
+            // it must not start a task or modify the queue, drift or not.
+            assert_not_started();
         }
     };
     let refresh = || {
         let output = kvist(&["toolchain", "."]);
         assert!(output.status.success(), "kvist toolchain .: {output:?}");
+        // Explicit provisioning refreshes readiness only; it never starts
+        // a task or modifies the queue.
+        assert_not_started();
     };
     let (stop, provider) = observe_model(listener, true);
 
