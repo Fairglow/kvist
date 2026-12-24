@@ -38,8 +38,8 @@ fn inspect(context: &TaskContext) -> Result<()> {
         MAX_GIT_OUTPUT,
     )?;
     let mut changes = Changes::default();
-    changes.add_git_paths(&staged, "staged")?;
-    changes.add_git_paths(&untracked, "untracked")?;
+    changes.add_git_paths_filtered(&staged, "staged")?;
+    changes.add_git_paths_filtered(&untracked, "untracked")?;
     changes.require_empty()?;
 
     let entries = tree::entries(context, &anchor.0)?;
@@ -79,6 +79,16 @@ fn component_queue(path: &str, entries: &tree::Tree) -> bool {
             })
 }
 
+/// Whether a repository-relative path is Kvist's own runtime
+/// state rather than publishing content: anything under a
+/// `.kvist/` directory at any depth (the project-level
+/// `.kvist/` and each component's own `.kvist/`).
+fn is_kvist_runtime_state(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .any(|part| part.as_os_str() == ".kvist")
+}
+
 #[derive(Default)]
 struct Changes {
     listing: String,
@@ -98,7 +108,7 @@ impl Changes {
         self.count += 1;
     }
 
-    fn add_git_paths(&mut self, bytes: &[u8], state: &str) -> Result<()> {
+    fn add_git_paths_filtered(&mut self, bytes: &[u8], state: &str) -> Result<()> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -107,6 +117,15 @@ impl Changes {
             .and_then(|paths| paths.strip_suffix('\0'))
             .ok_or_else(|| fail("Git returned a non-UTF-8 or incomplete path list"))?;
         for path in paths.split('\0') {
+            // Kvist's own runtime state under `.kvist/` (attempt
+            // journals, the durable verification cache, logs,
+            // ledgers) is written by every task run and is never
+            // part of the publishing checkout. Counting it as dirt
+            // makes detached dispatch fail after the first
+            // verification of any task.
+            if is_kvist_runtime_state(path) {
+                continue;
+            }
             self.add(path, state);
         }
         Ok(())
