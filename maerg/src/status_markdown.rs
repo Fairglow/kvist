@@ -170,7 +170,7 @@ fn design_structure_drift(component_dir: &Path) -> Option<Vec<String>> {
             && name != "main.rs"
             && name != "lib.rs";
         let is_dir = entry.path().is_dir();
-        if (is_module || is_dir) && !design_mentions_module(&section, &name) {
+        if (is_module || is_dir) && !design_mentions_module(section, &name) {
             missing.push(format!("src/{name}"));
         }
     }
