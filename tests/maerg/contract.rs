@@ -4,6 +4,8 @@
 mod detached_task_shelves;
 #[cfg(target_os = "linux")]
 mod protected_authoring;
+#[cfg(target_os = "linux")]
+mod task_run_quality;
 
 #[cfg(target_os = "linux")]
 fn install_fixture_rust_tools(installation: &std::path::Path) -> std::path::PathBuf {
