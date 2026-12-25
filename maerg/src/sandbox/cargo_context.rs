@@ -83,6 +83,22 @@ fn manifest(config: &SandboxConfig, root: &Path) -> Result<toml::Value> {
     })
 }
 
+/// The Cargo package name declared by `component`'s own manifest.
+/// Returns `None` for a virtual manifest (a workspace root with no
+/// `package` table) or a manifest that does not declare a name.
+/// Package-scoped quality fixes use this to pin `clippy --fix` to
+/// the owning component instead of the whole projected workspace.
+pub(super) fn package_name(config: &SandboxConfig, component: &Path) -> Result<Option<String>> {
+    let Ok(package) = manifest(config, component) else {
+        return Ok(None);
+    };
+    Ok(package
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned))
+}
+
 pub(super) fn has_local_dependencies(
     config: &SandboxConfig,
     project: &Path,

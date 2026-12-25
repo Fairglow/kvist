@@ -23,7 +23,14 @@ pub(super) enum OfflineCommand {
     /// Unit-only clippy (`--lib --bins --workspace`), for non-contract
     /// task verification whose test gate is likewise unit-only.
     LintUnit,
-    LintFix,
+    /// Package-scoped `clippy --fix` for one owning component's
+    /// package. The argv is built from the approved prefix plus
+    /// exactly one `--package <name>` pair, so the fixer can never
+    /// resolve a sibling component's `[[test]]` targets in the
+    /// projected workspace.
+    LintFix {
+        package: String,
+    },
     Build,
     Test,
     /// Unit tests only: the `#[cfg(test)]` modules inside `src/` of
@@ -111,10 +118,15 @@ impl OfflineCommand {
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),
-            Self::LintFix => galla::protocol::CARGO_CLIPPY_FIX_ARGS
-                .iter()
-                .map(|arg| (*arg).to_owned())
-                .collect(),
+            Self::LintFix { package } => {
+                let mut arguments: Vec<String> = galla::protocol::CARGO_CLIPPY_FIX_PREFIX
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect();
+                arguments.push("--package".to_owned());
+                arguments.push(package.clone());
+                arguments
+            }
             Self::Build => ["build", "--offline", "--locked"]
                 .into_iter()
                 .map(str::to_owned)

@@ -117,13 +117,21 @@ pub const CARGO_CLIPPY_UNIT_ARGS: [&str; 9] = [
 ];
 /// Cargo quality commands permitted to edit only a private candidate.
 pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
-/// Use the full workspace for suggestions and keep all Cargo resolution locked.
-pub const CARGO_CLIPPY_FIX_ARGS: [&str; 8] = [
+/// Package-scoped clippy fixer prefix. The caller appends exactly one
+/// `--package <name>` pair naming the owning component's package.
+/// Pinning the fixer to one package is deliberate: the projected
+/// workspace contains every member's `[[test]]` targets, so an
+/// unscoped `--workspace --all-targets` fix fails target resolution
+/// on a sibling component's suite (for example `tests/<member>/`)
+/// before it can fix the component that owns the failure. A single
+/// named package can only resolve its own targets, and dependency
+/// crates are still checked as dependencies, so suggestions stay
+/// complete for the files the fixer is allowed to edit.
+pub const CARGO_CLIPPY_FIX_PREFIX: [&str; 7] = [
     "clippy",
     "--fix",
     "--offline",
     "--locked",
-    "--workspace",
     "--all-targets",
     "--all-features",
     "--allow-no-vcs",

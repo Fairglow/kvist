@@ -1084,6 +1084,38 @@ fn is_integration_only_test<'a>(args: impl Iterator<Item = &'a str>) -> bool {
     pairs > 0
 }
 
+/// A package-scoped `clippy --fix`: the approved prefix followed by
+/// exactly one `--package <name>` pair. The name is validated with
+/// the same shape rules as integration `--test` names, so a crafted
+/// argv cannot smuggle extra flags or paths past the approval bound.
+/// Exactly one package is required: zero would fix the workspace
+/// default member (the wrong component), and more than one would
+/// reintroduce sibling-suite target resolution failures.
+fn is_package_scoped_clippy_fix<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    let mut args = args.peekable();
+    if !args
+        .by_ref()
+        .take(crate::protocol::CARGO_CLIPPY_FIX_PREFIX.len())
+        .eq(crate::protocol::CARGO_CLIPPY_FIX_PREFIX)
+    {
+        return false;
+    }
+    if args.next() != Some("--package") {
+        return false;
+    }
+    let Some(name) = args.next() else {
+        return false;
+    };
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains(['/', '\\', '\0'])
+        || matches!(name, "." | "..")
+    {
+        return false;
+    }
+    args.next().is_none()
+}
+
 fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolError> {
     let native = request
         .cache
@@ -1107,7 +1139,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
                 || is_integration_only_test(args.clone())));
     let fix = native
         && (args.clone().eq(crate::protocol::CARGO_FMT_FIX_ARGS)
-            || args.clone().eq(crate::protocol::CARGO_CLIPPY_FIX_ARGS));
+            || is_package_scoped_clippy_fix(args.clone()));
     let quality = native
         && (args.clone().eq(["fmt", "--check"])
             || args.clone().eq([

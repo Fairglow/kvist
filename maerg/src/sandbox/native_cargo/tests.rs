@@ -190,6 +190,27 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
         ]
     );
     assert_eq!(OfflineCommand::FormatFix.arguments(), vec!["fmt"]);
+    // The clippy fixer pins exactly one package and never selects
+    // the workspace, so a sibling component's `[[test]]` targets
+    // cannot fail target resolution before the owning package is
+    // fixed (the 2026-12-24 overnight failure mode).
+    assert_eq!(
+        OfflineCommand::LintFix {
+            package: "kvist-skott".to_owned()
+        }
+        .arguments(),
+        vec![
+            "clippy",
+            "--fix",
+            "--offline",
+            "--locked",
+            "--all-targets",
+            "--all-features",
+            "--allow-no-vcs",
+            "--package",
+            "kvist-skott"
+        ]
+    );
     assert_eq!(
         OfflineCommand::Lint.arguments(),
         vec![
@@ -330,11 +351,34 @@ fn native_repair_requires_writes_to_match_private_scratch() {
     let mut writable = projection.clone();
     writable.grants[source_grant].access = "read-write";
     writable.grants[source_grant].purpose = "authoring";
-    assert!(check(&writable, OfflineCommand::LintFix).is_err());
+    let lint_fix = OfflineCommand::LintFix {
+        package: "kvist-maerg".to_owned(),
+    };
+    assert!(check(&writable, lint_fix.clone()).is_err());
     writable.grants[source_grant].source = candidate.to_str().unwrap().into();
-    for command in [OfflineCommand::FormatFix, OfflineCommand::LintFix] {
+    for command in [OfflineCommand::FormatFix, lint_fix] {
         assert!(check(&writable, command).is_ok());
     }
+    // A package name that could smuggle flags or paths is rejected
+    // by the runner-side approval bound.
+    assert!(
+        check(
+            &writable,
+            OfflineCommand::LintFix {
+                package: "--workspace".to_owned(),
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        check(
+            &writable,
+            OfflineCommand::LintFix {
+                package: "../skott".to_owned(),
+            }
+        )
+        .is_err()
+    );
     assert!(check(&writable, OfflineCommand::Lint).is_err());
     assert!(check(&writable, OfflineCommand::Test).is_err());
     projection.grants[source_grant].source = candidate.to_str().unwrap().into();

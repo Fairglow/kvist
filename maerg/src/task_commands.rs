@@ -6439,6 +6439,26 @@ fn execute_task_under_lock(
                     suite.is_some(),
                     baseline_cache,
                     |command, baseline| {
+                        // Seed the verification loop's known-failure
+                        // set from every preflight stage (build and
+                        // lint), not only from the test baseline:
+                        // otherwise a pre-existing lint failure in the
+                        // owning component is re-diagnosed after
+                        // authoring as this attempt's fault.
+                        preflight_failures.push(VerificationResult {
+                            success: false,
+                            command: command.to_owned(),
+                            exit_code: baseline.output.status.code(),
+                            timed_out: baseline.timed_out,
+                            output_limit_exceeded: baseline.output_limit_exceeded,
+                            cancelled: baseline.cancelled,
+                            process_limit_exceeded: baseline.process_limit_exceeded(),
+                            nested_sandbox: false,
+                            tests_failed: false,
+                            named_unobserved: Vec::new(),
+                            stdout: String::from_utf8_lossy(&baseline.output.stdout).into_owned(),
+                            stderr: String::from_utf8_lossy(&baseline.output.stderr).into_owned(),
+                        });
                         let stderr = String::from_utf8_lossy(&baseline.output.stderr);
                         let sites = repair::FailureSites::observe(
                             source,
@@ -7078,7 +7098,14 @@ fn execute_task_under_lock(
                             &write_scope,
                             &known_failures,
                         );
-                        known_failures.record(&source, &verify_res);
+                        // Deliberately not recorded: `known_failures`
+                        // is seeded only from preflight baselines.
+                        // Recording a failure observed during this
+                        // attempt would make a persistent introduced
+                        // failure look `pre-existing` on the next
+                        // verification iteration and stop repair
+                        // rounds being spent on the attempt's own
+                        // fault.
                         Some(class)
                     };
                     if let Some(class) = failure_class

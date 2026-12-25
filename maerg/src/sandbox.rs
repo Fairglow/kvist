@@ -2831,7 +2831,11 @@ pub fn run_offline_cargo_verification(
 
 #[derive(Default)]
 pub(crate) struct RustBaselineCache {
-    observed: Option<(BaselineInputs, ExecutionResult)>,
+    /// Last observed build/lint baseline, keyed by the exact command
+    /// string. The verification baseline runs both a build and a
+    /// lint stage; a single slot would let the second stage mistake
+    /// the first stage's cached result for its own.
+    observed: std::collections::BTreeMap<String, (BaselineInputs, ExecutionResult)>,
     test: Option<(BaselineInputs, Option<String>)>,
     /// Durable, per-component verification records shared across runs.
     /// A record is only trusted when every tracked input still matches
@@ -3649,106 +3653,136 @@ fn check_rust_verification_baseline_inner(
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
-            let stage = native_cargo::OfflineCommand::Build;
-            let command = "cargo build --offline --locked";
-            let failure_code = 101;
-            if let Some((previous, result)) = &cache.observed
-                && inputs.as_ref() == Some(previous)
-            {
-                if result.output.status.code() == Some(failure_code) {
-                    inspect(command, result)?;
+            // The baseline must cover every gate the attempt will
+            // face, not only the build: a pre-existing lint failure
+            // in the owning component's own targets must be seeded
+            // as known before inference, or the first verification
+            // after authoring misattributes it to the attempt.
+            // Contract writers are gated on `--all-targets`; other
+            // Rust tasks are gated on the unit-only lint, matching
+            // `OfflineCommand::pre_test_checks`.
+            let stages = [
+                (
+                    native_cargo::OfflineCommand::Build,
+                    "cargo build --offline --locked",
+                ),
+                (
+                    if contract_writer {
+                        native_cargo::OfflineCommand::Lint
+                    } else {
+                        native_cargo::OfflineCommand::LintUnit
+                    },
+                    if contract_writer {
+                        "cargo clippy --offline --locked --all-targets -- -D warnings"
+                    } else {
+                        "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings"
+                    },
+                ),
+            ];
+            for (stage, command) in stages {
+                let failure_code = 101;
+                if let Some((previous, result)) = cache.observed.get(command)
+                    && inputs.as_ref() == Some(previous)
+                {
+                    if result.output.status.code() == Some(failure_code) {
+                        inspect(command, result)?;
+                    }
+                    continue;
                 }
-                return Ok(());
-            }
-            // A previous run verified this exact component under these
-            // exact tracked inputs; re-running the build would prove
-            // nothing new. Any change to a tracked input invalidates the
-            // record and falls through to a fresh build.
-            if let Some(inputs) = &inputs
-                && cache
-                    .durable
-                    .lookup(project_root, source.component_dir, inputs, command)
-                    .is_some()
-            {
-                tracing::debug!(
-                    component = %source.component_dir.display(),
-                    command,
-                    "reusing durable component verification"
-                );
-                return Ok(());
-            }
-            if timeout.is_zero() {
-                return Err(KvistError::SandboxUnavailable {
-                    runner: config.runner.clone(),
-                    reason: format!(
-                        "Rust verification preflight exhausted its deadline before `{command}`"
-                    ),
-                });
-            }
-            crate::run_reporting::pre_verification_start(command);
-            let result = execute_offline_cargo_request(
-                config,
-                request,
-                ExecutionOptions {
-                    timeout: Some(timeout),
-                    output_limit: Some(output_limit),
-                    live_stdout: crate::live_verification::verbatim_sink(),
-                },
-                stage,
-                projection,
-                CargoParallelism::Normal,
-                Some(&cancellation),
-            );
-            let result = match result {
-                Ok(result) => result,
-                Err(error) => {
-                    crate::run_reporting::pre_verification_end(command, false);
-                    return Err(error);
-                }
-            };
-            crate::run_reporting::pre_verification_end(command, result.output.status.success());
-            if result.cancelled {
-                return Err(KvistError::Sav(sav::Error::Cancelled));
-            }
-            let exit = result.output.status.code();
-            if let Some(reason) = cargo_storage_exhaustion(&result) {
-                if exit == Some(failure_code) {
-                    tracing::warn!(command, %reason, "Rust baseline could not obtain a compiler verdict");
-                }
-                return Err(storage_blocker(config, request.scratch_host_dir, reason));
-            }
-            let unavailable = if result.timed_out {
-                Some("stage timed out")
-            } else if result.output_limit_exceeded {
-                Some("stage exceeded the output limit")
-            } else if result.process_limit_exceeded() {
-                Some("stage exceeded the sandbox process/thread limit")
-            } else if exit != Some(0) && exit != Some(failure_code) {
-                Some("no compiler verdict was obtained")
-            } else {
-                None
-            };
-            if let Some(reason) = unavailable {
-                return Err(KvistError::SandboxUnavailable {
-                    runner: config.runner.clone(),
-                    reason: format!(
-                        "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
-                         no inference ran. Repair the approved verification lane and retry."
-                    ),
-                });
-            }
-            if let Some(inputs) = &inputs
-                && inputs.is_current()
-            {
-                cache.observed = Some((inputs.clone(), result.clone()));
-                if exit == Some(0) {
-                    cache
+                // A previous run verified this exact component under
+                // these exact tracked inputs; re-running would prove
+                // nothing new. Any change to a tracked input
+                // invalidates the record and falls through to a
+                // fresh run. The durable store is keyed by command,
+                // so each stage is cached independently.
+                if let Some(inputs) = &inputs
+                    && cache
                         .durable
-                        .store(project_root, source.component_dir, inputs, command);
+                        .lookup(project_root, source.component_dir, inputs, command)
+                        .is_some()
+                {
+                    tracing::debug!(
+                        component = %source.component_dir.display(),
+                        command,
+                        "reusing durable component verification"
+                    );
+                    continue;
                 }
-            }
-            if exit == Some(failure_code) {
-                inspect(command, &result)?;
+                if timeout.is_zero() {
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: config.runner.clone(),
+                        reason: format!(
+                            "Rust verification preflight exhausted its deadline before `{command}`"
+                        ),
+                    });
+                }
+                crate::run_reporting::pre_verification_start(command);
+                let result = execute_offline_cargo_request(
+                    config,
+                    request,
+                    ExecutionOptions {
+                        timeout: Some(timeout),
+                        output_limit: Some(output_limit),
+                        live_stdout: crate::live_verification::verbatim_sink(),
+                    },
+                    stage,
+                    projection,
+                    CargoParallelism::Normal,
+                    Some(&cancellation),
+                );
+                let result = match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        crate::run_reporting::pre_verification_end(command, false);
+                        return Err(error);
+                    }
+                };
+                crate::run_reporting::pre_verification_end(command, result.output.status.success());
+                if result.cancelled {
+                    return Err(KvistError::Sav(sav::Error::Cancelled));
+                }
+                let exit = result.output.status.code();
+                if let Some(reason) = cargo_storage_exhaustion(&result) {
+                    if exit == Some(failure_code) {
+                        tracing::warn!(command, %reason, "Rust baseline could not obtain a compiler verdict");
+                    }
+                    return Err(storage_blocker(config, request.scratch_host_dir, reason));
+                }
+                let unavailable = if result.timed_out {
+                    Some("stage timed out")
+                } else if result.output_limit_exceeded {
+                    Some("stage exceeded the output limit")
+                } else if result.process_limit_exceeded() {
+                    Some("stage exceeded the sandbox process/thread limit")
+                } else if exit != Some(0) && exit != Some(failure_code) {
+                    Some("no compiler verdict was obtained")
+                } else {
+                    None
+                };
+                if let Some(reason) = unavailable {
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: config.runner.clone(),
+                        reason: format!(
+                            "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
+                             no inference ran. Repair the approved verification lane and retry."
+                        ),
+                    });
+                }
+                if let Some(inputs) = &inputs
+                    && inputs.is_current()
+                {
+                    cache
+                        .observed
+                        .insert(command.to_owned(), (inputs.clone(), result.clone()));
+                    if exit == Some(0) {
+                        cache
+                            .durable
+                            .store(project_root, source.component_dir, inputs, command);
+                    }
+                }
+                if exit == Some(failure_code) {
+                    inspect(command, &result)?;
+                }
             }
             Ok(())
         },

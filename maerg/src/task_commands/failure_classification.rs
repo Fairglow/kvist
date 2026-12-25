@@ -123,12 +123,22 @@ impl FailureSignature {
 /// Shared across a whole drain (one instance per `task run`), so a
 /// failure seen in an earlier component is recognised as pre-existing
 /// in a later one instead of being re-diagnosed from scratch.
+///
+/// Only preflight baselines may seed this set. A verification failure
+/// observed *during* an attempt must never be recorded here: the
+/// verification loop re-checks after every repair round, and a
+/// persistent introduced failure (one the repair round did not fix)
+/// would otherwise match its own earlier observation on the next
+/// iteration and be misreported as `pre-existing`, spending no
+/// further repair rounds on a failure the attempt actually caused.
 #[derive(Default)]
 pub(super) struct KnownFailures {
     signatures: BTreeSet<FailureSignature>,
 }
 
 impl KnownFailures {
+    /// Record a failure observed before any inference ran (a preflight
+    /// baseline). This is the only way signatures enter the set.
     pub(super) fn record(&mut self, source: &TaskSource<'_>, result: &VerificationResult) {
         if !result.success {
             self.signatures
@@ -433,5 +443,55 @@ mod tests {
         assert!(is_integration_path(Path::new("maerg/tests/forma.rs")));
         assert!(is_integration_path(Path::new("tests/maerg/contract.rs")));
         assert!(!is_integration_path(Path::new("maerg/src/lib.rs")));
+    }
+
+    #[test]
+    fn attempt_observed_failures_do_not_become_pre_existing() {
+        // Regression: the 2026-12-24 overnight run classified two
+        // attempt-introduced failures as `pre-existing` and spent no
+        // further repair rounds on them. The verification loop used
+        // to record every failed verification into `KnownFailures`,
+        // so a failure that survived one repair round matched its
+        // own earlier observation on the next iteration. Only
+        // preflight baselines seed the set now; an unseeded failure
+        // stays `Introduced` no matter how often it is re-observed.
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/maerg"),
+        };
+        let failing = result(
+            "cargo clippy --offline --locked --all-targets -- -D warnings",
+            Some(101),
+            "",
+            "error[E0277]: `BTreeSet<u64>` doesn't implement `Display`\n  --> tests/maerg/contract.rs:393:61\n",
+        );
+        let known = KnownFailures::default();
+        for _ in 0..3 {
+            assert_eq!(
+                classify(
+                    &source,
+                    Some("clippy"),
+                    &failing,
+                    &scope("tests/maerg"),
+                    &known
+                ),
+                FailureClass::Introduced,
+                "an attempt-observed failure must stay Introduced"
+            );
+        }
+        // Seeding the same signature as a preflight baseline (before
+        // any inference) still recognises it as pre-existing.
+        let mut seeded = KnownFailures::default();
+        seeded.record(&source, &failing);
+        assert_eq!(
+            classify(
+                &source,
+                Some("clippy"),
+                &failing,
+                &scope("tests/maerg"),
+                &seeded
+            ),
+            FailureClass::PreExisting
+        );
     }
 }

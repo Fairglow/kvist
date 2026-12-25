@@ -40,16 +40,23 @@ impl QualityFix {
         }
     }
 
-    fn cargo(self) -> Option<native_cargo::OfflineCommand> {
+    fn cargo(self, package: Option<&str>) -> Option<native_cargo::OfflineCommand> {
         match self {
             Self::Rustfmt => Some(native_cargo::OfflineCommand::FormatFix),
-            Self::Clippy => Some(native_cargo::OfflineCommand::LintFix),
+            // The clippy fixer is always package-scoped: it fixes the
+            // owning component's package, never the whole projected
+            // workspace. Without a resolved package name there is no
+            // safe clippy fix, so the caller reports the fixer as
+            // unavailable rather than falling back to `--workspace`.
+            Self::Clippy => package.map(|package| native_cargo::OfflineCommand::LintFix {
+                package: package.to_owned(),
+            }),
             Self::Gofmt => None,
         }
     }
 
     pub(crate) fn command(self) -> String {
-        match self.cargo() {
+        match self.cargo(None) {
             Some(command) => format!("cargo {}", command.arguments().join(" ")),
             None => format!("{GOFMT} {}", GOFMT_ARGS.join(" ")),
         }
@@ -96,7 +103,23 @@ pub(crate) fn run(
     cancellation: &sav::CancellationToken,
     workspace: bool,
 ) -> Result<FixAttempt> {
-    if let Some(command) = fix.cargo() {
+    // Resolve the owning package once, before entering the sandbox:
+    // the clippy fixer is pinned to it (see `cargo`), so a missing
+    // name makes the fixer unavailable instead of widening the fix
+    // to every projected member.
+    let package = match fix {
+        QualityFix::Clippy => match cargo_context::package_name(config, source.component_dir)? {
+            Some(package) => Some(package),
+            None => {
+                return Ok(FixAttempt::Unavailable(
+                    "no package name in the component manifest; clippy fix is package-scoped"
+                        .to_owned(),
+                ));
+            }
+        },
+        _ => None,
+    };
+    if let Some(command) = fix.cargo(package.as_deref()) {
         return with_offline_cargo_workspace(
             config,
             project,
