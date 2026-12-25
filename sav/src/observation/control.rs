@@ -74,7 +74,7 @@ impl ControlRequest {
                     .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t')))
         {
             return Err(invalid(
-                "guidance must be nonblank text of at most 16384 bytes without terminal controls",
+                "guidance must be nonblank text of at most 32768 bytes without terminal controls",
             ));
         }
         Ok(())

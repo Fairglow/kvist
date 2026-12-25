@@ -219,7 +219,7 @@ fn encode_bounded(value: &impl Serialize) -> Result<Vec<u8>> {
             if bytes.len() >= MAX_RECORD_BYTES.saturating_sub(self.0.len()) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "live journal record exceeds 65536 bytes",
+                    "live journal record exceeds 131072 bytes",
                 ));
             }
             self.0.extend_from_slice(bytes);
@@ -231,7 +231,7 @@ fn encode_bounded(value: &impl Serialize) -> Result<Vec<u8>> {
     }
     let mut output = BoundedBytes(Vec::with_capacity(4096));
     serde_json::to_writer(&mut output, value)
-        .map_err(|_| invalid("event is not serializable within the 65536-byte record bound"))?;
+        .map_err(|_| invalid("event is not serializable within the 131072-byte record bound"))?;
     Ok(output.0)
 }
 

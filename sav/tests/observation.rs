@@ -155,7 +155,7 @@ fn incomplete_tail_is_pending_but_gaps_and_oversized_lines_fail() {
         .write_all(b"{\"schema_version\":1,\"run_id\":\"r\",\"sequence\":3,\"event\":{\"type\":\"note\"}}\n").expect("gap");
     assert!(reader.poll().is_err());
     let oversized = dir.path().join("oversized");
-    fs::write(&oversized, vec![b'a'; 65_537]).expect("oversized");
+    fs::write(&oversized, vec![b'a'; 131_073]).expect("oversized");
     assert!(
         JournalFollower::open(&oversized)
             .expect("reader")
@@ -201,7 +201,7 @@ fn record_validation_is_atomic_and_eof_is_not_completion() {
     let before = fs::read(&path).expect("before");
     assert!(
         writer
-            .record(&json!({"type":"note","text":"x".repeat(65_536)}))
+            .record(&json!({"type":"note","text":"x".repeat(131_072)}))
             .is_err()
     );
     assert!(writer.record(&json!({"type":"run_end"})).is_err());
@@ -233,7 +233,7 @@ fn oversized_initial_metadata_never_reserves_a_filename_and_serialization_is_bou
     }
     let dir = tempfile::tempdir().expect("directory");
     let path = dir.path().join("run");
-    assert!(RunJournal::create(&path, "r", json!({"text":"x".repeat(65_536)})).is_err());
+    assert!(RunJournal::create(&path, "r", json!({"text":"x".repeat(131_072)})).is_err());
     assert!(
         !path.exists(),
         "invalid input must not consume a no-clobber identity"
@@ -243,7 +243,7 @@ fn oversized_initial_metadata_never_reserves_a_filename_and_serialization_is_bou
     let count = AtomicUsize::new(0);
     assert!(writer.record(&LazySequence(&count)).is_err());
     assert!(
-        count.load(Ordering::Relaxed) < 65_536,
+        count.load(Ordering::Relaxed) < 131_072,
         "stop serializing at the byte bound"
     );
     assert_eq!(fs::read(&path).expect("unchanged"), before);
@@ -302,7 +302,7 @@ fn follower_keeps_original_descriptor_and_limits_batches() {
 }
 
 #[test]
-fn journals_rotate_past_64_mib_without_ending_the_run() {
+fn journals_rotate_past_128_mib_without_ending_the_run() {
     let dir = tempfile::tempdir().expect("directory");
     let logs = dir.path().join("logs");
     let retained = dir.path().join("retained");
@@ -315,13 +315,13 @@ fn journals_rotate_past_64_mib_without_ending_the_run() {
     fs::rename(&logs, &retained).unwrap();
     symlink(&unrelated, &logs).unwrap();
     let event = json!({"type":"text","data":{"text":"x".repeat(60 * 1024)}});
-    for _ in 0..1100 {
+    for _ in 0..2300 {
         writer.record(&event).expect("record beyond old total cap");
     }
 
     writer.finish("completed").expect("terminal");
     for entry in fs::read_dir(&retained).expect("segments") {
-        assert!(entry.expect("entry").metadata().expect("metadata").len() <= 64 * 1024 * 1024);
+        assert!(entry.expect("entry").metadata().expect("metadata").len() <= 128 * 1024 * 1024);
     }
     assert!(retained.join("long.jsonl.part-000001").is_file());
     assert_eq!(
@@ -342,7 +342,7 @@ fn journals_rotate_past_64_mib_without_ending_the_run() {
         }
     }
     follower.end_of_input().expect("complete");
-    assert_eq!(text_records, 1100);
+    assert_eq!(text_records, 2300);
     let mut snapshot = JournalFollower::open(&retained.join("long.jsonl")).unwrap();
     while !snapshot.is_finished() {
         assert!(!snapshot.poll().unwrap().is_empty());
@@ -489,7 +489,7 @@ fn private_controls_are_validated_acknowledged_and_removed() {
     assert!(
         send_control(
             &path,
-            &ControlRequest::guide(4, "x".repeat(16_385)),
+            &ControlRequest::guide(4, "x".repeat(32_769)),
             Duration::from_secs(2)
         )
         .is_err()
@@ -551,13 +551,13 @@ fn journal_rotation_collision_stops_without_partial_append() {
     let next = dir.path().join("run.part-000001");
     fs::write(&next, "reserved").expect("existing segment");
     let event = json!({"type":"note","text":"x".repeat(60_000)});
-    for _ in 0..1200 {
+    for _ in 0..2500 {
         let before = fs::metadata(&path).expect("metadata").len();
         match writer.record(&event) {
-            Ok(()) => assert!(fs::metadata(&path).expect("metadata").len() <= 64 * 1024 * 1024),
+            Ok(()) => assert!(fs::metadata(&path).expect("metadata").len() <= 128 * 1024 * 1024),
             Err(_) => {
                 assert_eq!(fs::metadata(&path).expect("metadata").len(), before);
-                assert!(before > 63 * 1024 * 1024);
+                assert!(before > 127 * 1024 * 1024);
                 assert_eq!(fs::read_to_string(&next).unwrap(), "reserved");
                 assert!(writer.record(&json!({"type":"late"})).is_err());
                 assert!(writer.checkpoint().is_err());

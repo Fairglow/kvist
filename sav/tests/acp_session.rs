@@ -336,7 +336,7 @@ fn acp_session_fails_closed() {
     let mut frames = peer_frames(&fixture());
     frames.pop();
     assert_error(&frames, "truncated frame");
-    assert_error(&"x".repeat(64 * 1024 + 3), "incoming ACP frame");
+    assert_error(&"x".repeat(128 * 1024 + 3), "incoming ACP frame");
 
     frames = peer_frames(&fixture());
     let cancel = CancellationToken::new();
@@ -467,13 +467,13 @@ fn acp_session_bounds_repeated_notifications() {
     let prefix = peer_frames(&frames[..5]);
     let notification = "{\"jsonrpc\":\"2.0\",\"method\":\"_example/optional\"}\n";
     assert_error(
-        &(prefix.clone() + &notification.repeat(4095)),
-        "4096 received",
+        &(prefix.clone() + &notification.repeat(8191)),
+        "8192 received",
     );
     let mut update = frames[5]["receive"].clone();
     update["params"]["update"]["content"]["text"] = json!("a".repeat(60 * 1024));
     let notification = update.to_string() + "\n";
-    let input = prefix + &notification.repeat(70);
+    let input = prefix + &notification.repeat(140);
     let result = run_session(
         Cursor::new(input.as_bytes()),
         Vec::new(),
@@ -481,7 +481,7 @@ fn acp_session_bounds_repeated_notifications() {
         |_| Ok(()),
         || Ok(()),
     );
-    assert!(result.unwrap_err().to_string().contains("4 MiB"));
+    assert!(result.unwrap_err().to_string().contains("8 MiB"));
 }
 
 #[test]
@@ -489,14 +489,14 @@ fn acp_session_frame_limit_excludes_lf_and_crlf_terminators() {
     let rows = fixture();
     let prefix = peer_frames(&rows[..5]);
     let reply = rows[9]["receive"].to_string();
-    let padding = " ".repeat(64 * 1024 - reply.len());
+    let padding = " ".repeat(128 * 1024 - reply.len());
     for terminator in ["\n", "\r\n"] {
         let input = format!("{prefix}{reply}{padding}{terminator}");
         let (result, _, _) = drive(&input, &[PROMPT]);
         assert_eq!(result.unwrap(), AcpStopReason::EndTurn);
         assert_error(
             &format!("{prefix}{reply}{padding} {terminator}"),
-            "incoming ACP frame exceeds 64 KiB",
+            "incoming ACP frame exceeds 128 KiB",
         );
     }
 }

@@ -141,14 +141,14 @@ pub const COMMAND_RENDERING_BOUNDED: &str =
     "Command rendering bounded to 256 entries, 2 MiB total, 1 MiB prompt";
 
 /// **Finding:** Journal records are bounded.
-/// Each journal record is limited to 64 KiB, and segments to 64 MiB.
+/// Each journal record is limited to 128 KiB, and segments to 128 MiB.
 /// Invalid records are rejected before writing.
 ///
 /// Source: `src/observation/journal.rs` — `RunJournal`
 ///
 /// **Assessment:** Correct. This prevents unbounded journal growth from
 /// single oversized records.
-pub const JOURNAL_RECORDS_BOUNDED: &str = "Journal records bounded to 64 KiB, segments to 64 MiB";
+pub const JOURNAL_RECORDS_BOUNDED: &str = "Journal records bounded to 128 KiB, segments to 128 MiB";
 
 /// **Finding:** Control socket messages are bounded.
 /// Socket messages are limited to 20 KiB, with individual I/O waits and
@@ -704,11 +704,11 @@ pub const TRANSPORT_NO_CREDENTIAL_ROUTING: &str = "Direct transport sends no Aut
 
 /// **Finding:** Every untrusted input to the direct transport is bounded.
 /// Response headers are capped at 64 KiB (`MAX_HEADER_BYTES`); each SSE/NDJSON
-/// record at 1 MiB (`MAX_RECORD_BYTES`); the whole response body at the
-/// configured `max_response_bytes` (hard ceiling 16 MiB); the serialized
-/// request at 8 MiB (`MAX_REQUEST_BYTES`); the canonical message text at 8
-/// MiB (`MAX_MESSAGE_BYTES`); the output schema at 256 KiB / 32 levels / 4096
-/// nodes; and the message and tool counts at 1024 and 128 respectively.
+/// record at 2 MiB (`MAX_RECORD_BYTES`); the whole response body at the
+/// configured `max_response_bytes` (hard ceiling 32 MiB); the serialized
+/// request at 16 MiB (`MAX_REQUEST_BYTES`); the canonical message text at 16
+/// MiB (`MAX_MESSAGE_BYTES`); the output schema at 512 KiB / 32 levels / 8192
+/// nodes; and the message and tool counts at 2048 and 128 respectively.
 /// Chunked bodies are bounded both by the declared size and by the running
 /// total before any byte is delivered.
 ///

@@ -307,7 +307,7 @@ fn native_profiles_reject_inapplicable_watchdogs_and_invalid_limits_before_conta
         (["--timeout", "0"], "--timeout"),
         (["--timeout", "86401"], "--timeout"),
         (["--max-response-bytes", "0"], "response limit"),
-        (["--max-response-bytes", "16777217"], "response limit"),
+        (["--max-response-bytes", "33554433"], "response limit"),
     ] {
         let (fixture, listener) = Fixture::native(1);
         listener

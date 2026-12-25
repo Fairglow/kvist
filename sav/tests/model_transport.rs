@@ -208,7 +208,7 @@ fn request_with_output_bound(bound: Option<u32>) -> ModelRequest {
 }
 
 #[test]
-fn reliability_large_context_requests_are_not_limited_by_the_old_two_mib_ceiling() {
+fn reliability_large_context_requests_are_not_limited_by_the_old_four_mib_ceiling() {
     let (endpoint, captured) = serve_once(text_response(LocalModelProvider::LlamaServer, false));
     let transport = DirectModelTransport::new(
         LocalModelProvider::LlamaServer,
@@ -218,7 +218,7 @@ fn reliability_large_context_requests_are_not_limited_by_the_old_two_mib_ceiling
     )
     .unwrap();
     let mut large = request(ToolChoice::None);
-    large.messages = vec![ModelMessage::User("x".repeat(3 * 1024 * 1024))];
+    large.messages = vec![ModelMessage::User("x".repeat(6 * 1024 * 1024))];
     assert!(
         transport
             .complete(&large, &CancellationToken::new())
@@ -229,9 +229,9 @@ fn reliability_large_context_requests_are_not_limited_by_the_old_two_mib_ceiling
             .as_str()
             .unwrap()
             .len()
-            > 2 * 1024 * 1024
+            > 4 * 1024 * 1024
     );
-    large.messages = vec![ModelMessage::User("x".repeat(8 * 1024 * 1024))];
+    large.messages = vec![ModelMessage::User("x".repeat(17 * 1024 * 1024))];
     assert!(matches!(
         transport.complete(&large, &CancellationToken::new()),
         Err(Error::InvalidModelRequest { .. })

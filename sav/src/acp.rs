@@ -24,7 +24,7 @@ const MAX_PLAN_ENTRIES: usize = 64;
 pub struct SessionRequest<'a> {
     /// Absolute working directory in the sandbox, not a host filesystem grant.
     pub cwd: &'a Path,
-    /// One to 64 text prompts. An encoded request must fit one 64 KiB frame.
+    /// One to 64 text prompts. An encoded request must fit one 128 KiB frame.
     pub prompts: &'a [&'a str],
     /// Explicit provider model, checked if the peer reports its active model.
     pub expected_model: Option<&'a str>,
@@ -277,7 +277,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
         let mut frame = serde_json::to_vec(&envelope)
             .map_err(|_| invalid("cannot encode ACP request envelope"))?;
         if frame.len() > acp_wire::MAX_FRAME_BYTES {
-            return Err(invalid("outgoing ACP frame exceeds 64 KiB"));
+            return Err(invalid("outgoing ACP frame exceeds 128 KiB"));
         }
         frame.push(b'\n');
         self.bytes = charged(self.bytes, frame.len())?;
@@ -305,7 +305,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
 
     fn read_frame(&mut self) -> Result<Envelope> {
         if self.frames >= MAX_FRAMES {
-            return Err(invalid("ACP session exceeded 4096 received frames"));
+            return Err(invalid("ACP session exceeded 8192 received frames"));
         }
         let mut frame = Vec::new();
         loop {
@@ -328,7 +328,7 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
                 .position(|byte| *byte == b'\n');
             let size = newline.map_or(available.len(), |index| index + 1);
             if frame.len() + size > acp_wire::MAX_FRAME_BYTES + 2 {
-                return Err(invalid("incoming ACP frame exceeds 64 KiB"));
+                return Err(invalid("incoming ACP frame exceeds 128 KiB"));
             }
             self.bytes = charged(self.bytes, size)?;
             frame.extend_from_slice(&available[..size]);
@@ -339,14 +339,14 @@ impl<R: BufRead, W: Write> Driver<'_, R, W> {
             if frame.len() > acp_wire::MAX_FRAME_BYTES
                 && !(frame.len() == acp_wire::MAX_FRAME_BYTES + 1 && frame.ends_with(b"\r"))
             {
-                return Err(invalid("incoming ACP frame exceeds 64 KiB"));
+                return Err(invalid("incoming ACP frame exceeds 128 KiB"));
             }
         }
         self.check()?;
         self.frames += 1;
         frame.pop();
         acp_wire::decode(&frame).map_err(|error| match error {
-            acp_wire::FrameError::Oversized => invalid("incoming ACP frame exceeds 64 KiB"),
+            acp_wire::FrameError::Oversized => invalid("incoming ACP frame exceeds 128 KiB"),
             acp_wire::FrameError::Malformed => invalid("malformed ACP JSON-RPC frame"),
         })
     }
@@ -836,7 +836,7 @@ fn tool_status(status: wire::ToolCallStatus) -> Result<&'static str> {
 fn charged(previous: usize, bytes: usize) -> Result<usize> {
     let total = previous.saturating_add(bytes);
     if total > MAX_TRAFFIC_BYTES {
-        return Err(invalid("ACP session exceeded 4 MiB of protocol traffic"));
+        return Err(invalid("ACP session exceeded 8 MiB of protocol traffic"));
     }
     Ok(total)
 }
