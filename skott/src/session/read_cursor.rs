@@ -67,6 +67,142 @@ struct Cursor {
     total_bytes: usize,
 }
 
+#[derive(Default)]
+pub(super) struct ReadCursors(BTreeMap<String, Cursor>);
+
+fn invalid(reason: &str) -> Error {
+    Error::ToolRender {
+        tool: "read_file".into(),
+        reason: reason.into(),
+    }
+}
+
+impl ReadCursors {
+    pub(super) fn resolve(&self, intent: &ToolIntent) -> Result<ToolIntent> {
+        if intent.name != "read_file" {
+            return Ok(intent.clone());
+        }
+        let mut resolved = intent.clone();
+        let arguments = resolved
+            .arguments
+            .as_object_mut()
+            .ok_or_else(|| invalid("arguments must be an object"))?;
+        let path = arguments
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| invalid("path must be a string"))?;
+        canonical_path(path)?;
+        if !self.0.contains_key(path) && self.0.len() >= MAX_CURSORS {
+            return Err(invalid(
+                "prompt read cursor bound (4096 distinct paths) exceeded",
+            ));
+        }
+        if !arguments.contains_key("offset")
+            && let Some(cursor) = self.0.get(path)
+        {
+            arguments.insert("offset".into(), json!(cursor.offset));
+        }
+        Ok(resolved)
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        intent: &ToolIntent,
+        outcome: &ToolOutcome,
+    ) -> Result<ProgressEvidence> {
+        if intent.name != "read_file" || outcome.failed() {
+            return Ok(ProgressEvidence::None);
+        }
+        if outcome.stdout.len() > MAX_OUTPUT_BYTES {
+            return Err(invalid("native read result exceeds the output byte bound"));
+        }
+        let page: Page = serde_json::from_slice(&outcome.stdout).map_err(|_| {
+            invalid("invalid native read result; expected complete JSON page metadata")
+        })?;
+        if let Some(digest) = &page.sha256 {
+            validate_digest(digest)?;
+        }
+        validate_digest(&page.page_sha256)?;
+        let full_requested = intent.arguments.get("include_sha256") == Some(&json!(true))
+            || intent.arguments.get("expected_sha256").is_some();
+        let requested_offset = intent
+            .arguments
+            .get("offset")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let requested_limit = intent
+            .arguments
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(4096);
+        let end = page
+            .offset
+            .checked_add(page.content.len())
+            .ok_or_else(|| invalid("native read result offset overflow"))?;
+        let valid_offset = match (page.requested_offset, page.offset_adjustment.as_deref()) {
+            (None, None) => page.offset as u64 == requested_offset,
+            (Some(requested), Some("past_eof")) => {
+                requested as u64 == requested_offset
+                    && requested > page.total_bytes
+                    && page.offset == page.total_bytes
+            }
+            (Some(requested), Some("utf8_boundary")) => {
+                requested as u64 == requested_offset
+                    && page.offset > requested
+                    && page.offset - requested <= 3
+            }
+            _ => false,
+        };
+        if !valid_offset
+            || page.sha256.is_some() != full_requested
+            || page.page_sha256 != page_digest(&page.content)
+            || page.content.len() as u64 > requested_limit
+            || end > page.total_bytes
+            || (end < page.total_bytes && (end == page.offset || page.next_offset != Some(end)))
+            || (end == page.total_bytes && page.next_offset.is_some())
+            || intent
+                .arguments
+                .get("expected_sha256")
+                .is_some_and(|value| value != &json!(page.sha256))
+        {
+            return Err(invalid(
+                "inconsistent native read page boundaries or digest",
+            ));
+        }
+        let path = intent
+            .arguments
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| invalid("read result has no request path"))?;
+        let progress = if self
+            .0
+            .get(path)
+            .is_some_and(|cursor| {
+                cursor.total_bytes != page.total_bytes
+                    || matches!((&cursor.sha256, &page.sha256), (Some(before), Some(after)) if before != after)
+                    || (cursor.page_offset == page.offset && cursor.page_bytes == page.content.len()
+                        && cursor.page_sha256 != page.page_sha256)
+            })
+        {
+            ProgressEvidence::StateChanged
+        } else {
+            ProgressEvidence::None
+        };
+        self.0.insert(
+            path.into(),
+            Cursor {
+                offset: end,
+                sha256: page.sha256,
+                page_offset: page.offset,
+                page_bytes: page.content.len(),
+                page_sha256: page.page_sha256,
+                total_bytes: page.total_bytes,
+            },
+        );
+        Ok(progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,141 +440,5 @@ mod tests {
             reads.observe(&read, &outcome(changed)).unwrap(),
             ProgressEvidence::None
         );
-    }
-}
-
-#[derive(Default)]
-pub(super) struct ReadCursors(BTreeMap<String, Cursor>);
-
-fn invalid(reason: &str) -> Error {
-    Error::ToolRender {
-        tool: "read_file".into(),
-        reason: reason.into(),
-    }
-}
-
-impl ReadCursors {
-    pub(super) fn resolve(&self, intent: &ToolIntent) -> Result<ToolIntent> {
-        if intent.name != "read_file" {
-            return Ok(intent.clone());
-        }
-        let mut resolved = intent.clone();
-        let arguments = resolved
-            .arguments
-            .as_object_mut()
-            .ok_or_else(|| invalid("arguments must be an object"))?;
-        let path = arguments
-            .get("path")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| invalid("path must be a string"))?;
-        canonical_path(path)?;
-        if !self.0.contains_key(path) && self.0.len() >= MAX_CURSORS {
-            return Err(invalid(
-                "prompt read cursor bound (4096 distinct paths) exceeded",
-            ));
-        }
-        if !arguments.contains_key("offset")
-            && let Some(cursor) = self.0.get(path)
-        {
-            arguments.insert("offset".into(), json!(cursor.offset));
-        }
-        Ok(resolved)
-    }
-
-    pub(super) fn observe(
-        &mut self,
-        intent: &ToolIntent,
-        outcome: &ToolOutcome,
-    ) -> Result<ProgressEvidence> {
-        if intent.name != "read_file" || outcome.failed() {
-            return Ok(ProgressEvidence::None);
-        }
-        if outcome.stdout.len() > MAX_OUTPUT_BYTES {
-            return Err(invalid("native read result exceeds the output byte bound"));
-        }
-        let page: Page = serde_json::from_slice(&outcome.stdout).map_err(|_| {
-            invalid("invalid native read result; expected complete JSON page metadata")
-        })?;
-        if let Some(digest) = &page.sha256 {
-            validate_digest(digest)?;
-        }
-        validate_digest(&page.page_sha256)?;
-        let full_requested = intent.arguments.get("include_sha256") == Some(&json!(true))
-            || intent.arguments.get("expected_sha256").is_some();
-        let requested_offset = intent
-            .arguments
-            .get("offset")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let requested_limit = intent
-            .arguments
-            .get("limit")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(4096);
-        let end = page
-            .offset
-            .checked_add(page.content.len())
-            .ok_or_else(|| invalid("native read result offset overflow"))?;
-        let valid_offset = match (page.requested_offset, page.offset_adjustment.as_deref()) {
-            (None, None) => page.offset as u64 == requested_offset,
-            (Some(requested), Some("past_eof")) => {
-                requested as u64 == requested_offset
-                    && requested > page.total_bytes
-                    && page.offset == page.total_bytes
-            }
-            (Some(requested), Some("utf8_boundary")) => {
-                requested as u64 == requested_offset
-                    && page.offset > requested
-                    && page.offset - requested <= 3
-            }
-            _ => false,
-        };
-        if !valid_offset
-            || page.sha256.is_some() != full_requested
-            || page.page_sha256 != page_digest(&page.content)
-            || page.content.len() as u64 > requested_limit
-            || end > page.total_bytes
-            || (end < page.total_bytes && (end == page.offset || page.next_offset != Some(end)))
-            || (end == page.total_bytes && page.next_offset.is_some())
-            || intent
-                .arguments
-                .get("expected_sha256")
-                .is_some_and(|value| value != &json!(page.sha256))
-        {
-            return Err(invalid(
-                "inconsistent native read page boundaries or digest",
-            ));
-        }
-        let path = intent
-            .arguments
-            .get("path")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| invalid("read result has no request path"))?;
-        let progress = if self
-            .0
-            .get(path)
-            .is_some_and(|cursor| {
-                cursor.total_bytes != page.total_bytes
-                    || matches!((&cursor.sha256, &page.sha256), (Some(before), Some(after)) if before != after)
-                    || (cursor.page_offset == page.offset && cursor.page_bytes == page.content.len()
-                        && cursor.page_sha256 != page.page_sha256)
-            })
-        {
-            ProgressEvidence::StateChanged
-        } else {
-            ProgressEvidence::None
-        };
-        self.0.insert(
-            path.into(),
-            Cursor {
-                offset: end,
-                sha256: page.sha256,
-                page_offset: page.offset,
-                page_bytes: page.content.len(),
-                page_sha256: page.page_sha256,
-                total_bytes: page.total_bytes,
-            },
-        );
-        Ok(progress)
     }
 }
