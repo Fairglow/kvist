@@ -964,7 +964,7 @@ fn live_stdin_follow_pin_survives_tab_switches_in_both_states() {
 
 #[test]
 fn live_stdin_limit_is_inclusive_and_overflow_fails_without_losing_the_viewer() {
-    const LIMIT: usize = 16 * 1024 * 1024;
+    const LIMIT: usize = 32 * 1024 * 1024;
     for overflow in [false, true] {
         let mut viewer = Viewer::start_stream(100, 12);
         let mut producer = viewer.input.take().unwrap();
@@ -986,7 +986,7 @@ fn live_stdin_limit_is_inclusive_and_overflow_fails_without_losing_the_viewer() 
         });
         assert!(viewer.screen.line(1).contains("VALID_PREFIX"));
         if overflow {
-            assert!(viewer.screen.line(11).contains("16777216"));
+            assert!(viewer.screen.line(11).contains("33554432"));
         }
         viewer.exit_with_status(b"q", i32::from(overflow));
     }

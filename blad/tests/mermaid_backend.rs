@@ -375,12 +375,12 @@ fn malformed_input_is_explicit_for_every_family() {
 fn node_edge_nesting_and_grapheme_ceiling_rejections_are_resources() {
     let nodes = format!(
         "flowchart TD\n{}",
-        (0..257).map(|i| format!("N{i}\n")).collect::<String>()
+        (0..513).map(|i| format!("N{i}\n")).collect::<String>()
     );
-    let edges = format!("flowchart LR\n{}", "A --> B\n".repeat(513));
+    let edges = format!("flowchart LR\n{}", "A --> B\n".repeat(1025));
     let participants = format!(
         "sequenceDiagram\n{}",
-        (0..257)
+        (0..513)
             .map(|i| format!("participant P{i}\n"))
             .collect::<String>()
     );
@@ -397,7 +397,7 @@ fn node_edge_nesting_and_grapheme_ceiling_rejections_are_resources() {
             .collect::<String>(),
         "end;".repeat(33)
     );
-    let lexical = format!("flowchart TD\n{}", "A-->B;".repeat(2048));
+    let lexical = format!("flowchart TD\n{}", "A-->B;".repeat(4096));
     for source in [
         nodes,
         edges,
@@ -415,7 +415,25 @@ fn node_edge_nesting_and_grapheme_ceiling_rejections_are_resources() {
 #[test]
 fn exact_source_ceiling_and_long_labels_retain_all_authored_words() {
     let base = "flowchart LR\nA[Alpha] --> B[Beta]\n%% ";
-    let exact = format!("{base}{}", " ".repeat(65_536 - base.len()));
+    // Pad with comment lines (each under the per-line ceiling) so the total
+    // reaches exactly the source ceiling without tripping the line bound.
+    let mut exact = base.to_owned();
+    while exact.len() + 1 < 131_072 {
+        // Keep each continuation line under the 65536-byte line ceiling:
+        // the first line already carries "%% ", so its padding is smaller.
+        let line_room = if exact.ends_with("%% ") {
+            65_536 - 3
+        } else {
+            65_536
+        };
+        let take = (131_072 - 1 - exact.len()).min(line_room);
+        if take == 0 {
+            break;
+        }
+        exact.push_str(&" ".repeat(take));
+        exact.push('\n');
+    }
+    exact.push_str(&" ".repeat(131_072 - exact.len()));
     let expected = render(base, false, None).unwrap();
     assert_eq!(render(&exact, false, None).unwrap(), expected);
     assert!(matches!(

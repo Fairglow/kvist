@@ -350,7 +350,7 @@ pub(super) fn search(args: &SearchArgs) -> Result<Value> {
             "scan_limit_reached":state.scan_limit_reached,"next_scan":scan.next,
             "scan_offset":args.scan_offset.unwrap_or(0),"effective_scan_offset":if scope == "file" {Some(scan.effective_offset)} else {None},
             "prefix_scanned_bytes":scan.prefix_bytes,
-            "next_step":if state.scan_limit_reached {Some("Partial search: 8 MiB scan budget reached. Resume next_scan.path with scan_offset=next_scan.offset and offset=0; offset/next_offset paginate collected matches only. A directory continuation covers that file, not later siblings; narrow path or file_pattern to inspect remaining files.")} else {None},
+            "next_step":if state.scan_limit_reached {Some("Partial search: 16 MiB scan budget reached. Resume next_scan.path with scan_offset=next_scan.offset and offset=0; offset/next_offset paginate collected matches only. A directory continuation covers that file, not later siblings; narrow path or file_pattern to inspect remaining files.")} else {None},
             "complete":state.complete() && args.scan_offset.unwrap_or(0) == 0,
             "scope":scope
         })

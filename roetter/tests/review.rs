@@ -86,7 +86,7 @@ fn review_report_is_bounded() {
         document_digest: digest,
         document: doc.to_vec(),
         agent: Some("test-agent".to_string()),
-        report: "x".repeat(100_000),
+        report: "x".repeat(131_073),
     };
     assert!(
         register_review(project.path(), big_bundle).is_err(),

@@ -64,7 +64,7 @@ impl ModelTransport for ScriptedTransport {
         on_event: &mut dyn FnMut(ModelStreamEvent) -> sav::Result<()>,
     ) -> sav::Result<ModelTurn> {
         assert!(
-            request.messages.len() <= 1024,
+            request.messages.len() <= 2048,
             "must compact before transport message limit"
         );
         let turn = {
@@ -138,13 +138,13 @@ fn answer_turn(text: &str) -> ModelTurn {
 }
 
 #[test]
-fn default_run_continues_beyond_500_turns_and_compacts_between_tasks() {
+fn default_run_continues_beyond_1000_turns_and_compacts_between_tasks() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let root = dir.path().canonicalize().unwrap();
     let path = root.join("investigation");
-    let pages: String = (0..540).map(|page| format!("{page:06}\n")).collect();
+    let pages: String = (0..1080).map(|page| format!("{page:06}\n")).collect();
     std::fs::write(&path, pages).unwrap();
-    let mut turns: Vec<_> = (0..540)
+    let mut turns: Vec<_> = (0..1080)
         .map(|_| tool_turn("next step", "read_file", json!({"path":path,"limit":7})))
         .collect();
     turns.push(answer_turn("long task completed"));
@@ -169,8 +169,8 @@ fn default_run_continues_beyond_500_turns_and_compacts_between_tasks() {
         )
         .expect("long run");
     assert!(summary.success(), "{summary:?}");
-    assert_eq!(summary.turns, 541);
-    assert_eq!(summary.tools_executed, 540);
+    assert_eq!(summary.turns, 1081);
+    assert_eq!(summary.tools_executed, 1080);
     assert!(sink.events().iter().any(|event| matches!(
         event, Event::Note(text) if text.contains("context compacted")
     )));
@@ -1290,7 +1290,7 @@ fn hardening_tool_output_status_and_combined_preview_are_bounded() {
         panic!("result present");
     };
     assert!(
-        content.len() <= 8_192,
+        content.len() <= 16_384,
         "combined output is one bounded preview"
     );
     assert!(content.contains("7"), "the model must see the exit status");
@@ -1727,13 +1727,13 @@ fn reliability_escaped_text_preview_fits_the_encoded_budget() {
     session.record_tool_result(
         "escaped",
         "shell",
-        &success_outcome(&"\u{0001}".repeat(8192)),
+        &success_outcome(&"\u{0001}".repeat(16384)),
     );
     let request = session.next_request().unwrap();
     let ModelMessage::ToolResult { content, .. } = request.messages.last().unwrap() else {
         panic!("tool result");
     };
-    assert!(serde_json::to_vec(content).unwrap().len() <= 8192);
+    assert!(serde_json::to_vec(content).unwrap().len() <= 16384);
     assert!(content.contains("truncated"));
     assert!(content.contains("status=Some(0)"));
 }

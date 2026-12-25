@@ -818,7 +818,7 @@ pub(crate) fn validate_model_selector(model: &str) -> Result<()> {
 pub(crate) fn validate_request(request: &ModelRequest) -> Result<()> {
     validate_model_selector(&request.model)?;
     if request.messages.is_empty() || request.messages.len() > MAX_MESSAGES {
-        return invalid_request("message count must be between 1 and 1024");
+        return invalid_request("message count must be between 1 and 2048");
     }
     if request.tools.len() > MAX_TOOLS {
         return invalid_request("tool count exceeds 128");

@@ -657,7 +657,7 @@ fn supervised_failures_are_typed_bounded_and_payload_free() {
             ProcessFailure::Exit,
         ),
         ("sleep 3", ProcessFailure::Timeout),
-        ("head -c 1048577 /dev/zero", ProcessFailure::OutputLimit),
+        ("head -c 2097153 /dev/zero", ProcessFailure::OutputLimit),
     ] {
         let cargo = script(host.path(), body);
         let error = rust::provision(

@@ -230,10 +230,10 @@ fn oversized_or_zero_sandbox_limits_fail_closed_with_a_path_reason() {
     let contents = std::fs::read_to_string(&path).unwrap();
     for limit in [
         "wall_time_ms = 0",
-        "max_output_bytes = 268435457",
-        "max_processes = 4097",
+        "max_output_bytes = 536870913",
+        "max_processes = 8193",
         "max_files = 1048577",
-        "max_file_bytes = 8589934593",
+        "max_file_bytes = 17179869185",
         "max_cache_bytes = 0",
     ] {
         let contents = contents.replace(
@@ -552,10 +552,10 @@ fn denylisted_shell_command_is_rejected() {
 fn shell_command_within_argv_bound_stays_inline_and_beyond_stages_script() {
     let reg = registry();
     let context = ExecContext::new("/tmp/work", "c");
-    // Exactly at the 4096-byte protocol scalar bound the command still fits one
+    // Exactly at the 8192-byte protocol scalar bound the command still fits one
     // argv entry and stays inline.
-    let at_bound = format!("echo {}", "a".repeat(4096 - 5));
-    assert_eq!(at_bound.len(), 4096);
+    let at_bound = format!("echo {}", "a".repeat(8192 - 5));
+    assert_eq!(at_bound.len(), 8192);
     let inline = reg
         .render(
             &tool_intent("shell", json!({ "command": at_bound.clone() })),
@@ -574,8 +574,8 @@ fn shell_command_within_argv_bound_stays_inline_and_beyond_stages_script() {
     assert!(inline.shell_script.is_none());
     // One byte over the bound the command must be staged as the /context/0
     // read-only script file, keeping every argv entry within the bound.
-    let over = format!("echo {}", "a".repeat(4097 - 5));
-    assert_eq!(over.len(), 4097);
+    let over = format!("echo {}", "a".repeat(8193 - 5));
+    assert_eq!(over.len(), 8193);
     let staged = reg
         .render(
             &tool_intent("shell", json!({ "command": over.clone() })),

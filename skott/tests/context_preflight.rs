@@ -91,12 +91,12 @@ fn serialized_estimate_accounts_for_every_canonical_field_and_framing() {
 
 #[test]
 fn protected_message_count_limit_is_exact_and_failure_is_atomic() {
-    for count in [1024, 1025] {
+    for count in [2048, 2049] {
         let mut request = request(vec![user("outstanding human guidance"); count]);
         let original = request.clone();
         let mut context = ContextManager::for_model(131_072);
         let result = context.prepare(&mut request, 1024);
-        if count == 1024 {
+        if count == 2048 {
             assert!(result.unwrap().is_none());
             assert_eq!(request.messages, original.messages);
         } else {

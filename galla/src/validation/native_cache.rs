@@ -83,7 +83,7 @@ fn validate_aliases(
 ) -> Result<(), ProtocolError> {
     if aliases.len() > MAX_NETWORK_SOURCES {
         return Err(invalid(
-            "native named registry aliases exceed the 64-entry limit",
+            "native named registry aliases exceed the 128-entry limit",
         ));
     }
     let mut names = BTreeMap::new();

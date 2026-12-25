@@ -122,7 +122,7 @@ fn live_search_continuation_reaches_past_budget_and_cross_boundary_multiline_que
     let dir = tempfile::tempdir_in(".").unwrap();
     let root = dir.path().canonicalize().unwrap();
     let path = root.join("text");
-    let budget = 8 * 1024 * 1024;
+    let budget = 16 * 1024 * 1024;
     let mut before = "x".repeat(budget - 3);
     before.push_str("aé\nneedle\n");
     before.push_str(&"x".repeat(8190));
@@ -172,7 +172,7 @@ fn live_sparse_large_search_has_bounded_work_and_no_size_skip() {
     let result = run(&root, "search_files", json!({"path":path,"query":"absent"})).unwrap();
     assert_eq!(result["skipped_oversized"], 0);
     assert_eq!(result["skipped_binary"], 1);
-    assert!(result["scanned_bytes"].as_u64().unwrap() <= 8 * 1024 * 1024);
+    assert!(result["scanned_bytes"].as_u64().unwrap() <= 16 * 1024 * 1024);
 }
 
 #[test]
@@ -192,19 +192,19 @@ fn live_search_split_buffer_queries_keep_exact_line_context_and_truthful_deep_of
     assert_eq!(result["matches"][0]["match_byte_offset"], 8189);
     assert_eq!(result["matches"][0]["content"], "aé");
     assert_eq!(result["matches"][0]["truncated"], false);
-    let deep = format!("{}aé\nneedle\r\nlast", "x".repeat(8 * 1024 * 1024 + 8190));
+    let deep = format!("{}aé\nneedle\r\nlast", "x".repeat(16 * 1024 * 1024 + 8190));
     fs::write(&path, &deep).unwrap();
     let result = run(
         &root,
         "search_files",
-        json!({"path":path,"query":"aé\nneedle","scan_offset":8 * 1024 * 1024 + 8190}),
+        json!({"path":path,"query":"aé\nneedle","scan_offset":16 * 1024 * 1024 + 8190}),
     )
     .unwrap();
     assert!(result["matches"][0]["line"].is_null());
     assert_eq!(result["matches"][0]["line_in_scan"], 1);
     assert_eq!(
         result["matches"][0]["preview_offset"],
-        8 * 1024 * 1024 + 8190
+        16 * 1024 * 1024 + 8190
     );
     assert_eq!(result["prefix_scanned_bytes"], 0);
     assert_eq!(result["complete"], false);
@@ -371,7 +371,7 @@ fn incremental_tools_reject_links_bounds_stale_and_missing_preimages() {
         } else {
             "patch"
         };
-        for value in [Value::Null, json!("x".repeat(65537))] {
+        for value in [Value::Null, json!("x".repeat(131_073))] {
             let mut args = json!({"path":root.join("real/text"),"expected_sha256":digest(b"a\n")});
             args[field] = value;
             assert!(FileRequest::new(root.to_str().unwrap(), tool, args).is_err());

@@ -676,7 +676,7 @@ fn traversal_depth_oversized_scan_and_long_lines_are_bounded_explicitly() {
     let root = dir.path().canonicalize().unwrap();
     let mut deep = root.join("deep");
     fs::create_dir(&deep).unwrap();
-    for _ in 0..33 {
+    for _ in 0..65 {
         deep = deep.join("d");
         fs::create_dir(&deep).unwrap();
     }
@@ -714,7 +714,7 @@ fn traversal_depth_oversized_scan_and_long_lines_are_bounded_explicitly() {
         json!({"path":root.join("scan"),"query":"needle"}),
     )
     .unwrap();
-    assert_eq!(out["matches"][0]["content"].as_str().unwrap().len(), 1024);
+    assert_eq!(out["matches"][0]["content"].as_str().unwrap().len(), 2048);
     assert_eq!(out["matches"][0]["truncated"], true);
 }
 
@@ -1438,7 +1438,7 @@ fn native_search_literal_file_filter_is_bounded_closed_and_reports_exclusions() 
     for extra in [
         json!({"file_pattern":null}),
         json!({"file_pattern":true}),
-        json!({"file_pattern":"x".repeat(1025)}),
+        json!({"file_pattern":"x".repeat(2049)}),
         json!({"file_pattern":"x\0"}),
         json!({"include_generated":null}),
         json!({"include_generated":"true"}),
@@ -1641,21 +1641,21 @@ fn scan_bytes_entry_count_and_encoded_pages_preserve_explicit_bounds() {
     let scan = root.join("scan");
     fs::create_dir(&scan).unwrap();
     let bytes = vec![b'x'; MAX_FILE_BYTES];
-    for index in 0..9 {
+    for index in 0..17 {
         fs::write(scan.join(index.to_string()), &bytes).unwrap();
     }
 
     let partial = run(&root, "search_files", json!({"path":scan,"query":"absent"})).unwrap();
     assert_eq!(partial["scan_limit_reached"], true);
     assert_eq!(partial["complete"], false);
-    assert_eq!(partial["scanned_bytes"], 8 * MAX_FILE_BYTES);
+    assert_eq!(partial["scanned_bytes"], 16 * MAX_FILE_BYTES);
     assert_eq!(partial["total"], 0);
     assert!(partial["next_offset"].is_null());
     let guidance = partial["next_step"].as_str().unwrap();
-    assert!(guidance.contains("8 MiB") && guidance.contains("file_pattern"));
+    assert!(guidance.contains("16 MiB") && guidance.contains("file_pattern"));
     let count = root.join("count");
     fs::create_dir(&count).unwrap();
-    for index in 0..4097 {
+    for index in 0..8193 {
         fs::write(count.join(index.to_string()), b"").unwrap();
     }
     assert!(
@@ -1705,12 +1705,12 @@ fn partial_search_retains_pages_and_narrowed_sandbox_search_recovers() {
     let root = dir.path().canonicalize().unwrap();
     let mut bytes = vec![b'x'; MAX_FILE_BYTES];
     bytes[..7].copy_from_slice(b"needle\n");
-    for index in 0..8 {
+    for index in 0..16 {
         fs::write(root.join(format!("bulk{index}.txt")), &bytes).unwrap();
     }
     let exact = run(&root, "search_files", json!({"path":root,"query":"needle"})).unwrap();
-    assert_eq!(exact["total"], 8);
-    assert_eq!(exact["scanned_bytes"], 8 * MAX_FILE_BYTES);
+    assert_eq!(exact["total"], 16);
+    assert_eq!(exact["scanned_bytes"], 16 * MAX_FILE_BYTES);
     assert_eq!(exact["scan_limit_reached"], false);
     assert_eq!(exact["complete"], true);
     assert!(exact["next_step"].is_null());
@@ -1725,24 +1725,21 @@ fn partial_search_retains_pages_and_narrowed_sandbox_search_recovers() {
             json!({"path":root,"query":"needle","offset":offset,"limit":2}),
         )
         .unwrap();
-        assert_eq!(page["total"], 8);
+        assert_eq!(page["total"], 16);
         assert_eq!(page["matches"].as_array().unwrap().len(), 2);
         assert_eq!(page["scan_limit_reached"], true);
-        assert_eq!(page["scanned_bytes"], 8 * MAX_FILE_BYTES);
+        assert_eq!(page["scanned_bytes"], 16 * MAX_FILE_BYTES);
         assert_eq!(page["skipped_special"], 1);
         assert_eq!(page["complete"], false);
         assert!(serde_json::to_vec(&page).unwrap().len() < 7000);
-        assert_eq!(
-            page["next_offset"],
-            if offset == 6 {
-                Value::Null
-            } else {
-                json!(offset + 2)
-            }
-        );
+        assert_eq!(page["next_offset"], json!(offset + 2));
+        // Matches are sorted by path, so bulk10..bulk15 sort before bulk2.
+        let sorted: Vec<String> = (0..16).map(|i| format!("bulk{i}.txt")).collect();
+        let mut sorted = sorted;
+        sorted.sort();
         assert_eq!(
             page["matches"][0]["path"],
-            json!(root.join(format!("bulk{offset}.txt")))
+            json!(root.join(&sorted[offset]))
         );
     }
     let filtered = run(
@@ -1753,17 +1750,17 @@ fn partial_search_retains_pages_and_narrowed_sandbox_search_recovers() {
     .unwrap();
     assert_eq!(filtered["total"], 1);
     assert_eq!(filtered["scanned_bytes"], 7);
-    assert_eq!(filtered["excluded_files"], 8);
+    assert_eq!(filtered["excluded_files"], 16);
     assert_eq!(filtered["scan_limit_reached"], false);
     assert_eq!(
         filtered["matches"][0]["path"],
         json!(root.join("src/answer.rs"))
     );
 
-    fs::write(root.join("bulk7.txt"), &bytes[..MAX_FILE_BYTES - 3]).unwrap();
+    fs::write(root.join("bulk15.txt"), &bytes[..MAX_FILE_BYTES - 3]).unwrap();
     let remainder = run(&root, "search_files", json!({"path":root,"query":"needle"})).unwrap();
-    assert_eq!(remainder["total"], 8);
-    assert_eq!(remainder["scanned_bytes"], 8 * MAX_FILE_BYTES - 3);
+    assert_eq!(remainder["total"], 16);
+    assert_eq!(remainder["scanned_bytes"], 16 * MAX_FILE_BYTES - 3);
     assert_eq!(remainder["scan_limit_reached"], true);
 
     let executor = SandboxExecutor::new(
@@ -1791,7 +1788,7 @@ fn partial_search_retains_pages_and_narrowed_sandbox_search_recovers() {
         (
             "search_files",
             json!({"path":"/workspace","query":"needle"}),
-            8,
+            16,
             true,
         ),
         (

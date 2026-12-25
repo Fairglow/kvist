@@ -1633,12 +1633,12 @@ fn rejects_zero_max_cache_bytes() {
 fn rejects_resource_limits_exceeding_safe_maxima() {
     let cases = [
         ("wall_time_ms", json!(86_400_000_u64 + 1)),
-        ("max_output_bytes", json!(268_435_456_u64 + 1)),
-        ("max_processes", json!(4096_u64 + 1)),
+        ("max_output_bytes", json!(536_870_912_u64 + 1)),
+        ("max_processes", json!(8192_u64 + 1)),
         ("max_files", json!(1_048_576_u64 + 1)),
-        ("max_file_bytes", json!(8_589_934_592_u64 + 1)),
-        ("max_stack_bytes", json!(17_179_869_184_u64 + 1)),
-        ("max_scratch_bytes", json!(68_719_476_736_u64 + 1)),
+        ("max_file_bytes", json!(17_179_869_184_u64 + 1)),
+        ("max_stack_bytes", json!(34_359_738_368_u64 + 1)),
+        ("max_scratch_bytes", json!(137_438_953_472_u64 + 1)),
     ];
     for (field, value) in cases {
         let mut request = valid_request();
@@ -1652,7 +1652,7 @@ fn rejects_resource_limits_exceeding_safe_maxima() {
     }
 
     let mut cache_over = cargo_acquisition_request();
-    cache_over["resources"]["max_cache_bytes"] = json!(68_719_476_736_u64 + 1);
+    cache_over["resources"]["max_cache_bytes"] = json!(137_438_953_472_u64 + 1);
     let error = validation::parse_and_validate(&encode(&cache_over))
         .expect_err("max_cache_bytes over maximum must reject");
     assert!(error.to_string().contains("max_cache_bytes"));
@@ -1663,12 +1663,12 @@ fn rejects_resource_limits_exceeding_safe_maxima() {
 fn accepts_resource_limits_at_the_safe_maxima() {
     let mut request = valid_request();
     request["resources"]["wall_time_ms"] = json!(86_400_000_u64);
-    request["resources"]["max_output_bytes"] = json!(268_435_456_u64);
-    request["resources"]["max_processes"] = json!(4096_u64);
+    request["resources"]["max_output_bytes"] = json!(536_870_912_u64);
+    request["resources"]["max_processes"] = json!(8192_u64);
     request["resources"]["max_files"] = json!(1_048_576_u64);
-    request["resources"]["max_file_bytes"] = json!(8_589_934_592_u64);
-    request["resources"]["max_stack_bytes"] = json!(17_179_869_184_u64);
-    request["resources"]["max_scratch_bytes"] = json!(68_719_476_736_u64);
+    request["resources"]["max_file_bytes"] = json!(17_179_869_184_u64);
+    request["resources"]["max_stack_bytes"] = json!(34_359_738_368_u64);
+    request["resources"]["max_scratch_bytes"] = json!(137_438_953_472_u64);
     validation::parse_and_validate(&encode(&request))
         .expect("resource limits exactly at the safe maxima must be accepted");
 }

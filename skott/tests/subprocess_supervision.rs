@@ -117,17 +117,17 @@ fn sandbox_final_drain_cannot_bypass_capture_limit() {
 #[test]
 fn host_combined_capture_is_exactly_bounded_at_rapid_exit() {
     let result = host(
-        "head -c 6000 /dev/zero; head -c 6000 /dev/zero >&2",
+        "head -c 10000 /dev/zero; head -c 10000 /dev/zero >&2",
         &CancellationToken::new(),
     )
     .unwrap();
-    assert_bounded_overflow(&result, 8192);
+    assert_bounded_overflow(&result, 16384);
 }
 
 #[test]
 fn host_final_drain_cannot_bypass_capture_limit() {
     let result = host("head -c 200000 /dev/zero", &CancellationToken::new()).unwrap();
-    assert_bounded_overflow(&result, 8192);
+    assert_bounded_overflow(&result, 16384);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn phase4_host_long_script_is_literal_and_cleans_private_staging() {
     std::fs::create_dir_all(&work).unwrap();
     let script = format!(
         "# {}\ncat <<'LITERAL'\n$(touch injected) `touch backtick` $HOME /workspace/literal /context/0\nLITERAL\nprintf '%s' \"$0\"; printf useful-stderr >&2; exit 7",
-        "padding ".repeat(600)
+        "padding ".repeat(1200)
     );
     let outcome = HostExecutor::new(ToolRegistry::new(ToolPolicy::minimum()), work.clone())
         .execute(
@@ -236,7 +236,7 @@ fn phase4_host_staged_script_cleanup_survives_supervision_error_and_cancellation
     };
     let error = executor
         .execute(
-            &intent(format!("# {}\nsleep 1.5 & exit 0", "padding ".repeat(600))),
+            &intent(format!("# {}\nsleep 1.5 & exit 0", "padding ".repeat(1200))),
             &CancellationToken::new(),
         )
         .unwrap_err();
@@ -247,7 +247,7 @@ fn phase4_host_staged_script_cleanup_survives_supervision_error_and_cancellation
     let marker = work.join("started");
     let script = format!(
         "# {}\nprintf started > started; exec sleep 30",
-        "padding ".repeat(600)
+        "padding ".repeat(1200)
     );
     let staging_root = root.clone();
     let waiter = std::thread::spawn(move || {

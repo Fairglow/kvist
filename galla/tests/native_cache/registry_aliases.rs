@@ -148,7 +148,7 @@ fn native_registry_aliases_reject_credentials_injection_duplicates_and_unbound_s
     mutations.push(value);
     let mut value = original.clone();
     value["cache"]["native"]["registries"] = json!(
-        (0..65)
+        (0..129)
             .map(|index| json!({"name": format!("alt{index}"), "index_origin": INDEX}))
             .collect::<Vec<_>>()
     );
