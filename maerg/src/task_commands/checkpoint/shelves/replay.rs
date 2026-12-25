@@ -338,9 +338,23 @@ impl Store<'_> {
                     | ".kvist"
             )
         }) || (path.ends_with("TODOS.yaml") && own_queue);
-        Ok(!controlled
-            && (self.allowed_path(TaskKind::Implementation, path)?
-                || self.allowed_path(TaskKind::ContractTest, path)?))
+        if controlled {
+            return Ok(false);
+        }
+        // Paths outside this shelf's component belong to peer
+        // components or the project root and are independent of
+        // this task's inputs by construction; only paths inside
+        // the component need the allowed-path check.
+        let in_component = self
+            .context
+            .component_dir
+            .strip_prefix(&self.context.project_dir)
+            .ok()
+            .and_then(|relative| relative.to_str())
+            .is_some_and(|component| path.starts_with(&format!("{component}/")));
+        Ok(!in_component
+            || self.allowed_path(TaskKind::Implementation, path)?
+                || self.allowed_path(TaskKind::ContractTest, path)?)
     }
 }
 
