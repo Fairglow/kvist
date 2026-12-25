@@ -1499,7 +1499,7 @@ case "$request" in
         ;;
     *'"fmt"]'*)
         ;;
-    *'fixture-shelf-check'*|*'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"clippy","--offline","--locked"'*)
+    *'fixture-shelf-check'*|*'"fmt","--check"'*|*'"build","--offline","--locked"'*|*'"clippy","--offline","--locked"'*|*'"check","--offline","--locked"'*)
         source=$(source_dir)
         check_source "$source" >> '@SCRATCH@/checks.log'
         ;;
