@@ -3725,7 +3725,7 @@ fn check_rust_verification_baseline_inner(
                         output_limit: Some(output_limit),
                         live_stdout: crate::live_verification::verbatim_sink(),
                     },
-                    stage,
+                    stage.clone(),
                     projection,
                     CargoParallelism::Normal,
                     Some(&cancellation),
@@ -3760,13 +3760,31 @@ fn check_rust_verification_baseline_inner(
                     None
                 };
                 if let Some(reason) = unavailable {
-                    return Err(KvistError::SandboxUnavailable {
-                        runner: config.runner.clone(),
-                        reason: format!(
-                            "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
-                             no inference ran. Repair the approved verification lane and retry."
-                        ),
-                    });
+                    // The build stage is a hard prerequisite (no
+                    // compiler verdict means nothing can run), but
+                    // the lint stage is advisory at baseline time:
+                    // the verification loop re-runs it after
+                    // authoring with full repair handling. A
+                    // runner-side refusal (exit 3: limit, forwarding
+                    // or promotion) must not fail the whole run
+                    // before inference; record nothing and let the
+                    // loop surface it as a classified failure.
+                    if stage == native_cargo::OfflineCommand::Build {
+                        return Err(KvistError::SandboxUnavailable {
+                            runner: config.runner.clone(),
+                            reason: format!(
+                                "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
+                                 no inference ran. Repair the approved verification lane and retry."
+                            ),
+                        });
+                    }
+                    tracing::warn!(
+                        command,
+                        %reason,
+                        exit = ?exit,
+                        "Rust verification preflight lint stage obtained no verdict; continuing to authoring"
+                    );
+                    continue;
                 }
                 if let Some(inputs) = &inputs
                     && inputs.is_current()
