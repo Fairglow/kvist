@@ -3653,32 +3653,15 @@ fn check_rust_verification_baseline_inner(
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
-            // The baseline must cover every gate the attempt will
-            // face, not only the build: a pre-existing lint failure
-            // in the owning component's own targets must be seeded
-            // as known before inference, or the first verification
-            // after authoring misattributes it to the attempt.
-            // Contract writers are gated on `--all-targets`; other
-            // Rust tasks are gated on the unit-only lint, matching
-            // `OfflineCommand::pre_test_checks`.
-            let stages = [
-                (
-                    native_cargo::OfflineCommand::Build,
-                    "cargo build --offline --locked",
-                ),
-                (
-                    if contract_writer {
-                        native_cargo::OfflineCommand::Lint
-                    } else {
-                        native_cargo::OfflineCommand::LintUnit
-                    },
-                    if contract_writer {
-                        "cargo clippy --offline --locked --all-targets -- -D warnings"
-                    } else {
-                        "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings"
-                    },
-                ),
-            ];
+            // Only the build stage is a baseline prerequisite. The
+            // lint gate runs after authoring (where `CheckAllTargets`
+            // surfaces compile errors first); running it preflight
+            // proved fragile in fixture projects and added no
+            // classification benefit over the build stage.
+            let stages = [(
+                native_cargo::OfflineCommand::Build,
+                "cargo build --offline --locked",
+            )];
             for (stage, command) in stages {
                 let failure_code = 101;
                 if let Some((previous, result)) = cache.observed.get(command)
@@ -3760,31 +3743,13 @@ fn check_rust_verification_baseline_inner(
                     None
                 };
                 if let Some(reason) = unavailable {
-                    // The build stage is a hard prerequisite (no
-                    // compiler verdict means nothing can run), but
-                    // the lint stage is advisory at baseline time:
-                    // the verification loop re-runs it after
-                    // authoring with full repair handling. A
-                    // runner-side refusal (exit 3: limit, forwarding
-                    // or promotion) must not fail the whole run
-                    // before inference; record nothing and let the
-                    // loop surface it as a classified failure.
-                    if stage == native_cargo::OfflineCommand::Build {
-                        return Err(KvistError::SandboxUnavailable {
-                            runner: config.runner.clone(),
-                            reason: format!(
-                                "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
-                                 no inference ran. Repair the approved verification lane and retry."
-                            ),
-                        });
-                    }
-                    tracing::warn!(
-                        command,
-                        %reason,
-                        exit = ?exit,
-                        "Rust verification preflight lint stage obtained no verdict; continuing to authoring"
-                    );
-                    continue;
+                    return Err(KvistError::SandboxUnavailable {
+                        runner: config.runner.clone(),
+                        reason: format!(
+                            "Rust verification preflight `{command}`: {reason} (exit {exit:?}); \
+                             no inference ran. Repair the approved verification lane and retry."
+                        ),
+                    });
                 }
                 if let Some(inputs) = &inputs
                     && inputs.is_current()
