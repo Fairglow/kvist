@@ -18,7 +18,7 @@ tasks:
     purpose: "Avoid redundant approvals and make prompt runs easier to inspect without changing ACP or the sandbox."
     expected_outcome: "Host Copilot runs with explicit auto-approval, prompt observations are visible, and unavailable provider metrics are not inferred."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
@@ -26,8 +26,8 @@ tasks:
       - "host_prompt_mode_uses_acknowledged_copilot_permissions_and_reports_metrics"
     timestamps:
       created_at: "2026-12-05T10:36:00Z"
-      updated_at: "2026-12-24T11:45:17Z"
-      completed_at: null
+      updated_at: "2026-12-25T00:00:48Z"
+      completed_at: "2026-12-25T00:00:48Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -39,14 +39,14 @@ tasks:
     purpose: "Make workspace and headless integration usable without reading Skott source."
     expected_outcome: "The public library builds with missing_docs denied, and examples pass. The operator removes Skott's temporary CI allowance with the accepted delivery."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-16T11:59:54Z"
-      completed_at: null
+      updated_at: "2026-12-25T00:53:03Z"
+      completed_at: "2026-12-25T00:53:03Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -67,7 +67,7 @@ tasks:
       - "list_models_rejects_local_ids_reusing_an_enabled_shared_copilot_id"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
+      updated_at: "2026-12-25T11:20:12Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -146,7 +146,7 @@ tasks:
       - "hosted_acp::host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage"
     timestamps:
       created_at: "2026-12-05T11:27:15Z"
-      updated_at: "2026-12-05T11:27:15Z"
+      updated_at: "2026-12-25T11:20:12Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -276,7 +276,7 @@ tasks:
     purpose: "Build a fail-closed launch plan without requiring Sav's session implementation."
     expected_outcome: "external_session_builds_confined_launch passes with the fake launcher; existing native and opaque paths remain unchanged. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
@@ -285,8 +285,8 @@ tasks:
       - "external_session_builds_confined_launch"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-12-16T07:59:15Z"
-      completed_at: null
+      updated_at: "2026-12-25T01:48:44Z"
+      completed_at: "2026-12-25T01:48:44Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -298,7 +298,7 @@ tasks:
     purpose: "Provide the selected model only: native loopback or provider-owned inference, no credentials or provider-side agent tools. Reject different model IDs and verify cancellation and sandbox effects with a provider fixture."
     expected_outcome: "The pinned inference request reaches the selected upstream. Requests outside the route, model, or resource bounds receive explicit rejections."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "external-session-implement-code"
     requirements:
@@ -310,8 +310,8 @@ tasks:
       - "hosted_copilot_uses_provider_socket_and_keeps_effects_in_galla"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
-      updated_at: "2026-11-28T11:34:38Z"
-      completed_at: null
+      updated_at: "2026-12-25T02:26:43Z"
+      completed_at: "2026-12-25T02:26:43Z"
     blocked_reason: null
     recovery_state: null
   - id: "external-session-owner-implement-code"
@@ -322,7 +322,7 @@ tasks:
     purpose: "Make the confined backend usable in both Skott entry points while preserving shared Copilot provider/model identity."
     expected_outcome: "Both frontends observe the same configured identity, redacted events, and bounded terminal disposition for a confined session."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "external-session-relay-implement-code"
     requirements:
@@ -331,8 +331,8 @@ tasks:
       - "external_session_owner_reports_and_cleans_up"
     timestamps:
       created_at: "2026-11-28T11:34:38Z"
-      updated_at: "2026-11-28T11:34:38Z"
-      completed_at: null
+      updated_at: "2026-12-25T02:55:38Z"
+      completed_at: "2026-12-25T02:55:38Z"
     blocked_reason: null
     recovery_state: null
   - id: "external-session-write-tests"
@@ -353,7 +353,7 @@ tasks:
       - "contract_external_session"
     timestamps:
       created_at: "2026-11-18T12:00:00Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-25T03:07:16Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -515,7 +515,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-16T11:59:54Z"
+      updated_at: "2026-12-25T11:20:13Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3873,7 +3873,7 @@ tasks:
     purpose: "Make the CLI's documented exit-code and naming contract observable."
     expected_outcome: "Distinct failure classes exit with their documented codes and --list-models prints the llama-server/ollama spellings."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-llama-server-integration"
     requirements:
@@ -3881,8 +3881,8 @@ tasks:
       - "CONTRACT.md#errors-and-failure-semantics"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-12-16T11:59:54Z"
-      completed_at: null
+      updated_at: "2026-12-25T03:54:30Z"
+      completed_at: "2026-12-25T03:54:30Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3906,7 +3906,7 @@ tasks:
       - "tests/contract.rs"
     timestamps:
       created_at: "2026-11-29T14:53:22Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-25T04:00:12Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3978,7 +3978,7 @@ tasks:
     purpose: "Keep the contract, design, and implementation mutually truthful before the independent compliance review."
     expected_outcome: "Every listed discrepancy is resolved by a code fix or a deliberate doc realignment, with the component queue and document revisions updated."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-compaction-summary-dedup-implement-code"
       - "skott-per-turn-progress-implement-code"
@@ -3992,8 +3992,8 @@ tasks:
       - "REQUIREMENTS.md#quality-requirements-and-constraints"
     timestamps:
       created_at: "2026-09-19T17:40:00Z"
-      updated_at: "2026-12-16T11:59:54Z"
-      completed_at: null
+      updated_at: "2026-12-25T04:26:50Z"
+      completed_at: "2026-12-25T04:26:50Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -4019,7 +4019,7 @@ tasks:
       - "contract_skott_docs_drift_reconcile"
     timestamps:
       created_at: "2026-11-29T14:53:22Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-25T04:32:50Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4442,7 +4442,7 @@ tasks:
     purpose: "Give headless review a deterministic, validated model choice."
     expected_outcome: "review_model_selection_prefers_cli_then_config passes; unknown IDs and invalid policy fail before transport. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-model-selection-compliance-review"
     requirements:
@@ -4452,8 +4452,8 @@ tasks:
       - "review_model_selection_prefers_cli_then_config"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-12-14T23:20:45Z"
-      completed_at: null
+      updated_at: "2026-12-25T05:03:40Z"
+      completed_at: "2026-12-25T05:03:40Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -4465,7 +4465,7 @@ tasks:
     purpose: "Run an independent second pass only for eligible runs."
     expected_outcome: "headless_review_starts_once_with_a_fresh_session passes without broader sandbox grants. All approved component tests pass."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-review-implement-code"
     requirements:
@@ -4474,8 +4474,8 @@ tasks:
       - "headless_review_starts_once_with_a_fresh_session"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
-      completed_at: null
+      updated_at: "2026-12-25T05:36:32Z"
+      completed_at: "2026-12-25T05:36:32Z"
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-tools-implement-code"
@@ -4486,7 +4486,7 @@ tasks:
     purpose: "Separate assessment from authorized fixes."
     expected_outcome: "Assess-only advertises and enforces the read-oriented tool set; explicit fix mode restores the standard authorized tool set."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-review-lifecycle-implement-code"
     requirements:
@@ -4495,8 +4495,8 @@ tasks:
       - "headless_review_withholds_write_tools_without_opt_in"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
-      completed_at: null
+      updated_at: "2026-12-25T06:04:17Z"
+      completed_at: "2026-12-25T06:04:17Z"
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-outcome-implement-code"
@@ -4507,7 +4507,7 @@ tasks:
     purpose: "Keep implementation and advisory dispositions understandable and separate."
     expected_outcome: "The public output distinguishes parsed, malformed, and failed reviews; warn preserves the implementation disposition and fail exits unsuccessfully after reporting."
     kind: implementation
-    status: pending
+    status: completed
     depends_on:
       - "skott-review-tools-implement-code"
     requirements:
@@ -4516,8 +4516,8 @@ tasks:
       - "headless_review_reports_advisory_outcome"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-10-04T21:43:13Z"
-      completed_at: null
+      updated_at: "2026-12-25T06:31:01Z"
+      completed_at: "2026-12-25T06:31:01Z"
     blocked_reason: null
     recovery_state: null
   - id: "skott-review-write-tests"
@@ -4538,7 +4538,7 @@ tasks:
       - "contract_skott_review"
     timestamps:
       created_at: "2026-10-04T21:43:13Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-25T11:20:14Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4728,7 +4728,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-11-29T15:57:11Z"
-      updated_at: "2026-12-14T23:20:45Z"
+      updated_at: "2026-12-25T11:20:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4832,7 +4832,7 @@ tasks:
       - "src/session.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-14T23:20:45Z"
+      updated_at: "2026-12-25T11:20:15Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -4931,7 +4931,7 @@ tasks:
       - "src/tui/render.rs"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-14T23:20:45Z"
+      updated_at: "2026-12-25T10:26:07Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
