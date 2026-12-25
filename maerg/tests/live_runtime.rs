@@ -1875,7 +1875,7 @@ fn oversized_task_brief_refuses_before_contacting_the_provider() {
         } else {
             profile(&endpoint)
         };
-        let oversized = "fixture task ".repeat(12 * 1024);
+        let oversized = "fixture task ".repeat(24 * 1024);
         let context = ["/workspace/component/REQUIREMENTS.md".into()];
         let error = execute_agent(
             &selection,
@@ -1902,7 +1902,7 @@ fn oversized_task_brief_refuses_before_contacting_the_provider() {
             },
         )
         .expect_err("cannot fit authored task");
-        assert!(error.to_string().contains("above 128 KiB"), "{error}");
+        assert!(error.to_string().contains("above 256 KiB"), "{error}");
         assert_eq!(
             listener.accept().expect_err("no inference").kind(),
             std::io::ErrorKind::WouldBlock

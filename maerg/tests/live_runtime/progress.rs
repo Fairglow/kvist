@@ -278,7 +278,7 @@ fn persistent_read_loop_refocuses_with_recent_locators_without_replaying_results
 #[test]
 fn broad_directory_scan_fails_with_guidance_and_focused_read_can_continue() {
     let dir = tempfile::tempdir_in(".").expect("workspace");
-    for index in 0..4097 {
+    for index in 0..8193 {
         fs::write(dir.path().join(format!("entry-{index:04}")), "").expect("file");
     }
     fs::create_dir(dir.path().join("src")).expect("src");

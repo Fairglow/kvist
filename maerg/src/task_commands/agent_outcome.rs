@@ -522,8 +522,10 @@ pub(super) fn verification_cause(result: &VerificationResult, redactions: &[Stri
     // failed to observe named cases is reported as such, not as a
     // test failure.
     let mut summary = format!(
-        "test-command verification failed. Command: '{}', Exit code: {:?}.",
-        result.command, result.exit_code
+        "test-command verification failed{}. Command: '{}', Exit code: {:?}.",
+        if result.timed_out { " (timed out)" } else { "" },
+        result.command,
+        result.exit_code
     );
     if named_case_observation_failure(result) {
         summary.push_str(&format!(

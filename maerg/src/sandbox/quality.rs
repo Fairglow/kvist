@@ -56,9 +56,20 @@ impl QualityFix {
     }
 
     pub(crate) fn command(self) -> String {
-        match self.cargo(None) {
-            Some(command) => format!("cargo {}", command.arguments().join(" ")),
-            None => format!("{GOFMT} {}", GOFMT_ARGS.join(" ")),
+        // Display-only rendering: the executed clippy fix is pinned to the
+        // owning package at run time, but journals and diagnostics only need
+        // the unscoped fix shape. Render the package-less prefix so the
+        // recorded command stays `cargo clippy --fix ...` instead of
+        // collapsing to the gofmt fallback when no package is supplied.
+        match self {
+            Self::Clippy => format!(
+                "cargo {}",
+                galla::protocol::CARGO_CLIPPY_FIX_PREFIX.join(" ")
+            ),
+            _ => match self.cargo(None) {
+                Some(command) => format!("cargo {}", command.arguments().join(" ")),
+                None => format!("{GOFMT} {}", GOFMT_ARGS.join(" ")),
+            },
         }
     }
 

@@ -7949,7 +7949,7 @@ fn execute_task_under_lock(
                 )
             } else if run_result.output_limit_exceeded {
                 format!(
-                    "agent execution exceeded a response/capture byte limit, not a generated-token limit. Role `agent.roles.{}` has max_output_bytes = {}; model HTTP responses include protocol overhead and reasoning. Review that setting (maximum 16777216) and the cause below; independent protocol-record bounds still apply. After changing limits, review the new policy at the next interactive task run, or use `kvist task approve-policy` before a headless retry. Bounded redacted logs are written to: {}",
+                    "agent execution exceeded a response/capture byte limit, not a generated-token limit. Role `agent.roles.{}` has max_output_bytes = {}; model HTTP responses include protocol overhead and reasoning. Review that setting (maximum 33554432) and the cause below; independent protocol-record bounds still apply. After changing limits, review the new policy at the next interactive task run, or use `kvist task approve-policy` before a headless retry. Bounded redacted logs are written to: {}",
                     role.as_str(),
                     agent_profile.max_output_bytes,
                     run_result.log_path.display()

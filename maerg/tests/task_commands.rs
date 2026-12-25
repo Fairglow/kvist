@@ -3708,9 +3708,9 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
 
     for (bytes, completes, unavailable_brief) in [
         (8430, true, false),
-        (65_536, true, false),
-        (65_537, false, false),
-        (65_537, false, true),
+        (131_072, true, false),
+        (131_073, false, false),
+        (131_073, false, true),
     ] {
         let mut report: String = (0..4096)
             .map(|index| format!("Observation {index}: recorded behavior.\n"))
@@ -6469,9 +6469,9 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
     // failing pre-test stage, so every failed verification record is the first
     // pre-test stage (clippy) rather than an old [fmt --check, clippy] pair.
     let checks = [
-        "cargo clippy --offline --locked --all-targets -- -D warnings",
+        "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings",
         "cargo build --offline --locked",
-        "cargo test --offline --locked",
+        "cargo test --offline --locked --lib --bins --workspace",
     ];
     let failed_checks = journal();
     assert!(!failed_checks.is_empty());
@@ -6559,11 +6559,14 @@ fn standalone_rust_verification_does_not_publish_task_checkpoint() {
         stages,
         vec![
             (
-                "cargo clippy --offline --locked --all-targets -- -D warnings".to_owned(),
+                "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings".to_owned(),
                 0
             ),
             ("cargo build --offline --locked".to_owned(), 0),
-            ("cargo test --offline --locked".to_owned(), 0),
+            (
+                "cargo test --offline --locked --lib --bins --workspace".to_owned(),
+                0,
+            ),
         ]
     );
     assert_eq!(head(), baseline);
@@ -6980,7 +6983,7 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
     assert!(requests[0]["environment"]["CARGO_BUILD_JOBS"].is_null());
     for request in &requests {
         assert_eq!(request["argv"], requests[0]["argv"]);
-        assert_eq!(request["resources"]["max_processes"], 4096);
+        assert_eq!(request["resources"]["max_processes"], 8192);
         assert_eq!(request["network"]["mode"], "deny");
     }
     for request in &requests[1..] {
@@ -6990,7 +6993,7 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
     let prompts = prompts.lock().unwrap();
     assert_eq!(prompts.len(), if serial_failures > 0 { 2 } else { 1 });
     if serial_failures > 0 {
-        assert!(prompts[1].contains("4096"), "{prompts:?}");
+        assert!(prompts[1].contains("8192"), "{prompts:?}");
         assert!(prompts[1].contains("not a compiler"), "{prompts:?}");
         assert!(prompts[1].contains("Do not skip"), "{prompts:?}");
     }
@@ -7038,7 +7041,7 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
     // quality fixer. The pre-test verification stages are now strict clippy and
     // build, in order, before test, so the recovery journal records only those
     // stages (clippy retries then build and test), never an fmt --check record.
-    let clippy = "cargo clippy --offline --locked --all-targets -- -D warnings";
+    let clippy = "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings";
     let mut expected = vec![(clippy, 3)];
     if serial_failures > 0 {
         expected.extend([(clippy, 3)]);
@@ -7047,7 +7050,7 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
         expected.extend([
             (clippy, 0),
             ("cargo build --offline --locked", 0),
-            ("cargo test --offline --locked", 0),
+            ("cargo test --offline --locked --lib --bins --workspace", 0),
         ]);
     } else {
         expected.push((clippy, 3));
@@ -7059,7 +7062,7 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
         .unwrap();
         let summary = attention.split("## ").nth(1).unwrap();
         assert!(
-            summary.contains(clippy) && summary.contains("4096 process/thread limit"),
+            summary.contains(clippy) && summary.contains("8192 process/thread limit"),
             "{summary}"
         );
         assert!(
@@ -8985,7 +8988,7 @@ fn task_run_runtime_budgets_allow_large_wire_responses_and_text_deltas() {
             "{diagnostic}"
         );
         assert!(
-            diagnostic.contains("response limit 16777216 bytes"),
+            diagnostic.contains("response limit 33554432 bytes"),
             "{diagnostic}"
         );
         assert!(diagnostic.contains("per-request deadline"), "{diagnostic}");
@@ -9014,7 +9017,7 @@ fn task_run_runtime_budgets_allow_large_wire_responses_and_text_deltas() {
         assert_eq!(limits["event"]["data"]["effect_deadline_seconds"], 1800);
         assert_eq!(
             limits["event"]["data"]["max_response_bytes"],
-            16 * 1024 * 1024
+            32 * 1024 * 1024
         );
         let request_seconds = limits["event"]["data"]["request_deadline_seconds"]
             .as_f64()
@@ -10191,7 +10194,7 @@ fn resilience_repair_fixture(mode: &'static str) -> (TempDir, MockGateway) {
                 if mode == "digest" {
                     fs::File::create(root.join("src/tests/oversized"))
                         .expect("bad scope")
-                        .set_len(1_048_577)
+                        .set_len(2_097_153)
                         .expect("oversized scope");
                 }
                 return gateway_text_body("Initial authoring complete.");

@@ -567,10 +567,10 @@ impl<'a> ReviewSession<'a> {
             ""
         };
         let scope = if decision_support {
-            "Keep the complete report within 65536 UTF-8 bytes. Never drop context or manufacture executed work."
+            "Keep the complete report within 131072 UTF-8 bytes. Never drop context or manufacture executed work."
         } else {
             "Aim for 8192 characters or fewer for readability. Include longer detail when it is needed \
-             to preserve material findings or evidence limitations. The hard limit is 65536 UTF-8 bytes."
+             to preserve material findings or evidence limitations. The hard limit is 131072 UTF-8 bytes."
         };
         let instructions = match phase {
             "source-only-observation" => {

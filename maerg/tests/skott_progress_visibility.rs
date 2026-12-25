@@ -175,15 +175,15 @@ fn skott_app_auto_follows_new_output() {
 fn event_log_is_bounded() {
     let mut log = SkottEventLog::default();
 
-    // Push more lines than the bound (2000).
-    for i in 0..2005 {
+    // Push more lines than the bound (4000).
+    for i in 0..4005 {
         log.push(format!("line {}", i));
     }
 
-    // Only the most recent 2000 lines should remain.
-    assert_eq!(log.lines().len(), 2000);
+    // Only the most recent 4000 lines should remain.
+    assert_eq!(log.lines().len(), 4000);
     // The oldest retained line should be line 5.
     assert!(log.lines()[0].contains("line 5"));
-    // The newest line should be line 2004.
-    assert!(log.lines()[1999].contains("line 2004"));
+    // The newest line should be line 4004.
+    assert!(log.lines()[3999].contains("line 4004"));
 }

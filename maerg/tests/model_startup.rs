@@ -679,7 +679,7 @@ fn provisional_budget_keeps_large_approved_artifacts_available_on_demand() {
 #[test]
 fn large_read_preview_carries_a_cursor_without_shortening_the_trajectory() {
     let directory = tempfile::tempdir().unwrap();
-    let text = (1..=200)
+    let text = (1..=400)
         .map(|line| format!("line {line}: {}\n", "\"\\".repeat(80)))
         .collect::<String>();
     fs::write(directory.path().join("REQUIREMENTS.md"), text).unwrap();
@@ -721,9 +721,9 @@ fn large_read_preview_carries_a_cursor_without_shortening_the_trajectory() {
                 .filter_map(|line| line.split_once('\t')?.0.trim().parse().ok())
                 .collect();
             let last = *numbers.last().unwrap();
-            assert!(last < 200);
+            assert!(last < 400);
             assert_eq!(numbers, (next..=last).collect::<Vec<_>>());
-            assert!(preview.contains(&format!("showing lines {next}..={last} of 200")));
+            assert!(preview.contains(&format!("showing lines {next}..={last} of 400")));
             next = last + 1;
             assert!(preview.contains(&format!("start_line={next}")));
             if id == "second-page" {
