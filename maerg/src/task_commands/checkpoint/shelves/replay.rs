@@ -308,6 +308,19 @@ impl Store<'_> {
     }
 
     fn is_disjoint_source_input(&self, path: &str) -> Result<bool> {
+        // A queue file is a controlled input only for its own
+        // component: `skott/TODOS.yaml` advancing must not force a
+        // maerg shelf to reconcile, or independent component work
+        // would serialise every parked shelf. Intent documents and
+        // build inputs stay controlled wherever they appear.
+        let own_queue = path == "TODOS.yaml"
+            || self
+                .context
+                .component_dir
+                .strip_prefix(&self.context.project_dir)
+                .ok()
+                .and_then(|relative| relative.to_str())
+                .is_some_and(|component| path == format!("{component}/TODOS.yaml"));
         let controlled = path.split('/').any(|part| {
             matches!(
                 part,
@@ -315,7 +328,6 @@ impl Store<'_> {
                     | "REQUIREMENTS.md"
                     | "CONTRACT.md"
                     | "DESIGN.md"
-                    | "TODOS.yaml"
                     | "Cargo.toml"
                     | "Cargo.lock"
                     | "build.rs"
@@ -325,7 +337,7 @@ impl Store<'_> {
                     | ".gitmodules"
                     | ".kvist"
             )
-        });
+        }) || (path.ends_with("TODOS.yaml") && own_queue);
         Ok(!controlled
             && (self.allowed_path(TaskKind::Implementation, path)?
                 || self.allowed_path(TaskKind::ContractTest, path)?))
