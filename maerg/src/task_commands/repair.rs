@@ -52,7 +52,11 @@ impl FailureSites {
                 );
             }
         }
-        if format || command.starts_with("cargo clippy ") || command.starts_with("cargo build ") {
+        if format
+            || command.starts_with("cargo clippy ")
+            || command.starts_with("cargo build ")
+            || command.starts_with("cargo check ")
+        {
             let mut located_error = false;
             let mut lines = stderr.lines().peekable();
             while let Some(line) = lines.next() {
