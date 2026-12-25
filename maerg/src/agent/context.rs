@@ -158,13 +158,16 @@ impl TaskContext {
              and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \
              commands and fixture inputs. This view is the clean-slate reference: it carries the behavioral guarantees and the brief's commands and fixture inputs, so your responsibility is to satisfy them from the described guarantees. If a fixture is not described, request that input \
              so the described fixture matches the intended behavior. \
-             Before `report_result`, compile-check the test target you edited with \
-             `cargo check --offline --locked --tests` and fix every error it reports: a \
-             compile error in your own new test (a borrow, a missing import, a stale \
-             reference) is this attempt's fault, and catching it here is far cheaper \
-             than failing the host verification gate and burning a repair round on it. \
-             A green check is not proof the assertions are right — it only proves the \
-             suite builds; the host gate still runs the tests."
+             Before `report_result`, re-read the test target you edited and check it \
+             against the compiler's rules by hand: every name resolves, every \
+             import is used, every format string is well-formed, and no value is \
+             used after a move. You have no shell tool, so Kvist runs \
+             `cargo check --offline --locked --all-targets` as the first gate \
+             after authoring and reports compile errors back for repair; a \
+             compile error in your own new test (a borrow, a missing import, a \
+             stale reference) is this attempt's fault. A green check is not \
+             proof the assertions are right — it only proves the suite builds; \
+             the host gate still runs the tests."
         ));
         self.message_bytes = check_message_size(&self.system, prompt)?;
         Ok(())
@@ -564,23 +567,35 @@ fn selected_task(
             prerequisite_budget -= cost;
         }
     }
-    let links: Vec<_> = task
-        .requirements
-        .iter()
-        .filter_map(|reference| {
-            let line = locators.resolve(reference)?;
-            let (document, _) = reference.split_once('#')?;
-            let path = documents
-                .keys()
-                .copied()
-                .find(|alias| document_name(alias) == document)?;
-            Some(ClauseLink {
-                reference: reference.clone(),
-                path: path.into(),
-                line,
-            })
-        })
-        .collect();
+    let mut links = Vec::new();
+    let mut unresolved_requirements = Vec::new();
+    for reference in &task.requirements {
+        let Some(line) = locators.resolve(reference) else {
+            // Never drop a requirement silently: an unresolvable
+            // locator is exactly what makes an agent defer (or,
+            // worse, invent the clause). Name it so the deferral
+            // can be fixed by supplying the clause, not by
+            // retrying the same brief.
+            unresolved_requirements.push(reference.clone());
+            continue;
+        };
+        let Some((document, _)) = reference.split_once('#') else {
+            continue;
+        };
+        let Some(path) = documents
+            .keys()
+            .copied()
+            .find(|alias| document_name(alias) == document)
+        else {
+            unresolved_requirements.push(reference.clone());
+            continue;
+        };
+        links.push(ClauseLink {
+            reference: reference.clone(),
+            path: path.into(),
+            line,
+        });
+    }
     let refocus_clauses: Vec<_> = links
         .iter()
         .take(4)
@@ -616,6 +631,7 @@ fn selected_task(
             "expected_test_result":"green",
         },
         "reference_lines":links,
+        "unresolved_requirements":unresolved_requirements,
         "prerequisites":prerequisites,
     });
     Ok(TaskBrief {

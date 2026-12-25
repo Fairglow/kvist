@@ -6366,6 +6366,15 @@ fn execute_task_under_lock(
                 PathBuf::from("/workspace/component/DESIGN.md"),
                 PathBuf::from("/workspace/component/IMPL.md"),
             ]);
+        } else {
+            // Contract tasks still need DESIGN.md: several tasks
+            // cite design clauses (for example standalone task
+            // planning), and without it in the artifact map the
+            // brief cannot resolve them and the attempt defers
+            // before authoring. The suite entry itself is read
+            // through the flat `tests/<file>` broker view, so it
+            // is not a context artifact.
+            context_files.push(PathBuf::from("/workspace/component/DESIGN.md"));
         }
         if queue.component.parent_contract.is_some() {
             context_files.push(PathBuf::from("/workspace/context/PARENT_CONTRACT.md"));
@@ -7287,6 +7296,27 @@ fn execute_task_under_lock(
                     if (task.kind == TaskKind::ContractTest && contract_compile_error.is_none())
                         || (!process_limit && !repairable)
                     {
+                        // A contract stage that exited 0 but never
+                        // observed a named case is an authoring gap
+                        // (the case does not exist in the suite), not
+                        // a verification failure. Block with that
+                        // stated plainly, so the next attempt adds
+                        // the case instead of repairing a green run.
+                        if agent_outcome::named_case_observation_failure(&verify_res) {
+                            let reason = attempt.cause(
+                                Some(&history.cause()),
+                                &format!(
+                                    "{verification_cause}\nNamed case(s) not present in the suite: [{}]. Add the case to the approved suite, then recover the task to pending and rerun; do not repair a green stage.",
+                                    verify_res.named_unobserved.join(", ")
+                                ),
+                            );
+                            return Err(attempt.block_verification(
+                                &reason,
+                                &run_result.log_path,
+                                &verify_res,
+                                continuous && !sequence.cancellation().is_cancelled(),
+                            )?);
+                        }
                         break Ok((verify_res, scopes));
                     }
                     if let Err(error) = sequence.check() {

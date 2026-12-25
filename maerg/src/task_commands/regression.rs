@@ -10,6 +10,24 @@ use std::collections::BTreeMap;
 /// stage asked about an integration test) reports it as absent
 /// instead of failing the whole verification. Callers use this to
 /// tell "the case ran and failed" from "the case was not observed".
+/// Whether a libtest-reported name satisfies a named case.
+///
+/// Task queues name cases by their short function name
+/// (`contract_task_run_quality`), while libtest reports the full
+/// path (`detached_task_shelves::contract_task_run_quality`) when
+/// the case lives in a submodule of the suite crate. A bare name
+/// matches any reported path whose final segment is that name; a
+/// qualified name matches only itself. Uniqueness is enforced by
+/// the callers: a name observed more than once (for example the
+/// same short name in two binaries) is not evidence.
+fn case_matches(expected: &str, reported: &str) -> bool {
+    if expected.contains("::") {
+        expected == reported
+    } else {
+        reported.rsplit("::").next() == Some(expected)
+    }
+}
+
 pub(super) fn observed_cases<'a>(
     stdout: &'a str,
     expected: &'a [String],
@@ -22,7 +40,7 @@ pub(super) fn observed_cases<'a>(
         else {
             continue;
         };
-        if expected.iter().any(|case| case == name) {
+        if expected.iter().any(|case| case_matches(case, name)) {
             cases.insert(name, result);
         }
     }
@@ -60,14 +78,27 @@ pub(super) fn matches_result(stdout: &str, expected: &[String]) -> bool {
         if result == "FAILED" {
             return false;
         }
-        if expected.iter().any(|case| case == name) && cases.insert(name, result).is_some() {
+        if expected.iter().any(|case| case_matches(case, name))
+            && cases.insert(name, result).is_some()
+        {
             return false;
         }
     }
-    summaries > 0
-        && expected
+    if summaries == 0 {
+        return false;
+    }
+    // Every expected case must have exactly one observed `ok`
+    // under a name it satisfies (bare names match the final
+    // segment of a qualified libtest path). Two different reported
+    // names satisfying one bare case is ambiguous evidence.
+    expected.iter().all(|name| {
+        let hits: Vec<(&str, &str)> = cases
             .iter()
-            .all(|name| cases.get(name.as_str()) == Some(&"ok"))
+            .filter(|(reported, _)| case_matches(name, reported))
+            .map(|(reported, result)| (*reported, *result))
+            .collect();
+        hits.len() == 1 && hits[0].1 == "ok"
+    })
 }
 
 #[cfg(test)]

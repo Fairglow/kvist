@@ -115,6 +115,11 @@ pub const CARGO_CLIPPY_UNIT_ARGS: [&str; 9] = [
     "-D",
     "warnings",
 ];
+/// Compile-only check over every target, run before clippy in the
+/// contract-task gate so a suite compile error is reported (and
+/// repaired) as a compile error, not as a lint failure.
+pub const CARGO_CHECK_ALL_TARGETS_ARGS: [&str; 4] =
+    ["check", "--offline", "--locked", "--all-targets"];
 /// Cargo quality commands permitted to edit only a private candidate.
 pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
 /// Package-scoped clippy fixer prefix. The caller appends exactly one

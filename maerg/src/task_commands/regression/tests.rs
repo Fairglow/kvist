@@ -40,6 +40,36 @@ fn observed_cases_distinguishes_unobserved_from_failed() {
 }
 
 #[test]
+fn bare_case_names_match_qualified_libtest_paths() {
+    // Regression: the 2026-12-24 run blocked `task-run-quality`
+    // although its named case passed as
+    // `detached_task_shelves::contract_task_run_quality`. Queues
+    // name cases by short function name; libtest reports the
+    // qualified path for submodule cases.
+    let expected = vec!["contract_task_run_quality".to_owned()];
+    let stdout = "running 1 test\n\
+        test detached_task_shelves::contract_task_run_quality ... ok\n\
+        \ntest result: ok. 1 passed; 0 failed;";
+    assert!(matches_result(stdout, &expected));
+    let observed = observed_cases(stdout, &expected);
+    assert_eq!(
+        observed.get("detached_task_shelves::contract_task_run_quality"),
+        Some(&"ok")
+    );
+    // A qualified expectation still requires the exact path.
+    assert!(!matches_result(
+        stdout,
+        &["other::contract_task_run_quality".into()]
+    ));
+    // Two distinct qualified names satisfying one bare case are
+    // ambiguous, not evidence.
+    let ambiguous = "test a::contract_task_run_quality ... ok\n\
+        test b::contract_task_run_quality ... ok\n\
+        test result: ok. 2 passed; 0 failed;";
+    assert!(!matches_result(ambiguous, &expected));
+}
+
+#[test]
 fn ambiguous_case_names_across_test_binaries_are_not_evidence() {
     let case = "test tests::empty_queue ... ok\n";
     let stdout = format!("{case}{case}\ntest result: ok. 2 passed; 0 failed;");

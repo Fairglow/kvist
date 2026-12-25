@@ -771,6 +771,11 @@ fn run_locked(
     // surfaced as the pass's error at the end of the loop.
     let mut hard_failed: BTreeSet<String> = BTreeSet::new();
     let mut first_hard_failure: Option<KvistError> = None;
+    // Every task outcome this pass, in execution order, rendered as
+    // one digest at the terminal return below. Without it, a long
+    // overnight pass leaves the operator mining transcripts for
+    // what completed, what blocked and why, and what deferred.
+    let mut digest = PassDigest::default();
     loop {
         lock.revalidate()?;
         if sav::take_interrupted() {
@@ -994,17 +999,32 @@ fn run_locked(
                 // A hard failure recorded earlier in this pass is
                 // surfaced now that no ready work remains, so the
                 // pass still reports the failure instead of
-                // claiming clean exhaustion.
+                // claiming clean exhaustion. Attach the pass
+                // digest so the operator sees every outcome, not
+                // only the first failure.
                 if let Some(failure) = first_hard_failure {
-                    return Err(failure);
+                    return Err(error(
+                        context,
+                        &format!(
+                            "{failure}{}",
+                            digest.render(&context.component_path.display().to_string())
+                        ),
+                    ));
                 }
                 return Ok(format!(
-                    "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}{held_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.",
+                    "Component `{}` has no more ready work for this pass. Tasks awaiting decisions: {awaiting}.{deferred_summary}{held_summary}\nRemaining work:\n{waiting}\n{guidance} Run `kvist task run` for ready work across the project.{}",
                     context.component_path.display(),
+                    digest.render(&context.component_path.display().to_string()),
                 ));
             }
             if let Some(failure) = first_hard_failure {
-                return Err(failure);
+                return Err(error(
+                    context,
+                    &format!(
+                        "{failure}{}",
+                        digest.render(&context.component_path.display().to_string())
+                    ),
+                ));
             }
             // A selection whose admitted tasks are all complete is
             // done, even when unselected tasks remain: report success
@@ -1024,7 +1044,8 @@ fn run_locked(
             return Err(error(
                 context,
                 &format!(
-                    "no dependency-ready work can advance the run. Tasks awaiting decisions: 0.\nRemaining work:\n{waiting}\nInspect `kvist status --unfinished` and retained attempt evidence; no task was unblocked automatically.",
+                    "no dependency-ready work can advance the run. Tasks awaiting decisions: 0.\nRemaining work:\n{waiting}\nInspect `kvist status --unfinished` and retained attempt evidence; no task was unblocked automatically.{}",
+                    digest.render(&context.component_path.display().to_string()),
                 ),
             ));
         };
@@ -1103,6 +1124,15 @@ fn run_locked(
             } else {
                 "blocked"
             };
+            digest.record(
+                task.public_id(),
+                if status == TaskStatus::Pending {
+                    PassOutcome::Deferred
+                } else {
+                    PassOutcome::Blocked
+                },
+                recorded.blocked_reason.as_deref(),
+            );
             let reason = run_reporting::reason(recorded.blocked_reason.as_deref());
             run_reporting::phase(context, task, outcome, &format!("{next}{reason}"));
             if stop_after_one
@@ -1141,6 +1171,15 @@ fn run_locked(
         } else {
             blad::diagnostic!("{output}");
         }
+        digest.record(
+            task.public_id(),
+            match status {
+                TaskStatus::Completed => PassOutcome::Completed,
+                TaskStatus::AwaitingDecision => PassOutcome::AwaitingDecision,
+                _ => PassOutcome::HardFailed,
+            },
+            recorded.blocked_reason.as_deref(),
+        );
         match status {
             TaskStatus::Completed => {
                 // Stop only once the first task's whole group is done, so a
@@ -1214,6 +1253,81 @@ fn run_locked(
                 ));
             }
         }
+    }
+}
+
+/// One task's outcome within a continuous pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PassOutcome {
+    Completed,
+    Blocked,
+    Deferred,
+    AwaitingDecision,
+    HardFailed,
+}
+
+impl PassOutcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Blocked => "blocked",
+            Self::Deferred => "deferred",
+            Self::AwaitingDecision => "awaiting decision",
+            Self::HardFailed => "hard-failed",
+        }
+    }
+}
+
+/// Ordered record of every task outcome in one continuous pass,
+/// rendered as a single digest at the terminal return. This is
+/// what an operator needs in the morning: what completed, what
+/// blocked and why (first reason line only), what deferred and
+/// why, and where the retained evidence lives — without mining
+/// the transcript for each task.
+#[derive(Default)]
+struct PassDigest {
+    entries: Vec<(String, PassOutcome, Option<String>)>,
+}
+
+impl PassDigest {
+    fn record(&mut self, public_id: &str, outcome: PassOutcome, reason: Option<&str>) {
+        let first_line = reason
+            .and_then(|text| text.lines().next())
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| line.chars().take(180).collect::<String>());
+        self.entries
+            .push((public_id.to_owned(), outcome, first_line));
+    }
+
+    /// Render the digest, or an empty string when nothing ran
+    /// (so terminal messages stay unchanged for empty passes).
+    fn render(&self, component: &str) -> String {
+        if self.entries.is_empty() {
+            return String::new();
+        }
+        let mut out = format!("\nPass digest for component `{component}`:");
+        for (kind, label) in [
+            (PassOutcome::Completed, "Completed"),
+            (PassOutcome::Blocked, "Blocked"),
+            (PassOutcome::Deferred, "Deferred"),
+            (PassOutcome::AwaitingDecision, "Awaiting decision"),
+            (PassOutcome::HardFailed, "Hard-failed"),
+        ] {
+            let rows: Vec<String> = self
+                .entries
+                .iter()
+                .filter(|(_, outcome, _)| *outcome == kind)
+                .map(|(id, _, reason)| match reason {
+                    Some(reason) => format!("- {id}: {reason}"),
+                    None => format!("- {id}"),
+                })
+                .collect();
+            if !rows.is_empty() {
+                out.push_str(&format!("\n{label} ({}):\n{}", rows.len(), rows.join("\n")));
+            }
+        }
+        out
     }
 }
 

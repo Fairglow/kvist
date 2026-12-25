@@ -19,6 +19,10 @@ const METADATA_ARGS: [&str; 6] = [
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
     FormatFix,
+    /// Compile-only check over all targets, run before clippy for
+    /// contract tasks so suite compile errors surface as compile
+    /// errors (repairable as such) rather than lint failures.
+    CheckAllTargets,
     Lint,
     /// Unit-only clippy (`--lib --bins --workspace`), for non-contract
     /// task verification whose test gate is likewise unit-only.
@@ -63,11 +67,16 @@ impl OfflineCommand {
     /// deferred integration pass. Contract-test tasks lint
     /// `--all-targets`, because the suite they own is an integration
     /// target and must compile under the same gate.
-    pub(super) fn pre_test_checks(contract_tests: bool) -> [Self; 2] {
+    pub(super) fn pre_test_checks(contract_tests: bool) -> Vec<Self> {
         if contract_tests {
-            [Self::Lint, Self::Build]
+            // Compile the suite first: a compile error in newly
+            // authored test code is the most common contract-task
+            // failure, and `cargo check --all-targets` reports it
+            // directly instead of letting clippy fail first and
+            // forcing a repair round against lint diagnostics.
+            vec![Self::CheckAllTargets, Self::Lint, Self::Build]
         } else {
-            [Self::LintUnit, Self::Build]
+            vec![Self::LintUnit, Self::Build]
         }
     }
 
@@ -99,6 +108,10 @@ impl OfflineCommand {
         match self {
             Self::TestIntegration { arguments } => arguments,
             Self::FormatFix => galla::protocol::CARGO_FMT_FIX_ARGS
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            Self::CheckAllTargets => galla::protocol::CARGO_CHECK_ALL_TARGETS_ARGS
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),

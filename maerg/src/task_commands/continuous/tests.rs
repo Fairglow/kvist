@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn pass_digest_groups_outcomes_with_first_reason_line() {
+    let mut digest = PassDigest::default();
+    assert_eq!(digest.render("maerg"), "");
+    digest.record("alpha", PassOutcome::Completed, None);
+    digest.record(
+        "beta",
+        PassOutcome::Blocked,
+        Some("test-command verification failed. Command: 'cargo clippy ...', Exit code: Some(101).\n---\nStdout:"),
+    );
+    digest.record(
+        "gamma",
+        PassOutcome::Deferred,
+        Some("Awaiting usable architect guidance; no developer was invoked. missing input: ..."),
+    );
+    digest.record("beta", PassOutcome::Blocked, Some("second observation"));
+    let rendered = digest.render("maerg");
+    assert!(rendered.contains("Pass digest for component `maerg`:"));
+    assert!(rendered.contains("Completed (1):\n- alpha"));
+    assert!(rendered.contains("Blocked (2):"));
+    assert!(rendered.contains("- beta: test-command verification failed."));
+    assert!(
+        !rendered.contains("Stdout:"),
+        "only the first reason line is shown"
+    );
+    assert!(rendered.contains("Deferred (1):"));
+    assert!(rendered.contains("Awaiting usable architect guidance"));
+}
+
+#[test]
 fn projected_review_observes_private_source_and_contract_tests() {
     let projected = tempfile::tempdir().unwrap();
     let component = projected.path().join("demo");

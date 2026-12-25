@@ -169,11 +169,19 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     // targets, matching their unit-only test gate.
     assert_eq!(
         OfflineCommand::pre_test_checks(true),
-        [OfflineCommand::Lint, OfflineCommand::Build]
+        vec![
+            OfflineCommand::CheckAllTargets,
+            OfflineCommand::Lint,
+            OfflineCommand::Build
+        ]
     );
     assert_eq!(
         OfflineCommand::pre_test_checks(false),
-        [OfflineCommand::LintUnit, OfflineCommand::Build]
+        vec![OfflineCommand::LintUnit, OfflineCommand::Build]
+    );
+    assert_eq!(
+        OfflineCommand::CheckAllTargets.arguments(),
+        vec!["check", "--offline", "--locked", "--all-targets"]
     );
     assert_eq!(
         OfflineCommand::LintUnit.arguments(),
