@@ -7196,6 +7196,7 @@ fn execute_task_under_lock(
                             && !contract_compile_repair_started
                             && !verify_res.tests_failed
                             && (verify_res.command.starts_with("cargo clippy ")
+                                || verify_res.command.starts_with("cargo check ")
                                 || matches!(
                                     verify_res.command.as_str(),
                                     "cargo fmt" | "cargo fmt --check"

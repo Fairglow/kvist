@@ -178,10 +178,15 @@ impl TaskContext {
         repair: &super::VerificationRepair<'_>,
     ) -> Result<()> {
         self.system.push_str(&format!(
-            "\n`{VERIFICATION_DIAGNOSTICS}` is a virtual broker artifact, not a file on disk. \
-             Call `read_file` directly with {{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\
-             \"start_line\":1,\"end_line\":30}} for the available failure details, or use \
-             `read_file` with `search` for an exact test name; this artifact is read through `read_file`, the channel that carries it."
+            "\nThis is a verification repair. Your first action must be `read_file` on \
+             `{VERIFICATION_DIAGNOSTICS}` (a virtual broker artifact, not a file on disk) \
+             with {{\"path\":\"{VERIFICATION_DIAGNOSTICS}\",\"start_line\":1,\"end_line\":30}} \
+             for the available failure details, or with `search` for an exact test name. \
+             Do not re-read intent documents first: the diagnostics name the failing \
+             file and line. After reading it, read the failing file with a focused \
+             `read_file` range, edit only the indicated lines, and submit \
+             `report_result`. If the diagnostics do not name a file you may edit, \
+             call `request_information` alone instead of guessing."
         ));
         self.documents
             .insert(VERIFICATION_DIAGNOSTICS, repair.diagnostics.to_owned());
