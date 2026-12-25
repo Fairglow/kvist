@@ -82,51 +82,6 @@ fn state_root_with(
     })
 }
 
-#[cfg(test)]
-mod routing_tests {
-    use super::*;
-
-    #[test]
-    fn project_and_standalone_state_have_distinct_authority() {
-        let project = Path::new("/work/project");
-        let scope =
-            state_root_with(Some(project), |_| panic!("project uses no XDG state")).unwrap();
-        assert_eq!(scope.cache, project.join(".kvist"));
-        assert_eq!(scope.state, scope.cache);
-
-        let entries = [
-            ("HOME", "/home/fixture"),
-            ("XDG_CACHE_HOME", "/private/cache"),
-        ];
-        let scope = state_root_with(None, |name| {
-            entries
-                .iter()
-                .find(|(key, _)| name == *key)
-                .map(|(_, value)| OsString::from(value))
-        })
-        .unwrap();
-        assert_eq!(scope.cache, Path::new("/private/cache/kvist"));
-        assert_eq!(scope.state, Path::new("/home/fixture/.local/state/kvist"));
-    }
-
-    #[test]
-    fn standalone_never_falls_back_from_an_invalid_explicit_root() {
-        for invalid in ["relative/cache", "/", "/safe/../other"] {
-            let entries = [("HOME", "/home/fixture"), ("XDG_STATE_HOME", invalid)];
-            assert!(
-                state_root_with(None, |name| {
-                    entries
-                        .iter()
-                        .find(|(key, _)| name == *key)
-                        .map(|(_, value)| OsString::from(value))
-                })
-                .is_err()
-            );
-        }
-        assert!(state_root_with(None, |_| None).is_err());
-    }
-}
-
 pub(crate) fn io_error(operation: &'static str, path: &Path, source: std::io::Error) -> Error {
     Error::Io {
         operation,
@@ -423,5 +378,50 @@ impl Identity {
             changed: m.ctime(),
             changed_ns: m.ctime_nsec(),
         })
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    #[test]
+    fn project_and_standalone_state_have_distinct_authority() {
+        let project = Path::new("/work/project");
+        let scope =
+            state_root_with(Some(project), |_| panic!("project uses no XDG state")).unwrap();
+        assert_eq!(scope.cache, project.join(".kvist"));
+        assert_eq!(scope.state, scope.cache);
+
+        let entries = [
+            ("HOME", "/home/fixture"),
+            ("XDG_CACHE_HOME", "/private/cache"),
+        ];
+        let scope = state_root_with(None, |name| {
+            entries
+                .iter()
+                .find(|(key, _)| name == *key)
+                .map(|(_, value)| OsString::from(value))
+        })
+        .unwrap();
+        assert_eq!(scope.cache, Path::new("/private/cache/kvist"));
+        assert_eq!(scope.state, Path::new("/home/fixture/.local/state/kvist"));
+    }
+
+    #[test]
+    fn standalone_never_falls_back_from_an_invalid_explicit_root() {
+        for invalid in ["relative/cache", "/", "/safe/../other"] {
+            let entries = [("HOME", "/home/fixture"), ("XDG_STATE_HOME", invalid)];
+            assert!(
+                state_root_with(None, |name| {
+                    entries
+                        .iter()
+                        .find(|(key, _)| name == *key)
+                        .map(|(_, value)| OsString::from(value))
+                })
+                .is_err()
+            );
+        }
+        assert!(state_root_with(None, |_| None).is_err());
     }
 }

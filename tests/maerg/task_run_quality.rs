@@ -34,11 +34,7 @@ fn contract_task_run_quality() {
     );
     let queue = |status: &str| {
         let parsed = maerg::task_queue::parse(&project.queue()).unwrap();
-        let task = parsed
-            .tasks
-            .iter()
-            .find(|task| task.id == "first")
-            .unwrap();
+        let task = parsed.tasks.iter().find(|task| task.id == "first").unwrap();
         let value = serde_json::to_value(task).unwrap();
         assert_eq!(value["status"], status, "first task: {value}");
         let dependent = parsed
@@ -52,9 +48,8 @@ fn contract_task_run_quality() {
             "dependent task must stay pending while the selected task is held"
         );
     };
-    let log = || {
-        fs::read_to_string(project.scratch.path().join("verification.log")).unwrap_or_default()
-    };
+    let log =
+        || fs::read_to_string(project.scratch.path().join("verification.log")).unwrap_or_default();
     let head = || {
         let output = project
             .command("git")
@@ -62,10 +57,7 @@ fn contract_task_run_quality() {
             .output()
             .unwrap();
         assert!(output.status.success(), "git rev-parse HEAD: {output:?}");
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .trim()
-            .to_owned()
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
     let baseline_head = head();
 
@@ -91,8 +83,7 @@ fn contract_task_run_quality() {
         "run must report progress for the selected task:\n{diagnostic}"
     );
     assert!(
-        diagnostic.to_ascii_lowercase().contains("blocked")
-            && diagnostic.contains("first"),
+        diagnostic.to_ascii_lowercase().contains("blocked") && diagnostic.contains("first"),
         "diagnostics must record the held task:\n{diagnostic}"
     );
     // Under the fixture's `manual` checkpoint policy the held run creates
@@ -240,26 +231,24 @@ fi
 
 fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
     let mut turn = 0usize;
-    model_server(
-        listener,
-        move |request, body| {
-            if request.starts_with("GET /models ") {
-                return model_capacity(131_072);
-            }
-            if !request.starts_with("POST ") {
-                return ("503 Unavailable", "application/json", "{}".into());
-            }
-            let body: serde_json::Value = serde_json::from_slice(body).unwrap();
-            // Report only after a tool result has confirmed an edit;
-            // otherwise make a fresh, distinct confirmed change so
-            // repair rounds can proceed and the phase is held on the
-            // failing check, not on a stall.
-            let after_edit = body["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|message| message["role"] == "tool");
-            let (name, arguments) = if after_edit {
+    model_server(listener, move |request, body| {
+        if request.starts_with("GET /models ") {
+            return model_capacity(131_072);
+        }
+        if !request.starts_with("POST ") {
+            return ("503 Unavailable", "application/json", "{}".into());
+        }
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        // Report only after a tool result has confirmed an edit;
+        // otherwise make a fresh, distinct confirmed change so
+        // repair rounds can proceed and the phase is held on the
+        // failing check, not on a stall.
+        let after_edit = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "tool");
+        let (name, arguments) = if after_edit {
             (
                 "report_result",
                 serde_json::json!({
@@ -267,21 +256,24 @@ fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle
                     "evidence": [{"path": "src/result.txt", "observation": "Contains the fixture output."}]
                 }),
             )
-            } else {
-                turn += 1;
-                let (destination, content) = if turn == 1 {
-                    ("src/result.txt".to_string(), "authored by fixture\n".to_string())
-                } else {
-                    (
-                        format!("src/attempt-{turn}.txt"),
-                        format!("repair attempt {turn}\n"),
-                    )
-                };
+        } else {
+            turn += 1;
+            let (destination, content) = if turn == 1 {
                 (
-                    "write_file",
-                    serde_json::json!({ "destination": destination, "content": content }),
+                    "src/result.txt".to_string(),
+                    "authored by fixture\n".to_string(),
+                )
+            } else {
+                (
+                    format!("src/attempt-{turn}.txt"),
+                    format!("repair attempt {turn}\n"),
                 )
             };
+            (
+                "write_file",
+                serde_json::json!({ "destination": destination, "content": content }),
+            )
+        };
         let message = serde_json::json!({
             "role": "assistant",
             "tool_calls": [{
@@ -304,8 +296,7 @@ fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle
             });
             ("200 OK", "application/json", response.to_string())
         }
-        },
-    )
+    })
 }
 
 fn model_capacity(capacity: usize) -> (&'static str, &'static str, String) {

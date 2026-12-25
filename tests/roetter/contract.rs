@@ -73,7 +73,14 @@ fn run_parent() {
     }
 
     for scenario in SCENARIOS {
-        let child = spawn_child(scenario, &sandbox, &xdg_cache, &xdg_state, &home, &cargo_home);
+        let child = spawn_child(
+            scenario,
+            &sandbox,
+            &xdg_cache,
+            &xdg_state,
+            &home,
+            &cargo_home,
+        );
         assert!(
             child.status.success(),
             "child fixture process for scenario {scenario:?} failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
@@ -297,8 +304,14 @@ fn run_home_defaults_fixture() {
     );
 
     // Path selection must not create the fallback directories.
-    assert!(!home.join(".cache").exists(), "selecting paths must not create HOME/.cache");
-    assert!(!home.join(".local").exists(), "selecting paths must not create HOME/.local");
+    assert!(
+        !home.join(".cache").exists(),
+        "selecting paths must not create HOME/.cache"
+    );
+    assert!(
+        !home.join(".local").exists(),
+        "selecting paths must not create HOME/.local"
+    );
 }
 
 /// A relative `XDG_CACHE_HOME` is invalid: selection fails rather than

@@ -354,7 +354,7 @@ impl Store<'_> {
             .is_some_and(|component| path.starts_with(&format!("{component}/")));
         Ok(!in_component
             || self.allowed_path(TaskKind::Implementation, path)?
-                || self.allowed_path(TaskKind::ContractTest, path)?)
+            || self.allowed_path(TaskKind::ContractTest, path)?)
     }
 }
 

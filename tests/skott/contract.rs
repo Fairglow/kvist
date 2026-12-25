@@ -562,11 +562,13 @@ path = "registry.toml"
                 .any(|keyword| line.contains(keyword))
                     && line
                         .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
-                        .any(|field| ["ms", "s"].into_iter().any(|unit| {
-                            field.strip_suffix(unit).is_some_and(|value| {
-                                value.parse::<f64>().is_ok_and(f64::is_finite)
+                        .any(|field| {
+                            ["ms", "s"].into_iter().any(|unit| {
+                                field.strip_suffix(unit).is_some_and(|value| {
+                                    value.parse::<f64>().is_ok_and(f64::is_finite)
+                                })
                             })
-                        }))
+                        })
             }),
             "missing elapsed time report: {stderr}"
         );
