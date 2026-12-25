@@ -136,7 +136,7 @@ tasks:
     purpose: "Verify the operator-visible authority and metrics behavior through the CLI."
     expected_outcome: "The acknowledged prompt returns an answer with elapsed time and identifies unavailable usage without estimating it."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "improve-host-external-prompt-runs"
     requirements:
@@ -146,8 +146,8 @@ tasks:
       - "hosted_acp::host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage"
     timestamps:
       created_at: "2026-12-05T11:27:15Z"
-      updated_at: "2026-12-25T11:20:12Z"
-      completed_at: null
+      updated_at: "2026-12-25T13:50:58Z"
+      completed_at: "2026-12-25T13:50:58Z"
     blocked_reason: null
     recovery_state: null
   - id: "improve-host-external-prompt-runs-source-review"
@@ -158,15 +158,15 @@ tasks:
     purpose: "Check the correctness and maintainability of the host prompt change."
     expected_outcome: "A source review distinguishes verified behavior from gaps and records any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "improve-host-external-prompt-runs-contract-test"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     timestamps:
       created_at: "2026-12-05T11:27:15Z"
-      updated_at: "2026-12-05T11:27:15Z"
-      completed_at: null
+      updated_at: "2026-12-25T13:58:47Z"
+      completed_at: "2026-12-25T13:58:47Z"
     blocked_reason: null
     recovery_state: null
   - id: "improve-host-external-prompt-runs-security-audit"
@@ -177,15 +177,15 @@ tasks:
     purpose: "Check that the host prompt change neither broadens other execution modes nor persists raw tool data."
     expected_outcome: "A scoped audit records evidence and any discrepancies in authority and recording."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "improve-host-external-prompt-runs-source-review"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-EXTERNAL-SESSION"
     timestamps:
       created_at: "2026-12-05T11:27:15Z"
-      updated_at: "2026-12-05T11:27:15Z"
-      completed_at: null
+      updated_at: "2026-12-25T14:21:08Z"
+      completed_at: "2026-12-25T14:21:08Z"
     blocked_reason: null
     recovery_state: null
   - id: "improve-host-external-prompt-runs-compliance-review"
@@ -196,7 +196,7 @@ tasks:
     purpose: "Check that the observed host prompt behavior matches approved intent."
     expected_outcome: "A source-blind report traces authority, metrics, and privacy guarantees to observed evidence and identifies any unresolved gaps."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "improve-host-external-prompt-runs-security-audit"
     requirements:
@@ -204,8 +204,8 @@ tasks:
       - "ROOT_CONTRACT.md#Change-and-compliance-rules"
     timestamps:
       created_at: "2026-12-05T11:27:15Z"
-      updated_at: "2026-12-05T11:27:15Z"
-      completed_at: null
+      updated_at: "2026-12-25T14:32:06Z"
+      completed_at: "2026-12-25T14:32:06Z"
     blocked_reason: null
     recovery_state: null
   - id: "restore-host-external-prompt-mode"

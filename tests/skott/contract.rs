@@ -475,6 +475,11 @@ path = "registry.toml"
 
     #[test]
     fn host_copilot_prompt_approves_tools_and_reports_time_without_estimating_usage() {
+        // Without the explicit host acknowledgement the same prompt must not
+        // launch the shared executable on the host at all.
+        let unacknowledged = Fixture::new();
+        let _ = unacknowledged.confined_failure("");
+
         let fixture = Fixture::new();
         let output = fixture
             .command("")
@@ -494,15 +499,41 @@ path = "registry.toml"
         );
         let argv = fs::read_to_string(fixture.host_argv()).expect("shared executable ran on host");
         assert!(argv.lines().any(|arg| arg == "--yolo"), "{argv}");
+        assert!(argv.lines().any(|arg| arg == "--no-ask-user"), "{argv}");
         assert!(!argv.lines().any(|arg| arg == "--acp"), "{argv}");
+        // The adapter builds typed argv for Copilot prompt mode; the shared
+        // profile's argument template must not leak into the invocation.
+        assert!(
+            !argv.lines().any(|arg| arg == "--one-shot-only"),
+            "profile argument template leaked into host prompt argv: {argv}"
+        );
+        assert!(
+            argv.lines().any(|arg| arg == PROMPT
+                || arg
+                    .strip_prefix("--prompt=")
+                    .is_some_and(|value| value == PROMPT)),
+            "prompt not delivered to the host agent: {argv}"
+        );
 
         let stderr = String::from_utf8(output.stderr).unwrap();
         let metrics = stderr.to_ascii_lowercase();
+        // The automatic-approval policy is announced on stderr before dispatch.
+        assert!(
+            metrics.lines().any(|line| line.contains("--yolo")
+                || line.contains("--no-ask-user")
+                || (line.contains("auto") && line.contains("approv"))),
+            "missing host prompt policy announcement: {stderr}"
+        );
         assert!(
             metrics
                 .lines()
                 .any(|line| line.contains("usage") && line.contains("unavailable")),
             "missing unavailable usage indication: {stderr}"
+        );
+        // Missing provider usage is identified as unavailable, not estimated.
+        assert!(
+            !metrics.contains("estimated usage") && !metrics.contains("usage estimate"),
+            "missing provider usage was estimated instead of reported unavailable: {stderr}"
         );
         assert!(
             metrics
@@ -513,6 +544,31 @@ path = "registry.toml"
                         .is_some_and(|value| value.parse::<f64>().is_ok_and(f64::is_finite))
                 })),
             "missing elapsed time: {stderr}"
+        );
+        // The elapsed figure is reported as elapsed/duration time, not merely
+        // some unrelated numeric field elsewhere in the diagnostics.
+        assert!(
+            metrics.lines().any(|line| {
+                [
+                    "elapsed",
+                    "duration",
+                    "took",
+                    "completed in",
+                    "finished in",
+                    "ran for",
+                    "in ",
+                ]
+                .iter()
+                .any(|keyword| line.contains(keyword))
+                    && line
+                        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
+                        .any(|field| ["ms", "s"].into_iter().any(|unit| {
+                            field.strip_suffix(unit).is_some_and(|value| {
+                                value.parse::<f64>().is_ok_and(f64::is_finite)
+                            })
+                        }))
+            }),
+            "missing elapsed time report: {stderr}"
         );
     }
 
