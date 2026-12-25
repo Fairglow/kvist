@@ -204,6 +204,12 @@ if [ "$1" = "--kvist-sandbox-request-v1" ]; then
     request="$* $(cat)"
     case "$request" in
         *fixture-check*) exec '{verify}' src ;;
+        *'"cargo","check"'*|*'"cargo","clippy"'*|*'"cargo","build"'*|*'"cargo","test"'*)
+            # Rust quality stages run against the fixture's empty
+            # crate; they are not the approved test-policy check.
+            # Accept them as passing so the fixture's own check
+            # (fixture-check) remains the deciding gate.
+            exit 0 ;;
         *'"phase":"authoring"'*)
             dir='{root}/src'
             intent=$(printf '%s\n' "$request" | tr '{{}}' '\n' |
@@ -244,20 +250,16 @@ fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle
                 return ("503 Unavailable", "application/json", "{}".into());
             }
             let body: serde_json::Value = serde_json::from_slice(body).unwrap();
-            // Report only right after a write; otherwise make a fresh,
-            // distinct confirmed change so repair rounds can proceed and
-            // the phase is held on the failing check, not on a stall.
-            let last_write = body["messages"]
+            // Report only after a tool result has confirmed an edit;
+            // otherwise make a fresh, distinct confirmed change so
+            // repair rounds can proceed and the phase is held on the
+            // failing check, not on a stall.
+            let after_edit = body["messages"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .rev()
-                .find(|message| message["role"] == "assistant")
-                .and_then(|message| message["tool_calls"].as_array())
-                .and_then(|calls| calls.first())
-                .and_then(|call| call["function"]["name"].as_str())
-                == Some("write_file");
-            let (name, arguments) = if last_write {
+                .any(|message| message["role"] == "tool");
+            let (name, arguments) = if after_edit {
             (
                 "report_result",
                 serde_json::json!({
