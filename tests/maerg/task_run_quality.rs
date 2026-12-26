@@ -231,6 +231,12 @@ fi
 
 fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<String>>) {
     let mut turn = 0usize;
+    // The file whose write most recently confirmed a change; the
+    // report must cite a file changed in *this* run, so it tracks
+    // the latest write rather than always naming `src/result.txt`
+    // (which is a no-op on the retry, where the file already has
+    // the fixture content).
+    let mut last_changed: Option<String> = None;
     model_server(listener, move |request, body| {
         if request.starts_with("GET /models ") {
             return model_capacity(131_072);
@@ -239,21 +245,33 @@ fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle
             return ("503 Unavailable", "application/json", "{}".into());
         }
         let body: serde_json::Value = serde_json::from_slice(body).unwrap();
-        // Report only after a tool result has confirmed an edit;
-        // otherwise make a fresh, distinct confirmed change so
-        // repair rounds can proceed and the phase is held on the
-        // failing check, not on a stall.
-        let after_edit = body["messages"]
+        // Report only after a tool result confirms a file actually
+        // changed; a no-op write (identical content) is an advisory
+        // read, not a change, so keep making fresh distinct writes
+        // until one lands and the phase can be held on the failing
+        // check, not on a stall.
+        let last_tool = body["messages"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|message| message["role"] == "tool");
+            .rev()
+            .find(|message| message["role"] == "tool");
+        let after_edit = last_tool.is_some_and(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|content| content.contains("File changed"))
+        });
         let (name, arguments) = if after_edit {
+            // A "File changed" result follows the write this model
+            // issued on the previous request; cite that file.
+            let evidence_path = last_changed
+                .clone()
+                .unwrap_or_else(|| "src/result.txt".to_owned());
             (
                 "report_result",
                 serde_json::json!({
                     "summary": "The fixture edit is ready.",
-                    "evidence": [{"path": "src/result.txt", "observation": "Contains the fixture output."}]
+                    "evidence": [{"path": evidence_path, "observation": "Contains the fixture output."}]
                 }),
             )
         } else {
@@ -269,6 +287,7 @@ fn quality_model(listener: TcpListener) -> (mpsc::Sender<()>, thread::JoinHandle
                     format!("repair attempt {turn}\n"),
                 )
             };
+            last_changed = Some(destination.clone());
             (
                 "write_file",
                 serde_json::json!({ "destination": destination, "content": content }),
@@ -503,6 +522,9 @@ network = "deny"
         }
         fs::write(component.join("TODOS.yaml"), queue).unwrap();
         fs::create_dir_all(component.join("tests")).unwrap();
+        // The scripted model authors `src/result.txt` (component-relative);
+        // the broker requires a real parent directory for creates.
+        fs::create_dir_all(component.join("src")).unwrap();
     }
 
     fn run(&self, args: &[&str]) -> Output {

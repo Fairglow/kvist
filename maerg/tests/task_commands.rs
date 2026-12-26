@@ -3813,7 +3813,7 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
             let result: serde_json::Value =
                 serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
             assert_eq!(result["comparison_or_audit"]["report"], report);
-            if bytes == 65_536 {
+            if bytes == 131_072 {
                 let excerpt = execution["stdout"].as_str().unwrap();
                 assert!(
                     excerpt.contains("Review excerpt; full report:"),
@@ -3828,8 +3828,8 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
             let reason = queue.tasks[3].blocked_reason.as_deref().unwrap();
             assert!(
                 reason.contains("independent-comparison")
-                    && reason.contains("65537")
-                    && reason.contains("65536"),
+                    && reason.contains("131073")
+                    && reason.contains("131072"),
                 "{reason}"
             );
             assert!(!reason.contains("TODO queue"), "{reason}");
@@ -3871,17 +3871,24 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     let gateway = MockGateway::serve(
         move |request| {
             let body = String::from_utf8_lossy(request);
-            if body.contains("source-only-security")
-                && extract_user_content(request).is_some_and(|user| {
-                    user.contains(r#""component_path":["src"]"#)
-                        && user.contains("`one-security-audit`")
-                })
-            {
+            // The phase marker lives in the system prompt, which survives
+            // the fresh-context correction that drops the user message;
+            // keying on user content alone would let the truncated
+            // correction fall through to the success body. The peer
+            // component runs its own security audit with its own user
+            // content, so stall only this task's requests: those with
+            // its identifying user content, plus user-less requests
+            // (the fresh-context correction of this task).
+            let user = extract_user_content(request);
+            let is_target = user.as_deref().is_some_and(|user| {
+                user.contains(r#""component_path":["src"]"#)
+                    && user.contains("`one-security-audit`")
+            }) || user.is_none();
+            if body.contains("source-only-security") && is_target {
                 let count = seen.fetch_add(1, Ordering::SeqCst);
-                requests
-                    .lock()
-                    .unwrap()
-                    .push(extract_user_content(request).unwrap());
+                if let Some(user) = user {
+                    requests.lock().unwrap().push(user);
+                }
                 if count == 0 || !recovers || !body.contains("previous generation repeated") {
                     return serde_json::json!({
                         "model":"kvist-test-mock",
@@ -3920,7 +3927,12 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
         "{message}"
     );
     assert_eq!(response["remaining"]["awaiting_decision"], 0);
-    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    // One initial attempt plus one correction when the model recovers;
+    // both corrections (the second from a fresh context) when it stalls.
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        if recovers { 2 } else { 3 }
+    );
     let frames = frames.lock().unwrap();
     assert_eq!(frames[0], frames[1]);
     let journal = fs::read_to_string(
@@ -3929,12 +3941,20 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
             .join("src/.kvist-attempts/one-security-audit.jsonl"),
     )
     .unwrap();
-    assert_eq!(journal.matches(r#""phase":"agent-execution""#).count(), 1);
+    assert_eq!(
+        journal.matches(r#""phase":"agent-execution""#).count(),
+        1,
+        "journal: {journal}"
+    );
     if recovers {
         assert_eq!(queue.tasks[2].status, TaskStatus::Completed);
         assert_eq!(queue.tasks[3].status, TaskStatus::Completed);
     } else {
-        assert_eq!(queue.tasks[2].status, TaskStatus::Blocked);
+        assert_eq!(
+            queue.tasks[2].status,
+            TaskStatus::Blocked,
+            "journal: {journal}"
+        );
         assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
         assert!(
             message.contains("one-security-audit: blocked")
@@ -6126,7 +6146,7 @@ exit 101",
             script.replace(
                 r#"  *'"clippy","--offline","--locked"'*)"#,
                 &format!(
-                    "  *'\"test\",\"--offline\",\"--locked\"'*)\n    {cases}\n    exit 0\n    ;;\n  *'\"clippy\",\"--offline\",\"--locked\"'*)"
+                    "  *'\"test\",\"--offline\",\"--locked\",'*)\n    {cases}\n    exit 0\n    ;;\n  *'\"clippy\",\"--offline\",\"--locked\"'*)"
                 ),
             ),
         )
@@ -7733,8 +7753,9 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
         "{run:?}"
     );
     assert!(
-        String::from_utf8_lossy(&run.stdout)
-            .contains("Task one completed; no work was accepted automatically."),
+        String::from_utf8_lossy(&run.stdout).contains(
+            "Selected tasks in component . are complete; no work was accepted automatically."
+        ),
         "{run:?}"
     );
     let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
@@ -7830,11 +7851,18 @@ fn delivery_review_holds_missing_named_case_without_model_or_decision() {
         let review = queue.tasks[index].id.clone();
         fs::write(&path, serialize(&queue).unwrap()).unwrap();
         let run = run_kvist(&project, &["task", "run", ".", "one"]);
-        assert!(!run.status.success(), "{run:?}");
+        // A verification hold blocks the task locally; the pass
+        // reconciles that outcome and reports it in the digest
+        // rather than failing the whole run.
+        assert!(run.status.success(), "{run:?}");
         let error = String::from_utf8_lossy(&run.stderr);
         assert!(
             error.contains("verification hold") && error.contains("fixture_public_contract"),
             "{error}"
+        );
+        assert!(
+            String::from_utf8_lossy(&run.stdout).contains("one — blocked in "),
+            "{run:?}"
         );
         let queue = parse(&fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(queue.tasks[index].status, TaskStatus::Blocked);
@@ -7887,7 +7915,12 @@ fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
     assert!(requests[1].contains("REVIEW_TASK.json is not itself a locator"));
     let output = String::from_utf8_lossy(&run.stdout);
     assert!(output.contains("in source review"), "{output}");
-    assert!(output.contains("show one"), "{output}");
+    // A numeric selection drains through the generic guidance, which
+    // points at the decision queue; the paused task is named above.
+    assert!(
+        output.contains("Use kvist decision . to review queued decisions"),
+        "{output}"
+    );
     let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
     assert_eq!(queue.tasks[2].status, TaskStatus::AwaitingDecision);
     assert!(
