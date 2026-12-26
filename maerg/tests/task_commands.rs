@@ -3929,10 +3929,7 @@ fn assert_workspace_run_recovers_or_isolates_review_stall(recovers: bool) {
     assert_eq!(response["remaining"]["awaiting_decision"], 0);
     // One initial attempt plus one correction when the model recovers;
     // both corrections (the second from a fresh context) when it stalls.
-    assert_eq!(
-        runs.load(Ordering::SeqCst),
-        if recovers { 2 } else { 3 }
-    );
+    assert_eq!(runs.load(Ordering::SeqCst), if recovers { 2 } else { 3 });
     let frames = frames.lock().unwrap();
     assert_eq!(frames[0], frames[1]);
     let journal = fs::read_to_string(
@@ -6579,7 +6576,8 @@ fn standalone_rust_verification_does_not_publish_task_checkpoint() {
         stages,
         vec![
             (
-                "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings".to_owned(),
+                "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings"
+                    .to_owned(),
                 0
             ),
             ("cargo build --offline --locked".to_owned(), 0),
