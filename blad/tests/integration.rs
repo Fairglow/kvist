@@ -440,7 +440,7 @@ fn message_reads_retain_the_opened_session_directory() {
 
 #[test]
 fn session_artifact_byte_limits_are_inclusive() {
-    const LIMIT: u64 = 16 * 1024 * 1024;
+    const LIMIT: u64 = 32 * 1024 * 1024;
     let temp = tempfile::tempdir().unwrap();
     create_test_session(temp.path(), "session", "2026-10-09T10:00:00Z");
     let path = temp.path().join("session");
