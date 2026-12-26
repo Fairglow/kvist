@@ -6,7 +6,7 @@ component:
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-23T15:19:13Z"
+    checked_at: "2026-12-26T17:14:32Z"
     stale_since: null
     causes: []
 tasks:
@@ -242,7 +242,7 @@ tasks:
     purpose: "Prove the retry requires neither a fixture approval command nor a source edit."
     expected_outcome: "Status and bulk runs explain the hold. The selected run reverifies the named cases before allowing a later phase."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "detached-contract-fixture-retry-implementation"
     requirements:
@@ -251,9 +251,9 @@ tasks:
       - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
     timestamps:
       created_at: "2026-12-09T19:35:57Z"
-      updated_at: "2026-12-23T23:36:54Z"
+      updated_at: "2026-12-26T09:55:22Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Authoring finished; public contract tests failed. Failing test: detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification. assertion `left == right` failed: second-shelf-contract-tests in the queue:\nKeep the assertions for a behavior discrepancy and schedule a linked development correction. For a fixture defect, have the independent test writer correct it, commit the corrected suite, and run `kvist task run maerg detached-contract-fixture-retry`.\nCommand: 'cargo test --offline --locked --test kvist-contract', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (2 observed):\n- detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification panicked at maerg/../tests/maerg/detached_task_shelves.rs:1507:5: assertion `left == right` failed: second-shelf-contract-tests in the queue:\n- first_shelf_public_case panicked at tests/fixture.rs:1:1: fixture assertion failed\n\n\nrunning 24 tests\ntest protected_authoring::contract_task_next_reports_ready_work_with_unrelated_blocker ... ok\ntest decision_responses_only_offer_current_approvals ... ok\ntest protected_authoring::contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch ... ok\ntest task_queue_uses_implementation_then_contract_tests ... ok\ntest detached_task_shelves::contract_detached_task_shelves_does_not_expose_storage_in_status ... ok\ntest protected_authoring::contract_protected_authoring_context_recovery ... ok\ntest protected_authoring::contract_test_writer_preflights_before_inference ... ok\ntest protected_authoring::contract_protected_rust_projection_fences_before_inference ... ok\ntest protected_authoring::contract_task_run_approval_preflight ... ok\ntest protected_authoring::contract_test_writer_preflights_with_dirty_host_path ... ok\ntest protected_authoring::contract_unavailable_suite_fences_only_its_component_before_start ... ok\ntest task_run_quality::contract_task_run_quality ... ok\ntest detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification ... FAILED\ntest protected_authoring::contract_task_deadline_recovery_is_task_local ... ok\ntest detached_task_shelves::contract_detached_clean_checkout ... ok\ntest detached_task_shelves::contract_detached_work_does_not_override_manual_commit_policy ... ok\ntest detached_task_shelves::contract_detached_deferred_attempt_is_parked_without_stopping_independent_work ... ok\ntest detached_task_shelves::contract_detached_task_shelves_stops_on_unclassified_verification_failure ... ok\ntest detached_task_shelves::contract_detached_task_shelves_parks_failed_assertions_and_continues ... ok\ntest detached_task_shelves::contract_detached_checkpoint_commits_accepted_metadata_without_live_phase_state ... ok\ntest detached_task_shelves::contract_detached_discards_incompatible_work_after_policy_reapproval ... ok\ntest detached_task_shelves::contract_detached_task_shelves_retries_assertions_after_committed_correction ... ok\ntest detached_task_shelves::contract_detached_architect_handoff_allows_independent_landing ... ok\ntest detached_task_shelves::contract_detached_task_shelves ... ok\n\nfailures:\n\n---- detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification stdout ----\n\nthread 'detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification' (196) panicked at maerg/../tests/maerg/detached_task_shelves.rs:1507:5:\nassertion `left == right` failed: second-shelf-contract-tests in the queue:\n# Task Result\n\nComponent . has no more eligible work; inspect kvist status for remaining tasks.\n\n## Verification\n\n• ✅ cargo clippy --lib --bins --workspace -- -D warnings — passed\n• ✅ cargo build — passed\n• ✅ cargo test --lib --bins --workspace — passed\n• ✅ cargo check --all-targets — passed\n• ✅ cargo clippy --all-targets -- -D warnings — passed\n• ✅ cargo build — passed\n• ❌ cargo test --test kvist-contract — failed (1 failed)\n    - Failing tests: first_shelf_public_case\n    - First diagnostic: Failing libtest cases (1 observed):\n\nNo more ready work for this pass; deferred tasks remain pending. Run kvist status --unfinished to inspect remaining work.\n\n## Integration\n\nIntegration: deferred whole-workspace integration pass did not run: no root test command is configured. Integration targets were not verified after the drain.\n\n## Workspace\n\nQueue              | Count\nAwaiting decisions | 0    \nBlocked            | 1    \nPending            | 1    \nIn progress        | 0    \n\n\ntoolchain preflight: the guaranteed tools are verified on the sandbox PATH: git at /usr/bin/git, head at /usr/bin/head, tr at /usr/bin/tr, rust:rustup at /usr/bin/rustup, rust:cc at /usr/bin/cc, rust:ar at /usr/bin/ar, rust:as at /usr/bin/as, rust:cargo at /usr/bin/cargo, rust:rustc at /usr/bin/rustc, rust:rustdoc at /usr/bin/rustdoc, rust:rustfmt at /usr/bin/rustfmt, rust:cargo-clippy at /usr/bin/cargo-clippy, rust:clippy-driver at /usr/bin/clippy-driver\npre-run reconciliation: vendoring and toolchain prerequisites are current; no updates necessary\nFor a fixture defect, have the independent test writer correct it, commit the corrected suite, and run `kvist task run . first-shelf`.\ntoolchain preflight: the guaranteed tools are verified on the sandbox PATH: git at /usr/bin/git, head at /usr/bin/head, tr at /usr/bin/tr, rust:rustup at /usr/bin/rustup, rust:cc at /usr/bin/cc, rust:ar at /usr/bin/ar, rust:as at /usr/bin/as, rust:cargo at /usr/bin/cargo, rust:rustc at /usr/bin/rustc, rust:rustdoc at /usr/bin/rustdoc, rust:rustfmt at /usr/bin/rustfmt, rust:cargo-clippy at /usr/bin/cargo-clippy, rust:clippy-driver at /usr/bin/clippy-driver\npre-run reconciliation: vendoring and toolchain prerequisites are current; no updates necessary\n▶ Starting task `second-shelf` (task run) — component `.`\nRunning protected task `second-shelf` (implementation; attempt `attempt-0001`, role `developer`)...\n→ Handing `second-shelf-implement-code` to Skott (role `developer`, model `shelf-fixture-model`)…\nProtected task `second-shelf-implement-code`: role `developer`, selected model `shelf-fixture-model`, reasoning effort `xhigh`.\nlive run journal: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist/runs/second-shelf-implement-code_2026-12-26T09-54-52Z.events.jsonl\nTask brief and original instructions: 2152 bytes (256 KiB limit; tool schemas and framing separate).\nExecution limits: task timeout not configured; per-request deadline at most 7200.0s; per-effect deadline at most 1800s; response limit 33554432 bytes (includes protocol overhead and reasoning, not just visible text).\n\r⟳ Turn 1 │ ~2.4k in (8.2k rsv) │ reads: 0 (0 files) · edits: 0 │ last: init │ 0.0s\r⟳ Turn 2 │ ~2.5k in (8.2k rsv) │ reads: 0 (0 files) · edits: 1 │ last: write_file src/second.txt │ 0.2s\n← Skott finished `second-shelf-implement-code`.\nAuthoring sequence: elapsed 0.22s; remaining not configured; model charge 21226 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 0 interventions; repair rounds 4 remaining; stop Some(Completed). Next step: Inspect retained changes and verification evidence; execution success is not human acceptance.\nRunning Rust quality verification...\n▶ Verifying: cargo clippy --offline --locked --lib --bins --workspace -- -D warnings\n■ cargo clippy --lib --bins --workspace -- -D warnings passed.\n▶ Verifying: cargo build --offline --locked\n■ cargo build passed.\n▶ Verifying: cargo test --offline --locked --lib --bins --workspace\n■ cargo test --lib --bins --workspace passed.\n■ Task `second-shelf` success (0s).\ntask `second-shelf-implement-code` execution and verification completed; human acceptance remains pending.\n\nAnswer:\nThe fixture edits are ready.\n\n**Reported file evidence (advisory)**\n- src/second.txt: Written by the fixture.\n\nAttempt: attempt-0001\nLogs written to: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist/logs/second-shelf-implement-code_2026-12-26T09-54-52Z.log\nTask `second-shelf` in `.` (implementation): phase completed. Awaiting completion of the delivery task.\ntoolchain preflight: the guaranteed tools are verified on the sandbox PATH: git at /usr/bin/git, head at /usr/bin/head, tr at /usr/bin/tr, rust:rustup at /usr/bin/rustup, rust:cc at /usr/bin/cc, rust:ar at /usr/bin/ar, rust:as at /usr/bin/as, rust:cargo at /usr/bin/cargo, rust:rustc at /usr/bin/rustc, rust:rustdoc at /usr/bin/rustdoc, rust:rustfmt at /usr/bin/rustfmt, rust:cargo-clippy at /usr/bin/cargo-clippy, rust:clippy-driver at /usr/bin/clippy-driver\npre-run reconciliation: vendoring and toolchain prerequisites are current; no updates necessary\n▶ Starting task `second-shelf` (task run) — component `.`\n▶ Pre-verifying: cargo build --offline --locked\n■ Pre-verification `cargo build --offline --locked` passed.\nRunning protected task `second-shelf` (public contract tests; attempt `attempt-0002`, role `developer`)...\n→ Handing `second-shelf-contract-tests` to Skott (role `developer`, model `shelf-fixture-model`)…\nProtected task `second-shelf-contract-tests`: role `developer`, selected model `shelf-fixture-model`, reasoning effort `xhigh`.\nlive run journal: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist/runs/second-shelf-contract-tests_2026-12-26T09-54-53Z.events.jsonl\nTask brief and original instructions: 3210 bytes (256 KiB limit; tool schemas and framing separate).\nExecution limits: task timeout not configured; per-request deadline at most 7200.0s; per-effect deadline at most 1800s; response limit 33554432 bytes (includes protocol overhead and reasoning, not just visible text).\n\r⟳ Turn 1 │ ~2.5k in (8.2k rsv) │ reads: 0 (0 files) · edits: 0 │ last: init │ 0.0s\r⟳ Turn 2 │ ~2.6k in (8.2k rsv) │ reads: 0 (0 files) · edits: 1 │ last: write_file tests/second_shelf_public_case.rs │ 0.0s\n← Skott finished `second-shelf-contract-tests`.\nAuthoring sequence: elapsed 0.03s; remaining not configured; model charge 21467 tokens; remaining model allowance None; generation corrections 0/2 used (2 remaining); tool steering 0 interventions; repair rounds 4 remaining; stop Some(Completed). Next step: Inspect retained changes and verification evidence; execution success is not human acceptance.\nRunning Rust quality verification...\n▶ Verifying: cargo check --offline --locked --all-targets\n■ cargo check --all-targets passed.\n▶ Verifying: cargo clippy --offline --locked --all-targets -- -D warnings\n■ cargo clippy --all-targets -- -D warnings passed.\n▶ Verifying: cargo build --offline --locked\n■ cargo build passed.\n▶ Verifying: cargo test --offline --locked --test kvist-contract\n■ cargo test --test kvist-contract failed (1 failed).\n■ Task `second-shelf` failed (0s).\ntask `second-shelf` failed: task `second-shelf` failed: attempt `attempt-0002` failed and transitioned to blocked; it was not completed or deferred.\nAuthoring finished; public contract tests failed. Failing test: first_shelf_public_case. fixture assertion failed\nKeep the assertions for a behavior discrepancy and schedule a linked development correction. For a fixture defect, have the independent test writer correct it, commit the corrected suite, and run `kvist task run . second-shelf`.\nCommand: 'cargo test --offline --locked --test kvist-contract', Exit code: Some(101).\n---\nStdout:\nFailing libtest cases (1 observed):\n- first_shelf_public_case panicked at tests/fixture.rs:1:1: fixture assertion failed\n\n\nrunning 1 test\ntest first_shelf_public_case ... FAILED\n\nthread 'first_shelf_public_case' (42) panicked at tests/fixture.rs:1:1:\nfixture assertion failed\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\n---\nStderr:\nKvist expected passing tests for [second_shelf_public_case]; expectation not met.\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked --test kvist-contract', Exit code: Some(101). Failing test(s): first_shelf_public_case.\n---\nStdout:\nFailing libtest cases (1 observed):\n- first_shelf_public_case panicked at tests/fixture.rs:1:1: fixture assertion failed\n\n\nrunning 1 test\ntest first_shelf_public_case ... FAILED\n\nthread 'first_shelf_public_case' (42) panicked at tests/fixture.rs:1:1:\nfixture assertion failed\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\n---\nStderr:\nKvist expected passing tests for [second_shelf_public_case]; expectation not met.\n\nLogs written to: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist/logs/second-shelf-contract-tests_2026-12-26T09-54-53Z.log\nAttempt journal: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist-attempts/second-shelf-contract-tests.jsonl\nhint: inspect `kvist task log . second-shelf`; after resolving the cause and reviewing retained effects, preview `kvist recover . task second-shelf` to retry without accepting the result (files are kept), or run `kvist task transition . second-shelf pending` for an ordinary lifecycle transition. Once pending, use `kvist task run . second-shelf`. No whole-task replay was attempted.\n\n## Human attention\n\nHuman-readable summary: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/.kvist/attention/second-shelf-contract-tests.md\nOpen this Markdown file for the explanation and resolution steps.\nTask `second-shelf` in `.` (public contract tests): blocked. Continuing with independent ready work.\n▶ Pre-verifying: cargo clippy --offline --locked --all-targets -- -D warnings\n■ Pre-verification `cargo clippy --offline --locked --all-targets -- -D warnings` failed.\n\n  left: Some(\"blocked\")\n right: Some(\"completed\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification\n\ntest result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.68s\n\n\n---\nStderr:\nKvist expected passing tests for [detached_contract_fixture_retry_requires_selected_run_and_fresh_verification]; expectation not met.\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 1.74s\n     Running ../tests/maerg/contract.rs (/workspace/scratch/target/debug/build/kvist-maerg/44930db3bd08895d/out/kvist_contract-44930db3bd08895d)\nerror: test failed, to rerun pass `--test kvist-contract`\n\n\nEarlier verification and repair evidence:\ntest-command verification failed. Command: 'cargo test --offline --locked --test kvist-contract', Exit code: Some(101). Failing test(s): detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification, first_shelf_public_case, first_shelf_public_case.\n---\nStdout:\nFailing libtest cases (2 observed):\n- detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification panicked at maerg/../tests/maerg/detached_task_shelves.rs:1507:5: assertion `left == right` failed: second-shelf-contract-tests in the queue:\n- first_shelf_public_case panicked at tests/fixture.rs:1:1: fixture assertion failed\n\n\nrunning 24 tests\ntest protected_authoring::contract_task_next_reports_ready_work_with_unrelated_blocker ... ok\ntest decision_responses_only_offer_current_approvals ... ok\ntest protected_authoring::contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch ... ok\ntest task_queue_uses_implementation_then_contract_tests ... ok\ntest detached_task_shelves::contract_detached_task_shelves_does_not_expose_storage_in_status ... ok\ntest protected_authoring::contract_protected_authoring_context_recovery ... ok\ntest protected_authoring::contract_test_writer_preflights_before_inference ... ok\ntest protected_authoring::contract_protected_rust_projection_fences_before_inference ... ok\ntest protected_authoring::contract_task_run_approval_preflight ... ok\ntest protected_authoring::contract_test_writer_preflights_with_dirty_host_path ... ok\ntest protected_authoring::contract_unavailable_suite_fences_only_its_component_before_start ... ok\ntest task_run_quality::contract_task_run_quality ... ok\ntest detached_task_\n[... middle omitted ...]\nvist/logs/second-shelf-contract-tests_2026-12-26T09-54-53Z.log\nAttempt journal: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/./.kvist-attempts/second-shelf-contract-tests.jsonl\nhint: inspect `kvist task log . second-shelf`; after resolving the cause and reviewing retained effects, preview `kvist recover . task second-shelf` to retry without accepting the result (files are kept), or run `kvist task transition . second-shelf pending` for an ordinary lifecycle transition. Once pending, use `kvist task run . second-shelf`. No whole-task replay was attempted.\n\n## Human attention\n\nHuman-readable summary: /tmp/kvist-shelf-contract-DhwJTx/checkout/src/.kvist/attention/second-shelf-contract-tests.md\nOpen this Markdown file for the explanation and resolution steps.\nTask `second-shelf` in `.` (public contract tests): blocked. Continuing with independent ready work.\n▶ Pre-verifying: cargo clippy --offline --locked --all-targets -- -D warnings\n■ Pre-verification `cargo clippy --offline --locked --all-targets -- -D warnings` failed.\n\n  left: Some(\"blocked\")\n right: Some(\"completed\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    detached_task_shelves::detached_contract_fixture_retry_requires_selected_run_and_fresh_verification\n\ntest result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.68s\n\n\n---\nStderr:\nKvist expected passing tests for [detached_contract_fixture_retry_requires_selected_run_and_fresh_verification]; expectation not met.\n   Compiling uuid v1.29.3\n   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n    Finished `test` profile [optimized + debuginfo] target(s) in 1.74s\n     Running ../tests/maerg/contract.rs (/workspace/scratch/target/debug/build/kvist-maerg/44930db3bd08895d/out/kvist_contract-44930db3bd08895d)\nerror: test failed, to rerun pass `--test kvist-contract`\n\n\nRepair round 0: Fixed E0716 at tests/detached_task_shelves.rs:705 by binding the temporary `project.checks()` result to `checks_after_bulk` before calling `strip_prefix`, so the returned `&str` no longer borrows from a dropped temporary. All behavioral assertions and expected outputs are preserved.\n\n**Reported file evidence (advisory)**\n- tests/detached\\_task\\_shelves.rs: Lines 705-708 now bind checks\\_after\\_bulk before strip\\_prefix, fixing the temporary lifetime error while keeping the same bulk-run checks assertion.\n; evidence: /opt/proj/kvist/./maerg/.kvist/logs/detached-contract-fixture-retry-contract-tests_2026-12-26T09-52-55Z.log\n\nLatest failed check: `cargo check --offline --locked --all-targets` (exit Some(101)).\n- `tests/maerg/detached_task_shelves.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo check --offline --locked --all-targets', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.27\n   Compiling serde_core v1.0.230\n   Compiling libc v0.2.191\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n    Checking cfg-if v1.0.5\n   Compiling siphasher v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking rustc-hash v2.1.4\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n   Compiling pastey v0.1.1\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling icu_normalizer_data v2.4.0\n   Compiling icu_properties_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compiling phf v0.13.1\n   Compiling uncased v0.9.10\n   Compiling heck v0.5.0\n    Checking hashbrown v0.17.2\n   Compiling strsim v0.11.1\n   Compiling phf_codegen v0.13.1\n   Compiling ident_case v1.0.1\n    Checking new_debug_unreachable v1.0.6\n    Checking utf8_iter v1.1.0\n    Chec\n[... middle omitted ...]\nhecking merman-ascii-sequence v0.12.4\n    Checking merman-ascii-graph v0.12.4\n    Checking merman-core v0.12.4\n    Checking merman-ascii v0.12.4\n    Checking merman v0.12.4\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror[E0716]: temporary value dropped while borrowed\n   --> maerg/../tests/maerg/detached_task_shelves.rs:705:23\n    |\n705 |       let bulk_checks = project\n    |  _______________________^\n706 | |         .checks()\n    | |_________________^ creates a temporary value which is freed while still in use\n707 |           .strip_prefix(&checks_before_bulk)\n708 |           .unwrap();\n    |                    - temporary value is freed at the end of this statement\n709 |       assert!(\n710 |           !bulk_checks.lines().any(|line| line.contains(\"first\")),\n    |            ----------- borrow later used here\n    |\nhelp: consider using a `let` binding to create a longer lived value\n    |\n705 ~     let binding = project\n706 +         .checks();\n707 ~     let bulk_checks = binding\n    |\n\nFor more information about this error, try `rustc --explain E0716`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "detached-contract-fixture-retry-source-review"
@@ -356,7 +356,7 @@ tasks:
       - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-06T22:44:44Z"
-      updated_at: "2026-12-24T01:10:11Z"
+      updated_at: "2026-12-26T10:11:41Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -559,7 +559,7 @@ tasks:
       - "tests/protected_authoring.rs"
     timestamps:
       created_at: "2026-12-05T15:00:39Z"
-      updated_at: "2026-12-24T14:48:53Z"
+      updated_at: "2026-12-26T11:32:27Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -658,7 +658,7 @@ tasks:
       - "contract_task_planning"
     timestamps:
       created_at: "2026-11-23T13:03:00Z"
-      updated_at: "2026-12-24T15:47:00Z"
+      updated_at: "2026-12-26T11:39:48Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -2475,7 +2475,7 @@ tasks:
     purpose: "Approach the existing status latency goal while preserving actionable, current diagnostics."
     expected_outcome: "Record baseline and revised timings plus work counts and fixture characteristics; show a reproducible improvement. Reuse observations only within the invocation unless stronger invalidation is independently justified. Scoped status still reports project-wide faults, and changing inputs remain visible as uncertain rather than clean. Do not acquire or clear locks, alter Git or workspace state, start tasks, skip evidence authentication or relax dispatch checks. Record any remaining gap to the 500 ms target."
     kind: implementation
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "scoped-status-implement-code"
     requirements:
@@ -2490,9 +2490,9 @@ tasks:
       - "src/task_commands/checkpoint/inspection.rs"
     timestamps:
       created_at: "2026-12-06T22:13:41Z"
-      updated_at: "2026-12-25T11:20:04Z"
+      updated_at: "2026-12-26T12:35:16Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/maerg/.kvist/attention/status-inspection-scaling-implement.md. Raw proposal evidence: /opt/proj/kvist/./maerg/.kvist/authoring/proposals."
     recovery_state: null
     disposition: reset
   - id: "status-inspection-scaling-contract-tests"
@@ -8093,7 +8093,7 @@ tasks:
     purpose: "Independently verify bounded recovery of an interrupted Rust verification process through its public interface."
     expected_outcome: "The public fixture verifies retry classification, reduced parallelism, and observed completion evidence."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "verification-process-recovery-implement-code"
     requirements:
@@ -8102,9 +8102,9 @@ tasks:
       - "contract_verification_process_recovery"
     timestamps:
       created_at: "2026-11-23T15:17:11Z"
-      updated_at: "2026-12-25T11:20:03Z"
+      updated_at: "2026-12-26T13:07:18Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo check --offline --locked --all-targets', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n   Compiling libc v0.2.191\n   Compiling siphasher v1.0.5\n    Checking cfg-if v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n   Compiling thiserror v2.0.21\n    Checking smallvec v1.16.6\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n    Checking rustc-hash v2.1.4\n   Compiling pastey v0.1.1\n    Checking hashbrown v0.17.2\n    Checking utf_types v1.0.0\n   Compiling uncased v0.9.10\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n   Compiling icu_normalizer_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compiling phf v0.13.1\n   Compiling heck v0.5.0\n   Compiling icu_properties_data v2.4.0\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n   Compiling phf_codegen v0.13.1\n    Checking utf8_iter v1.1.0\n    Checking new_debug_unreachable v1.0.6\n    Checking precomputed-hash v0.1.1\n   Compiling rustversion v1.0.23\n   Compiling rustix v1.1.6\n    Checking percent-encoding v2.3.2\n    Checking tendril v0.5.1\n   Compiling autocfg v1.5.2\n    Checking phf_shared v0.14.0\n    Checking linux-raw-sys v0.12.1\n    Checking arraydeque v0.5.1\n   Compiling signal-hook v0.3.18\n    Checking form_urlencoded v1.2.3\n    Checking ucd-trie v0.1.8\n    Checking either v1.19.0\n    Checking ryu v1.0.23\n   Compiling unicode-xid v0.2.6\n    Checking num-conv v0.2.2\n    Checking num_threads v0.1.8\n    Checking deranged v0.5.9\n    Checking granit-parser v2.2.0\n    Checking powerfmt v0.2.1\n   Compiling phf_generator v0.14.0\n    Checking static_assertions v1.1.0\n    Checking time-core v0.1.9\n    Checking aho-corasick v1.1.5\n    Checking critical-section v1.2.0\n    Checking lru v0.18.5\n   Compiling litrs v1.1.0\n    Checking itertools v0.14.0\n    Checking regex-syntax v0.8.12\n   Compiling phf_codegen v0.14.0\n    Checking ryu-js v1.0.4\n    Checking typenum v1.20.1\n   Compiling indoc v2.0.8\n   Compiling pulldown-cmark v0.13.6\n   Compiling convert_case v0.10.0\n    Checking dtoa v1.0.11\n    Checking utf8parse v0.2.2\n   Compiling syn v3.0.10\n   Compiling syn v2.0.119\n   Compiling string_cache_codegen v0.11.2\n    Checking dtoa-short v0.3.5\n    Checking anstyle-parse v1.0.1\n    Checking dugong-graphlib v0.12.4\n    Checking getopts v0.2.24\n   Compiling crc32fast v1.5.6\n    Checking is_terminal_polyfill v1.70.2\n    Checking cmov v0.5.4\n    Checking anstyle v1.0.15\n    Checking castaway v0.2.4\n    Checking anstyle-query v1.1.6\n    Checking pulldown-cmark-escape v0.11.0\n    Checking compact_str v0.9.1\n    Checking unicase v2.10.0\n    Checking colorchoice v1.0.6\n   Compiling memoffset v0.9.1\n    Checking anstream v1.0.1\n    Checking adler2 v2.0.1\n   Compiling document-features v0.2.12\n    Checking ctutils v0.4.9\n    Checking simd-adler32 v0.3.10\n   Compiling web_atoms v0.3.0\n    Checking const-oid v0.10.3\n   Compiling cpufeatures v0.3.2\n   Compiling cfg_aliases v0.2.2\n   Compiling getrandom v0.4.4\n    Checking winnow v1.0.5\n    Checking dugong v0.12.4\n    Checking once_cell v1.21.4\n    Checking bit-vec v0.8.0\n    Checking clap_lex v1.1.2\n   Compiling nix v0.32.0\n    Checking miniz_oxide v0.9.1\n    Checking clap_builder v4.6.10\n    Checking bit-set v0.8.0\n    Checking hybrid-array v0.4.16\n    Checking quick-xml v0.42.0\n    Checking lazy_static v1.5.1\n    Checking linked-hash-map v0.5.6\n    Checking base64 v0.23.1\n    Checking pin-project-lite v0.2.19\n   Compiling anyhow v1.0.105\n    Checking nu-ansi-term v0.50.3\n    Checking tracing-core v0.1.37\n    Checking toml_writer v1.2.0+spec-1.1.0\n   Compiling libm v0.2.16\n    Checking errno v0.3.15\n    Checking time v0.3.55\n    Checking mio v1.2.6\n    Checking same-file v1.0.6\n    Checking parking_lot v0.12.5\n    Checking signal-hook-registry v1.4.9\n    Checking walkdir v2.5.1\n    Checking flate2 v1.1.11\n    Checking indexmap v2.15.0\n    Checking bitflags v2.13.2\n    Checking serde_path_to_error v0.1.20\n    Checking unicode-truncate v2.0.1\n    Checking crypto-common v0.2.2\n    Checking block-buffer v0.12.2\n    Checking toml_datetime v1.1.3+spec-1.1.0\n    Checking string_cache v0.11.0\n    Checking serde_spanned v1.1.3\n    Checking line-clipping v0.3.8\n    Checking yaml-rust v0.4.5\n    Checking sharded-slab v0.1.7\n    Checking regex-automata v0.4.19\n   Compiling num-traits v0.2.19\n    Checking signal-hook-mio v0.2.5\n    Checking thread_local v1.1.10\n    Checking unsafe-libyaml v0.2.11\n    Checking fnv v1.0.7\n    Checking hex v0.4.3\n    Checking toml_parser v1.1.7+spec-1.1.0\n   Compiling portable-atomic v1.15.0\n    Checking digest v0.11.3\n    Checking vte v0.14.1\n    Checking semver v1.0.28\n   Compiling kvist-skott v0.3.4 (/rust/project/skott)\n    Checking arrayvec v0.7.9\n    Checking strip-ansi-escapes v0.2.1\n    Checking toml v1.2.3+spec-1.1.0\n    Checking sha2 v0.11.3\n    Checking toml_edit v0.25.21+spec-1.1.0\n    Checking iana-time-zone v0.1.65\n    Checking hmac v0.13.0\n    Checking vte v0.15.0\n    Checking subtle v2.6.1\n    Checking uuid v1.29.3\n   Compiling htmlize v1.1.0\n    Checking chrono v0.4.46\n    Checking tempfile v3.27.0\n    Checking terminal_size v0.4.4\n   Compiling synstructure v0.14.0\n   Compiling darling_core v0.24.1\n    Checking fancy-regex v0.16.2\n    Checking matchers v0.2.0\n    Checking regex v1.13.2\n   Compiling phf_macros v0.14.0\n   Compiling strum_macros v0.28.0\n   Compiling derive_more-impl v2.1.1\n   Compiling serde_derive v1.0.230\n   Compiling thiserror-impl v2.0.21\n   Compiling zerofrom-derive v0.1.8\n   Compiling yoke-derive v0.8.4\n   Compiling zerovec-derive v0.11.7\n   Compiling displaydoc v0.2.7\n   Compiling cssparser-macros v0.7.1\n   Compiling tracing-attributes v0.1.32\n   Compiling clap_derive v4.6.9\n    Checking phf v0.14.0\n    Checking cssparser v0.38.0\n    Checking csscolorparser v0.9.2\n    Checking zerofrom v0.1.8\n    Checking tracing v0.1.44\n    Checking yoke v0.8.4\n    Checking kasuari v0.4.13\n    Checking tracing-subscriber v0.3.23\n    Checking zerotrie v0.2.5\n    Checking zerovec v0.11.9\n    Checking markup5ever v0.40.0\n    Checking clap v4.6.10\n    Checking clap_complete v4.6.12\n    Checking html5ever v0.40.1\n    Checking derive_more v2.1.1\n    Checking strum v0.28.0\n    Checking ratatui-core v0.1.2\n    Checking tinystr v0.8.5\n    Checking potential_utf v0.1.6\n    Checking icu_collections v2.4.0\n   Compiling darling_macro v0.24.1\n    Checking icu_locale_core v2.4.0\n   Compiling darling v0.24.1\n   Compiling instability v0.3.14\n   Compiling serde_with_macros v3.25.0\n    Checking ratatui-widgets v0.3.2\n    Checking icu_provider v2.4.0\n    Checking merman-model v0.12.4\n    Checking json5 v1.3.8\n    Checking merman-theme-contract v0.12.4\n    Checking crossterm v0.29.0\n    Checking plist v1.10.5\n    Checking bincode v1.3.3\n    Checking serde_yaml v0.9.34+deprecated\n    Checking kvist-galla v0.3.2 (/rust/project/galla)\n    Checking serde_with v3.25.0\n    Checking icu_properties v2.4.0\n    Checking icu_normalizer v2.4.0\n    Checking syntect v5.3.0\n    Checking ratatui-crossterm v0.1.2\n    Checking reedline v0.53.0\n    Checking ratatui-macros v0.7.2\n    Checking tui-textarea-2 v0.14.1\n    Checking ratatui v0.30.2\n    Checking idna_adapter v1.2.2\n    Checking idna v1.1.0\n    Checking url v2.5.9\n    Checking agent-client-protocol-schema v1.26.0\n    Checking merman-core-preprocess v0.12.4\n    Checking merman-markup v0.12.4\n    Checking merman-ascii-core v0.12.4\n    Checking merman-core-structured v0.12.4\n    Checking merman-core-sequence v0.12.4\n    Checking merman-core-flow v0.12.4\n    Checking merman-core-graph v0.12.4\n    Checking merman-ascii-structured v0.12.4\n    Checking merman-ascii-sequence v0.12.4\n    Checking merman-ascii-graph v0.12.4\n    Checking merman-core v0.12.4\n    Checking merman-ascii v0.12.4\n    Checking merman v0.12.4\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror[E0631]: type mismatch in function arguments\n   --> maerg/../tests/maerg/verification_process_recovery.rs:115:26\n    |\n115 |             .is_some_and(char::is_ascii_digit),\n    |              ----------- ^^^^^^^^^^^^^^^^^^^^\n    |              |           |\n    |              |           expected due to this\n    |              |           found signature defined here\n    |              required by a bound introduced by this call\n    |\n    = note: expected function signature `fn(_) -> _`\n               found function signature `fn(&_) -> _`\nnote: required by a bound in `Option::<T>::is_some_and`\n   --> /workspace/toolchain/lib/rustlib/src/rust/library/core/src/option.rs:659:44\n    |\n613 | impl<T> Option<T> {\n...\n659 |     pub const fn is_some_and(self, f: impl [const] FnOnce(T) -> bool + [const] Destruct) -> bool {\n    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Option::<T>::is_some_and`\nhelp: consider wrapping the function in a closure\n    |\n115 |             .is_some_and(|arg0: char| char::is_ascii_digit(&arg0)),\n    |                          ++++++++++++                     +++++++\n\nFor more information about this error, try `rustc --explain E0631`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\n\nEarlier verification and repair evidence:\nLatest failed check: `cargo check --offline --locked --all-targets` (exit Some(101)).\n- `tests/maerg/verification_process_recovery.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo check --offline --locked --all-targets', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n   Compiling libc v0.2.191\n   Compiling siphasher v1.0.5\n    Checking cfg-if v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n   Compiling thiserror v2.0.21\n    Checking smallvec v1.16.6\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking lock_api v0.4.14\n    Checking log v0.4.35\n    Checking rustc-hash v2.1.4\n   Compiling pastey v0.1.1\n    Checking hashbrown v0.17.2\n    Checking utf_types v1.0.0\n   Compiling uncased v0.9.10\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n   Compiling icu_normalizer_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compiling phf v0.13.1\n   Compiling heck v0.5.0\n   Compiling icu_properties_data v2.4.0\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n   Compiling phf_codegen v0.13.1\n    Checking utf8_iter v1.1.0\n    Checking new_debug_unreachable v1.0.6\n    Chec\n[... middle omitted ...]\nect/maerg)\nerror[E0631]: type mismatch in function arguments\n   --> maerg/../tests/maerg/verification_process_recovery.rs:115:26\n    |\n115 |             .is_some_and(char::is_ascii_digit),\n    |              ----------- ^^^^^^^^^^^^^^^^^^^^\n    |              |           |\n    |              |           expected due to this\n    |              |           found signature defined here\n    |              required by a bound introduced by this call\n    |\n    = note: expected function signature `fn(_) -> _`\n               found function signature `fn(&_) -> _`\nnote: required by a bound in `Option::<T>::is_some_and`\n   --> /workspace/toolchain/lib/rustlib/src/rust/library/core/src/option.rs:659:44\n    |\n613 | impl<T> Option<T> {\n...\n659 |     pub const fn is_some_and(self, f: impl [const] FnOnce(T) -> bool + [const] Destruct) -> bool {\n    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Option::<T>::is_some_and`\nhelp: consider wrapping the function in a closure\n    |\n115 |             .is_some_and(|arg0: char| char::is_ascii_digit(&arg0)),\n    |                          ++++++++++++                     +++++++\n\nFor more information about this error, try `rustc --explain E0631`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\n\nRepair round 0: Fixed the E0277 compile error in tests/verification_process_recovery.rs:74. `str::lines()` yields `&str`, so `any`'s closure receives `&str` directly; the spurious `*line` dereference produced a `str` value that could not be compared to `&str`. Changed to `|line| line == \"src green\"`, matching the identical pattern in tests/task_run_quality.rs:125. No behavioral assertion or expected output was changed. The sibling `filter` closure on line 69 and the `.iter().any` closures on lines 148/152 correctly retain `*line` because their predicates receive `&&str`.\n\n**Reported file evidence (advisory)**\n- tests/verification\\_process\\_recovery.rs: Line 74 now reads \\`log().lines().any(\\|line\\| line == \"src green\")\\`, fixing the E0277 dereference error while preserving the retry-pass assertion and its diagnostic message.\n; evidence: /opt/proj/kvist/./maerg/.kvist/logs/verification-process-recovery-write-tests_2026-12-26T13-05-31Z.log\n\nLatest failed check: `cargo check --offline --locked --all-targets` (exit Some(101)).\n- `tests/maerg/verification_process_recovery.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo check --offline --locked --all-targets', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n   Compiling libc v0.2.191\n    Checking memchr v2.8.4\n    Checking allocator-api2 v0.2.22\n    Checking cfg-if v1.0.5\n   Compiling siphasher v1.0.5\n    Checking itoa v1.0.19\n   Compiling fastrand v2.5.0\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n   Compiling thiserror v2.0.21\n    Checking smallvec v1.16.6\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking lock_api v0.4.14\n    Checking rustc-hash v2.1.4\n    Checking log v0.4.35\n   Compiling pastey v0.1.1\n   Compiling uncased v0.9.10\n    Checking hashbrown v0.17.2\n    Checking litemap v0.8.3\n    Checking writeable v0.6.4\n    Checking utf_types v1.0.0\n   Compiling icu_properties_data v2.4.0\n   Compiling phf_generator v0.13.1\n   Compiling phf v0.13.1\n   Compiling heck v0.5.0\n   Compiling icu_normalizer_data v2.4.0\n   Compiling strsim v0.11.1\n   Compiling ident_case v1.0.1\n   Compiling phf_codegen v0.13.1\n    Checking new_debug_unreachable v1.0.6\n    Checking utf8_iter v1.1.0\n   Compi\n[... middle omitted ...]\nguments\n   --> maerg/../tests/maerg/verification_process_recovery.rs:115:26\n    |\n115 |             .is_some_and(char::is_ascii_digit),\n    |              ----------- ^^^^^^^^^^^^^^^^^^^^\n    |              |           |\n    |              |           expected due to this\n    |              |           found signature defined here\n    |              required by a bound introduced by this call\n    |\n    = note: expected function signature `fn(_) -> _`\n               found function signature `fn(&_) -> _`\nnote: required by a bound in `Option::<T>::is_some_and`\n   --> /workspace/toolchain/lib/rustlib/src/rust/library/core/src/option.rs:659:44\n    |\n613 | impl<T> Option<T> {\n...\n659 |     pub const fn is_some_and(self, f: impl [const] FnOnce(T) -> bool + [const] Destruct) -> bool {\n    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Option::<T>::is_some_and`\nhelp: consider wrapping the function in a closure\n    |\n115 |             .is_some_and(|arg0: char| char::is_ascii_digit(&arg0)),\n    |                          ++++++++++++                     +++++++\n\nSome errors have detailed explanations: E0277, E0631.\nFor more information about an error, try `rustc --explain E0277`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 2 previous errors\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "verification-process-recovery-source-review"
@@ -8201,7 +8201,7 @@ tasks:
       - "contract_verification_nesting"
     timestamps:
       created_at: "2026-11-23T19:15:21Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-26T13:21:06Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -8272,14 +8272,14 @@ tasks:
     purpose: "Preserve atomic effects and model context without unsafe retries."
     expected_outcome: "A successful batch publishes one final revision. Rejection preserves the original bytes, and uncertain dispatch retains its recovery fence."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-12-23T12:28:10Z"
-      completed_at: null
+      updated_at: "2026-12-26T13:54:16Z"
+      completed_at: "2026-12-26T13:54:16Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -8291,7 +8291,7 @@ tasks:
     purpose: "Independently verify atomic staging of ordered file edits through its public interface."
     expected_outcome: "The public fixture verifies ordered edits, unchanged bytes after rejection, and explicit effect outcomes."
     kind: contract-test
-    status: pending
+    status: blocked
     depends_on:
       - "atomic-edit-batches-implement-code"
     requirements:
@@ -8300,9 +8300,9 @@ tasks:
       - "contract_atomic_edit_batches"
     timestamps:
       created_at: "2026-11-23T21:27:13Z"
-      updated_at: "2026-11-29T14:53:22Z"
+      updated_at: "2026-12-26T14:11:32Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "Rust quality verification failed.\nCommand: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling kvist-skott v0.3.4 (/rust/project/skott)\n    Checking kvist-galla v0.3.2 (/rust/project/galla)\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror: unnecessary use of `clone` to create a slice from a reference\n   --> maerg/../tests/maerg/contract.rs:464:46\n    |\n464 |     let drift_plan = authorize_intents(root, &[drift.clone()], &policy);\n    |                                              ^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&drift)`\n    |\n    = help: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#cloned_ref_to_slice_refs\n    = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`\n    = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`\n\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\n\nEarlier verification and repair evidence:\nLatest failed check: `cargo clippy --offline --locked --all-targets -- -D warnings` (exit Some(101)).\n- `tests/maerg/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo clippy --offline --locked --all-targets -- -D warnings', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling kvist-skott v0.3.4 (/rust/project/skott)\n    Checking kvist-galla v0.3.2 (/rust/project/galla)\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror: unnecessary use of `clone` to create a slice from a reference\n   --> maerg/../tests/maerg/contract.rs:464:46\n    |\n464 |     let drift_plan = authorize_intents(root, &[drift.clone()], &policy);\n    |                                              ^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&drift)`\n    |\n    = help: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#cloned_ref_to_slice_refs\n    = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`\n    = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`\n\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n\n\nRepair round 0: Fixed E0603 at tests/contract.rs:372: `sav::model::ToolIntent` → `sav::ToolIntent`. The published `sav` docs show `ToolIntent` as a crate-root item (re-exported from the private `model` module), so the `model` submodule is not publicly reachable; the struct fields used by the test are unchanged. All behavioral assertions in `contract_atomic_edit_batches` preserved.\n\n**Reported file evidence (advisory)**\n- tests/contract.rs: Line 372 now imports \\`use sav::ToolIntent;\\` (crate-root re-export confirmed in /workspace/dependencies/public-api/sav/struct.ToolIntent.html and sav/index.html structs list), matching the public path used by maerg::authoring::authorize\\_intents.\n; evidence: /opt/proj/kvist/./maerg/.kvist/logs/atomic-edit-batches-write-tests_2026-12-26T14-08-44Z.log\n\nLatest failed check: `cargo check --offline --locked --all-targets` (exit Some(101)).\n- `tests/maerg/contract.rs`: inside approved write scope\ntest-command verification failed. Command: 'cargo check --offline --locked --all-targets', Exit code: Some(101).\n---\nStdout:\n\n---\nStderr:\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.27\n   Compiling quote v1.0.47\n   Compiling serde_core v1.0.230\n    Checking allocator-api2 v0.2.22\n    Checking foldhash v0.2.0\n    Checking equivalent v1.0.3\n   Compiling libc v0.2.191\n    Checking memchr v2.8.4\n   Compiling siphasher v1.0.5\n    Checking cfg-if v1.0.5\n   Compiling fastrand v2.5.0\n    Checking itoa v1.0.19\n   Compiling serde v1.0.230\n   Compiling zmij v1.0.23\n   Compiling version_check v0.9.5\n    Checking smallvec v1.16.6\n   Compiling thiserror v2.0.21\n    Checking unicode-width v0.2.3\n    Checking unicode-segmentation v1.14.0\n   Compiling serde_json v1.0.157\n    Checking stable_deref_trait v1.2.1\n   Compiling parking_lot_core v0.9.12\n   Compiling phf_shared v0.13.1\n    Checking scopeguard v1.2.0\n    Checking log v0.4.35\n    Checking rustc-hash v2.1.4\n    Checking lock_api v0.4.14\n   Compiling pastey v0.1.1\n    Checking litemap v0.8.3\n   Compiling uncased v0.9.10\n    Checking writeable v0.6.4\n    Checking hashbrown v0.17.2\n    Checking utf_types v1.0.0\n   Compiling heck v0.5.0\n   Compiling phf_generator v0.13.1\n   Compiling phf v0.13.1\n   Compiling icu_properties_data v2.4.0\n   Compiling icu_normalizer_data v2.4.0\n   Compiling ident_case v1.0.1\n    Checking new_debug_unreachable v1.0.6\n   Compiling phf_codegen v0.13.1\n    Checking utf8_iter v1.1.0\n    Checking phf_shared v0.14.0\n   C\n[... middle omitted ...]\nChecking agent-client-protocol-schema v1.26.0\n    Checking url v2.5.9\n    Checking merman-core-preprocess v0.12.4\n    Checking merman-markup v0.12.4\n    Checking merman-ascii-core v0.12.4\n    Checking merman-core-graph v0.12.4\n    Checking merman-core-structured v0.12.4\n    Checking merman-core-sequence v0.12.4\n    Checking merman-core-flow v0.12.4\n    Checking merman-ascii-sequence v0.12.4\n    Checking merman-ascii-graph v0.12.4\n    Checking merman-ascii-structured v0.12.4\n    Checking merman-core v0.12.4\n    Checking merman-ascii v0.12.4\n    Checking merman v0.12.4\n    Checking kvist-blad v0.4.0 (/rust/project/blad)\n    Checking kvist-sav v0.3.2 (/rust/project/sav)\n    Checking kvist-roetter v0.3.0 (/rust/project/roetter)\n    Checking kvist-maerg v0.3.3 (/rust/project/maerg)\nerror[E0603]: module `model` is private\n   --> maerg/../tests/maerg/contract.rs:372:14\n    |\n372 |     use sav::model::ToolIntent;\n    |              ^^^^^  ---------- struct `ToolIntent` is not publicly re-exported\n    |              |\n    |              private module\n    |\nnote: the module `model` is defined here\n   --> sav/src/lib.rs:24:1\n    |\n 24 | mod model;\n    | ^^^^^^^^^\n\nFor more information about this error, try `rustc --explain E0603`.\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n"
     recovery_state: null
     disposition: reset
   - id: "atomic-edit-batches-source-review"
@@ -8371,15 +8371,15 @@ tasks:
     purpose: "Give the model actionable feedback without repeatedly presenting the same stalled context."
     expected_outcome: "Rust delimiters reach normal verification and the second correction uses the existing handoff with the original correction and resource budgets."
     kind: implementation
-    status: pending
+    status: completed
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-ROLE-CONTEXT"
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-12-22T08:44:57Z"
-      completed_at: null
+      updated_at: "2026-12-26T14:31:18Z"
+      completed_at: "2026-12-26T14:31:18Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -8391,7 +8391,7 @@ tasks:
     purpose: "Independently verify verified recovery from rejected Rust syntax through its public interface."
     expected_outcome: "The public fixture verifies syntax repair, same-attempt continuation, and fresh verification after correction."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "verification-syntax-recovery-implement-code"
     requirements:
@@ -8401,8 +8401,8 @@ tasks:
       - "contract_verification_syntax_recovery"
     timestamps:
       created_at: "2026-11-23T22:24:00Z"
-      updated_at: "2026-11-29T14:53:22Z"
-      completed_at: null
+      updated_at: "2026-12-26T15:02:51Z"
+      completed_at: "2026-12-26T15:02:51Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -8414,7 +8414,7 @@ tasks:
     purpose: "Find correctness and maintainability issues in verified recovery from rejected Rust syntax."
     expected_outcome: "A source review records findings on delimiter handling, exact-match errors, and the second correction handoff and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: blocked
     depends_on:
       - "verification-syntax-recovery-write-tests"
     requirements:
@@ -8422,9 +8422,9 @@ tasks:
       - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
     timestamps:
       created_at: "2026-11-29T16:21:52Z"
-      updated_at: "2026-11-29T16:21:52Z"
+      updated_at: "2026-12-26T15:05:16Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "verification hold: no complete Rust case `contract_verification_syntax_recovery` was found in the registered external suite; restore the named case and retry"
     recovery_state: null
   - id: "verification-syntax-recovery-security-audit"
     item: "verification-syntax-recovery"
@@ -11246,6 +11246,309 @@ tasks:
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
       updated_at: "2026-12-12T10:15:40Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-nesting-mechanism-implement-code"
+    item: "verification-nesting-mechanism"
+    title: "Implementation and component tests: Collect nested-runner refusal mechanism"
+    description: "Research only: read galla/src/context.rs, maerg/src/task_commands/repair.rs (reports_nesting), maerg/src/task_commands/agent_outcome.rs (nested_sandbox handling), and the probe-only runner pattern in tests/maerg/protected_authoring.rs. Write the collected mechanism into the verification-nesting work item's context (or an evidence note under the component's .kvist/attention if the queue cannot be edited by this phase). Do not edit tests or production code."
+    context: "The verification-nesting-write-tests phase deferred asking for: the exact public verifier invocation, a deterministic nested-runner refusal-injection mechanism, and the expected public diagnostic fields. Existing material: galla/src/context.rs defines NESTING_DIAGNOSTIC ('already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly'); maerg/src/task_commands/repair.rs reports_nesting detects exactly that diagnostic; tests/maerg/protected_authoring.rs uses a probe-only runner pattern for scripted verification outcomes. The deliverable is a brief naming the helper/function signature or fixture setup that gives an approved verifier a nested-runner refusal, and what public output/status distinguishes it from a passing verification."
+    purpose: "Unblock verification-nesting-write-tests by giving it the deterministic refusal mechanism its brief omitted, instead of letting the agent guess at a fixture that could pass vacuously."
+    expected_outcome: "A written brief states: (1) how to inject a nested-runner refusal into an approved verifier run, (2) the exact public diagnostic string and fields, (3) how the public result distinguishes the refusal from a passing verification, each with file and line references."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-nesting-mechanism-contract-tests"
+    item: "verification-nesting-mechanism"
+    title: "Public contract tests: Collect nested-runner refusal mechanism"
+    description: "Verify the collected brief against the sources: each cited file/line exists, the diagnostic string matches galla::context::NESTING_DIAGNOSTIC exactly, and the claimed public distinction (nested_sandbox reporting vs. success) is present in agent_outcome.rs. Record the checks and their results; do not add a contract test case."
+    context: "The verification-nesting-write-tests phase deferred asking for: the exact public verifier invocation, a deterministic nested-runner refusal-injection mechanism, and the expected public diagnostic fields. Existing material: galla/src/context.rs defines NESTING_DIAGNOSTIC ('already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly'); maerg/src/task_commands/repair.rs reports_nesting detects exactly that diagnostic; tests/maerg/protected_authoring.rs uses a probe-only runner pattern for scripted verification outcomes. The deliverable is a brief naming the helper/function signature or fixture setup that gives an approved verifier a nested-runner refusal, and what public output/status distinguishes it from a passing verification."
+    purpose: "Unblock verification-nesting-write-tests by giving it the deterministic refusal mechanism its brief omitted, instead of letting the agent guess at a fixture that could pass vacuously."
+    expected_outcome: "Every claim in the mechanism brief is verified against current source with file/line evidence, or the brief is corrected where source disagrees."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "verification-nesting-mechanism-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_verification_nesting"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-nesting-mechanism-source-review"
+    item: "verification-nesting-mechanism"
+    title: "Source review: Collect nested-runner refusal mechanism"
+    description: "Review the collected mechanism brief for completeness against the deferred question: verifier invocation, refusal injection, expected diagnostic fields, and the passing-vs-refusal distinction. Flag anything still unspecified."
+    context: "The verification-nesting-write-tests phase deferred asking for: the exact public verifier invocation, a deterministic nested-runner refusal-injection mechanism, and the expected public diagnostic fields. Existing material: galla/src/context.rs defines NESTING_DIAGNOSTIC ('already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly'); maerg/src/task_commands/repair.rs reports_nesting detects exactly that diagnostic; tests/maerg/protected_authoring.rs uses a probe-only runner pattern for scripted verification outcomes. The deliverable is a brief naming the helper/function signature or fixture setup that gives an approved verifier a nested-runner refusal, and what public output/status distinguishes it from a passing verification."
+    purpose: "Unblock verification-nesting-write-tests by giving it the deterministic refusal mechanism its brief omitted, instead of letting the agent guess at a fixture that could pass vacuously."
+    expected_outcome: "A source review confirms the brief answers all four parts of the deferred question or lists the remaining gaps."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "verification-nesting-mechanism-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-nesting-mechanism-security-audit"
+    item: "verification-nesting-mechanism"
+    title: "Security audit: Collect nested-runner refusal mechanism"
+    description: "Audit the mechanism brief for authority boundaries: confirm it does not propose launching Galla from protected tests, nesting runners, or weakening verification; the refusal must remain a failure, not passing evidence."
+    context: "The verification-nesting-write-tests phase deferred asking for: the exact public verifier invocation, a deterministic nested-runner refusal-injection mechanism, and the expected public diagnostic fields. Existing material: galla/src/context.rs defines NESTING_DIAGNOSTIC ('already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly'); maerg/src/task_commands/repair.rs reports_nesting detects exactly that diagnostic; tests/maerg/protected_authoring.rs uses a probe-only runner pattern for scripted verification outcomes. The deliverable is a brief naming the helper/function signature or fixture setup that gives an approved verifier a nested-runner refusal, and what public output/status distinguishes it from a passing verification."
+    purpose: "Unblock verification-nesting-write-tests by giving it the deterministic refusal mechanism its brief omitted, instead of letting the agent guess at a fixture that could pass vacuously."
+    expected_outcome: "A security audit confirms the collected mechanism preserves the sandbox execution boundary and that a nested-runner refusal is reported as a failure."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "verification-nesting-mechanism-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "verification-nesting-mechanism-compliance-review"
+    item: "verification-nesting-mechanism"
+    title: "Compliance review: Collect nested-runner refusal mechanism"
+    description: "Compare the collected mechanism brief with REQ-SANDBOX-EXECUTION-BOUNDARY and CONTRACT.md's refusal handling, and confirm the brief's claims match approved intent."
+    context: "The verification-nesting-write-tests phase deferred asking for: the exact public verifier invocation, a deterministic nested-runner refusal-injection mechanism, and the expected public diagnostic fields. Existing material: galla/src/context.rs defines NESTING_DIAGNOSTIC ('already inside a Galla sandbox; a nested sandbox is unnecessary; run the intended command directly'); maerg/src/task_commands/repair.rs reports_nesting detects exactly that diagnostic; tests/maerg/protected_authoring.rs uses a probe-only runner pattern for scripted verification outcomes. The deliverable is a brief naming the helper/function signature or fixture setup that gives an approved verifier a nested-runner refusal, and what public output/status distinguishes it from a passing verification."
+    purpose: "Unblock verification-nesting-write-tests by giving it the deterministic refusal mechanism its brief omitted, instead of letting the agent guess at a fixture that could pass vacuously."
+    expected_outcome: "A compliance review records whether the mechanism brief matches approved intent or names the discrepancies."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "verification-nesting-mechanism-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-SANDBOX-EXECUTION-BOUNDARY"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-shelf-delivery-implement-code"
+    item: "detached-shelf-delivery"
+    title: "Implementation and component tests: Establish parked-suite delivery to host"
+    description: "Research only: trace the detached-shelf lifecycle in maerg/src/task_commands/checkpoint/shelves.rs (publish/land/replay paths), maerg/src/task_commands/contract_gate.rs, and the detached_shelves contract cases in tests/maerg/detached_task_shelves.rs. Write the delivery procedure into an evidence note; do not publish, land, or edit any shelf or host file."
+    context: "verification-syntax-recovery-write-tests completed twice, but its case contract_verification_syntax_recovery lives only in a detached shelf worktree (.kvist/task-shelves/dbbd4bce.../ef47de1d.../worktree-.../tests/maerg/verification_syntax_recovery.rs); the host tests/maerg/contract.rs does not declare it, so the source-review gate held with 'no complete Rust case ... was found in the registered external suite'. Existing material: maerg/src/task_commands/checkpoint/shelves.rs and REQ-DETACHED-TASK-SHELVES describe shelf publishing; the new parked_case_location diagnostic in named_cases.rs now reports shelf locations. The deliverable is the exact delivery path (publish/land/replay) that moves a parked suite into the registered host suite, with the command or phase that performs it."
+    purpose: "Unblock verification-syntax-recovery-source-review by establishing the delivery step the system expects between a completed write-tests phase and the host suite, instead of re-authoring a case that already exists."
+    expected_outcome: "A written procedure names the exact step (command, phase, or checkpoint action) that publishes a parked write-tests suite into the registered host suite, with file and line references, and states what evidence proves delivery."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-shelf-delivery-contract-tests"
+    item: "detached-shelf-delivery"
+    title: "Public contract tests: Establish parked-suite delivery to host"
+    description: "Verify the delivery procedure against the detached_shelves contract cases: confirm at least one existing case exercises publishing a parked suite, and record which. Do not add a contract test case."
+    context: "verification-syntax-recovery-write-tests completed twice, but its case contract_verification_syntax_recovery lives only in a detached shelf worktree (.kvist/task-shelves/dbbd4bce.../ef47de1d.../worktree-.../tests/maerg/verification_syntax_recovery.rs); the host tests/maerg/contract.rs does not declare it, so the source-review gate held with 'no complete Rust case ... was found in the registered external suite'. Existing material: maerg/src/task_commands/checkpoint/shelves.rs and REQ-DETACHED-TASK-SHELVES describe shelf publishing; the new parked_case_location diagnostic in named_cases.rs now reports shelf locations. The deliverable is the exact delivery path (publish/land/replay) that moves a parked suite into the registered host suite, with the command or phase that performs it."
+    purpose: "Unblock verification-syntax-recovery-source-review by establishing the delivery step the system expects between a completed write-tests phase and the host suite, instead of re-authoring a case that already exists."
+    expected_outcome: "The procedure is confirmed against an existing detached-shelves case, or the absence of such coverage is recorded."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "detached-shelf-delivery-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "contract_verification_syntax_recovery"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-shelf-delivery-source-review"
+    item: "detached-shelf-delivery"
+    title: "Source review: Establish parked-suite delivery to host"
+    description: "Review the delivery procedure for correctness against shelves.rs and contract_gate.rs: does each step exist, in the stated order, with the stated preconditions?"
+    context: "verification-syntax-recovery-write-tests completed twice, but its case contract_verification_syntax_recovery lives only in a detached shelf worktree (.kvist/task-shelves/dbbd4bce.../ef47de1d.../worktree-.../tests/maerg/verification_syntax_recovery.rs); the host tests/maerg/contract.rs does not declare it, so the source-review gate held with 'no complete Rust case ... was found in the registered external suite'. Existing material: maerg/src/task_commands/checkpoint/shelves.rs and REQ-DETACHED-TASK-SHELVES describe shelf publishing; the new parked_case_location diagnostic in named_cases.rs now reports shelf locations. The deliverable is the exact delivery path (publish/land/replay) that moves a parked suite into the registered host suite, with the command or phase that performs it."
+    purpose: "Unblock verification-syntax-recovery-source-review by establishing the delivery step the system expects between a completed write-tests phase and the host suite, instead of re-authoring a case that already exists."
+    expected_outcome: "A source review confirms the procedure or lists steps that do not exist in the code."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "detached-shelf-delivery-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-shelf-delivery-security-audit"
+    item: "detached-shelf-delivery"
+    title: "Security audit: Establish parked-suite delivery to host"
+    description: "Audit the delivery procedure for authority boundaries: publishing a parked suite must not bypass verification, evidence authentication, or checkpoint approval; confirm the procedure keeps those gates."
+    context: "verification-syntax-recovery-write-tests completed twice, but its case contract_verification_syntax_recovery lives only in a detached shelf worktree (.kvist/task-shelves/dbbd4bce.../ef47de1d.../worktree-.../tests/maerg/verification_syntax_recovery.rs); the host tests/maerg/contract.rs does not declare it, so the source-review gate held with 'no complete Rust case ... was found in the registered external suite'. Existing material: maerg/src/task_commands/checkpoint/shelves.rs and REQ-DETACHED-TASK-SHELVES describe shelf publishing; the new parked_case_location diagnostic in named_cases.rs now reports shelf locations. The deliverable is the exact delivery path (publish/land/replay) that moves a parked suite into the registered host suite, with the command or phase that performs it."
+    purpose: "Unblock verification-syntax-recovery-source-review by establishing the delivery step the system expects between a completed write-tests phase and the host suite, instead of re-authoring a case that already exists."
+    expected_outcome: "A security audit confirms delivery preserves verification and checkpoint authority."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "detached-shelf-delivery-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-shelf-delivery-compliance-review"
+    item: "detached-shelf-delivery"
+    title: "Compliance review: Establish parked-suite delivery to host"
+    description: "Compare the delivery procedure with REQ-DETACHED-TASK-SHELVES and the detached_shelves contract expectations, and record any mismatch."
+    context: "verification-syntax-recovery-write-tests completed twice, but its case contract_verification_syntax_recovery lives only in a detached shelf worktree (.kvist/task-shelves/dbbd4bce.../ef47de1d.../worktree-.../tests/maerg/verification_syntax_recovery.rs); the host tests/maerg/contract.rs does not declare it, so the source-review gate held with 'no complete Rust case ... was found in the registered external suite'. Existing material: maerg/src/task_commands/checkpoint/shelves.rs and REQ-DETACHED-TASK-SHELVES describe shelf publishing; the new parked_case_location diagnostic in named_cases.rs now reports shelf locations. The deliverable is the exact delivery path (publish/land/replay) that moves a parked suite into the registered host suite, with the command or phase that performs it."
+    purpose: "Unblock verification-syntax-recovery-source-review by establishing the delivery step the system expects between a completed write-tests phase and the host suite, instead of re-authoring a case that already exists."
+    expected_outcome: "A compliance review records whether the procedure matches approved intent or names the discrepancies."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "detached-shelf-delivery-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-fixture-retry-classification-implement-code"
+    item: "detached-fixture-retry-classification"
+    title: "Implementation and component tests: Classify detached-fixture-retry failure"
+    description: "Research only: read the blocked_reason transcript for detached-contract-fixture-retry-contract-tests, the fixture detached_contract_fixture_retry_requires_selected_run_and_fresh_verification in tests/maerg/detached_task_shelves.rs, and the queue/status code the fixture asserts on. Determine whether the observed 'no more eligible work' contradicts the intended retry behavior (behavior discrepancy) or the fixture's setup/assertion is wrong (fixture defect). Write the classification with evidence; do not edit tests or production code."
+    context: "detached-contract-fixture-retry-contract-tests is blocked: the nested fixture asserted the second-shelf retry would show 'second-shelf-contract-tests in the queue' but observed 'Component . has no more eligible work; inspect kvist status for remaining tasks.' The blocked reason instructs: keep the assertions for a behavior discrepancy and schedule a linked development correction; for a fixture defect, have the independent test writer correct it. The classification must be made from retained evidence (the blocked_reason transcript, the attempt journal, and the fixture in tests/maerg/detached_task_shelves.rs), not from re-running blindly."
+    purpose: "Unblock detached-contract-fixture-retry by producing the classification its blocked reason requires, so the next step (development correction vs. fixture correction) is unambiguous."
+    expected_outcome: "A written classification states behavior discrepancy or fixture defect, cites the specific assertion, the observed output, and the code that produced it, and names the follow-up (linked development correction or independent test-writer correction)."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-fixture-retry-classification-contract-tests"
+    item: "detached-fixture-retry-classification"
+    title: "Public contract tests: Classify detached-fixture-retry failure"
+    description: "Verify the classification against the fixture source: re-read the asserted expectation and the observed output, and confirm the cited code path actually produces the observed text. Do not add or change a contract test case."
+    context: "detached-contract-fixture-retry-contract-tests is blocked: the nested fixture asserted the second-shelf retry would show 'second-shelf-contract-tests in the queue' but observed 'Component . has no more eligible work; inspect kvist status for remaining tasks.' The blocked reason instructs: keep the assertions for a behavior discrepancy and schedule a linked development correction; for a fixture defect, have the independent test writer correct it. The classification must be made from retained evidence (the blocked_reason transcript, the attempt journal, and the fixture in tests/maerg/detached_task_shelves.rs), not from re-running blindly."
+    purpose: "Unblock detached-contract-fixture-retry by producing the classification its blocked reason requires, so the next step (development correction vs. fixture correction) is unambiguous."
+    expected_outcome: "The classification's evidence is confirmed against the fixture and the producing code, or corrected where it disagrees."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "detached-fixture-retry-classification-implement-code"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    regression_tests:
+      - "detached_contract_fixture_retry_requires_selected_run_and_fresh_verification"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-fixture-retry-classification-source-review"
+    item: "detached-fixture-retry-classification"
+    title: "Source review: Classify detached-fixture-retry failure"
+    description: "Review the classification for soundness: is the evidence sufficient to distinguish a behavior discrepancy from a fixture defect, and is the named follow-up the right one?"
+    context: "detached-contract-fixture-retry-contract-tests is blocked: the nested fixture asserted the second-shelf retry would show 'second-shelf-contract-tests in the queue' but observed 'Component . has no more eligible work; inspect kvist status for remaining tasks.' The blocked reason instructs: keep the assertions for a behavior discrepancy and schedule a linked development correction; for a fixture defect, have the independent test writer correct it. The classification must be made from retained evidence (the blocked_reason transcript, the attempt journal, and the fixture in tests/maerg/detached_task_shelves.rs), not from re-running blindly."
+    purpose: "Unblock detached-contract-fixture-retry by producing the classification its blocked reason requires, so the next step (development correction vs. fixture correction) is unambiguous."
+    expected_outcome: "A source review confirms the classification is evidence-backed or lists what evidence is still missing."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "detached-fixture-retry-classification-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-fixture-retry-classification-security-audit"
+    item: "detached-fixture-retry-classification"
+    title: "Security audit: Classify detached-fixture-retry failure"
+    description: "Audit the classification for authority boundaries: confirm neither follow-up weakens the retry's fresh-verification requirement or the detached-shelf consent boundaries."
+    context: "detached-contract-fixture-retry-contract-tests is blocked: the nested fixture asserted the second-shelf retry would show 'second-shelf-contract-tests in the queue' but observed 'Component . has no more eligible work; inspect kvist status for remaining tasks.' The blocked reason instructs: keep the assertions for a behavior discrepancy and schedule a linked development correction; for a fixture defect, have the independent test writer correct it. The classification must be made from retained evidence (the blocked_reason transcript, the attempt journal, and the fixture in tests/maerg/detached_task_shelves.rs), not from re-running blindly."
+    purpose: "Unblock detached-contract-fixture-retry by producing the classification its blocked reason requires, so the next step (development correction vs. fixture correction) is unambiguous."
+    expected_outcome: "A security audit confirms the named follow-up preserves fresh-verification and consent boundaries."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "detached-fixture-retry-classification-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "detached-fixture-retry-classification-compliance-review"
+    item: "detached-fixture-retry-classification"
+    title: "Compliance review: Classify detached-fixture-retry failure"
+    description: "Compare the classification with the task's purpose and expected outcome (retry requires neither fixture approval nor source edit; selected run reverifies named cases before a later phase) and record whether the observed behavior violates intent."
+    context: "detached-contract-fixture-retry-contract-tests is blocked: the nested fixture asserted the second-shelf retry would show 'second-shelf-contract-tests in the queue' but observed 'Component . has no more eligible work; inspect kvist status for remaining tasks.' The blocked reason instructs: keep the assertions for a behavior discrepancy and schedule a linked development correction; for a fixture defect, have the independent test writer correct it. The classification must be made from retained evidence (the blocked_reason transcript, the attempt journal, and the fixture in tests/maerg/detached_task_shelves.rs), not from re-running blindly."
+    purpose: "Unblock detached-contract-fixture-retry by producing the classification its blocked reason requires, so the next step (development correction vs. fixture correction) is unambiguous."
+    expected_outcome: "A compliance review records whether the observed behavior violates approved intent or the fixture was asserting beyond it."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "detached-fixture-retry-classification-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DETACHED-TASK-SHELVES"
+      - "REQUIREMENTS.md#REQ-TASK-LIFECYCLE"
+    timestamps:
+      created_at: "2026-12-26T17:14:32Z"
+      updated_at: "2026-12-26T17:14:32Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
