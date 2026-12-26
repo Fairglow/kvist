@@ -10701,12 +10701,16 @@ fn verify_task_controlled(
                     expected,
                 )?;
                 verification.tests_failed &= check_named_cases;
-                // An exit-0 stage that could not observe some named
-                // cases is green on the evidence it obtained; the
+                // An exit-0 stage that does not demand named cases
+                // is green on the evidence it obtained; the
                 // unobserved names are handed back so the quality
                 // checks can run a stage that can observe them
-                // instead of failing this stage.
-                let success = verification.success || !verification.named_unobserved.is_empty();
+                // instead of failing this stage. A stage that
+                // demands named cases stays red when it cannot
+                // observe one: the case was never verified, not
+                // merely deferred.
+                let success = verification.success
+                    || (!check_named_cases && !verification.named_unobserved.is_empty());
                 let unobserved = verification.named_unobserved.clone();
                 crate::run_reporting::record_stage_summary(
                     crate::run_reporting::stage_summary_markdown(

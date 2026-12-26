@@ -3855,9 +3855,16 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     // callback reports which named cases the stage
                     // could not observe so the caller can run the
                     // stage that can.
+                    // The unit stage demands named cases only when no
+                    // integration stage can observe them: with
+                    // integration targets present, unobserved names
+                    // are deferred to the targeted integration stage
+                    // instead of failing the unit gate.
                     let check_named_cases = match &stage {
                         native_cargo::OfflineCommand::ContractTest => contract_tests,
                         native_cargo::OfflineCommand::TestIntegration { .. } => !contract_tests,
+                        native_cargo::OfflineCommand::TestUnit => projection
+                            .is_none_or(|projection| projection.integration_targets.is_empty()),
                         _ => false,
                     };
                     // The record callback decides the stage's verdict
@@ -3865,8 +3872,17 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     // named cases stay green (the names come back via
                     // `unobserved` so the caller can run a stage that
                     // can observe them), and only a stage that actually
-                    // ran a named case and failed it is red.
-                    let expected: &[String] = if check_named_cases { named_cases } else { &[] };
+                    // ran a named case and failed it is red. The unit
+                    // stage reports unobserved names too (without
+                    // demanding them), so the caller can run the
+                    // targeted integration stage that can observe
+                    // cases the unit stage does not run.
+                    let expected: &[String] = match &stage {
+                        native_cargo::OfflineCommand::TestUnit
+                        | native_cargo::OfflineCommand::TestIntegration { .. }
+                        | native_cargo::OfflineCommand::ContractTest => named_cases,
+                        _ => &[],
+                    };
                     // The record callback derives the stage verdict
                     // from the raw result: an exit-0 stage is green
                     // even when it could not observe every named
