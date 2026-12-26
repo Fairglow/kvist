@@ -308,6 +308,10 @@ fn decision_responses_only_offer_current_approvals() {
         human_text.contains(REASON),
         "human saved brief must carry the pause reason: {human_text}"
     );
+    assert!(
+        human_text.contains("Protect queue consumers from stale approvals."),
+        "human saved brief must carry the task purpose: {human_text}"
+    );
 
     assert_paused(&decision(&["show", TASK]));
     let old_plan = stage(OBSOLETE_TITLE);
