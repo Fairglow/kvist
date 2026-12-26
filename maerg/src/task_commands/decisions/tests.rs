@@ -129,3 +129,54 @@ fn shell_token_emits_whitespace_free_names_unquoted_and_quotes_unsafe_values() {
     assert_eq!(shell_token("a;b"), "'a;b'");
     assert_eq!(shell_token(""), "''");
 }
+
+#[test]
+fn deterministic_manifest_path_options_only_for_pure_path_rewrites() {
+    // A pure `[[test]]` path rewrite yields deterministic options
+    // naming the registered path; a dependency change in the same
+    // proposal does not.
+    let temporary = tempfile::tempdir().unwrap();
+    let component = temporary.path().join("maerg");
+    let proposals = component.join(".kvist/authoring/proposals");
+    fs::create_dir_all(&proposals).unwrap();
+    fs::write(
+        component.join("Cargo.toml"),
+        "[package]\nname = \"maerg\"\n[[test]]\nname = \"kvist-contract\"\npath = \"../tests/maerg/contract.rs\"\n",
+    )
+    .unwrap();
+    let patch = "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -19,3 +19,3 @@\n [[test]]\n name = \"kvist-contract\"\n-path = \"../tests/maerg/contract.rs\"\n+path = \"tests/contract.rs\"\n";
+    fs::write(
+        proposals.join("proposal.json"),
+        serde_json::json!({"summary": "Proposed modification to component Cargo.toml", "why": "x", "patch": patch}).to_string(),
+    )
+    .unwrap();
+    let context = TaskContext {
+        project_dir: temporary.path().to_path_buf(),
+        component_path: PathBuf::from("maerg"),
+        component_dir: component.clone(),
+    };
+    // The detector only reads the context, not the task; a
+    // deserialized placeholder is enough.
+    let task: Task = serde_yaml::from_str(
+        "id: t\ntitle: t\ndescription: d\ncontext: c\npurpose: p\nexpected_outcome: o\nkind: implementation\nstatus: awaiting-decision\ndepends_on: []\nrequirements: []\ntimestamps:\n  created_at: '2026-01-01T00:00:00Z'\n  updated_at: '2026-01-01T00:00:00Z'\n  completed_at: null\nblocked_reason: null\n",
+    )
+    .unwrap();
+    let alternatives =
+        deterministic_manifest_path_options(&context, &task).expect("deterministic options");
+    assert!(
+        alternatives
+            .summary
+            .contains("`../tests/maerg/contract.rs`")
+    );
+    assert_eq!(alternatives.options.len(), 2);
+    assert_eq!(alternatives.options[0].id, "keep-registered-path");
+
+    // A dependency change with the same test target in the diff is
+    // not a pure path rewrite and stays model-advisory.
+    fs::write(
+        proposals.join("proposal.json"),
+        serde_json::json!({"summary": "Proposed modification to component Cargo.toml", "why": "x", "patch": "--- a/Cargo.toml\n+++ b/Cargo.toml\n [[test]]\n name = \"kvist-contract\"\n-path = \"../tests/maerg/contract.rs\"\n+path = \"tests/contract.rs\"\n+serde = \"2\"\n"}).to_string(),
+    )
+    .unwrap();
+    assert!(deterministic_manifest_path_options(&context, &task).is_none());
+}

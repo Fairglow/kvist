@@ -1679,6 +1679,21 @@ fn check_manifest_decision(
             content: "`Cargo.toml` already has that exact content; this does not count as a change. Submit `report_result` after a useful authorized edit, and Kvist will run the approved verification.".to_owned(),
         }));
     }
+    // A `[[test]]` path rewrite that contradicts the registration
+    // rule is not a human decision: the host suite location is fixed
+    // by `contract_tests::registered`, and the flat `tests/` view is
+    // a projection of it. Refuse deterministically with the correct
+    // path instead of pausing the task for a decision the agent
+    // cannot act on. Dependency/version changes still escalate.
+    if let Some(refusal) = manifest_path_refusal(&existing, &proposed) {
+        return Some(BrokerOutcome::Read(ReadRecord {
+            outcome: ReadOutcome::Advisory,
+            call_id: intent.id.clone(),
+            tool: intent.name.clone(),
+            path: "Cargo.toml".to_owned(),
+            content: refusal,
+        }));
+    }
     let mut patch = if !existing.is_empty() {
         format_line_diff("Cargo.toml", &existing, &proposed)
     } else {
@@ -1693,6 +1708,37 @@ fn check_manifest_decision(
         why: "The agent proposed modifying `Cargo.toml`, which is outside the automatic `src/` and `tests/` write scope because manifest and dependency changes require human review. Inspect the proposed `Cargo.toml` diff and decide whether to approve it or redirect the task.".to_owned(),
         patch: (!patch.is_empty()).then_some(patch),
     }))
+}
+
+/// Detect a proposed `[[test]]` entry whose `path` differs from the
+/// existing one while the existing manifest is a valid TOML table.
+/// Returns a refusal naming the registered path to keep. A parse
+/// failure, a missing existing entry, or a proposal that keeps the
+/// same `path` (e.g. a dependency change) returns `None`, leaving
+/// the normal decision escalation in place.
+fn manifest_path_refusal(existing: &str, proposed: &str) -> Option<String> {
+    let existing_value: toml::Value = toml::from_str(existing).ok()?;
+    let proposed_value: toml::Value = toml::from_str(proposed).ok()?;
+    let path_of = |value: &toml::Value| -> Option<String> {
+        value
+            .get("test")?
+            .as_array()?
+            .iter()
+            .find(|target| {
+                target.get("name").and_then(toml::Value::as_str) == Some("kvist-contract")
+            })
+            .and_then(|target| target.get("path"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    };
+    let current = path_of(&existing_value)?;
+    let new = path_of(&proposed_value)?;
+    if current == new {
+        return None;
+    }
+    Some(format!(
+        "Refused: the `kvist-contract` test target must stay registered at `{current}` (the host suite location fixed by the registration rule). Your `tests/` view is a flat projection of that suite, not its host location; do not rewrite the manifest to match the projection. Edit the suite through `tests/<file>` and leave Cargo.toml unchanged."
+    ))
 }
 
 fn format_line_diff(label: &str, before: &str, after: &str) -> String {
@@ -2420,6 +2466,27 @@ fn collect_directory_entries(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn manifest_path_refusal_rejects_projection_rewrites_only() {
+        // The exact proposal that paused status-inspection-scaling:
+        // rewriting the registered suite path to match the flat
+        // projection. Refused deterministically, naming the path
+        // to keep.
+        let existing = "[package]\nname = \"maerg\"\n[[test]]\nname = \"kvist-contract\"\npath = \"../tests/maerg/contract.rs\"\n";
+        let proposed = "[package]\nname = \"maerg\"\n[[test]]\nname = \"kvist-contract\"\npath = \"tests/contract.rs\"\n";
+        let refusal = manifest_path_refusal(existing, proposed).expect("refusal");
+        assert!(refusal.contains("`../tests/maerg/contract.rs`"));
+        assert!(refusal.contains("flat projection"));
+        // Dependency/version changes keep the path and still
+        // escalate as decisions.
+        let dependency = "[package]\nname = \"maerg\"\n[[test]]\nname = \"kvist-contract\"\npath = \"../tests/maerg/contract.rs\"\n[dependencies]\nserde = \"1.0\"\n";
+        assert_eq!(manifest_path_refusal(existing, dependency), None);
+        // Unparseable or entry-less manifests do not trigger the
+        // shortcut.
+        assert_eq!(manifest_path_refusal("not toml [[", proposed), None);
+        assert_eq!(manifest_path_refusal(existing, "not toml [[["), None);
+    }
 
     #[test]
     fn protected_search_returns_local_matches_without_following_links() {

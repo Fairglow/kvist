@@ -48,6 +48,18 @@ impl Scope {
             })?;
         for name in &names {
             if !cases.found.contains_key(name) {
+                // Distinguish "never written" from "written but parked
+                // in a detached shelf": a completed write-tests phase
+                // may hold its suite in a shelf worktree, and the
+                // remedy is delivery, not re-authoring. The scan is
+                // bounded (a few shelves, a few entries each) and
+                // read-only; it never admits shelf content as evidence.
+                if let Some(shelf) = parked_case_location(source.project_dir, name) {
+                    return Err(hold(format!(
+                        "complete Rust case `{name}` exists only in detached shelf worktree `{}` and is not in the registered external suite; deliver the parked suite (recover the task and rerun its write-tests phase, or publish the shelf) before this review can proceed",
+                        shelf.display()
+                    )));
+                }
                 return Err(hold(format!(
                     "no complete Rust case `{name}` was found in the registered external suite; restore the named case and retry"
                 )));
@@ -162,6 +174,98 @@ fn hold(reason: impl Into<String>) -> KvistError {
     KvistError::ReviewVerificationHold {
         reason: reason.into(),
     }
+}
+
+/// Bounded, read-only search of detached-shelf worktrees for a
+/// `#[test] fn <name>` definition, returning the first worktree
+/// directory that contains it. Shelf storage lives under
+/// `<project>/.kvist/task-shelves/<shelf-id>/<entry>/worktree-*`;
+/// the scan visits at most 8 shelf ids, 8 entries per shelf, 8
+/// `tests/**` files per worktree, and 64 KiB per file, and skips
+/// symlinks. It only *reports* where the case is parked — shelf
+/// content is never treated as current-suite evidence.
+fn parked_case_location(project_dir: &Path, name: &str) -> Option<PathBuf> {
+    let root = project_dir.join(crate::config::TASK_SHELF_DIRECTORY);
+    let needle = format!("fn {name}(");
+    let mut shelves = Vec::new();
+    for entry in std::fs::read_dir(&root).ok()?.take(8) {
+        let entry = entry.ok()?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            shelves.push(entry.path());
+        }
+    }
+    for shelf in shelves {
+        for entry in std::fs::read_dir(&shelf).ok()?.take(8) {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            for worktree in std::fs::read_dir(entry.path()).ok()?.take(8) {
+                let Ok(worktree) = worktree else { continue };
+                if !worktree
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("worktree-")
+                {
+                    continue;
+                }
+                let worktree = worktree.path();
+                // Never follow a symlinked worktree root: the scan
+                // reports shelf storage only, not arbitrary host files.
+                if std::fs::symlink_metadata(&worktree)
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                {
+                    continue;
+                }
+                for candidate in shelf_test_files(&worktree).into_iter().take(8) {
+                    let Ok(text) = crate::file_io::read_text_bounded(&candidate, 64 * 1024) else {
+                        continue;
+                    };
+                    if text.contains(&needle) {
+                        return Some(worktree);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `tests/**/*.rs` files under a shelf worktree, bounded
+/// to depth 4 and 32 entries, skipping symlinks and dot-directories.
+fn shelf_test_files(worktree: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 4 || out.len() >= 32 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+            if out.len() >= 32 {
+                return;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&worktree.join("tests"), 0, &mut out);
+    out
 }
 
 fn contract_prerequisites<'a>(queue: &'a TaskQueue, review: &Task) -> Result<Vec<&'a Task>> {
@@ -356,5 +460,54 @@ impl Cases<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parked_case_location_finds_shelf_worktree() {
+        // A case present only in a detached-shelf worktree is
+        // reported by worktree, so the hold can say "deliver the
+        // parked suite" instead of claiming the case is missing.
+        let project = tempfile::tempdir().unwrap();
+        let worktree = project
+            .path()
+            .join(".kvist/task-shelves/shelf1/entry1/worktree-42-abc");
+        std::fs::create_dir_all(worktree.join("tests/maerg")).unwrap();
+        std::fs::write(
+            worktree.join("tests/maerg/verification_syntax_recovery.rs"),
+            "#[test]\nfn contract_verification_syntax_recovery() {}\n",
+        )
+        .unwrap();
+        let found = parked_case_location(project.path(), "contract_verification_syntax_recovery");
+        assert_eq!(found, Some(worktree));
+        assert_eq!(
+            parked_case_location(project.path(), "contract_missing"),
+            None
+        );
+    }
+
+    #[test]
+    fn parked_case_location_ignores_symlinked_worktrees() {
+        // A symlinked worktree must not be followed: shelf scan is
+        // a diagnostic, never a path to arbitrary host files.
+        let project = tempfile::tempdir().unwrap();
+        let outside = project.path().join("outside");
+        std::fs::create_dir_all(outside.join("tests")).unwrap();
+        std::fs::write(
+            outside.join("tests/x.rs"),
+            "#[test]\nfn contract_hidden() {}\n",
+        )
+        .unwrap();
+        let entry = project.path().join(".kvist/task-shelves/shelf1/entry1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::os::unix::fs::symlink(&outside, entry.join("worktree-1-abc")).unwrap();
+        assert_eq!(
+            parked_case_location(project.path(), "contract_hidden"),
+            None
+        );
     }
 }

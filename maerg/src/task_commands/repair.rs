@@ -3,11 +3,24 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{AttemptWriteScope, TaskSource, VerificationResult, digest};
 
+/// One located compiler/clippy diagnostic: the `error[…]:` summary line
+/// and its `--> path:row:col` location, kept so a single repair round
+/// can fix several distinct errors instead of discovering them one
+/// verification at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LocatedError {
+    pub(super) line: String,
+    pub(super) path: PathBuf,
+    pub(super) row: usize,
+    pub(super) column: usize,
+}
+
 pub(super) struct FailureSites {
     paths: BTreeSet<PathBuf>,
     unknown: bool,
     pub(super) first_located_error: Option<String>,
     first_location: Option<(PathBuf, usize, usize)>,
+    pub(super) located_errors: Vec<LocatedError>,
 }
 
 impl FailureSites {
@@ -23,6 +36,7 @@ impl FailureSites {
                 || stderr.contains("[... middle omitted ...]"),
             first_located_error: None,
             first_location: None,
+            located_errors: Vec::new(),
         };
         // Helpers take `&mut FailureSites` as an argument rather than
         // capturing it, so the main body can mutate `sites` between calls.
@@ -31,6 +45,35 @@ impl FailureSites {
                 sites.paths.insert(path);
             } else {
                 sites.unknown = true;
+            }
+        }
+        // Record one located diagnostic for repair diagnostics. Bounded
+        // so a pathological stderr cannot grow the repair prompt, and
+        // de-duplicated by (path, row, column) so a re-emitted error
+        // does not consume a slot.
+        fn record_error(
+            sites: &mut FailureSites,
+            source: TaskSource<'_>,
+            line: &str,
+            path: &str,
+            row: usize,
+            column: usize,
+        ) {
+            let Some(project_path) = project_path(source, path) else {
+                return;
+            };
+            if sites.located_errors.iter().any(|error| {
+                error.path == project_path && error.row == row && error.column == column
+            }) {
+                return;
+            }
+            if sites.located_errors.len() < 16 {
+                sites.located_errors.push(LocatedError {
+                    line: line.to_owned(),
+                    path: project_path,
+                    row,
+                    column,
+                });
             }
         }
         let add = |sites: &mut FailureSites, path: &str| match project_path(source, path) {
@@ -74,6 +117,7 @@ impl FailureSites {
                         Some((path, row, column)) => {
                             located_error = true;
                             add(&mut sites, path);
+                            record_error(&mut sites, source, line, path, row, column);
                             if sites.first_located_error.is_none() {
                                 sites.first_located_error = Some(line.to_owned());
                                 sites.first_location =
@@ -135,13 +179,16 @@ impl FailureSites {
                         .and_then(|line| line.trim_start().strip_prefix("--> "))
                         .and_then(diagnostic_location)
                     {
-                        Some((path, _, _)) => match project_path(source, path) {
-                            Some(path) => {
-                                located_any = true;
-                                insert(&mut sites, path);
+                        Some((path, row, column)) => {
+                            record_error(&mut sites, source, line, path, row, column);
+                            match project_path(source, path) {
+                                Some(path) => {
+                                    located_any = true;
+                                    insert(&mut sites, path);
+                                }
+                                None => add(&mut sites, ""),
                             }
-                            None => add(&mut sites, ""),
-                        },
+                        }
                         None => add(&mut sites, ""),
                     }
                 }
@@ -238,6 +285,35 @@ impl FailureSites {
         ))
     }
 
+    /// Every located compiler/clippy diagnostic, one per line, in the
+    /// flat-suite address the repair agent reads with `read_file`
+    /// (`tests/<file>`) or, outside a flat suite, the project-relative
+    /// path. Bounded to the collected errors (at most 16); `None` when
+    /// nothing was located, so callers fall back to the raw excerpt.
+    /// Feeding all distinct errors at once is what lets one repair
+    /// round fix several of them instead of one per verification.
+    pub(super) fn located_diagnostics(&self, flat: bool) -> Option<String> {
+        if self.located_errors.is_empty() {
+            return None;
+        }
+        let mut out = String::from("Located compiler diagnostics (fix all of them in this round):");
+        for error in &self.located_errors {
+            let address = if flat {
+                match error.path.file_name().and_then(|name| name.to_str()) {
+                    Some(name) => format!("tests/{name}"),
+                    None => error.path.display().to_string(),
+                }
+            } else {
+                error.path.display().to_string()
+            };
+            out.push_str(&format!(
+                "\n- {} at {address}:{}:{}",
+                error.line, error.row, error.column
+            ));
+        }
+        Some(out)
+    }
+
     pub(super) fn describe(&self, write_scope: &[AttemptWriteScope], flat: bool) -> String {
         self.paths
             .iter()
@@ -303,6 +379,22 @@ fn rust_source_path(path: &Path) -> Option<PathBuf> {
         }
     }
     (relative.extension()? == "rs").then_some(relative)
+}
+
+/// Re-derive the located diagnostics for a failed verification and
+/// render every distinct error, or `None` when the result carries no
+/// located diagnostic (the caller then falls back to the raw
+/// failure details). Pure function of the verification result, so
+/// the repair path can call it without holding the earlier
+/// `FailureSites` observation in scope.
+pub(super) fn located_diagnostics_for(
+    result: &VerificationResult,
+    source: TaskSource<'_>,
+    _suite: Option<&Path>,
+    flat: bool,
+) -> Option<String> {
+    FailureSites::observe(source, &result.command, &result.stdout, &result.stderr)
+        .located_diagnostics(flat)
 }
 
 pub(super) fn broker_diagnostics(
@@ -446,11 +538,56 @@ pub(super) fn reports_nesting(stdout: &[u8], stderr: &[u8]) -> bool {
 }
 
 pub(super) fn failure_excerpt(value: String, redactions: &[String], limit: usize) -> String {
-    const OMITTED: &str = "\n[... middle omitted ...]\n";
     let value = super::redact_bounded(value, redactions, usize::MAX);
     if value.len() <= limit {
         return value;
     }
+    // Error-first: a failing cargo lane buries the actionable
+    // `error[…]:` diagnostics under hundreds of `Compiling …` /
+    // `Checking …` lines. Surface every located error block (the
+    // `error[…]:` summary plus its following location, caret and
+    // help lines) first, then the head/tail of the remaining output.
+    // The error set is bounded by the limit; with no errors, fall
+    // back to the head/tail split.
+    let mut errors = String::new();
+    let mut lines = value.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("error[") || line.starts_with("error:") {
+            let mut block = line.to_owned();
+            for next in lines.by_ref().take_while(|next| {
+                !next.starts_with("error[")
+                    && !next.starts_with("error:")
+                    && !next.starts_with("warning:")
+                    && !next.starts_with("   Compiling ")
+                    && !next.starts_with("    Checking ")
+            }) {
+                block.push('\n');
+                block.push_str(next);
+            }
+            if errors.len() + block.len() + 1 > limit {
+                break;
+            }
+            errors.push_str(&block);
+            errors.push('\n');
+        }
+    }
+    if !errors.is_empty() {
+        if errors.len() >= limit {
+            return errors[..errors.floor_char_boundary(limit)].to_owned();
+        }
+        let mut out = format!("{errors}\n[... earlier output omitted ...]\n");
+        let remaining = limit.saturating_sub(out.len());
+        if remaining > 0 {
+            let head = value.floor_char_boundary(remaining / 2);
+            let tail = value.ceil_char_boundary(value.len() - (remaining - remaining / 2));
+            out.push_str(&value[..head]);
+            out.push_str("\n[... middle omitted ...]\n");
+            out.push_str(&value[tail..]);
+            return out[..out.floor_char_boundary(limit)].to_owned();
+        }
+        return out;
+    }
+    const OMITTED: &str = "\n[... middle omitted ...]\n";
     if limit <= OMITTED.len() {
         return value[..value.floor_char_boundary(limit)].to_owned();
     }
@@ -542,6 +679,78 @@ pub(super) fn failure_details(outcome: &VerificationResult, redactions: &[String
 mod tests {
     use super::*;
     use crate::task_commands::TaskContext;
+
+    #[test]
+    fn located_diagnostics_collects_all_distinct_errors() {
+        // Two distinct compile errors in one stderr must both be
+        // reported, addressed in the flat-suite form, with a
+        // duplicate of the first not consuming a second slot.
+        let project = tempfile::tempdir().unwrap();
+        let component_dir = project.path().join("maerg");
+        std::fs::create_dir_all(project.path().join("tests/maerg")).unwrap();
+        std::fs::write(project.path().join("tests/maerg/contract.rs"), "// suite\n").unwrap();
+        let context = TaskContext {
+            project_dir: project.path().to_owned(),
+            component_dir,
+            component_path: "maerg".into(),
+        };
+        let stderr = concat!(
+            "   Compiling kvist-maerg v0.3.3 (/rust/project/maerg)\n",
+            "error[E0277]: expected function signature `fn(_) -> _`\n",
+            "   --> /rust/project/tests/maerg/contract.rs:115:26\n",
+            "error[E0603]: module `model` is private\n",
+            "   --> /rust/project/tests/maerg/contract.rs:372:14\n",
+            "error[E0277]: expected function signature `fn(_) -> _`\n",
+            "   --> /rust/project/tests/maerg/contract.rs:115:26\n",
+            "error: could not compile `kvist-maerg` (test \"kvist-contract\") due to 2 previous errors\n",
+        );
+        let sites = FailureSites::observe(
+            context.source(),
+            "cargo check --offline --locked --all-targets",
+            "",
+            stderr,
+        );
+        let diagnostics = sites
+            .located_diagnostics(true)
+            .expect("located diagnostics");
+        assert_eq!(
+            sites.located_errors.len(),
+            2,
+            "duplicate error de-duplicated"
+        );
+        assert!(
+            diagnostics.contains("error[E0277]")
+                && diagnostics.contains("tests/contract.rs:115:26")
+        );
+        assert!(
+            diagnostics.contains("error[E0603]")
+                && diagnostics.contains("tests/contract.rs:372:14")
+        );
+        assert_eq!(diagnostics.matches("error[E0277]").count(), 1);
+        // Non-flat addressing uses the project-relative path.
+        let project_diagnostics = sites.located_diagnostics(false).unwrap();
+        assert!(project_diagnostics.contains("tests/maerg/contract.rs:115:26"));
+    }
+
+    #[test]
+    fn failure_excerpt_leads_with_error_blocks_not_compile_log() {
+        // A failing lane's excerpt must surface the error blocks
+        // first, not a head/tail split of `Compiling …` lines.
+        let mut value = String::new();
+        for index in 0..140 {
+            value.push_str(&format!("   Compiling dep-{index} v1.0.0\n"));
+        }
+        value.push_str(
+            "error[E0716]: temporary value dropped while borrowed\n   --> /rust/project/tests/maerg/contract.rs:705:23\n   | help: consider using a `let` binding\nerror: could not compile `kvist-maerg` (test \"kvist-contract\") due to 1 previous error\n",
+        );
+        let excerpt = failure_excerpt(value, &[], 2800);
+        assert!(
+            excerpt.starts_with("error[E0716]"),
+            "excerpt must lead with the error block: {excerpt}"
+        );
+        assert!(excerpt.contains("tests/maerg/contract.rs:705:23"));
+        assert!(excerpt.len() <= 2800);
+    }
 
     #[test]
     fn an_external_rust_error_is_not_a_local_repair() {

@@ -152,7 +152,8 @@ impl TaskContext {
             crate::contract_tests::harness_brief(source.project_dir, source.component_dir)?,
         );
         self.system.push_str(&format!(
-            "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, and executable names. \
+            "\nRead `{HARNESS}` for the test target, broker entry, dependency aliases, executable names, and the host suite layout (`host_entry`, `manifest_target`). \
+             Your `tests/` view is a flat projection of the host suite at `host_entry`, registered in the component Cargo.toml as `manifest_target`. Never edit Cargo.toml to match the projection: a `[[test]]` path rewrite that contradicts `manifest_target` is refused, and dependency changes need a human decision. \
              For CLI contracts use `std::process::Command::new(env!(\"CARGO_BIN_EXE_<name>\"))` with an \
              isolated temporary working directory and controlled inputs; assert exit status, output \
              and observable files. Use CONTRACT.md for behavioral guarantees and the brief for \

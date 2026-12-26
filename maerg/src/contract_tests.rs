@@ -277,6 +277,34 @@ pub(crate) fn harness_brief(project: &Path, component: &Path) -> Result<String> 
         }
         entries
     };
+    // Host layout facts, derived from the registration rule itself:
+    // the suite is `tests/<component>/contract.rs` relative to the
+    // project root, registered from the component manifest as
+    // `../`-repeated-per-depth + that path. The agent's `tests/`
+    // view is a flat projection of this suite; stating the host
+    // layout here is what stops agents rewriting the manifest to
+    // match the projection.
+    let host_suite = relative_to_project(project, component)
+        .ok()
+        .flatten()
+        .and_then(|path| path.into_os_string().into_string().ok());
+    let host_entry = host_suite
+        .as_deref()
+        .map(|suite| format!("{suite}/{ENTRY}"));
+    let depth = component
+        .strip_prefix(project)
+        .map(|relative| {
+            relative
+                .components()
+                .filter(|part| matches!(part, Component::Normal(_)))
+                .count()
+        })
+        .unwrap_or(0);
+    let manifest_target = host_entry.as_deref().map(|entry| {
+        let mut path = PathBuf::from("../".repeat(depth));
+        path.push(entry);
+        path.into_os_string().into_string().unwrap_or_default()
+    });
     let brief = serde_json::json!({
         "target": TARGET,
         "broker_entry": ENTRY,
@@ -284,7 +312,10 @@ pub(crate) fn harness_brief(project: &Path, component: &Path) -> Result<String> 
         "binaries": binaries,
         "dependencies": dependencies("dependencies"),
         "dev_dependencies": dependencies("dev-dependencies"),
-        "note": "Versions are candidates from Cargo.lock, not feature availability or proof of a public API. Use only APIs established by the published contract and reached prerequisites.",
+        "host_suite": host_suite,
+        "host_entry": host_entry,
+        "manifest_target": manifest_target,
+        "note": "Versions are candidates from Cargo.lock, not feature availability or proof of a public API. Use only APIs established by the published contract and reached prerequisites. The host suite lives at host_entry and is registered in the component Cargo.toml as manifest_target; your `tests/` view is a flat projection of it. Never edit Cargo.toml to match the projection.",
     }).to_string();
     if brief.len() > 8192 {
         return Err(invalid(
@@ -368,6 +399,11 @@ source = "git+https://example.test/private.git"
             json["dev_dependencies"]["renamed"],
             serde_json::json!(["1.2.3"])
         );
+        // Host layout is stated so the flat `tests/` projection is
+        // never mistaken for the registered suite location.
+        assert_eq!(json["host_suite"], "tests/demo");
+        assert_eq!(json["host_entry"], "tests/demo/contract.rs");
+        assert_eq!(json["manifest_target"], "../tests/demo/contract.rs");
         assert!(!brief.contains("private") && !brief.contains("example.test"));
     }
 

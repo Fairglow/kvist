@@ -7458,12 +7458,24 @@ fn execute_task_under_lock(
                             verify_res.command, verify_res.exit_code
                         )
                     };
-                    let mut diagnostics = match contract_compile_error {
-                        Some(error) => redact_bounded(error, &redactions, 2048),
-                        None => repair::failure_details(
-                            &repair::broker_diagnostics(&verify_res, source, suite.as_deref()),
-                            &redactions,
-                        ),
+                    // Prefer every located diagnostic over the single
+                    // first error: one repair round should fix all of
+                    // them. Fall back to the single-error form, then
+                    // to the full failure details.
+                    let mut diagnostics = match repair::located_diagnostics_for(
+                        &verify_res,
+                        source,
+                        suite.as_deref(),
+                        task.kind == TaskKind::ContractTest,
+                    ) {
+                        Some(errors) => redact_bounded(errors, &redactions, 8192),
+                        None => match contract_compile_error {
+                            Some(error) => redact_bounded(error, &redactions, 2048),
+                            None => repair::failure_details(
+                                &repair::broker_diagnostics(&verify_res, source, suite.as_deref()),
+                                &redactions,
+                            ),
+                        },
                     };
                     if let Some(diagnostic) = fixer_diagnostic
                         && task.kind != TaskKind::ContractTest
@@ -9226,17 +9238,33 @@ fn is_runnable_task(task: &Task, tasks: &[Task]) -> bool {
 }
 
 /// Reads and returns the most recent execution log file for a specific task.
-pub fn task_log(project_dir: &Path, component_path: &Path, task_id: &str) -> Result<String> {
+pub fn task_log(
+    project_dir: &Path,
+    component_path: &Path,
+    task_id: &str,
+    phase: Option<&str>,
+) -> Result<String> {
     let context = validate_inspection_context(project_dir, component_path)?;
     let queue = read_queue(&context.component_dir)?;
     public_phase(&context, &queue, task_id)?;
-    let phase_ids = queue
+    let mut phase_ids = queue
         .tasks
         .iter()
         .filter(|task| task.public_id() == task_id)
         .enumerate()
         .map(|(index, task)| (task.id.as_str(), index))
         .collect::<BTreeMap<_, _>>();
+    if let Some(phase) = phase {
+        if !phase_ids.contains_key(phase) {
+            return Err(KvistError::TaskQueueUnavailable {
+                path: context
+                    .component_dir
+                    .join(ComponentArtifact::TaskQueue.filename()),
+                reason: format!("phase `{phase}` is not part of task `{task_id}`"),
+            });
+        }
+        phase_ids.retain(|id, _| *id == phase);
+    }
     let logs_dir = context.component_dir.join(".kvist").join("logs");
 
     let logs_metadata = fs::symlink_metadata(&logs_dir).ok();

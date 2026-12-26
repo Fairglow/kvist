@@ -385,11 +385,24 @@ fn persist(
         Err(source) => {
             return Err(KvistError::Io {
                 operation: "inspect attention alias",
-                path: latest,
+                path: latest.clone(),
                 source,
             });
         }
     }
+    // If a previous brief for this stem exists with different
+    // content, this write supersedes it: say so in the new brief
+    // so a reader never mistakes a refreshed diagnostic for the
+    // stale one. The hash-named history file above preserves the
+    // superseded text.
+    let superseded = fs::read(&latest).is_ok_and(|previous| previous != text.as_bytes());
+    let text = if superseded {
+        format!(
+            "{text}\n\n---\n\n> This brief supersedes an earlier brief for `{stem}`. The earlier text is preserved under its hash-named history file in this directory; only this alias is current.\n"
+        )
+    } else {
+        text
+    };
     replace_file_atomically(&latest, &text)?;
     if let Some(lock) = acquired {
         lock.release()?;
@@ -564,7 +577,12 @@ mod tests {
         assert_eq!(fs::read_dir(first.parent().unwrap()).unwrap().count(), 2);
         persist(&context, Some("task"), "# Second", &redactions, None).unwrap();
         assert_eq!(fs::read_dir(first.parent().unwrap()).unwrap().count(), 3);
-        assert_eq!(fs::read_to_string(&first).unwrap(), "# Second");
+        // A differing replacement marks itself as superseding the
+        // previous brief, so a refreshed diagnostic cannot be
+        // mistaken for the stale one.
+        let second = fs::read_to_string(&first).unwrap();
+        assert!(second.starts_with("# Second"));
+        assert!(second.contains("This brief supersedes an earlier brief for `task`"));
         assert!(
             persist(
                 &context,
@@ -575,7 +593,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(fs::read_to_string(&first).unwrap(), "# Second");
+        assert_eq!(fs::read_to_string(&first).unwrap(), second);
     }
 
     #[test]

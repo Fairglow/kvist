@@ -351,6 +351,15 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     );
     let brief = saved_brief(task, reason);
     let actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
+    // Inline the retained proposal patch when one exists, so the
+    // human can decide from `show` alone instead of hunting a
+    // hash-named file under `.kvist/authoring/proposals`.
+    if let Some(proposal) = latest_proposal(&context.component_dir) {
+        message.push_str(&format!(
+            "\n\n## Retained proposal (advisory, not applied)\n\n{}\n\n```diff\n{}\n```",
+            proposal.summary, proposal.patch
+        ));
+    }
     message.push_str("\n\n## Saved brief\n\n");
     message.push_str(brief["text"].as_str().unwrap_or_default());
     message.push_str("\n\n");
@@ -448,6 +457,18 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
     let reuse = current.is_some();
     let catalog = if let Some(catalog) = current {
         catalog
+    } else if let Some(alternatives) = deterministic_manifest_path_options(&context, task) {
+        // A manifest `[[test]]` path proposal has one factually
+        // correct answer (the registered host-suite path), so the
+        // options are deterministic: no model call, no transport
+        // failure, and the human still chooses and approves.
+        Catalog {
+            schema_version: 1,
+            capture: identity.clone(),
+            task_id: task.id.clone(),
+            discussion: input.bindings["decision-discussion"].clone(),
+            alternatives,
+        }
     } else {
         let (mut brief, files) = intent_evidence(&context, &input)?;
         brief["human_request"] =
@@ -495,6 +516,136 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
         "guidance": instructions(component, task.public_id()),
     }));
     Ok(output)
+}
+
+/// Deterministic options when the paused task's retained proposal
+/// is a `[[test]]` path rewrite for the `kvist-contract` target:
+/// the registration rule fixes one correct path, so the catalog
+/// names it instead of asking a model to rediscover it. Returns
+/// `None` for every other pause, leaving model advisory options in
+/// place. Read-only: scans the component's retained proposals for
+/// the most recent manifest-path proposal (bounded, symlink-free).
+fn deterministic_manifest_path_options(
+    context: &TaskContext,
+    _task: &Task,
+) -> Option<Alternatives> {
+    let proposals = context.component_dir.join(".kvist/authoring/proposals");
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&proposals).ok()?.take(64) {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json")
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && let Ok(metadata) = entry.metadata()
+        {
+            entries.push((metadata.modified().ok()?, path));
+        }
+    }
+    entries.sort_by_key(|(modified, _)| *modified);
+    let mut found = None;
+    for (_, path) in entries.into_iter().rev().take(8) {
+        let Ok(text) = crate::file_io::read_text_bounded(&path, 64 * 1024) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let summary = value.get("summary").and_then(serde_json::Value::as_str)?;
+        let patch = value.get("patch").and_then(serde_json::Value::as_str)?;
+        // Only a pure `path` rewrite of the test target qualifies:
+        // the diff's changed lines must be exactly one `-path =`
+        // and one `+path =`. Dependency or version changes carry
+        // other changed lines and still need model advisory options.
+        let changed: Vec<&str> = patch
+            .lines()
+            .filter(|line| {
+                (line.starts_with('-') && !line.starts_with("---"))
+                    || (line.starts_with('+') && !line.starts_with("+++"))
+            })
+            .collect();
+        if summary.contains("Cargo.toml")
+            && changed.len() == 2
+            && changed.iter().any(|line| line.starts_with("-path ="))
+            && changed.iter().any(|line| line.starts_with("+path ="))
+        {
+            found = Some(());
+            break;
+        }
+    }
+    found?;
+    // Recover the registered path from the current manifest.
+    let manifest =
+        crate::file_io::read_text_bounded(&context.component_dir.join("Cargo.toml"), 1 << 20)
+            .ok()?;
+    let manifest_value: toml::Value = toml::from_str(&manifest).ok()?;
+    let registered = manifest_value
+        .get("test")?
+        .as_array()?
+        .iter()
+        .find(|target| target.get("name").and_then(toml::Value::as_str) == Some("kvist-contract"))
+        .and_then(|target| target.get("path"))
+        .and_then(toml::Value::as_str)?;
+    Some(Alternatives {
+        summary: format!(
+            "The agent proposed rewriting the `kvist-contract` test target path. The registration rule fixes that path at `{registered}` (the host suite location); the agent's `tests/` view is a flat projection of it, not its host location."
+        ),
+        options: vec![
+            Alternative {
+                id: "keep-registered-path".to_owned(),
+                title: format!("Keep the registered path `{registered}` and continue"),
+                consequences: "The manifest is unchanged; the task resumes editing the suite through its flat `tests/` projection and the host registration stays valid.".to_owned(),
+                recommendation: "Recommended: the registered path is the only one the suite registration accepts.".to_owned(),
+            },
+            Alternative {
+                id: "redirect-with-guidance".to_owned(),
+                title: "Reject the proposal and redirect the task".to_owned(),
+                consequences: "The task resumes with your guidance instead of the manifest change; the suite registration is unchanged.".to_owned(),
+                recommendation: "Use when the task needs a different direction, not just the manifest correction.".to_owned(),
+            },
+        ],
+    })
+}
+
+struct RetainedProposal {
+    summary: String,
+    patch: String,
+}
+
+/// Most recent retained authoring proposal that carries a patch,
+/// bounded and symlink-free. `None` when no proposal has a patch
+/// (e.g. a review pause), so `show` stays as it was.
+fn latest_proposal(component_dir: &Path) -> Option<RetainedProposal> {
+    let proposals = component_dir.join(".kvist/authoring/proposals");
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&proposals).ok()?.take(64) {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json")
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && let Ok(metadata) = entry.metadata()
+        {
+            entries.push((metadata.modified().ok()?, path));
+        }
+    }
+    entries.sort_by_key(|(modified, _)| *modified);
+    for (_, path) in entries.into_iter().rev().take(8) {
+        let Ok(text) = crate::file_io::read_text_bounded(&path, 64 * 1024) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let (Some(summary), Some(patch)) = (
+            value.get("summary").and_then(serde_json::Value::as_str),
+            value.get("patch").and_then(serde_json::Value::as_str),
+        ) {
+            return Some(RetainedProposal {
+                summary: summary.to_owned(),
+                patch: patch.to_owned(),
+            });
+        }
+    }
+    None
 }
 
 fn current_catalog(input: &Capture, text: &str) -> Result<Option<Catalog>> {

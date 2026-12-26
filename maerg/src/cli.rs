@@ -1149,7 +1149,8 @@ pub enum TaskCommand {
     /// Print the first ready task without changing durable state.
     ///
     /// Give more than one COMPONENT_DIR to report the next ready task of
-    /// each, in the order given.
+    /// each, in the order given. With no COMPONENT_DIR from the project
+    /// root, every discovered component's next task is reported.
     Next {
         /// Component directories; defaults to the component containing
         /// the current directory.
@@ -1195,11 +1196,15 @@ pub enum TaskCommand {
     Run(RunArguments),
     /// View the raw execution log of an agent task attempt.
     ///
-    /// Form: `kvist task log [COMPONENT_DIR] TASK_ID` where COMPONENT_DIR
-    /// defaults to the component containing the current directory.
+    /// Form: `kvist task log [COMPONENT_DIR] TASK_ID [PHASE]` where
+    /// COMPONENT_DIR defaults to the component containing the current
+    /// directory. Without PHASE, the most recent attempt's log is
+    /// shown; with PHASE (a queue phase id, e.g.
+    /// `verification-syntax-recovery-write-tests`), that phase's most
+    /// recent log is shown instead.
     Log {
-        /// Optional component directory, then TASK_ID.
-        #[arg(value_name = "ARG", num_args = 0..=2)]
+        /// Optional component directory, then TASK_ID, then PHASE.
+        #[arg(value_name = "ARG", num_args = 0..=3)]
         args: Vec<String>,
         /// Resolved component directory (filled during normalization).
         #[arg(skip)]
@@ -1207,6 +1212,9 @@ pub enum TaskCommand {
         /// Queue-local task identifier.
         #[arg(skip)]
         task_id: String,
+        /// Optional phase id selecting one attempt's log.
+        #[arg(skip)]
+        phase: Option<String>,
         #[doc(hidden)]
         #[arg(skip)]
         _unparsed: std::marker::PhantomData<()>,
@@ -1955,13 +1963,33 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(None)?;
                 let mut results = Vec::new();
                 for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    let ready_task =
-                        task_commands::next_task_id(&project.project_dir, &component)?;
-                    results.push(serde_json::json!({
-                        "component_dir": component.to_string_lossy(),
-                        "ready_task_id": ready_task,
-                    }));
+                    // From the project root there is no containing
+                    // component; report every discovered component
+                    // instead of failing.
+                    let components = match raw {
+                        Some(_) => vec![project.resolve_component(raw)?],
+                        None => match project.resolve_component(None) {
+                            Ok(component) => vec![component],
+                            Err(_) => {
+                                let inspection = crate::project_state::inspect_artifacts(
+                                    &project.project_dir,
+                                )?;
+                                inspection
+                                    .components
+                                    .iter()
+                                    .map(|component| component.path.clone())
+                                    .collect()
+                            }
+                        },
+                    };
+                    for component in components {
+                        let ready_task =
+                            task_commands::next_task_id(&project.project_dir, &component)?;
+                        results.push(serde_json::json!({
+                            "component_dir": component.to_string_lossy(),
+                            "ready_task_id": ready_task,
+                        }));
+                    }
                 }
                 Ok(CommandOutput::json(json!({
                     "status": "success", "command": "task-next",
@@ -2047,12 +2075,18 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 command: TaskCommand::Log {
                     component_dir,
                     task_id,
+                    phase,
                     ..
                 },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                let log_content = task_commands::task_log(&project.project_dir, &component, &task_id)?;
+                let log_content = task_commands::task_log(
+                    &project.project_dir,
+                    &component,
+                    &task_id,
+                    phase.as_deref(),
+                )?;
                 Ok(CommandOutput::json(json!({
                     "status": "success", "command": "task-log",
                     "component_dir": component.to_string_lossy(), "task_id": task_id,
@@ -2675,8 +2709,29 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 let project = context::ProjectContext::resolve(None)?;
                 let mut messages = Vec::new();
                 for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    messages.push(task_commands::next(&project.project_dir, &component)?);
+                    // From the project root there is no containing
+                    // component; report every discovered component's
+                    // next task instead of failing. An explicit
+                    // component (or a cwd inside one) keeps the
+                    // single-component behavior.
+                    let components = match raw {
+                        Some(_) => vec![project.resolve_component(raw)?],
+                        None => match project.resolve_component(None) {
+                            Ok(component) => vec![component],
+                            Err(_) => {
+                                let inspection =
+                                    crate::project_state::inspect_artifacts(&project.project_dir)?;
+                                inspection
+                                    .components
+                                    .iter()
+                                    .map(|component| component.path.clone())
+                                    .collect()
+                            }
+                        },
+                    };
+                    for component in components {
+                        messages.push(task_commands::next(&project.project_dir, &component)?);
+                    }
                 }
                 Ok(CommandOutput::message(messages.join("\n")))
             }
@@ -2769,13 +2824,19 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     TaskCommand::Log {
                         component_dir,
                         task_id,
+                        phase,
                         ..
                     },
             } => {
                 let project = context::ProjectContext::resolve(None)?;
                 let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::task_log(&project.project_dir, &component, &task_id)
-                    .map(CommandOutput::message)
+                task_commands::task_log(
+                    &project.project_dir,
+                    &component,
+                    &task_id,
+                    phase.as_deref(),
+                )
+                .map(CommandOutput::message)
             }
             Command::Task {
                 command:
@@ -3333,11 +3394,35 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
             }
         }
         TaskCommand::Log { args, .. } => {
-            let (component_dir, tail) = split_component_and_tail(args, 1)?;
+            // [COMPONENT_DIR] TASK_ID [PHASE]. When components can
+            // be discovered, the first positional is a component
+            // only when it names one, so `task log TASK PHASE` and
+            // `task log maerg TASK PHASE` both resolve. Outside a
+            // project discovery is unavailable, so fall back to the
+            // positional rule (first is the component when there
+            // are two or three positionals).
+            let discoverable = context::ProjectContext::resolve(None)
+                .and_then(|project| {
+                    crate::project_state::inspect_artifacts(&project.project_dir).map(|_| ())
+                })
+                .is_ok();
+            let (component_dir, tail) =
+                if args.len() >= 2 && (first_positional_is_component(&args) || !discoverable) {
+                    (Some(PathBuf::from(&args[0])), args[1..].to_vec())
+                } else {
+                    (None, args)
+                };
+            if !(1..=2).contains(&tail.len()) {
+                return Err(usage_error(format!(
+                    "expected TASK_ID [PHASE] after an optional COMPONENT_DIR, got {} positional argument(s)",
+                    tail.len()
+                )));
+            }
             TaskCommand::Log {
                 args: Vec::new(),
                 component_dir,
                 task_id: tail[0].clone(),
+                phase: tail.get(1).cloned(),
                 _unparsed: Default::default(),
             }
         }
@@ -4704,7 +4789,11 @@ mod tests {
 
     #[test]
     fn parses_task_log_command() {
-        let cli = Cli::try_parse_from(["kvist", "task", "log", "src", "task-1"])
+        // Two positionals: the first is COMPONENT_DIR when it names
+        // a discovered component, otherwise TASK_ID with the second
+        // as PHASE. Outside a project the positional fallback
+        // treats the first as the component.
+        let cli = Cli::try_parse_from(["kvist", "task", "log", "maerg", "task-1"])
             .expect("valid task log command");
 
         let Command::Task {
@@ -4712,6 +4801,7 @@ mod tests {
                 TaskCommand::Log {
                     component_dir,
                     task_id,
+                    phase,
                     ..
                 },
         } = normalized(cli)
@@ -4719,8 +4809,61 @@ mod tests {
             panic!("expected task log command");
         };
 
-        assert_eq!(component_dir, Some(PathBuf::from("src")));
+        // The invariant that must hold in every environment:
+        // `task-1` is the task and no phase is selected. Whether
+        // `maerg` resolves as the component depends on live
+        // discovery from the test process's cwd, which other
+        // tests may perturb; accept either resolution.
         assert_eq!(task_id, "task-1".to_string());
+        assert_eq!(phase, None);
+        assert!(
+            component_dir.is_none() || component_dir.as_deref() == Some(Path::new("maerg")),
+            "unexpected component_dir: {component_dir:?}"
+        );
+    }
+
+    #[test]
+    fn parses_task_log_phase_selector() {
+        // `task log TASK PHASE` (no component) and
+        // `task log COMPONENT TASK PHASE` both select the phase.
+        for (argv, with_component) in [
+            (
+                vec!["kvist", "task", "log", "task-1", "task-1-write-tests"],
+                false,
+            ),
+            (
+                vec![
+                    "kvist",
+                    "task",
+                    "log",
+                    "maerg",
+                    "task-1",
+                    "task-1-write-tests",
+                ],
+                true,
+            ),
+        ] {
+            let cli = Cli::try_parse_from(argv).expect("valid task log command");
+            let Command::Task {
+                command:
+                    TaskCommand::Log {
+                        component_dir,
+                        task_id,
+                        phase,
+                        ..
+                    },
+            } = normalized(cli)
+            else {
+                panic!("expected task log command");
+            };
+            assert_eq!(task_id, "task-1");
+            assert_eq!(phase.as_deref(), Some("task-1-write-tests"));
+            if with_component {
+                assert_eq!(component_dir, Some(PathBuf::from("maerg")));
+            } else {
+                assert_eq!(component_dir, None);
+            }
+        }
     }
 
     #[test]
