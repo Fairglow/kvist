@@ -224,7 +224,7 @@ pub(super) fn prepare(
         "Task `{}` is pending. Asking the architect for a more concrete handoff.",
         task.public_id()
     );
-    let result = decisions::ask(
+    let result = decisions::ask_architect(
         context,
         &task.id,
         "decision-task-refinement",
@@ -248,7 +248,33 @@ pub(super) fn prepare(
             reason: "Interrupted during architect refinement; the task remains pending.".into(),
         });
     }
+    // The architect may have proposed validated TODOS.yaml operations
+    // (e.g. adding a fixture/handoff task for a missing input). Apply
+    // them before judging the advice, so a plan that depends on new
+    // queue work is not discarded for want of it.
+    let operations = result
+        .as_ref()
+        .ok()
+        .map(|(_, ops)| ops.clone())
+        .unwrap_or_default();
+    if !operations.is_empty() {
+        match queue_ops::apply_architect_operations(&context.project_dir, &operations) {
+            Ok(notes) => {
+                for note in notes {
+                    blad::diagnostic!("Architect queue change: {note}");
+                }
+            }
+            Err(error) => {
+                return Err(deferred(&redact_bounded(
+                    format!("architect queue change rejected: {error}"),
+                    &redactions,
+                    2048,
+                )));
+            }
+        }
+    }
     let advice = result
+        .map(|(report, _)| report)
         .and_then(|report| parse_advice(&report, &redactions))
         .map_err(|error| deferred(&redact_bounded(error.to_string(), &redactions, 2048)))?;
     lock.revalidate()?;

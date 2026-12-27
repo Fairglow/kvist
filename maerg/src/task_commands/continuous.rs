@@ -1969,7 +1969,7 @@ pub(super) fn execute_review(
         let verification_scopes = refresh_verification.then_some(&scopes);
         let SourceSnapshot {
             digest: source_digest,
-            files,
+            mut files,
         } = source_snapshot(source_tree)?;
         if let Some(scopes) = verification_scopes {
             scope.refresh_named_cases(
@@ -1999,6 +1999,37 @@ pub(super) fn execute_review(
         } else {
             BTreeMap::new()
         };
+        // Source review and security audit also receive the approved
+        // intent documents (digest-checked against the queue revisions),
+        // so a reviewer can judge source against intent instead of
+        // reporting "CONTRACT.md is not available in this phase". The
+        // compliance comparison phase stays source-blind by design.
+        if matches!(task.kind, TaskKind::SourceReview | TaskKind::SecurityAudit) {
+            let queue = read_queue(&context.component_dir)?;
+            for (name, revision) in [
+                ("REQUIREMENTS.md", &queue.component.requirements_revision),
+                ("CONTRACT.md", &queue.component.contract_revision),
+                ("DESIGN.md", &queue.component.design_revision),
+            ] {
+                let path = context.component_dir.join(name);
+                let metadata = fs::symlink_metadata(&path).map_err(|source| KvistError::Io {
+                    operation: "inspect review intent",
+                    path: path.clone(),
+                    source,
+                })?;
+                let mut budget = ScopeHashBudget::default();
+                let bytes = read_bounded_scope_file(&path, &metadata, &mut budget)?;
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    review_evidence_error(format!("review intent {name} is not UTF-8"))
+                })?;
+                if digest(text.as_bytes()) != *revision {
+                    return Err(review_evidence_error(format!(
+                        "approved intent {name} changed after the queue revision was recorded; revalidate before review"
+                    )));
+                }
+                files.insert(name.to_owned(), text);
+            }
+        }
         let mut source = scope.source(files, &redactions).with_source_inspection();
         let source_phase = match task.kind {
             TaskKind::SourceReview => Some("source-only-quality"),

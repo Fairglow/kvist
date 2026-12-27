@@ -1208,6 +1208,7 @@ mod tests {
         let res = complete(&c, "task ");
         let got = positional_values(&res);
         for name in [
+            "queue",
             "plan",
             "apply",
             "next",
@@ -1222,7 +1223,7 @@ mod tests {
         ] {
             assert!(got.contains(&name), "missing task {name} in {got:?}");
         }
-        assert_eq!(got.len(), 11);
+        assert_eq!(got.len(), 12);
     }
 
     #[test]

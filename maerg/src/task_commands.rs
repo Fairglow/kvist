@@ -59,6 +59,8 @@ pub mod decisions;
 mod failure_classification;
 #[path = "task_commands/quality_fix.rs"]
 mod quality_fix;
+mod queue_ops;
+mod readiness;
 mod refinement;
 mod regression;
 mod repair;
@@ -656,6 +658,40 @@ fn validate_context_where(
 pub(crate) fn read_queue(component_dir: &Path) -> Result<TaskQueue> {
     read_queue_snapshot(component_dir).map(|(queue, _)| queue)
 }
+
+/// CLI-facing queue listing: resolve a component and read its queue.
+pub(crate) fn validate_context_for_cli(
+    project_dir: &Path,
+    component_path: &Path,
+) -> Result<TaskContext> {
+    validate_context(project_dir, component_path)
+}
+
+/// CLI-facing queue listing: read a component's `TODOS.yaml`.
+pub(crate) fn read_queue_cli(context: &TaskContext) -> Result<TaskQueue> {
+    read_queue(&context.component_dir)
+}
+
+/// CLI-facing queue editing: apply validated operations to one
+/// component's `TODOS.yaml`. Reuses the exact path the architect uses.
+pub(crate) fn apply_queue_operations_cli(
+    project_dir: &Path,
+    component_path: &Path,
+    operations: &[crate::agent::review::QueueOperation],
+) -> Result<Vec<String>> {
+    let scoped: Vec<crate::agent::review::QueueOperation> = operations
+        .iter()
+        .map(|operation| {
+            let mut scoped = operation.clone();
+            scoped.component = component_path.to_string_lossy().into_owned();
+            scoped
+        })
+        .collect();
+    queue_ops::apply_architect_operations(project_dir, &scoped)
+}
+
+/// Re-exported for the CLI: the typed queue-operation shape.
+pub(crate) type QueueOperation = crate::agent::review::QueueOperation;
 
 fn replace_queue_if_unchanged(path: &Path, contents: &str, expected: &str) -> Result<()> {
     replace_file_matching_digest(path, contents, expected, MAX_ROOT_TEXT_ARTIFACT_BYTES)
@@ -6596,6 +6632,21 @@ fn execute_task_under_lock(
 
         if sav::take_interrupted() {
             return Err(cancelled_before_authoring());
+        }
+        // Pre-dispatch readiness: a contract-test phase whose inputs are
+        // not reachable in the brokered authoring scope is deferred in
+        // seconds, before any attempt is prepared, rather than after a
+        // developer attempt burns time rediscovering the gap.
+        if !review && !reverification {
+            let suite_dir = crate::contract_tests::root(project_dir, source.component_dir)
+                .ok()
+                .flatten();
+            if let Some(reason) = readiness::contract_test_readiness(task, suite_dir.as_deref()) {
+                return Err(KvistError::TaskDeferred {
+                    task_id: task.public_id().to_owned(),
+                    reason,
+                });
+            }
         }
         let handoff = (!review && !reverification)
             .then(|| {

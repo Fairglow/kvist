@@ -152,7 +152,8 @@ pub(crate) fn review_intent(
         "component-intent-review",
         redactions.clone(),
     )?;
-    let result = session.request_advisory("decision-intent-review", brief, &evidence);
+    let mut evidence = evidence;
+    let result = session.request_advisory("decision-intent-review", brief, &mut evidence);
     session.finish(
         if result.is_ok() {
             "completed"

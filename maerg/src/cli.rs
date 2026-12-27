@@ -1183,6 +1183,22 @@ pub enum ShelfCommand {
 /// Task selection and state-transition operations.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
+    /// List or edit a component's `TODOS.yaml` queue through validated
+    /// operations (`add`, `update`, `remove`, `replace`).
+    ///
+    /// Without `--operations`, prints the queue as JSON. With
+    /// `--operations FILE`, reads a JSON array of queue operations
+    /// from FILE (or `-` for stdin) and applies them one at a time,
+    /// re-validating the whole queue after each. The same validated
+    /// path the architect uses; no YAML is ever edited by hand here.
+    Queue {
+        /// Component directory; defaults to the containing component.
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: Option<PathBuf>,
+        /// JSON file (or `-` for stdin) holding an array of queue operations.
+        #[arg(long, value_name = "FILE")]
+        operations: Option<PathBuf>,
+    },
     /// Draft and review new component work; scheduling requires separate approval.
     Plan {
         #[arg(value_name = "COMPONENT_DIR")]
@@ -2159,6 +2175,62 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                 object.insert("command".to_owned(), json!("status"));
             }
             Ok(CommandOutput::json(report))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Queue {
+                    component_dir,
+                    operations,
+                },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            match operations {
+                None => {
+                    let context =
+                        task_commands::validate_context_for_cli(&project.project_dir, &component)?;
+                    let queue = task_commands::read_queue_cli(&context)?;
+                    Ok(CommandOutput::json(json!({
+                        "status": "success", "command": "task-queue",
+                        "component_dir": component.to_string_lossy(), "queue": queue,
+                    })))
+                }
+                Some(path) => {
+                    let text = if path.as_os_str() == "-" {
+                        let mut buffer = String::new();
+                        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer).map_err(
+                            |source| KvistError::Io {
+                                operation: "read queue operations from stdin",
+                                path: PathBuf::from("-"),
+                                source,
+                            },
+                        )?;
+                        buffer
+                    } else {
+                        std::fs::read_to_string(&path).map_err(|source| KvistError::Io {
+                            operation: "read queue operations file",
+                            path: path.clone(),
+                            source,
+                        })?
+                    };
+                    let operations: Vec<task_commands::QueueOperation> =
+                        serde_json::from_str(&text).map_err(|error| {
+                            KvistError::TaskQueueUnavailable {
+                                path: path.clone(),
+                                reason: format!("invalid queue operations JSON: {error}"),
+                            }
+                        })?;
+                    let notes = task_commands::apply_queue_operations_cli(
+                        &project.project_dir,
+                        &component,
+                        &operations,
+                    )?;
+                    Ok(CommandOutput::json(json!({
+                        "status": "success", "command": "task-queue",
+                        "component_dir": component.to_string_lossy(), "applied": notes,
+                    })))
+                }
+            }
         }
         Command::Task {
             command: TaskCommand::Next { component_dirs },

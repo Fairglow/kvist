@@ -462,6 +462,7 @@ mod tests {
             "apply",
             "next",
             "transition",
+            "queue",
             "run",
             "log",
             "replay",
@@ -472,7 +473,7 @@ mod tests {
         ] {
             assert!(task.find_subcommand(name).is_some(), "missing task {name}");
         }
-        assert_eq!(task.subcommands.len(), 11);
+        assert_eq!(task.subcommands.len(), 12);
     }
 
     #[test]

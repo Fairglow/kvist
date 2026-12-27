@@ -1102,6 +1102,47 @@ fn intent_evidence(
     ))
 }
 
+/// Architect session: project-wide read-only inspection, no token
+/// budget, and queue operations returned for host validation.
+/// Returns the report text and the proposed queue operations.
+pub(super) fn ask_architect(
+    context: &TaskContext,
+    task_id: &str,
+    phase: &'static str,
+    brief: serde_json::Value,
+    files: BTreeMap<String, String>,
+) -> Result<(String, Vec<crate::agent::review::QueueOperation>)> {
+    progress(match phase {
+        "decision-task-refinement" => "Preparing recovery guidance",
+        _ => "Preparing architect guidance",
+    });
+    let configuration = crate::config::load(&context.project_dir)?;
+    let redactions = evidence_redactions(&configuration);
+    let profile = configuration
+        .agent
+        .execution_role(crate::config::Role::Architect);
+    let mut session = crate::agent::review::ReviewSession::decision(
+        &profile,
+        &context.component_dir,
+        task_id,
+        redactions,
+    )?;
+    // The architect gets the whole project source tree, intent and
+    // queues directly; staged public-API HTML is only added by callers
+    // that can run the sandboxed rustdoc stage (review execution).
+    let mut evidence = ReviewEvidence::new(files).with_architect(&context.project_dir);
+    let outcome = session.request_architect(phase, brief, &mut evidence);
+    session.finish(
+        if outcome.is_ok() {
+            "completed"
+        } else {
+            "failed"
+        },
+        outcome.as_ref().err(),
+    )?;
+    outcome.map(|report| (report.report, report.queue_operations))
+}
+
 pub(super) fn ask(
     context: &TaskContext,
     task_id: &str,
@@ -1128,7 +1169,8 @@ pub(super) fn ask(
         task_id,
         redactions,
     )?;
-    let outcome = session.request_advisory(phase, brief, &ReviewEvidence::new(files));
+    let mut evidence = ReviewEvidence::new(files);
+    let outcome = session.request_advisory(phase, brief, &mut evidence);
     session.finish(
         if outcome.is_ok() {
             "completed"
