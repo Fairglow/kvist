@@ -39,7 +39,7 @@ pub(super) fn public_api(
 }
 
 pub(super) fn inspect(
-    evidence: &ReviewEvidence,
+    evidence: &mut ReviewEvidence,
     operation: Inspection,
     request: &EvidenceRequest,
     redactions: &[String],
@@ -163,9 +163,9 @@ mod tests {
         std::fs::write(html.join("src/peer/lib.rs.html"), "private implementation").unwrap();
         let mut sources = DependencySources::default();
         sources.add_public_api(stage).unwrap();
-        let comparator = ReviewEvidence::new(BTreeMap::new()).with_public_api(&sources);
-        let observer = ReviewEvidence::new(BTreeMap::new()).with_source_inspection();
-        let read = |evidence: &ReviewEvidence, path: String| {
+        let mut comparator = ReviewEvidence::new(BTreeMap::new()).with_public_api(&sources);
+        let mut observer = ReviewEvidence::new(BTreeMap::new()).with_source_inspection();
+        let mut read = |evidence: &mut ReviewEvidence, path: String| {
             evidence.excerpt(
                 &serde_json::from_value(json!({"operation":"read_file","path":path})).unwrap(),
                 &[],
@@ -173,24 +173,24 @@ mod tests {
         };
         let api = format!("{PUBLIC_API_ROOT}/peer/index.html");
         assert!(
-            read(&comparator, api.clone())["content"]
+            read(&mut comparator, api.clone())["content"]
                 .as_str()
                 .is_some_and(|text| text.contains("public contract API"))
         );
-        assert!(read(&observer, api)["error"].is_string());
+        assert!(read(&mut observer, api)["error"].is_string());
         assert!(
             read(
-                &comparator,
+                &mut comparator,
                 format!("{PUBLIC_API_ROOT}/src/peer/lib.rs.html")
             )["error"]
                 .is_string()
         );
-        assert!(read(&comparator, "src/lib.rs".into())["error"].is_string());
+        assert!(read(&mut comparator, "src/lib.rs".into())["error"].is_string());
     }
 
     #[test]
     fn source_inspection_finds_unindexed_files_and_reads_to_end_without_granting_intent() {
-        let inspect = |evidence: &ReviewEvidence, value| {
+        let mut inspect = |evidence: &mut ReviewEvidence, value| {
             evidence.excerpt(
                 &serde_json::from_value(value).unwrap(),
                 &["do-not-disclose".into()],
@@ -204,10 +204,10 @@ mod tests {
             "\u{03bb}".repeat(4095)
         );
         files.insert("src/z.rs".into(), contents.clone());
-        let source = ReviewEvidence::new(files).with_source_inspection();
-        let list = inspect(&source, json!({"operation":"list_files", "path":"."}));
+        let mut source = ReviewEvidence::new(files).with_source_inspection();
+        let list = inspect(&mut source, json!({"operation":"list_files", "path":"."}));
         let next = inspect(
-            &source,
+            &mut source,
             json!({"operation":"list_files", "path":".", "cursor":list["next_cursor"]}),
         );
         assert!(
@@ -217,7 +217,7 @@ mod tests {
                 .contains(&json!("src/z.rs"))
         );
         let found = inspect(
-            &source,
+            &mut source,
             json!({"operation":"search_files","path":"src","query":"fn tail"}),
         );
         assert_eq!(found["matches"][0]["path"], "src/z.rs");
@@ -225,7 +225,7 @@ mod tests {
         let mut complete = String::new();
         while !offset.is_null() {
             let page = inspect(
-                &source,
+                &mut source,
                 json!({"operation":"read_file","path":"src/z.rs","start_byte":offset}),
             );
             complete.push_str(page["content"].as_str().unwrap());
@@ -237,14 +237,18 @@ mod tests {
         );
         assert!(
             inspect(
-                &source,
+                &mut source,
                 json!({"operation":"read_file","path":"REQUIREMENTS.md"})
             )["error"]
                 .is_string()
         );
-        let comparison = ReviewEvidence::new(BTreeMap::new());
+        let mut comparison = ReviewEvidence::new(BTreeMap::new());
         assert!(
-            inspect(&comparison, json!({"operation":"list_files","path":"."}))["error"].is_string()
+            inspect(
+                &mut comparison,
+                json!({"operation":"list_files","path":"."})
+            )["error"]
+                .is_string()
         );
     }
 }

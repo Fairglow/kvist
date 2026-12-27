@@ -337,7 +337,7 @@ fn infer_replacement(
     inputs: &Inputs,
     deadline: Instant,
 ) -> Result<Response> {
-    let (mut brief, evidence) = context(path, inputs)?;
+    let (mut brief, mut evidence) = context(path, inputs)?;
     let mut pages = Vec::new();
     let capacity = native.context_limit.unwrap_or(32768);
     for rounds_left in (0..=ROUNDS).rev() {

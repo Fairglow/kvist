@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -6,13 +6,23 @@ use serde_json::{Value, json};
 use crate::authoring::dependencies::{DependencySources, PUBLIC_API, PUBLIC_API_ROOT};
 
 mod inspection;
+mod project;
 use inspection::Inspection;
+pub(crate) use project::ArchitectSnapshot;
 
 const INITIAL_BYTES: usize = 64 * 1024;
 const EXCERPT_BYTES: usize = 2 * 1024;
 const EXCERPT_LINES: usize = 40;
 pub(crate) const ROUNDS: usize = 2;
 pub(crate) const REQUESTS_PER_ROUND: usize = 3;
+
+/// Evidence lookups available to an architect session. Unlike a review, an
+/// architect is expected to read broadly, so rounds are effectively bounded
+/// only by the session time and token budgets.
+pub(crate) const ARCHITECT_ROUNDS: usize = usize::MAX;
+/// Requests per architect round; larger than a review round because the
+/// architect may inspect several components in one pass.
+pub(crate) const ARCHITECT_REQUESTS_PER_ROUND: usize = 8;
 
 /// A phase-local snapshot; only its compact index and requested pages leave the host.
 pub(crate) struct ReviewEvidence {
@@ -21,6 +31,10 @@ pub(crate) struct ReviewEvidence {
     omitted: bool,
     source_inspection: bool,
     public_api: Option<DependencySources>,
+    /// Lazy, read-only project-wide snapshot for architect sessions.
+    architect: Option<ArchitectSnapshot>,
+    /// Root of the project the architect snapshot was taken from.
+    architect_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,7 +58,44 @@ impl ReviewEvidence {
             omitted: false,
             source_inspection: false,
             public_api: None,
+            architect: None,
+            architect_root: None,
         }
+    }
+
+    /// Grants the architect read-only inspection of the whole project:
+    /// every component's source, tests, intent documents, `TODOS.yaml`,
+    /// architecture and root contract, plus the public API view when
+    /// supplied. The snapshot is loaded lazily on first inspection and is
+    /// never preloaded into the prompt.
+    pub(crate) fn with_architect(mut self, project_dir: &std::path::Path) -> Self {
+        self.architect_root = Some(project_dir.to_path_buf());
+        self
+    }
+
+    pub(super) fn is_architect(&self) -> bool {
+        self.architect_root.is_some()
+    }
+
+    /// Loads the project snapshot (if architect-enabled) and returns
+    /// its compact index, so the architect starts from a map instead of
+    /// guessing paths. The index is not subject to the initial-evidence
+    /// cap: it is the architect's map, not metadata.
+    pub(crate) fn architect_index_text(&mut self) -> Result<Option<String>, String> {
+        if !self.is_architect() {
+            return Ok(None);
+        }
+        Ok(Some(self.architect_snapshot()?.index_text()))
+    }
+
+    fn architect_snapshot(&mut self) -> Result<&ArchitectSnapshot, String> {
+        if self.architect.is_none() {
+            let Some(root) = self.architect_root.clone() else {
+                return Err("architect inspection is not available in this phase".into());
+            };
+            self.architect = Some(project::load(&root)?);
+        }
+        Ok(self.architect.as_ref().expect("architect snapshot loaded"))
     }
 
     pub(crate) fn add(&mut self, field: &'static str, value: Value) {
@@ -97,6 +148,15 @@ impl ReviewEvidence {
 
     pub(super) fn inspection_locations(&self) -> Option<String> {
         let mut locations = String::new();
+        if self.is_architect() {
+            locations.push_str(
+                "You have read-only inspection of the whole project. List `.` for the project \
+                 index (architecture, root contract, and every component's intent documents, \
+                 TODOS.yaml, source and tests). Use project-relative paths such as \
+                 `skott/CONTRACT.md`, `skott/TODOS.yaml`, or `maerg/src/agent.rs`. Peer and \
+                 dependency source are in scope; nothing here is writable. ",
+            );
+        }
         if self.source_inspection {
             locations.push_str(
                 "List `.` for the paged component source and test index. Use exact listed paths. \
@@ -157,8 +217,16 @@ impl ReviewEvidence {
         json!({"brief":brief,"artifact_map":artifacts}).to_string()
     }
 
-    pub(crate) fn excerpt(&self, query: &EvidenceRequest, redactions: &[String]) -> Value {
+    pub(crate) fn excerpt(&mut self, query: &EvidenceRequest, redactions: &[String]) -> Value {
         if let Some(operation) = query.operation {
+            if self.is_architect() && !query.path.starts_with(PUBLIC_API_ROOT) {
+                return match self.architect_snapshot() {
+                    Ok(snapshot) => snapshot.inspect(operation, query, redactions),
+                    Err(error) => {
+                        json!({"path": super::redact(&query.path, redactions), "error": error})
+                    }
+                };
+            }
             if let Some(sources) = &self.public_api
                 && std::path::Path::new(&query.path).starts_with(PUBLIC_API_ROOT)
             {
@@ -255,7 +323,8 @@ mod tests {
             "\\".repeat(800),
             "\u{03bb}".repeat(600)
         );
-        let evidence = ReviewEvidence::new(BTreeMap::from([("src/fixture.rs".into(), contents)]));
+        let mut evidence =
+            ReviewEvidence::new(BTreeMap::from([("src/fixture.rs".into(), contents)]));
         let query =
             serde_json::from_value(json!({"path":"src/fixture.rs","query":"needle"})).unwrap();
         let excerpt = evidence.excerpt(&query, &[]);

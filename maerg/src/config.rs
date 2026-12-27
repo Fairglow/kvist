@@ -395,6 +395,17 @@ impl AgentConfig {
         let mut binding = self.role(role).clone();
         let model = binding.model.as_deref().unwrap_or(&binding.profile);
         binding.thinking_effort = Some(self.effort_for_model(role, model));
+        if role == Role::Architect {
+            // The architect must be able to read as much of the project
+            // as its job requires; a per-role token budget would defeat
+            // that. The session time budget and the serving model's
+            // context window still bound it. This is applied here, at
+            // the single dispatch point, so every architect entry path
+            // (decision support, refinement, intent review) is covered
+            // and an explicit `token_limit` in config is ignored for
+            // this role only.
+            binding.token_limit = None;
+        }
         binding
     }
 
