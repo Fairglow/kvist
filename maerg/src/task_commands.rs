@@ -6591,7 +6591,7 @@ fn execute_task_under_lock(
                                 .unwrap_or_default();
                             let reason = redact_bounded(
                                 format!(
-                                    "The approved `{command}` already fails outside this task's write scope; no inference ran.{compiler}\n{}",
+                                    "The approved `{command}` already fails outside this task's write scope; no inference ran.{compiler}\n{}\nRepair the owning input with `kvist verify --fix --cross-component` (or the post-drain integration pass), then recover this task to pending.",
                                     sites.describe(&write_scope, suite.is_some()),
                                 ),
                                 &redactions,
@@ -7349,9 +7349,16 @@ fn execute_task_under_lock(
                                 observe_changes()?,
                                 external_suite,
                             )?;
+                            // Deliberately no repair dispatch here:
+                            // ADR-0014 reserves cross-component repair
+                            // for whole-workspace verification, never
+                            // inside a task's own repair rounds, so a
+                            // task cannot silently fix another
+                            // component's code under its own evidence.
+                            // Point at the sanctioned trigger instead.
                             let reason = attempt.cause(Some(&history.cause()), &format!(
                                 "Verification failed outside this task's write scope; no repair model was dispatched.\n{verification_cause}\n\
-                                 Repair the owning input, recover this task to pending, then rerun the original mode to verify without inference.",
+                                 Repair the owning input with `kvist verify --fix --cross-component` (or the post-drain integration pass), recover this task to pending, then rerun the original mode to verify without inference.",
                             ));
                             return Err(attempt.block_authoring(
                                 &reason,
@@ -8760,9 +8767,23 @@ fn run_deferred_workspace_verification(
         return None;
     }
     let repair = config.task_run.cross_component_repair;
-    let Ok(report) = verify::run_with_options(project, repair, verify::TestSelection::Both, repair)
-    else {
-        return None;
+    let report = match verify::run_with_options(
+        project,
+        repair,
+        verify::TestSelection::Both,
+        repair,
+    ) {
+        Ok(report) => report,
+        // A verify that cannot run is not a green workspace: say so
+        // explicitly instead of returning `None` and letting the
+        // drain look clean. Repair is not attempted when the
+        // verification lane itself is unavailable.
+        Err(error) => {
+            return Some(format!(
+                "Integration: whole-workspace verification did not run: {error}. \
+                 Cross-component repair was not attempted; run `kvist verify --fix --cross-component` after fixing the verification lane."
+            ));
+        }
     };
     let mut summary = if report.green() {
         "Integration: whole-workspace verification (lint, build, unit and integration tests) passed after the drain.".to_owned()

@@ -274,6 +274,47 @@ pub(crate) fn run(
     run_with_options(project, fix, tests, false)
 }
 
+/// One bounded cross-component repair session for a task whose
+/// verification failed only outside its write scope, then a whole-
+/// workspace re-verification. This is the task-run trigger for the
+/// repair worker: the per-task repair loop refuses to guess outside
+/// its scope, so the failure is handed to the one authority that may
+/// edit across components (intent read-only, anti-weakening guards,
+/// digest-pinned publication).
+///
+/// Returns a human-readable outcome for the task's deferral record.
+/// `Unavailable`/`Escalated` leave the task deferred exactly as
+/// before; `Published` re-verifies, and the caller still defers the
+/// task (its own verification must pass on its own terms) but now
+/// with the repair result recorded. Never panics, never blocks the
+/// drain: any error is reported as a string.
+pub(crate) fn repair_for_external_failure(
+    project_dir: &Path,
+    config: &ProjectConfig,
+    command: &str,
+) -> String {
+    if !config.task_run.cross_component_repair {
+        return "cross-component repair is disabled (`task_run.cross_component_repair = false`); no session was dispatched".to_owned();
+    }
+    let project = context::ProjectContext {
+        project_dir: project_dir.to_path_buf(),
+    };
+    let Ok(report) = run_with_options(&project, true, TestSelection::Both, true) else {
+        return "cross-component repair could not run whole-workspace verification; no session was dispatched".to_owned();
+    };
+    match report.repair.as_deref() {
+        Some(repair) => format!(
+            "cross-component repair attempted for the external failure of `{command}`: {repair}"
+        ),
+        None if report.green() => format!(
+            "whole-workspace verification is green after the external failure of `{command}`; no repair was needed"
+        ),
+        None => format!(
+            "cross-component repair did not run for the external failure of `{command}`; the failing stage remains for a human or a component task"
+        ),
+    }
+}
+
 pub(crate) fn run_with_options(
     project: &context::ProjectContext,
     fix: bool,
@@ -387,78 +428,129 @@ pub(crate) fn run_with_options(
         )?);
     }
 
-    // Cross-component repair: one bounded session for the first
-    // stage that is still red after the mechanical fixers, then a
-    // full recheck of that stage. Repair never edits intent; an
-    // escalation is scheduled as a component task instead.
+    // Cross-component repair: one bounded session per red stage
+    // (lint, build, test — at most three), in stage order, each
+    // followed by a recheck of that stage. A session that publishes
+    // edits or escalates ends the lane: the tree changed (or a
+    // decision is needed), and further sessions would act on stale
+    // evidence. A session that is `Unavailable` (no model, bad
+    // proposal) does not block the next stage's attempt. Repair
+    // never edits intent; an escalation is scheduled as a component
+    // task instead.
     let mut repair_report: Option<String> = None;
-    if cross_component
-        && fix
-        && !stages.iter().all(|stage| stage.passed)
-        && let Some(failed) = stages.iter().find(|stage| !stage.passed)
-    {
-        let stage_name = failed.stage;
-        let detail = failed.detail.clone();
-        match cross_component::session::repair_stage(&project_dir, stage_name, &detail)? {
-            cross_component::session::RepairOutcome::Published(edits) => {
-                let changed: Vec<String> = edits
-                    .iter()
-                    .map(|edit| edit.relative_path.to_string_lossy().into_owned())
-                    .collect();
-                let recheck = run_stage(
-                    &config,
-                    &project_dir,
-                    &admission,
-                    stage_name,
-                    tests,
-                    timeout,
-                    output_limit,
-                    &mut cache,
-                    source,
-                    &cancellation,
-                    false,
-                    &contexts,
-                )?;
-                let passed = recheck.passed;
-                if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
-                    let prior_fixes = slot.fixes_applied;
-                    let prior_changed = std::mem::take(&mut slot.changed);
-                    *slot = recheck;
-                    slot.fixes_applied = prior_fixes + 1;
-                    for path in prior_changed.into_iter().chain(changed) {
-                        if !slot.changed.contains(&path) {
-                            slot.changed.push(path);
+    if cross_component && fix && !stages.iter().all(|stage| stage.passed) {
+        let failed_stages: Vec<(&'static str, String)> = stages
+            .iter()
+            .filter(|stage| !stage.passed)
+            .map(|stage| (stage.stage, stage.detail.clone()))
+            .collect();
+        for (stage_name, detail) in failed_stages {
+            // A repair session that cannot run (transport, deadline,
+            // workspace discovery) must not abort the verify report:
+            // the stage outcomes are the primary evidence. Report the
+            // failure as `Unavailable` and keep the report.
+            let repair_outcome =
+                match cross_component::session::repair_stage(&project_dir, stage_name, &detail) {
+                    Ok(outcome) => outcome,
+                    Err(error) => cross_component::session::RepairOutcome::Unavailable(format!(
+                        "repair session could not run: {error}"
+                    )),
+                };
+            let tree_changed = matches!(
+                repair_outcome,
+                cross_component::session::RepairOutcome::Published(_)
+                    | cross_component::session::RepairOutcome::Escalated(_)
+            );
+            match repair_outcome {
+                cross_component::session::RepairOutcome::Published(edits) => {
+                    // Retain a recoverable record of exactly what was
+                    // published (paths, preimage digests, new contents)
+                    // before re-verifying: if the recheck is still red,
+                    // the operator must be able to revert precisely
+                    // these edits, not guess. The record lives under
+                    // `.kvist/repair/` (ignored state, never intent).
+                    let record = serde_json::json!({
+                        "schema_version": 1,
+                        "stage": stage_name,
+                        "published_at": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|value| value.as_secs())
+                            .unwrap_or(0),
+                        "edits": edits.iter().map(|edit| json!({
+                            "path": edit.relative_path.to_string_lossy(),
+                            "original_digest": format!("sha256:{}", edit.original_digest),
+                            "contents": edit.contents,
+                        })).collect::<Vec<_>>(),
+                    });
+                    let repair_dir = project_dir.join(".kvist").join("repair");
+                    let _ = std::fs::create_dir_all(&repair_dir);
+                    let _ = std::fs::write(
+                        repair_dir.join(format!("{stage_name}.json")),
+                        serde_json::to_string_pretty(&record).unwrap_or_default(),
+                    );
+                    let changed: Vec<String> = edits
+                        .iter()
+                        .map(|edit| edit.relative_path.to_string_lossy().into_owned())
+                        .collect();
+                    let recheck = run_stage(
+                        &config,
+                        &project_dir,
+                        &admission,
+                        stage_name,
+                        tests,
+                        timeout,
+                        output_limit,
+                        &mut cache,
+                        source,
+                        &cancellation,
+                        false,
+                        &contexts,
+                    )?;
+                    let passed = recheck.passed;
+                    if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
+                        let prior_fixes = slot.fixes_applied;
+                        let prior_changed = std::mem::take(&mut slot.changed);
+                        *slot = recheck;
+                        slot.fixes_applied = prior_fixes + 1;
+                        for path in prior_changed.into_iter().chain(changed) {
+                            if !slot.changed.contains(&path) {
+                                slot.changed.push(path);
+                            }
                         }
                     }
+                    repair_report = Some(if passed {
+                        format!(
+                            "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
+                            edits.len()
+                        )
+                    } else {
+                        format!(
+                            "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; the exact published edits (paths, preimage digests, contents) are retained at `.kvist/repair/{stage_name}.json` for explicit recovery.",
+                            edits.len()
+                        )
+                    });
                 }
-                repair_report = Some(if passed {
-                    format!(
-                        "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
-                        edits.len()
-                    )
-                } else {
-                    format!(
-                        "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; inspect the retained diagnostics and recover the edits explicitly.",
-                        edits.len()
-                    )
-                });
+                cross_component::session::RepairOutcome::Escalated(escalation) => {
+                    let hint = escalation.scheduling_hint();
+                    let staged =
+                        cross_component::session::stage_escalation(&project_dir, &escalation)?;
+                    repair_report = Some(match staged {
+                        Some(plan_id) => format!(
+                            "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
+                        ),
+                        None => format!(
+                            "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
+                        ),
+                    });
+                }
+                cross_component::session::RepairOutcome::Unavailable(reason) => {
+                    repair_report = Some(format!(
+                        "Cross-component repair did not run for `{stage_name}`: {reason}. The failing stage remains for a human or a component task."
+                    ));
+                }
             }
-            cross_component::session::RepairOutcome::Escalated(escalation) => {
-                let hint = escalation.scheduling_hint();
-                let staged = cross_component::session::stage_escalation(&project_dir, &escalation)?;
-                repair_report = Some(match staged {
-                    Some(plan_id) => format!(
-                        "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
-                    ),
-                    None => format!(
-                        "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
-                    ),
-                });
-            }
-            cross_component::session::RepairOutcome::Unavailable(reason) => {
-                repair_report = Some(format!(
-                    "Cross-component repair did not run: {reason}. The failing stage remains for a human or a component task."
-                ));
+            if tree_changed {
+                break;
             }
         }
     }

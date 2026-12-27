@@ -35,14 +35,22 @@ Three facts shaped this decision:
 ## Decision
 
 `kvist verify --fix --cross-component` runs, after the mechanical
-fixers, one bounded cross-component repair session for the first
-stage still red. The same session is dispatched automatically by
-the deferred post-drain integration pass when
+fixers, one bounded cross-component repair session per red stage
+(lint, build, test — at most three), in stage order, each followed
+by a recheck of that stage. A session that publishes edits or
+escalates ends the lane (the tree changed, or a decision is
+needed); a session that is `Unavailable` does not block the next
+stage. The same sessions are dispatched automatically by the
+deferred post-drain integration pass when
 `task_run.cross_component_repair` is enabled (the default).
 
 The session is a tool-free model call over frozen excerpts. The
 model returns complete file replacements; Kvist validates and
-publishes them digest-pinned, then rechecks the stage.
+publishes them digest-pinned, then rechecks the stage. Published
+edits are retained first at `.kvist/repair/<stage>.json` (paths,
+preimage digests, contents) so a still-red recheck is recoverable
+exactly, and a session that cannot run is reported as `Unavailable`
+rather than aborting the verify report.
 
 ### Write scope
 
@@ -86,7 +94,12 @@ intentionally not authorised to handle.
   `task_run.cross_component_repair` is enabled. It never runs
   inside a task's own repair rounds, and never blocks completed
   tasks. Without an enabled native Developer model, the pass
-  reports `Unavailable` and changes nothing.
+  reports `Unavailable` and changes nothing. When the
+  verification lane itself cannot run, the deferred pass reports
+  that explicitly instead of omitting the integration result.
+  A task whose verification fails only outside its write scope is
+  deferred with a pointer to this trigger (not repaired in place),
+  so its evidence stays attributable to its own attempt.
 
 ### Diagnostics
 
