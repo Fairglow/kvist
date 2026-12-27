@@ -96,3 +96,99 @@ Ctrl+T (`0x14`) and assert the reasoning rows disappear while the answer
 remains; send Ctrl+T again and assert both rendered rows return, with the
 answer still visible. This standalone Skott task uses collapse/reveal.
 Krona's separate four-mode visibility task owns its own controls.
+
+## External session (`contract_external_session`)
+
+`skott --setup --registry PATH` reads line-based answers from stdin via
+`sav::run_registry_setup` and writes the shared registry. The provider
+menu is numbered 1–6 (1 llama-cli, 2 llama-server, 3 Ollama, 4 Copilot,
+5 Gemini, 6 custom executable). An empty line selects the bracketed
+default (3, Ollama) for the menu, and the default for every
+`prompt_with_default` question (URL, profile name, model selection).
+A line containing only `q`, `cancel`, or ESC cancels setup.
+
+For a **deterministic setup-created external-agent profile**, use a
+stub executable as the provider and answer:
+
+1. `4` — Copilot (external agent).
+2. The stub executable path, only if `copilot --version` is not
+   accessible on PATH: setup first probes `copilot --version` with a
+   10-second bounded run; when the probe succeeds, no path prompt is
+   asked and `copilot` is used verbatim.
+3. The model selection: setup runs bounded no-prompt ACP model
+   discovery against the executable. When discovery fails it offers
+   only the fallback `auto` plus `Other model ID...`; answer `1` for
+   the fallback, or the custom index and then the model ID. When
+   discovery succeeds, answer the number of the wanted model, or an
+   empty line for the catalog default.
+4. An empty line for `Profile name` (default: `copilot`).
+
+The profile is then qualified with the fixed prompt
+`Reply with exactly: OK`. Without `--force`, a failed qualification
+refuses to save the profile; with `--force`, an unqualified profile is
+saved and the failure is reported. `--model` does **not** change the
+setup prompt sequence: it selects a model for a run, and setup ignores
+it. `--force` only changes the qualification gate, never the questions.
+
+To select a setup-created profile in the interactive frontend, launch
+`skott --config CONFIG --registry REGISTRY --model <profile-name> PROMPT`
+on a real PTY (see Reasoning Markdown above). The prompt is staged and
+auto-started at startup — no keystrokes are needed to submit it. When
+the turn is idle, quit with Ctrl+Q (`0x11`): it quits immediately,
+regardless of a running turn or staged prompt. Ctrl+C cancels a
+running turn and only quits once idle; Ctrl+D quits only with an empty
+prompt. Use Ctrl+Q for deterministic teardown.
+
+The **mismatched-model** diagnostic is produced by the confined
+inference relay when the provider response does not identify the
+selected model: a non-streaming completion whose top-level `model`
+field differs from the selected model is refused with
+`provider response does not identify the selected model`. Trigger it
+with a fixture that answers `POST /v1/chat/completions` with
+`{"model": "<other>", "choices": [...]}` for the selected model.
+External-agent host execution with `--headless` (or without a TTY)
+refuses with `external-agent host execution requires an interactive
+terminal; headless/protected execution is not supported` (exit 2).
+
+## Exit codes and `--list-models` (`contract_skott_exit_codes_and_list_models`)
+
+Exit codes come from `Error::exit_code` in `skott/src/error.rs` and
+clap's `exit_code` for parse failures. Distinct documented failure
+classes:
+
+| Failure | Trigger | Exit |
+|---|---|---|
+| Usage / parse error | Unknown flag, conflicting flags, `--attach` control action (`--cancel-run` / `--guide`) without `--control` | 2 |
+| Invalid effort | `--effort bogus` (parse via `skott::parse_effort`) | 2 |
+| Unknown model | `--model <id>` not among `config.selection_ids()` (interactive and headless paths) | 2 |
+| Non-interactive | Interactive run with piped stdin/stdout; external-agent host execution with `--headless` | 2 |
+| Toolchain unavailable | A `[[toolchains]]`-required profile probe fails with the profile set to `on` | 2 |
+| Tool policy denial | A shell/file-tool intent denied by policy (e.g. forbidden command, non-canonical path) | 3 |
+| Generic failure | Any other error (bad config, provider transport, IO) | 1 |
+| Interrupted | Ctrl-C / cancellation | 130 |
+| Success | Normal completion | 0 |
+
+`--list-models` prints a fenced `text` block (backtick fence, minimum
+three backticks) starting with `configured models:`. Native models
+print as:
+
+```text
+  *<id>          <provider>      <base_url>  <model>  (deadline <n>s)
+```
+
+where `<provider>` is the canonical kebab-case name `llama-server` or
+`ollama`, and `*` marks the default model. External ACP entries print
+as `  <id>          external-acp <executable>`. Shared external-agent
+profiles print as `  <name>        external-agent <provider>  <executable>  <model> (<scope>)`
+with `<provider>` in kebab-case (`copilot`, `gemini`, `llama-cli`,
+`custom`). The block ends with:
+
+```text
+default provider: <default_provider>
+fall-back model: <label>
+```
+
+`--list-models` never contacts a provider: it only loads the
+configuration (with the registry, when `--registry` is given) and
+prints. Assert the kebab-case provider names and the fenced shape
+from this section, not from implementation internals.
