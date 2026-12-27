@@ -13,7 +13,7 @@ pub use crate::bark::commands::UtilityCommand;
 use crate::{
     KvistError, Result, component_documents, config, context, convert, discovery, help::HelpTopic,
     import, init, model_settings, project_state, prompt_input, repair, reverse_discovery, status,
-    task_commands, task_queue::TaskStatus, toolchain, tree, vendor_command, wizard,
+    task_commands, task_queue::TaskStatus, toolchain, vendor_command, wizard,
 };
 
 fn inspect_status(
@@ -110,8 +110,10 @@ the core concepts, the lifecycle, and the task states with their legal \
 transitions."
 )]
 pub struct Cli {
-    /// Output structured JSON instead of Markdown.
-    #[arg(long, global = true)]
+    /// Accepted for compatibility. Every command already returns
+    /// structured JSON; Bark renders it as YAML with Markdown
+    /// prose fields, and Krona formats it for display.
+    #[arg(long, global = true, hide = true)]
     pub json: bool,
 
     /// Command to execute. Omit it for the interactive workspace; redirected
@@ -581,23 +583,32 @@ pub enum Command {
     },
     /// Answer "where do I stand?": project and component states, task
     /// progress, and the exact next action for anything that needs it.
-    /// Defaults to the human-friendly report; `--format text|json` gives
-    /// the stable report forms for scripts.
+    /// Always read-only and guard-free, so it can be called at any
+    /// time; always short by default, with `--verbose` for the full
+    /// detail. With a second positional (`kvist status COMPONENT
+    /// TASK`) it inspects one task: its state, first diagnostic, and
+    /// the recovery command for its class.
     #[command(visible_alias = "overview")]
     Status {
         /// Component to summarize, or a project directory to inspect.
         /// Literal `.` selects the root component.
         #[arg(value_name = "COMPONENT_DIR")]
         path: Option<PathBuf>,
+        /// Task to inspect within the component; with it, status reports
+        /// that one task instead of the project overview.
+        #[arg(value_name = "TASK_ID")]
+        task_id: Option<String>,
         /// Explicit project directory; otherwise find the nearest Kvist project.
         #[arg(long, value_name = "PROJECT_DIR")]
         project: Option<PathBuf>,
         /// Show full details instead of the compact project table.
         #[arg(long)]
         details: bool,
-        /// Report representation: human overview (default), stable text, or JSON.
-        #[arg(long, value_enum, default_value_t = status::StatusFormat::Overview)]
-        format: status::StatusFormat,
+        /// Include the exhaustive artifact, hold, and checkpoint
+        /// detail under `detail`. Without it, status is a short
+        /// summary only.
+        #[arg(long)]
+        verbose: bool,
         /// Show only requirements, contract, and design artifacts plus revalidation details.
         #[arg(long)]
         only_documents: bool,
@@ -614,7 +625,22 @@ pub enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
-    /// Inspect, discuss, stage and deterministically apply human decisions.
+    /// Inspect, expose, or discard parked detached-task shelves.
+    /// Inspection is read-only; `expose` writes a shelf's saved
+    /// changes into the host working tree as uncommitted edits for
+    /// review (never a commit); `discard` removes the shelf's
+    /// private storage, leaving the queue and host files alone.
+    Shelf {
+        /// Component whose shelves to inspect.
+        #[arg(value_name = "COMPONENT_DIR")]
+        component_dir: PathBuf,
+        #[command(subcommand)]
+        command: ShelfCommand,
+    },
+    /// Inspect, discuss, stage and deterministically apply human
+    /// decisions. Reserved for tasks awaiting a decision; blocked
+    /// tasks are failures and are inspected with
+    /// `kvist status COMPONENT TASK` instead.
     Decision {
         /// Explicit component, editable when prefilled by the shell.
         #[arg(value_name = "COMPONENT_DIR")]
@@ -1121,6 +1147,39 @@ impl From<ReasoningEffortArgument> for sav::ReasoningEffort {
     }
 }
 
+/// Detached-task shelf operations. Shelves hold verified but
+/// unpublished work from detached runs; inspection is read-only,
+/// `expose` surfaces a shelf's changes in the host tree for review,
+/// and `discard` removes a shelf's private storage.
+#[derive(Debug, Subcommand)]
+pub enum ShelfCommand {
+    /// List this component's parked shelves.
+    List,
+    /// Show one shelf: state, saved phase, and per-file host status.
+    Show {
+        #[arg(value_name = "ITEM")]
+        item: String,
+    },
+    /// Show the unified diff of one shelf's saved tree against its base.
+    Diff {
+        #[arg(value_name = "ITEM")]
+        item: String,
+    },
+    /// Write one shelf's saved changes into the host working tree as
+    /// uncommitted edits, for review with `git diff`. Never commits
+    /// and never touches the queue.
+    Expose {
+        #[arg(value_name = "ITEM")]
+        item: String,
+    },
+    /// Remove one shelf's private checkout and receipt. The queue
+    /// and host files are unchanged.
+    Discard {
+        #[arg(value_name = "ITEM")]
+        item: String,
+    },
+}
+
 /// Task selection and state-transition operations.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
@@ -1388,8 +1447,11 @@ impl CommandOutput {
         self.text.is_empty()
     }
 
-    /// Writes the response to stdout. Explicit machine output stays native;
-    /// human output is rendered by Blad.
+    /// Writes the response to stdout. Every response is structured
+    /// JSON; native (non-JSON) payloads are only the completion
+    /// scripts and the `cd` shell hook, which no presenter can
+    /// reformat. Bark renders JSON as YAML with Markdown prose
+    /// fields at the shell boundary.
     ///
     /// # Errors
     ///
@@ -1398,11 +1460,7 @@ impl CommandOutput {
         if self.is_empty() {
             return Ok(());
         }
-        if self.native {
-            writeln!(io::stdout().lock(), "{}", self.text)
-        } else {
-            blad::presentation::write_stdout(&self.text, crate::bark::response::MARKDOWN_FIELDS)
-        }
+        writeln!(io::stdout().lock(), "{}", self.text)
     }
 }
 
@@ -1439,40 +1497,14 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     } else {
         None
     };
-    let native = json
-        || matches!(
-            &command,
-            Some(Command::Completions { .. } | Command::AuthoringApply { .. })
-                | Some(Command::Utility(UtilityCommand::Cd { .. }))
-                | Some(Command::Status {
-                    format: status::StatusFormat::Text | status::StatusFormat::Json,
-                    ..
-                })
-        );
-    let title = match &command {
-        Some(Command::Status { .. }) | None => "Project Status",
-        Some(Command::Doctor { .. }) => "Project Inspection",
-        Some(Command::Validate { .. }) => "Artifact Validation",
-        Some(Command::Verify { .. }) => "Project Verification",
-        Some(Command::Tree { .. }) => "Component Tree",
-        Some(Command::Help { .. }) => "Kvist Help",
-        Some(Command::Task { .. }) => "Task Result",
-        Some(Command::Component { .. }) => "Component Result",
-        Some(Command::Proposal { .. }) => "Forma Proposal",
-        Some(Command::Decision { .. }) => "Decision",
-        Some(Command::Repair { .. }) => "Artifact Recovery",
-        Some(Command::Recover { .. }) => "Run Recovery",
-        Some(Command::Agent { .. }) => "Agent Configuration",
-        _ => "Kvist",
-    };
-    let literal_format = match &command {
-        Some(Command::Tree { .. } | Command::Help { .. }) => Some("text"),
-        Some(Command::Task {
-            command: TaskCommand::Log { .. },
-        }) => Some("log"),
-        _ => None,
-    };
-    let output = execute_raw(command, json).map_err(|error| {
+    // Every command answers with one structured JSON response.
+    // The JSON dispatch path below is the only dispatch; human
+    // presentation (YAML with Markdown prose fields) is Bark's job
+    // at the shell boundary, and Krona's at the TUI boundary. The
+    // `json` flag is retained for callers that distinguish them,
+    // but both now produce structured JSON.
+    let _ = json;
+    let output = execute_raw(command, true).map_err(|error| {
         if let Some(command) = json_agent_command {
             KvistError::JsonCommandFailure {
                 output: serde_json::json!({
@@ -1484,75 +1516,71 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             error
         }
     })?;
-    if native
-        || output.is_empty()
-        || (literal_format.is_none()
-            && (output.text.starts_with("# ")
-                || blad::presentation::json_value(&output.text).is_some()))
-    {
-        return Ok(CommandOutput { native, ..output });
+    Ok(structured_output(output))
+}
+
+/// Normalizes a dispatch result into the single structured JSON
+/// response every command returns. Results that already carry a
+/// JSON object are returned as-is; a bare JSON value is wrapped;
+/// free-text results (Markdown reports, log dumps, scripts) are
+/// carried under `text` with a user-readable `rationale` summary
+/// derived from the first nonblank line, so Bark can render the
+/// prose as Markdown while Krona can still use the structured
+/// envelope. Completions scripts and the `cd` shell hook keep
+/// their native, non-JSON representation, which is not a response
+/// a presenter can reformat.
+fn structured_output(output: CommandOutput) -> CommandOutput {
+    if output.is_empty() {
+        return output;
     }
-    let body = literal_format.map_or_else(
-        || crate::presentation::legacy_report(&output.text),
-        |format| crate::presentation::fence(&output.text, format),
-    );
-    Ok(CommandOutput::message(crate::presentation::document(
-        title, &body,
-    )))
+    if let Some(value) = blad::presentation::json_value(&output.text)
+        && value.is_object()
+    {
+        return CommandOutput::json(value);
+    }
+    if output.native {
+        return output;
+    }
+    let text = output.text.trim().to_owned();
+    let rationale = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Command completed.")
+        .to_owned();
+    CommandOutput::json(json!({
+        "status": "success",
+        "text": text,
+        "rationale": rationale,
+    }))
 }
 
 pub(crate) fn execute_for_shell(cli: Cli) -> Result<CommandOutput> {
-    match cli.command {
-        Some(Command::Status {
-            path,
-            project,
-            format: status::StatusFormat::Overview,
-            details: false,
-            only_documents: false,
-            only_impls: false,
-            unfinished,
-        }) if !cli.json => Ok(CommandOutput::json(json!({
-            "status": "success",
-            "command": "status",
-            "report": compact_status(path.as_deref(), project.as_deref(), unfinished)?,
-        }))),
-        command => execute(command, true),
-    }
+    // The shell receives the same structured JSON as every other
+    // caller; Bark renders it as YAML with Markdown prose fields.
+    // Status keeps its short summary by default and takes
+    // `--verbose` for detail, exactly as on the command line.
+    execute(cli.command, true)
 }
 
-fn compact_status(path: Option<&Path>, project: Option<&Path>, unfinished: bool) -> Result<String> {
-    let (inspection, scoped) = inspect_status(path, project)?;
-    let explicit_project = project.is_some() || path.is_some_and(|p| !scoped || p.is_absolute());
-    Ok(crate::status_markdown::render_summary(
-        &inspection,
-        unfinished,
-        scoped,
-        explicit_project,
-    ))
-}
-
-fn validation_output(
-    path: Option<&Path>,
-    component: Option<&Path>,
-    json: bool,
-) -> Result<CommandOutput> {
+fn validation_output(path: Option<&Path>, component: Option<&Path>) -> Result<CommandOutput> {
     let inspection = inspect_named(path, component, false)?;
     let report = crate::validate::validate(&inspection, component.is_some())?;
-    let output = if json {
-        report.to_json()
-    } else {
-        report.to_markdown()
-    };
+    let output = report.to_json();
     if report.is_valid() {
-        Ok(CommandOutput::message(output))
+        Ok(CommandOutput::json(serde_json::from_str(&output).map_err(
+            |error| KvistError::JsonCommandFailure {
+                output: format!("invalid validation JSON: {error}"),
+            },
+        )?))
     } else {
         Err(KvistError::JsonCommandFailure { output })
     }
 }
 
-fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
+fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
     let Some(command) = command else {
-        return bare_invocation(json);
+        return bare_invocation(true);
     };
     // The in-sandbox effect applier is internal plumbing, not a user-facing
     // command: dispatch it before any presentation handling so it always
@@ -1572,1478 +1600,955 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         && let Some(action) = crate::bark::destructive_gate(&command)
         && !crate::bark::confirm(&format!("confirm {action}? [y/N] "))
     {
-        return Ok(CommandOutput::message(if json {
-            cancelled_response().to_string()
-        } else {
-            "Operation cancelled.".into()
-        }));
+        return Ok(CommandOutput::json(cancelled_response()));
     }
-    if json {
-        match command {
-            Command::Convert { project_dir } => convert::convert(&project_dir).map(|outcome| {
-                let created = matches!(outcome, convert::ConvertOutcome::Converted { .. });
+    match command {
+        Command::Convert { project_dir } => convert::convert(&project_dir).map(|outcome| {
+            let created = matches!(outcome, convert::ConvertOutcome::Converted { .. });
+            CommandOutput::json(json!({
+                "status": "success", "command": "convert",
+                "project_dir": project_dir.to_string_lossy(), "created": created,
+                "guidance": "Review and accept the draft intent and queue before task execution."
+            }))
+        }),
+        Command::Vendor {
+            project_dir,
+            vendored_dir,
+            force,
+        } => {
+            let project = context::ProjectContext::resolve(project_dir.as_deref())?;
+            // When the project has a sandbox configured, `kvist vendor`
+            // provisions a stale registry via the in-sandbox acquisition
+            // phase (network-allow `cargo fetch`) before the effect sandbox
+            // runs; otherwise the classic host `cargo vendor` pass is used.
+            let sandbox = vendor_command::configured_sandbox(&project.project_dir)?;
+            vendor_command::vendor_project(
+                &project.project_dir,
+                vendor_command::VendorOptions {
+                    vendored_dir,
+                    populate: true,
+                    force,
+                    sandbox,
+                },
+            )
+            .map(|report| {
                 CommandOutput::json(json!({
-                    "status": "success", "command": "convert",
-                    "project_dir": project_dir.to_string_lossy(), "created": created,
-                    "guidance": "Review and accept the draft intent and queue before task execution."
-                }))
-            }),
-            Command::Vendor {
-                project_dir,
-                vendored_dir,
-                force,
-            } => {
-                let project = context::ProjectContext::resolve(project_dir.as_deref())?;
-                // When the project has a sandbox configured, `kvist vendor`
-                // provisions a stale registry via the in-sandbox acquisition
-                // phase (network-allow `cargo fetch`) before the effect sandbox
-                // runs; otherwise the classic host `cargo vendor` pass is used.
-                let sandbox = vendor_command::configured_sandbox(&project.project_dir)?;
-                vendor_command::vendor_project(
-                    &project.project_dir,
-                    vendor_command::VendorOptions {
-                        vendored_dir,
-                        populate: true,
-                        force,
-                        sandbox,
-                    },
-                )
-                .map(|report| CommandOutput::json(json!({
                     "status": "success", "command": "vendor",
                     "ready": report.ready(), "report": report,
-                })))
-            }
+                }))
+            })
+        }
         Command::Toolchain { project_dir } => {
             let project = context::ProjectContext::resolve(project_dir.as_deref())?;
             toolchain::ensure_toolchain(&project.project_dir, "toolchain").map(|manifest|
-                CommandOutput::json(json!({
-                    "status": "success", "command": "toolchain", "project_dir": project.project_dir.to_string_lossy(),
-                    "channel": manifest.channel, "toolchain_root": manifest.toolchain_root,
-                }))
-            )
+            CommandOutput::json(json!({
+                "status": "success", "command": "toolchain", "project_dir": project.project_dir.to_string_lossy(),
+                "channel": manifest.channel, "toolchain_root": manifest.toolchain_root,
+            }))
+        )
         }
         Command::Import {
-                repo_url,
-                branch,
-                component,
-                dest_dir,
-            } => {
-                let outcome = import::import(&repo_url, &branch, component.as_deref(), &dest_dir)?;
-                let (dest_dir, artifacts) = match outcome {
-                    import::ImportOutcome::ImportedWithExistingArtifacts { dest_dir } => (dest_dir, "existing"),
-                    import::ImportOutcome::ImportedAndConverted { dest_dir } => (dest_dir, "draft-conversion"),
-                    import::ImportOutcome::ImportedAndInitialized { dest_dir } => (dest_dir, "initialized"),
-                };
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "import", "dest_dir": dest_dir.to_string_lossy(), "artifacts": artifacts,
-                })))
-            },
-            Command::ReverseDiscover { path } => {
-                let reverse_discovery::ReverseDiscoverOutcome::Discovered { path } =
-                    reverse_discovery::reverse_discover(&path)?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "reverse-discover", "path": path.to_string_lossy(),
-                    "guidance": "Review the generated draft artifacts before accepting them."
-                })))
-            },
-            Command::Prompt {
-                prompt,
-                file,
-                editor,
-                task,
-                role,
-                model,
-                reasoning_effort,
+            repo_url,
+            branch,
+            component,
+            dest_dir,
+        } => {
+            let outcome = import::import(&repo_url, &branch, component.as_deref(), &dest_dir)?;
+            let (dest_dir, artifacts) = match outcome {
+                import::ImportOutcome::ImportedWithExistingArtifacts { dest_dir } => {
+                    (dest_dir, "existing")
+                }
+                import::ImportOutcome::ImportedAndConverted { dest_dir } => {
+                    (dest_dir, "draft-conversion")
+                }
+                import::ImportOutcome::ImportedAndInitialized { dest_dir } => {
+                    (dest_dir, "initialized")
+                }
+            };
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "import", "dest_dir": dest_dir.to_string_lossy(), "artifacts": artifacts,
+            })))
+        }
+        Command::ReverseDiscover { path } => {
+            let reverse_discovery::ReverseDiscoverOutcome::Discovered { path } =
+                reverse_discovery::reverse_discover(&path)?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "reverse-discover", "path": path.to_string_lossy(),
+                "guidance": "Review the generated draft artifacts before accepting them."
+            })))
+        }
+        Command::Prompt {
+            prompt,
+            file,
+            editor,
+            task,
+            role,
+            model,
+            reasoning_effort,
+            allow_host_execution,
+            multi_turn,
+            ..
+        } => {
+            let resolved_prompt = resolve_prompt_input(prompt, file.as_deref(), editor, task)?;
+            // With a terminal, the standalone skott shell runs the
+            // prompt in the sandbox by default (multi-turn);
+            // --allow-host-execution opts into the interactive host
+            // escape. Without a terminal the same shell runs
+            // headless and sandbox-only, inheriting stdout.
+            if !delegate_interactive_prompt(
+                &resolved_prompt,
+                &role,
+                model.as_deref(),
+                reasoning_effort.map(Into::into),
                 allow_host_execution,
-                ..
-            } => {
-                let resolved_prompt = resolve_prompt_input(prompt, file.as_deref(), editor, task)?;
-                // `--json` runs the standalone skott in headless mode; the
-                // NDJSON event stream is the complete machine-readable output of
-                // the run.
+                multi_turn,
+            )? {
                 run_headless_prompt(
                     &resolved_prompt,
                     &role,
                     model.as_deref(),
                     reasoning_effort.map(Into::into),
                     allow_host_execution,
-                    true,
+                    false,
                 )?;
-                Ok(CommandOutput::none())
-            },
-            Command::Agent {
-                command: AgentCommand::Role { command },
-            } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                match command.unwrap_or(AgentRoleCommand::List) {
-                    AgentRoleCommand::List => {
-                        let inspection = model_settings::inspect(&current_dir)?;
-                        Ok(CommandOutput::message(serde_json::json!({
+            }
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "prompt",
+                "rationale": "Prompt run completed; the agent transcript is the evidence.",
+            })))
+        }
+        Command::Agent {
+            command: AgentCommand::Role { command },
+        } => {
+            let (current_dir, fallback_global) = agent_scope()?;
+            match command.unwrap_or(AgentRoleCommand::List) {
+                AgentRoleCommand::List => {
+                    let inspection = model_settings::inspect(&current_dir)?;
+                    Ok(CommandOutput::message(
+                        serde_json::json!({
                             "status": "success", "command": "agent-role-list",
                             "inspection": inspection,
-                        }).to_string()))
-                    }
-                    AgentRoleCommand::Set {
-                        role,
-                        model,
-                        thinking_effort,
-                        inherit_effort,
-                        expected_revision,
-                        profile_source,
-                        profile_revision,
-                        global,
-                    } => {
-                        let global = global || fallback_global;
-                        let config_path = agent_config_path(&current_dir, global)?;
-                        let effort = match thinking_effort {
-                            Some(s) => Some(sav::ReasoningEffort::parse_effort(&s).ok_or_else(|| {
-                                KvistError::AgentSetupFailed {
-                                    reason: format!("invalid reasoning effort `{s}`: expected none, minimal, low, medium, high, xhigh, or max"),
-                                }
-                            })?),
-                            None => None,
-                        };
-                        let msg = wizard::set_role_model_pinned(&config_path, &current_dir, !global, &role, &model, effort, inherit_effort, expected_revision.as_deref(), model_settings::ProfilePin { source: profile_source.as_deref(), revision: profile_revision.as_deref() })?;
-                        Ok(CommandOutput::json(json!({
-                            "status": "success", "command": "agent-role-set", "message": msg,
-                        })))
-                    }
-                    AgentRoleCommand::Clear { role, all, global, expected_revision } => {
-                        let global = global || fallback_global;
-                        let config_path = agent_config_path(&current_dir, global)?;
-                        let msg = wizard::clear_role_with_revision(&config_path, &current_dir, !global, role.as_deref(), all, expected_revision.as_deref())?;
-                        Ok(CommandOutput::json(json!({
-                            "status": "success", "command": "agent-role-clear", "message": msg,
-                        })))
-                    }
-                }
-            }
-            Command::Agent {
-                command: AgentCommand::Setup { force },
-            } => {
-                let (current_dir, _) = agent_scope()?;
-                let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
-                match wizard::run_wizard_with_force(
-                    &mut reader,
-                    &mut writer,
-                    &current_dir,
-                    force,
-                ) {
-                    Ok(()) => Ok(CommandOutput::message(
-                        r#"{"status":"success","command":"agent-setup","message":"agent setup wizard complete"}"#.to_owned()
-                    )),
-                    Err(KvistError::AgentSetupCancelled) => Ok(CommandOutput::message(
-                        r#"{"status":"cancelled","command":"agent-setup","message":"agent setup cancelled"}"#.to_owned()
-                    )),
-                    Err(source) => Err(source),
-                }
-            },
-            Command::Agent {
-                command: AgentCommand::List,
-            } => {
-                let (current_dir, _) = agent_scope()?;
-                let inspection = model_settings::inspect(&current_dir)?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "agent-list",
-                    "profiles": inspection.profiles,
-                })))
-            }
-            Command::Agent {
-                command: command @ (AgentCommand::Show { .. } | AgentCommand::Enable { .. } | AgentCommand::Disable { .. }),
-            } => execute_model_settings(&command, true),
-            Command::Agent {
-                command: AgentCommand::Remove { name, all, global, registry, expected_revision },
-            } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                let global = global || fallback_global;
-                let config_path = agent_config_path(&current_dir, global)?;
-                if let Some(registry) = registry {
-                    let model_name = name.ok_or_else(|| model_settings::failure("specify a model name for registry removal"))?;
-                    let revision = expected_revision.ok_or_else(|| model_settings::failure("registry removal requires --expected-revision from `agent show`"))?;
-                    return registry_mutation_output(&current_dir, &registry, &model_name, &revision, model_settings::RegistryChange::Remove, true);
-                }
-                let msg = remove_agent_models(&config_path, &current_dir, !global, name.as_deref(), all, expected_revision.as_deref())?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "agent-remove", "message": msg,
-                })))
-            },
-            Command::Agent { command: AgentCommand::Check { global } } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                let global = global || fallback_global;
-                let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
-                match wizard::check_agents(&mut reader, &mut writer, &current_dir, global) {
-                    Ok(()) => Ok(CommandOutput::message(
-                        r#"{"status":"success","command":"agent-check","message":"agent check complete"}"#.to_owned()
-                    )),
-                    Err(KvistError::AgentSetupCancelled) => Ok(CommandOutput::message(
-                        r#"{"status":"cancelled","command":"agent-check","message":"agent check cancelled"}"#.to_owned()
-                    )),
-                    Err(source) => Err(source),
-                }
-            },
-            Command::Shell { .. } => Err(KvistError::SandboxUnavailable {
-                runner: "shell".to_owned(),
-                reason: "interactive shell is not supported in JSON mode".to_owned(),
-            }),
-            Command::Init { path } => {
-                let dir = path.unwrap_or_else(|| PathBuf::from("."));
-                let (project_path, outcome, guidance) = match init::initialize(&dir)? {
-                    init::InitOutcome::Initialized { project_dir } => (project_dir, "initialized", None),
-                    init::InitOutcome::AlreadyInitialized { project_dir } => (project_dir, "already-initialized", None),
-                    init::InitOutcome::ConvertedExistingRustProject { project_dir } => (
-                        project_dir, "draft-conversion", Some("Review and accept the `.kvist` component intent and queue before task execution.")
-                    ),
-                    init::InitOutcome::AlreadyConvertedExistingRustProject { project_dir } => (
-                        project_dir, "already-converted", None
-                    ),
-                };
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "init", "project_path": project_path.to_string_lossy(),
-                    "outcome": outcome, "guidance": guidance,
-                })))
-            }
-            Command::Decision { component_dir, command } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(Some(&component_dir))?;
-                let result = task_commands::decisions::execute(
-                    &project.project_dir, &component, command,
-                ).map_err(|error| KvistError::JsonCommandFailure {
-                    output: serde_json::json!({"status":"error","command":"decision","error":error.to_string()}).to_string(),
-                })?;
-                Ok(CommandOutput::message(serde_json::json!({
-                    "status":"success","command":"decision",
-                    "component_dir": component.to_string_lossy(), "result":result.response(),
-                }).to_string()))
-            }
-            Command::Recover { component_dir, command, all, approve, yes } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref(), yes).map_err(|error| {
-                    KvistError::JsonCommandFailure {
-                        output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
-                    }
-                })?;
-                let output = serde_json::json!({
-                    "status": if result.is_partial() { "error" } else { "success" },
-                    "command":"recover","result":result,
-                }).to_string();
-                if result.is_partial() {
-                    Err(KvistError::JsonCommandFailure { output })
-                } else {
-                    Ok(CommandOutput::message(output))
-                }
-            }
-            Command::Tree { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let configuration = config::load(&project.project_dir)?;
-                let discovery = discovery::discover_with_limits(
-                    &project.project_dir.join(&configuration.component_root),
-                    configuration.discovery,
-                )?;
-                let components = discovery
-                    .components
-                    .iter()
-                    .map(|component| {
-                        serde_json::json!({
-                            "path": component.relative_path.to_string_lossy(),
-                            "state": format!("{:?}", component.status()),
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                Ok(CommandOutput::message(
-                    serde_json::json!({
-                        "status": "success",
-                        "command": "tree",
-                        "component_root": configuration.component_root.to_string_lossy(),
-                        "components": components,
-                    })
-                    .to_string(),
-                ))
-            }
-            Command::Doctor { path, component } => {
-                let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
-                let status_json =
-                    status::render(&inspection, status::StatusFormat::Json, false, false, false);
-                Ok(CommandOutput::message(format!(
-                    "{{\"status\":\"success\",\"command\":\"doctor\",\"inspection\":{status_json}}}"
-                )))
-            }
-            Command::Validate { path, component } =>
-                validation_output(path.as_deref(), component.as_deref(), true),
-            Command::Verify { path, fix, tests, cross_component } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run_with_options(&project, fix || cross_component, tests.into(), cross_component)
-                    .map_err(|error| KvistError::JsonCommandFailure {
-                        output: serde_json::json!({
-                            "status": "error", "command": "verify", "error": error.to_string(),
                         })
                         .to_string(),
-                    })?;
-                let response = report.to_json().to_string();
-                if report.green() {
-                    Ok(CommandOutput::message(response))
-                } else {
-                    Err(KvistError::JsonCommandFailure { output: response })
+                    ))
+                }
+                AgentRoleCommand::Set {
+                    role,
+                    model,
+                    thinking_effort,
+                    inherit_effort,
+                    expected_revision,
+                    profile_source,
+                    profile_revision,
+                    global,
+                } => {
+                    let global = global || fallback_global;
+                    let config_path = agent_config_path(&current_dir, global)?;
+                    let effort = match thinking_effort {
+                        Some(s) => Some(sav::ReasoningEffort::parse_effort(&s).ok_or_else(|| {
+                            KvistError::AgentSetupFailed {
+                                reason: format!("invalid reasoning effort `{s}`: expected none, minimal, low, medium, high, xhigh, or max"),
+                            }
+                        })?),
+                        None => None,
+                    };
+                    let msg = wizard::set_role_model_pinned(
+                        &config_path,
+                        &current_dir,
+                        !global,
+                        &role,
+                        &model,
+                        effort,
+                        inherit_effort,
+                        expected_revision.as_deref(),
+                        model_settings::ProfilePin {
+                            source: profile_source.as_deref(),
+                            revision: profile_revision.as_deref(),
+                        },
+                    )?;
+                    Ok(CommandOutput::json(json!({
+                        "status": "success", "command": "agent-role-set", "message": msg,
+                    })))
+                }
+                AgentRoleCommand::Clear {
+                    role,
+                    all,
+                    global,
+                    expected_revision,
+                } => {
+                    let global = global || fallback_global;
+                    let config_path = agent_config_path(&current_dir, global)?;
+                    let msg = wizard::clear_role_with_revision(
+                        &config_path,
+                        &current_dir,
+                        !global,
+                        role.as_deref(),
+                        all,
+                        expected_revision.as_deref(),
+                    )?;
+                    Ok(CommandOutput::json(json!({
+                        "status": "success", "command": "agent-role-clear", "message": msg,
+                    })))
                 }
             }
-            Command::Repair { path, dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = repair::repair_with_options(&project.project_dir, &repair::RepairOptions {
-                    dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal,
-                }).map_err(|error| KvistError::JsonCommandFailure {
-                    output: serde_json::json!({"status":"error","command":"repair","error":error.to_string()}).to_string(),
+        }
+        Command::Agent {
+            command: AgentCommand::Setup { force },
+        } => {
+            let (current_dir, _) = agent_scope()?;
+            let mut reader = crate::interruptible_stdin::interruptible_reader();
+            let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
+            match wizard::run_wizard_with_force(
+                &mut reader,
+                &mut writer,
+                &current_dir,
+                force,
+            ) {
+                Ok(()) => Ok(CommandOutput::message(
+                    r#"{"status":"success","command":"agent-setup","message":"agent setup wizard complete"}"#.to_owned()
+                )),
+                Err(KvistError::AgentSetupCancelled) => Ok(CommandOutput::message(
+                    r#"{"status":"cancelled","command":"agent-setup","message":"agent setup cancelled"}"#.to_owned()
+                )),
+                Err(source) => Err(source),
+            }
+        }
+        Command::Agent {
+            command: AgentCommand::List,
+        } => {
+            let (current_dir, _) = agent_scope()?;
+            let inspection = model_settings::inspect(&current_dir)?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "agent-list",
+                "profiles": inspection.profiles,
+            })))
+        }
+        Command::Agent {
+            command:
+                command @ (AgentCommand::Show { .. }
+                | AgentCommand::Enable { .. }
+                | AgentCommand::Disable { .. }),
+        } => execute_model_settings(&command),
+        Command::Agent {
+            command:
+                AgentCommand::Remove {
+                    name,
+                    all,
+                    global,
+                    registry,
+                    expected_revision,
+                },
+        } => {
+            let (current_dir, fallback_global) = agent_scope()?;
+            let global = global || fallback_global;
+            let config_path = agent_config_path(&current_dir, global)?;
+            if let Some(registry) = registry {
+                let model_name = name.ok_or_else(|| {
+                    model_settings::failure("specify a model name for registry removal")
                 })?;
-                let queues_json = report
-                    .queues
-                    .iter()
-                    .map(|queue| {
-                        serde_json::json!({
-                            "path": queue.path,
-                            "outcome": queue.outcome,
-                            "detail": queue.detail,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let remaining_json = report
-                    .remaining
-                    .iter()
-                    .map(|(path, status)| {
-                        serde_json::json!({
-                            "path": path,
-                            "status": status,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let response = serde_json::json!({
-                    "status": if report.complete() { "success" } else { "error" },
-                    "command": "repair",
-                    "project_dir": project.project_dir,
-                    "dry_run": dry_run,
-                    "state_before": report.state_before.name(),
-                    "state_after": report.state_after.name(),
-                    "queues": queues_json,
-                    "remaining": remaining_json,
-                    "blockers": report.blockers.iter().map(|(path, reason)| {
-                        serde_json::json!({"path": path, "reason": reason})
-                    }).collect::<Vec<_>>(),
-                    "plan": report.plan,
-                    "approval": report.approval,
-                    "backup": report.backup,
-                    "proposal": report.proposal,
-                })
-                .to_string();
-                if report.complete() {
-                    Ok(CommandOutput::message(response))
-                } else {
-                    Err(KvistError::JsonCommandFailure { output: response })
-                }
+                let revision = expected_revision.ok_or_else(|| {
+                    model_settings::failure(
+                        "registry removal requires --expected-revision from `agent show`",
+                    )
+                })?;
+                return registry_mutation_output(
+                    &current_dir,
+                    &registry,
+                    &model_name,
+                    &revision,
+                    model_settings::RegistryChange::Remove,
+                );
             }
-            Command::Status {
-                path,
-                project,
-                format: _,
+            let msg = remove_agent_models(
+                &config_path,
+                &current_dir,
+                !global,
+                name.as_deref(),
+                all,
+                expected_revision.as_deref(),
+            )?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "agent-remove", "message": msg,
+            })))
+        }
+        Command::Agent {
+            command: AgentCommand::Check { global },
+        } => {
+            let (current_dir, fallback_global) = agent_scope()?;
+            let global = global || fallback_global;
+            let mut reader = crate::interruptible_stdin::interruptible_reader();
+            let mut writer = std::io::BufWriter::new(blad::presentation::StderrLog);
+            match wizard::check_agents(&mut reader, &mut writer, &current_dir, global) {
+                Ok(()) => Ok(CommandOutput::message(
+                    r#"{"status":"success","command":"agent-check","message":"agent check complete"}"#.to_owned()
+                )),
+                Err(KvistError::AgentSetupCancelled) => Ok(CommandOutput::message(
+                    r#"{"status":"cancelled","command":"agent-check","message":"agent check cancelled"}"#.to_owned()
+                )),
+                Err(source) => Err(source),
+            }
+        }
+        Command::Shell { .. } => Err(KvistError::SandboxUnavailable {
+            runner: "shell".to_owned(),
+            reason: "interactive shell is not supported in JSON mode".to_owned(),
+        }),
+        Command::Init { path } => {
+            let dir = path.unwrap_or_else(|| PathBuf::from("."));
+            let (project_path, outcome, guidance) = match init::initialize(&dir)? {
+                init::InitOutcome::Initialized { project_dir } => {
+                    (project_dir, "initialized", None)
+                }
+                init::InitOutcome::AlreadyInitialized { project_dir } => {
+                    (project_dir, "already-initialized", None)
+                }
+                init::InitOutcome::ConvertedExistingRustProject { project_dir } => (
+                    project_dir,
+                    "draft-conversion",
+                    Some(
+                        "Review and accept the `.kvist` component intent and queue before task execution.",
+                    ),
+                ),
+                init::InitOutcome::AlreadyConvertedExistingRustProject { project_dir } => {
+                    (project_dir, "already-converted", None)
+                }
+            };
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "init", "project_path": project_path.to_string_lossy(),
+                "outcome": outcome, "guidance": guidance,
+            })))
+        }
+        Command::Shelf {
+            component_dir,
+            command,
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(Some(&component_dir))?;
+            let (action, item) = match command {
+                ShelfCommand::List => (task_commands::ShelfAction::List, None),
+                ShelfCommand::Show { item } => (task_commands::ShelfAction::Show, Some(item)),
+                ShelfCommand::Diff { item } => (task_commands::ShelfAction::Diff, Some(item)),
+                ShelfCommand::Expose { item } => (task_commands::ShelfAction::Expose, Some(item)),
+                ShelfCommand::Discard { item } => (task_commands::ShelfAction::Discard, Some(item)),
+            };
+            let result = task_commands::execute_shelf(
+                &project.project_dir,
+                &component,
+                action,
+                item.as_deref(),
+            )
+            .map_err(|error| KvistError::JsonCommandFailure {
+                output: serde_json::json!({"status":"error","command":"shelf","error":error.to_string()}).to_string(),
+            })?;
+            let result = serde_json::from_str::<serde_json::Value>(&result).map_err(|error| {
+                KvistError::JsonCommandFailure {
+                    output: format!("invalid shelf JSON: {error}"),
+                }
+            })?;
+            Ok(CommandOutput::json(json!({
+                "status": "success",
+                "command": "shelf",
+                "component_dir": component.to_string_lossy(),
+                "result": result,
+            })))
+        }
+        Command::Decision {
+            component_dir,
+            command,
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(Some(&component_dir))?;
+            let result = task_commands::decisions::execute(
+                &project.project_dir, &component, command,
+            ).map_err(|error| KvistError::JsonCommandFailure {
+                output: serde_json::json!({"status":"error","command":"decision","error":error.to_string()}).to_string(),
+            })?;
+            Ok(CommandOutput::message(
+                serde_json::json!({
+                    "status":"success","command":"decision",
+                    "component_dir": component.to_string_lossy(), "result":result.response(),
+                })
+                .to_string(),
+            ))
+        }
+        Command::Recover {
+            component_dir,
+            command,
+            all,
+            approve,
+            yes,
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let result = recover_request(&project, component_dir.as_deref(), command.as_ref(), all, approve.as_deref(), yes).map_err(|error| {
+                KvistError::JsonCommandFailure {
+                    output: serde_json::json!({"status":"error","command":"recover","error":error.to_string()}).to_string(),
+                }
+            })?;
+            let output = serde_json::json!({
+                "status": if result.is_partial() { "error" } else { "success" },
+                "command":"recover","result":result,
+            })
+            .to_string();
+            if result.is_partial() {
+                Err(KvistError::JsonCommandFailure { output })
+            } else {
+                Ok(CommandOutput::message(output))
+            }
+        }
+        Command::Tree { path } => {
+            let project = context::ProjectContext::resolve(path.as_deref())?;
+            let configuration = config::load(&project.project_dir)?;
+            let discovery = discovery::discover_with_limits(
+                &project.project_dir.join(&configuration.component_root),
+                configuration.discovery,
+            )?;
+            let components = discovery
+                .components
+                .iter()
+                .map(|component| {
+                    serde_json::json!({
+                        "path": component.relative_path.to_string_lossy(),
+                        "state": format!("{:?}", component.status()),
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(CommandOutput::message(
+                serde_json::json!({
+                    "status": "success",
+                    "command": "tree",
+                    "component_root": configuration.component_root.to_string_lossy(),
+                    "components": components,
+                })
+                .to_string(),
+            ))
+        }
+        Command::Doctor { path, component } => {
+            let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
+            let status_json =
+                status::render(&inspection, status::StatusFormat::Json, false, false, false);
+            Ok(CommandOutput::message(format!(
+                "{{\"status\":\"success\",\"command\":\"doctor\",\"inspection\":{status_json}}}"
+            )))
+        }
+        Command::Validate { path, component } => {
+            validation_output(path.as_deref(), component.as_deref())
+        }
+        Command::Verify {
+            path,
+            fix,
+            tests,
+            cross_component,
+        } => {
+            let project = context::ProjectContext::resolve(path.as_deref())?;
+            let report = task_commands::verify::run_with_options(
+                &project,
+                fix || cross_component,
+                tests.into(),
+                cross_component,
+            )
+            .map_err(|error| KvistError::JsonCommandFailure {
+                output: serde_json::json!({
+                    "status": "error", "command": "verify", "error": error.to_string(),
+                })
+                .to_string(),
+            })?;
+            let response = report.to_json().to_string();
+            if report.green() {
+                Ok(CommandOutput::message(response))
+            } else {
+                Err(KvistError::JsonCommandFailure { output: response })
+            }
+        }
+        Command::Repair {
+            path,
+            dry_run,
+            salvage,
+            reset,
+            clean_slate,
+            approve,
+            backup_dir,
+            component_root,
+            ai,
+            proposal,
+        } => {
+            let project = context::ProjectContext::resolve(path.as_deref())?;
+            let report = repair::repair_with_options(&project.project_dir, &repair::RepairOptions {
+                dry_run, salvage, reset, clean_slate, approve, backup_dir, component_root, ai, proposal,
+            }).map_err(|error| KvistError::JsonCommandFailure {
+                output: serde_json::json!({"status":"error","command":"repair","error":error.to_string()}).to_string(),
+            })?;
+            let queues_json = report
+                .queues
+                .iter()
+                .map(|queue| {
+                    serde_json::json!({
+                        "path": queue.path,
+                        "outcome": queue.outcome,
+                        "detail": queue.detail,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let remaining_json = report
+                .remaining
+                .iter()
+                .map(|(path, status)| {
+                    serde_json::json!({
+                        "path": path,
+                        "status": status,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let response = serde_json::json!({
+                "status": if report.complete() { "success" } else { "error" },
+                "command": "repair",
+                "project_dir": project.project_dir,
+                "dry_run": dry_run,
+                "state_before": report.state_before.name(),
+                "state_after": report.state_after.name(),
+                "queues": queues_json,
+                "remaining": remaining_json,
+                "blockers": report.blockers.iter().map(|(path, reason)| {
+                    serde_json::json!({"path": path, "reason": reason})
+                }).collect::<Vec<_>>(),
+                "plan": report.plan,
+                "approval": report.approval,
+                "backup": report.backup,
+                "proposal": report.proposal,
+            })
+            .to_string();
+            if report.complete() {
+                Ok(CommandOutput::message(response))
+            } else {
+                Err(KvistError::JsonCommandFailure { output: response })
+            }
+        }
+        Command::Status {
+            path,
+            task_id,
+            project,
+            details,
+            verbose,
+            only_documents,
+            only_impls,
+            unfinished,
+        } => {
+            if let Some(task_id) = task_id {
+                let component = path.ok_or_else(|| {
+                    KvistError::ArgumentParsing(clap::Error::raw(
+                        clap::error::ErrorKind::MissingRequiredArgument,
+                        "status TASK_ID requires a component: kvist status COMPONENT TASK",
+                    ))
+                })?;
+                let project = context::ProjectContext::resolve(project.as_deref())?;
+                let component = project.resolve_component(Some(&component))?;
+                return Ok(CommandOutput::json(json!({
+                    "status": "success",
+                    "command": "status",
+                    "task": status::render_task_value(&project.project_dir, &component, &task_id)?,
+                })));
+            }
+            let (inspection, _) = inspect_status(path.as_deref(), project.as_deref())?;
+            let mut report = status::render_json_value(
+                &inspection,
                 only_documents,
                 only_impls,
                 unfinished,
-                ..
-            } => {
-                let (inspection, _) = inspect_status(path.as_deref(), project.as_deref())?;
-                Ok(CommandOutput::message(status::render(
-                    &inspection,
-                    status::StatusFormat::Json,
-                    only_documents,
-                    only_impls,
-                    unfinished,
-                )))
+                verbose || details,
+            );
+            if let Some(object) = report.as_object_mut() {
+                object.insert("status".to_owned(), json!("success"));
+                object.insert("command".to_owned(), json!("status"));
             }
-            Command::Task {
-                command: TaskCommand::Next { component_dirs },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut results = Vec::new();
-                for raw in component_dirs_first(&component_dirs) {
-                    // From the project root there is no containing
-                    // component; report every discovered component
-                    // instead of failing.
-                    let components = match raw {
-                        Some(_) => vec![project.resolve_component(raw)?],
-                        None => match project.resolve_component(None) {
-                            Ok(component) => vec![component],
-                            Err(_) => {
-                                let inspection = crate::project_state::inspect_artifacts(
-                                    &project.project_dir,
-                                )?;
-                                inspection
-                                    .components
-                                    .iter()
-                                    .map(|component| component.path.clone())
-                                    .collect()
-                            }
-                        },
-                    };
-                    for component in components {
-                        let ready_task =
-                            task_commands::next_task_id(&project.project_dir, &component)?;
-                        results.push(serde_json::json!({
-                            "component_dir": component.to_string_lossy(),
-                            "ready_task_id": ready_task,
-                        }));
-                    }
+            Ok(CommandOutput::json(report))
+        }
+        Command::Task {
+            command: TaskCommand::Next { component_dirs },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let mut results = Vec::new();
+            for raw in component_dirs_first(&component_dirs) {
+                // From the project root there is no containing
+                // component; report every discovered component
+                // instead of failing.
+                let components = match raw {
+                    Some(_) => vec![project.resolve_component(raw)?],
+                    None => match project.resolve_component(None) {
+                        Ok(component) => vec![component],
+                        Err(_) => {
+                            let inspection =
+                                crate::project_state::inspect_artifacts(&project.project_dir)?;
+                            inspection
+                                .components
+                                .iter()
+                                .map(|component| component.path.clone())
+                                .collect()
+                        }
+                    },
+                };
+                for component in components {
+                    let ready_task = task_commands::next_task_id(&project.project_dir, &component)?;
+                    results.push(serde_json::json!({
+                        "component_dir": component.to_string_lossy(),
+                        "ready_task_id": ready_task,
+                    }));
                 }
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-next",
-                    "component_dir": results.first().and_then(|entry| entry["component_dir"].as_str()),
-                    "ready_task_id": results.first().and_then(|entry| entry["ready_task_id"].as_str()),
-                })))
             }
-            Command::Task { command: TaskCommand::Plan { component_dir, idea, import, review_exception } } => {
-                task_planning_output(&component_dir, |project, component| task_commands::decisions::planning::stage(
-                    project, component, idea.as_deref(), import.as_deref(), review_exception.as_deref()), true)
-            }
-            Command::Task { command: TaskCommand::Apply { component_dir, plan_id, approve } } => {
-                task_planning_output(&component_dir, |project, component| task_commands::decisions::planning::apply(
-                    project, component, &plan_id, &approve), true)
-            }
-            Command::Task {
-                command: TaskCommand::Transition {
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-next",
+                "component_dir": results.first().and_then(|entry| entry["component_dir"].as_str()),
+                "ready_task_id": results.first().and_then(|entry| entry["ready_task_id"].as_str()),
+            })))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Plan {
+                    component_dir,
+                    idea,
+                    import,
+                    review_exception,
+                },
+        } => task_planning_output(&component_dir, |project, component| {
+            task_commands::decisions::planning::stage(
+                project,
+                component,
+                idea.as_deref(),
+                import.as_deref(),
+                review_exception.as_deref(),
+            )
+        }),
+        Command::Task {
+            command:
+                TaskCommand::Apply {
+                    component_dir,
+                    plan_id,
+                    approve,
+                },
+        } => task_planning_output(&component_dir, |project, component| {
+            task_commands::decisions::planning::apply(project, component, &plan_id, &approve)
+        }),
+        Command::Task {
+            command:
+                TaskCommand::Transition {
                     component_dir,
                     task_ids,
                     status,
                     reason,
                     ..
                 },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let mut results = Vec::new();
-                for task_id in &task_ids {
-                    task_commands::transition(
-                        &project.project_dir,
-                        &component,
-                        task_id,
-                        status.into(),
-                        reason.as_deref(),
-                    )?;
-                    results.push(task_id.clone());
-                }
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-transition",
-                    "component_dir": component.to_string_lossy(), "task_id": task_ids.first().cloned(),
-                    "task_ids": results,
-                    "target_status": task_status_name(status.into()), "reason": reason,
-                })))
-            }
-            Command::Task {
-                command: TaskCommand::Run(run),
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let outcome = task_commands::run_selection_multi(
-                    &project,
-                    run.component_dirs_ref(),
-                    run.task_ids_ref(),
-                    run.stream,
-                    run.allow_control,
-                    run.stop_after_one,
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            let mut results = Vec::new();
+            for task_id in &task_ids {
+                task_commands::transition(
+                    &project.project_dir,
+                    &component,
+                    task_id,
+                    status.into(),
+                    reason.as_deref(),
                 )?;
-                // The shell renders `message` as Markdown, so the
-                // verification stage summaries ride along there (the
-                // human path uses `RunSelectionReport::markdown`, which
-                // renders the same section from `stage_summaries`).
-                let message = if outcome.stage_summaries.is_empty() {
-                    outcome.message
-                } else {
-                    format!(
-                        "{}\n\n## Verification\n\n{}",
-                        outcome.message,
-                        outcome.stage_summaries.join("\n")
-                    )
-                };
-                Ok(CommandOutput::message(serde_json::json!({
-                    "status": "success",
-                    "command": "task-run",
-                    "component_dir": outcome.component.as_deref().map(Path::to_string_lossy),
-                    "component_dirs": run.component_dirs.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
-                    "task_id": run.task_id(),
-                    "task_ids": run.task_ids.clone(),
-                    "stop_after_one": run.stop_after_one,
-                    "message": message,
-                    "remaining": outcome.workspace,
-                }).to_string()))
+                results.push(task_id.clone());
             }
-            Command::Task {
-                command: TaskCommand::Log {
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-transition",
+                "component_dir": component.to_string_lossy(), "task_id": task_ids.first().cloned(),
+                "task_ids": results,
+                "target_status": task_status_name(status.into()), "reason": reason,
+            })))
+        }
+        Command::Task {
+            command: TaskCommand::Run(run),
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let outcome = task_commands::run_selection_multi(
+                &project,
+                run.component_dirs_ref(),
+                run.task_ids_ref(),
+                run.stream,
+                run.allow_control,
+                run.stop_after_one,
+            )?;
+            // The shell renders `message` as Markdown, so the
+            // verification stage summaries ride along there (the
+            // human path uses `RunSelectionReport::markdown`, which
+            // renders the same section from `stage_summaries`).
+            let message = if outcome.stage_summaries.is_empty() {
+                outcome.message
+            } else {
+                format!(
+                    "{}\n\n## Verification\n\n{}",
+                    outcome.message,
+                    outcome.stage_summaries.join("\n")
+                )
+            };
+            Ok(CommandOutput::message(serde_json::json!({
+                "status": "success",
+                "command": "task-run",
+                "component_dir": outcome.component.as_deref().map(Path::to_string_lossy),
+                "component_dirs": run.component_dirs.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
+                "task_id": run.task_id(),
+                "task_ids": run.task_ids.clone(),
+                "stop_after_one": run.stop_after_one,
+                "message": message,
+                "remaining": outcome.workspace,
+            }).to_string()))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Log {
                     component_dir,
                     task_id,
                     phase,
                     ..
                 },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let log_content = task_commands::task_log(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    phase.as_deref(),
-                )?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-log",
-                    "component_dir": component.to_string_lossy(), "task_id": task_id,
-                    "log_content": log_content,
-                })))
-            }
-            Command::Task {
-                command: TaskCommand::Replay {
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            let log_content = task_commands::task_log(
+                &project.project_dir,
+                &component,
+                &task_id,
+                phase.as_deref(),
+            )?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-log",
+                "component_dir": component.to_string_lossy(), "task_id": task_id,
+                "log_content": log_content,
+            })))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Replay {
                     session_file,
                     max_turns,
                 },
-            } => {
-                let replay = sav::replay_trajectory(&session_file, max_turns).map_err(KvistError::Sav)?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-replay",
-                    "session_file": session_file.to_string_lossy(), "replay": replay,
-                })))
-            }
-            Command::Task {
-                command: TaskCommand::ApprovePolicy { path },
-            } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let approval = task_commands::approve_policy_digest(&project.project_dir)?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-approve-policy",
-                    "project_dir": project.project_dir.to_string_lossy(), "approval": approval,
-                    "guidance": "Use `kvist task run` to start approved work.",
-                })))
-            }
-            Command::Task {
-                command: TaskCommand::Unlock {
+        } => {
+            let replay =
+                sav::replay_trajectory(&session_file, max_turns).map_err(KvistError::Sav)?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-replay",
+                "session_file": session_file.to_string_lossy(), "replay": replay,
+            })))
+        }
+        Command::Task {
+            command: TaskCommand::ApprovePolicy { path },
+        } => {
+            let project = context::ProjectContext::resolve(path.as_deref())?;
+            let approval = task_commands::approve_policy_digest(&project.project_dir)?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-approve-policy",
+                "project_dir": project.project_dir.to_string_lossy(), "approval": approval,
+                "guidance": "Use `kvist task run` to start approved work.",
+            })))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Unlock {
                     component_dir,
                     force,
                 },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let message = task_commands::unlock(&project.project_dir, &component, force)?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-unlock", "message": message,
-                })))
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Recover {
-                        component_dir,
-                        task_id,
-                        attempt_id,
-                        disposition,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let message = task_commands::recover(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    &attempt_id,
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            let message = task_commands::unlock(&project.project_dir, &component, force)?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-unlock", "message": message,
+            })))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Recover {
+                    component_dir,
+                    task_id,
+                    attempt_id,
                     disposition,
-                )?;
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "task-recover", "message": message,
-                    "component_dir": component.to_string_lossy(), "task_id": task_id, "attempt_id": attempt_id,
-                })))
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Finalize {
-                        component_dir,
-                        task_id,
-                        attempt_id,
-                        disposition,
-                        commit,
-                        reason,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let response = task_commands::finalize(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    &attempt_id,
+                    ..
+                },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            let message = task_commands::recover(
+                &project.project_dir,
+                &component,
+                &task_id,
+                &attempt_id,
+                disposition,
+            )?;
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "task-recover", "message": message,
+                "component_dir": component.to_string_lossy(), "task_id": task_id, "attempt_id": attempt_id,
+            })))
+        }
+        Command::Task {
+            command:
+                TaskCommand::Finalize {
+                    component_dir,
+                    task_id,
+                    attempt_id,
                     disposition,
                     commit,
-                    reason.as_deref(),
-                    true,
-                )?;
-                Ok(CommandOutput::message(response))
+                    reason,
+                    ..
+                },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let component = project.resolve_component(component_dir.as_deref())?;
+            let response = task_commands::finalize(
+                &project.project_dir,
+                &component,
+                &task_id,
+                &attempt_id,
+                disposition,
+                commit,
+                reason.as_deref(),
+                true,
+            )?;
+            Ok(CommandOutput::message(response))
+        }
+        Command::Component {
+            command: ComponentCommand::New { component_dir },
+        } => {
+            let generated = component_documents::create(&component_dir)?;
+            let paths = generated
+                .paths
+                .iter()
+                .map(|path| path.to_string_lossy())
+                .collect::<Vec<_>>();
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "component-new", "document_paths": paths,
+            })))
+        }
+        Command::Component {
+            command: ComponentCommand::Validate { component_dirs },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let mut components = Vec::new();
+            for raw in component_dirs_first(&component_dirs) {
+                let component = project.resolve_component(raw)?;
+                let component_path = project.component_path(&component)?;
+                components.push((component, validate_component_documents(&component_path)?));
             }
-            Command::Component {
-                command: ComponentCommand::New { component_dir },
-            } => {
-                let generated = component_documents::create(&component_dir)?;
-                let paths = generated.paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>();
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "component-new", "document_paths": paths,
-                })))
-            }
-            Command::Component {
-                command: ComponentCommand::Validate { component_dirs },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut components = Vec::new();
-                for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    let component_path = project.component_path(&component)?;
-                    components.push((component, validate_component_documents(&component_path)?));
-                }
-                let valid = components.iter().all(|(_, validations)| {
-                    validations
-                        .iter()
-                        .all(|(_, validation)| validation.is_valid())
-                });
-                let mut diagnostics = Vec::new();
-                let mut blockers = Vec::new();
-                for (component, validations) in &components {
-                    for (path, validation) in validations {
-                        for diagnostic in &validation.diagnostics {
-                            diagnostics.push(serde_json::json!({
-                                "component_dir": component.to_string_lossy(),
-                                "document": path,
-                                "kind": format!("{:?}", diagnostic.kind),
-                                "line": diagnostic.line,
-                                "column": diagnostic.column,
-                                "message": component_documents::diagnostic_message(&diagnostic.kind),
-                            }));
-                        }
-                        for reason in &validation.recovery_blockers {
-                            blockers.push(serde_json::json!({
-                                "component_dir": component.to_string_lossy(),
-                                "document": path,
-                                "reason": reason,
-                            }));
-                        }
+            let valid = components.iter().all(|(_, validations)| {
+                validations
+                    .iter()
+                    .all(|(_, validation)| validation.is_valid())
+            });
+            let mut diagnostics = Vec::new();
+            let mut blockers = Vec::new();
+            for (component, validations) in &components {
+                for (path, validation) in validations {
+                    for diagnostic in &validation.diagnostics {
+                        diagnostics.push(serde_json::json!({
+                            "component_dir": component.to_string_lossy(),
+                            "document": path,
+                            "kind": format!("{:?}", diagnostic.kind),
+                            "line": diagnostic.line,
+                            "column": diagnostic.column,
+                            "message": component_documents::diagnostic_message(&diagnostic.kind),
+                        }));
+                    }
+                    for reason in &validation.recovery_blockers {
+                        blockers.push(serde_json::json!({
+                            "component_dir": component.to_string_lossy(),
+                            "document": path,
+                            "reason": reason,
+                        }));
                     }
                 }
-                let response = serde_json::json!({
-                    "status": if valid { "success" } else { "error" },
-                    "command": "component-validate",
-                    "valid": valid,
-                    "component_dir": components.first().map(|(component, _)| component.to_string_lossy()),
-                    "component_dirs": components.iter().map(|(component, _)| component.to_string_lossy()).collect::<Vec<_>>(),
-                    "diagnostics": diagnostics,
-                    "blocked": !blockers.is_empty(),
-                    "blockers": blockers,
-                })
-                .to_string();
-                if valid {
-                    Ok(CommandOutput::message(response))
-                } else {
-                    Err(KvistError::JsonCommandFailure { output: response })
-                }
             }
-            Command::Component {
-                command: ComponentCommand::Accept {
+            let response = serde_json::json!({
+                "status": if valid { "success" } else { "error" },
+                "command": "component-validate",
+                "valid": valid,
+                "component_dir": components.first().map(|(component, _)| component.to_string_lossy()),
+                "component_dirs": components.iter().map(|(component, _)| component.to_string_lossy()).collect::<Vec<_>>(),
+                "diagnostics": diagnostics,
+                "blocked": !blockers.is_empty(),
+                "blockers": blockers,
+            })
+            .to_string();
+            if valid {
+                Ok(CommandOutput::message(response))
+            } else {
+                Err(KvistError::JsonCommandFailure { output: response })
+            }
+        }
+        Command::Component {
+            command:
+                ComponentCommand::Accept {
                     component_dirs,
                     commit,
                     message,
                     review_ack,
                     review_exception,
                 },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut responses = Vec::new();
-                for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    responses.push(task_commands::accept(
-                        &project.project_dir,
-                        &component,
-                        commit,
-                        message.as_deref(),
-                        review_ack.as_deref(),
-                        review_exception.as_deref(),
-                        true,
-                    )?);
-                }
-                Ok(CommandOutput::message(responses.join("\n")))
-            }
-            Command::Component {
-                command: ComponentCommand::Commit { acceptance_id },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let response = task_commands::commit_accepted(&project.project_dir, &acceptance_id, true)?;
-                Ok(CommandOutput::message(response))
-            }
-            Command::Component {
-                command: ComponentCommand::Review { component_dir },
-            } => {
-                component_review_output(component_dir.as_deref(), true)
-            }
-            Command::Proposal { command } => execute_proposal(command, true),
-            Command::Completions { shell } => {
-                use clap::CommandFactory;
-                let mut cmd = Cli::command();
-                let mut buffer = Vec::new();
-                let generator: clap_complete::Shell = shell.into();
-                clap_complete::generate(generator, &mut cmd, "kvist", &mut buffer);
-                // Generated scripts are ASCII; a lossy conversion can only
-                // ever replace bytes that would not round-trip, and it never
-                // panics on a truncated or otherwise malformed buffer.
-                let script = String::from_utf8_lossy(&buffer);
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "completions", "shell": format!("{shell:?}"),
-                    "script": script,
-                })))
-            }
-            Command::Help { topic } => {
-                let text = crate::help::render(topic);
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "help", "topic": topic.map(|topic| topic.name()),
-                    "text": text,
-                })))
-            }
-            Command::Utility(command) => crate::bark::commands::execute(command, true),
-            // `Run` is normalized to `Task` by `normalize_run_alias` in
-            // `execute`; an unnormalized alias reaching here is a bug in
-            // that normalization, reported as an error rather than a panic.
-            Command::Run(_) => Err(usage_error(
-                "the `run` alias reached dispatch unnormalized".to_owned(),
-            )),
-            // Dispatched above before presentation handling; retained so the
-            // match stays total and the JSON branch never sees it.
-            Command::AuthoringApply {
-                component,
-                intent_file,
-                flat_suite,
-            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
-                .map(CommandOutput::message),
-        }
-    } else {
-        match command {
-            Command::Recover {
-                component_dir,
-                command,
-                all,
-                approve,
-                yes,
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let report = recover_request(
-                    &project,
-                    component_dir.as_deref(),
-                    command.as_ref(),
-                    all,
-                    approve.as_deref(),
-                    yes,
-                )?;
-                if report.is_partial() {
-                    Err(KvistError::VcsCommitFailed {
-                        reason: report.markdown(),
-                    })
-                } else {
-                    Ok(CommandOutput::message(report.markdown()))
-                }
-            }
-            Command::Decision {
-                component_dir,
-                command,
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(Some(&component_dir))?;
-                task_commands::decisions::execute(&project.project_dir, &component, command)
-                    .map(|output| CommandOutput::message(output.markdown(&component)))
-            }
-            Command::Convert { project_dir } => convert::convert(&project_dir)
-                .map(|outcome| CommandOutput::message(outcome.to_string())),
-            Command::Vendor {
-                project_dir,
-                vendored_dir,
-                force,
-            } => {
-                let project = context::ProjectContext::resolve(project_dir.as_deref())?;
-                let sandbox = vendor_command::configured_sandbox(&project.project_dir)?;
-                vendor_command::vendor_project(
-                    &project.project_dir,
-                    vendor_command::VendorOptions {
-                        vendored_dir,
-                        populate: true,
-                        force,
-                        sandbox,
-                    },
-                )
-                .map(|report| CommandOutput::message(report.to_string()))
-            }
-            Command::Toolchain { project_dir } => {
-                let project = context::ProjectContext::resolve(project_dir.as_deref())?;
-                toolchain::ensure_toolchain(&project.project_dir, "toolchain").map(|manifest| {
-                    CommandOutput::message(format!(
-                        "Toolchain ensured: channel `{}`, root `{}`",
-                        manifest.channel, manifest.toolchain_root
-                    ))
-                })
-            }
-            Command::Import {
-                repo_url,
-                branch,
-                component,
-                dest_dir,
-            } => import::import(&repo_url, &branch, component.as_deref(), &dest_dir)
-                .map(|outcome| CommandOutput::message(outcome.to_string())),
-            Command::ReverseDiscover { path } => reverse_discovery::reverse_discover(&path)
-                .map(|outcome| CommandOutput::message(outcome.to_string())),
-            Command::Prompt {
-                prompt,
-                file,
-                editor,
-                task,
-                role,
-                model,
-                reasoning_effort,
-                allow_host_execution,
-                multi_turn,
-            } => {
-                let resolved_prompt = resolve_prompt_input(prompt, file.as_deref(), editor, task)?;
-                // With a terminal, the standalone skott shell runs the prompt
-                // in the sandbox by default (multi-turn); --allow-host-execution opts
-                // into the interactive host escape. Without a terminal the same shell
-                // runs headless and sandbox-only, inheriting stdout.
-                if !delegate_interactive_prompt(
-                    &resolved_prompt,
-                    &role,
-                    model.as_deref(),
-                    reasoning_effort.map(Into::into),
-                    allow_host_execution,
-                    multi_turn,
-                )? {
-                    run_headless_prompt(
-                        &resolved_prompt,
-                        &role,
-                        model.as_deref(),
-                        reasoning_effort.map(Into::into),
-                        allow_host_execution,
-                        false,
-                    )?;
-                }
-                Ok(CommandOutput::none())
-            }
-            Command::Agent {
-                command: AgentCommand::Role { command },
-            } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                match command.unwrap_or(AgentRoleCommand::List) {
-                    AgentRoleCommand::List => model_settings::inspect(&current_dir)
-                        .map(|inspection| CommandOutput::message(inspection.roles_markdown())),
-                    AgentRoleCommand::Set {
-                        role,
-                        model,
-                        thinking_effort,
-                        inherit_effort,
-                        expected_revision,
-                        profile_source,
-                        profile_revision,
-                        global,
-                    } => {
-                        let global = global || fallback_global;
-                        let config_path = agent_config_path(&current_dir, global)?;
-                        let effort = match thinking_effort {
-                            Some(s) => Some(sav::ReasoningEffort::parse_effort(&s).ok_or_else(|| {
-                                KvistError::AgentSetupFailed {
-                                    reason: format!("invalid reasoning effort `{s}`: expected none, minimal, low, medium, high, xhigh, or max"),
-                                }
-                            })?),
-                            None => None,
-                        };
-                        wizard::set_role_model_pinned(
-                            &config_path,
-                            &current_dir,
-                            !global,
-                            &role,
-                            &model,
-                            effort,
-                            inherit_effort,
-                            expected_revision.as_deref(),
-                            model_settings::ProfilePin {
-                                source: profile_source.as_deref(),
-                                revision: profile_revision.as_deref(),
-                            },
-                        )
-                        .map(CommandOutput::message)
-                    }
-                    AgentRoleCommand::Clear {
-                        role,
-                        all,
-                        global,
-                        expected_revision,
-                    } => {
-                        let global = global || fallback_global;
-                        let config_path = agent_config_path(&current_dir, global)?;
-                        wizard::clear_role_with_revision(
-                            &config_path,
-                            &current_dir,
-                            !global,
-                            role.as_deref(),
-                            all,
-                            expected_revision.as_deref(),
-                        )
-                        .map(CommandOutput::message)
-                    }
-                }
-            }
-            Command::Agent {
-                command: AgentCommand::Setup { force },
-            } => {
-                let (current_dir, _) = agent_scope()?;
-                let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(blad::presentation::StdoutText);
-                match wizard::run_wizard_with_force(&mut reader, &mut writer, &current_dir, force) {
-                    Ok(()) => Ok(CommandOutput::message(
-                        "agent setup wizard complete".to_owned(),
-                    )),
-                    Err(KvistError::AgentSetupCancelled) => {
-                        Ok(CommandOutput::message("agent setup cancelled".to_owned()))
-                    }
-                    Err(source) => Err(source),
-                }
-            }
-            Command::Agent {
-                command: AgentCommand::List,
-            } => {
-                let (current_dir, _) = agent_scope()?;
-                wizard::list_models(&current_dir).map(CommandOutput::message)
-            }
-            Command::Agent {
-                command:
-                    command @ (AgentCommand::Show { .. }
-                    | AgentCommand::Enable { .. }
-                    | AgentCommand::Disable { .. }),
-            } => execute_model_settings(&command, false),
-            Command::Agent {
-                command:
-                    AgentCommand::Remove {
-                        name,
-                        all,
-                        global,
-                        registry,
-                        expected_revision,
-                    },
-            } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                let global = global || fallback_global;
-                let config_path = agent_config_path(&current_dir, global)?;
-                if let Some(registry) = registry {
-                    let model_name = name.ok_or_else(|| {
-                        model_settings::failure("specify a model name for registry removal")
-                    })?;
-                    let revision = expected_revision.ok_or_else(|| {
-                        model_settings::failure(
-                            "registry removal requires --expected-revision from `agent show`",
-                        )
-                    })?;
-                    return registry_mutation_output(
-                        &current_dir,
-                        &registry,
-                        &model_name,
-                        &revision,
-                        model_settings::RegistryChange::Remove,
-                        false,
-                    );
-                }
-                remove_agent_models(
-                    &config_path,
-                    &current_dir,
-                    !global,
-                    name.as_deref(),
-                    all,
-                    expected_revision.as_deref(),
-                )
-                .map(CommandOutput::message)
-            }
-            Command::Agent {
-                command: AgentCommand::Check { global },
-            } => {
-                let (current_dir, fallback_global) = agent_scope()?;
-                let global = global || fallback_global;
-                let mut reader = crate::interruptible_stdin::interruptible_reader();
-                let mut writer = std::io::BufWriter::new(blad::presentation::StdoutText);
-                match wizard::check_agents(&mut reader, &mut writer, &current_dir, global) {
-                    Ok(()) => Ok(CommandOutput::message("agent check complete".to_owned())),
-                    Err(KvistError::AgentSetupCancelled) => {
-                        Ok(CommandOutput::message("agent check cancelled".to_owned()))
-                    }
-                    Err(source) => Err(source),
-                }
-            }
-            Command::Shell { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let directory = if path.is_some() {
-                    project.project_dir.clone()
-                } else {
-                    context::current_dir()?
-                };
-                crate::bark::run_shell_at(&project.project_dir, &directory)?;
-                Ok(CommandOutput::none())
-            }
-            Command::Init { path } => {
-                let dir = path.unwrap_or_else(|| PathBuf::from("."));
-                init::initialize(&dir).map(|outcome| CommandOutput::message(outcome.to_string()))
-            }
-            Command::Tree { path } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                tree::render_project(&project.project_dir).map(CommandOutput::message)
-            }
-            Command::Doctor { path, component } => {
-                let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
-                Ok(CommandOutput::message(if component.is_some() {
-                    status::render_component_markdown(&inspection, false, false, false)
-                } else {
-                    status::render_markdown(&inspection, false, false, false)
-                }))
-            }
-            Command::Validate { path, component } => {
-                validation_output(path.as_deref(), component.as_deref(), false)
-            }
-            Command::Verify {
-                path,
-                fix,
-                tests,
-                cross_component,
-            } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = task_commands::verify::run_with_options(
-                    &project,
-                    fix || cross_component,
-                    tests.into(),
-                    cross_component,
-                )?;
-                if report.green() {
-                    Ok(CommandOutput::message(report.to_markdown()))
-                } else {
-                    Err(KvistError::JsonCommandFailure {
-                        output: report.to_markdown(),
-                    })
-                }
-            }
-            Command::Repair {
-                path,
-                dry_run,
-                salvage,
-                reset,
-                clean_slate,
-                approve,
-                backup_dir,
-                component_root,
-                ai,
-                proposal,
-            } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                let report = repair::repair_with_options(
-                    &project.project_dir,
-                    &repair::RepairOptions {
-                        dry_run,
-                        salvage,
-                        reset,
-                        clean_slate,
-                        approve,
-                        backup_dir,
-                        component_root,
-                        ai,
-                        proposal,
-                    },
-                )?;
-                if report.complete() {
-                    Ok(CommandOutput::message(report.to_string()))
-                } else {
-                    Err(KvistError::JsonCommandFailure {
-                        output: crate::presentation::document(
-                            "Artifact Recovery",
-                            &crate::presentation::legacy_report(&report.to_string()),
-                        ),
-                    })
-                }
-            }
-            Command::Status {
-                path,
-                project,
-                details,
-                format,
-                only_documents,
-                only_impls,
-                unfinished,
-            } => {
-                if format == status::StatusFormat::Overview
-                    && !details
-                    && !only_documents
-                    && !only_impls
-                {
-                    return compact_status(path.as_deref(), project.as_deref(), unfinished)
-                        .map(CommandOutput::message);
-                }
-                let (inspection, component_selected) =
-                    inspect_status(path.as_deref(), project.as_deref())?;
-                Ok(CommandOutput::message(
-                    if format == status::StatusFormat::Overview {
-                        if component_selected {
-                            status::render_component_markdown(
-                                &inspection,
-                                only_documents,
-                                only_impls,
-                                unfinished,
-                            )
-                        } else {
-                            status::render_markdown(
-                                &inspection,
-                                only_documents,
-                                only_impls,
-                                unfinished,
-                            )
-                        }
-                    } else {
-                        status::render(&inspection, format, only_documents, only_impls, unfinished)
-                    },
-                ))
-            }
-            Command::Task {
-                command: TaskCommand::Next { component_dirs },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut messages = Vec::new();
-                for raw in component_dirs_first(&component_dirs) {
-                    // From the project root there is no containing
-                    // component; report every discovered component's
-                    // next task instead of failing. An explicit
-                    // component (or a cwd inside one) keeps the
-                    // single-component behavior.
-                    let components = match raw {
-                        Some(_) => vec![project.resolve_component(raw)?],
-                        None => match project.resolve_component(None) {
-                            Ok(component) => vec![component],
-                            Err(_) => {
-                                let inspection =
-                                    crate::project_state::inspect_artifacts(&project.project_dir)?;
-                                inspection
-                                    .components
-                                    .iter()
-                                    .map(|component| component.path.clone())
-                                    .collect()
-                            }
-                        },
-                    };
-                    for component in components {
-                        messages.push(task_commands::next(&project.project_dir, &component)?);
-                    }
-                }
-                Ok(CommandOutput::message(messages.join("\n")))
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Plan {
-                        component_dir,
-                        idea,
-                        import,
-                        review_exception,
-                    },
-            } => task_planning_output(
-                &component_dir,
-                |project, component| {
-                    task_commands::decisions::planning::stage(
-                        project,
-                        component,
-                        idea.as_deref(),
-                        import.as_deref(),
-                        review_exception.as_deref(),
-                    )
-                },
-                false,
-            ),
-            Command::Task {
-                command:
-                    TaskCommand::Apply {
-                        component_dir,
-                        plan_id,
-                        approve,
-                    },
-            } => task_planning_output(
-                &component_dir,
-                |project, component| {
-                    task_commands::decisions::planning::apply(
-                        project, component, &plan_id, &approve,
-                    )
-                },
-                false,
-            ),
-            Command::Task {
-                command:
-                    TaskCommand::Transition {
-                        component_dir,
-                        task_ids,
-                        status,
-                        reason,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                let mut messages = Vec::new();
-                for task_id in &task_ids {
-                    messages.push(task_commands::transition(
-                        &project.project_dir,
-                        &component,
-                        task_id,
-                        status.into(),
-                        reason.as_deref(),
-                    )?);
-                }
-                Ok(CommandOutput::message(messages.join("\n")))
-            }
-            Command::Task {
-                command: TaskCommand::Run(run),
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                if can_prompt_for_run_policy()
-                    && !confirm_run_policy_multi(
-                        &project,
-                        run.component_dirs_ref(),
-                        run.task_ids_ref(),
-                    )?
-                {
-                    return Err(KvistError::TaskRunApprovalDeclined);
-                }
-                task_commands::run_selection_multi(
-                    &project,
-                    run.component_dirs_ref(),
-                    run.task_ids_ref(),
-                    run.stream,
-                    run.allow_control,
-                    run.stop_after_one,
-                )
-                .map(|report| CommandOutput::message(report.markdown()))
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Log {
-                        component_dir,
-                        task_id,
-                        phase,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::task_log(
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let mut responses = Vec::new();
+            for raw in component_dirs_first(&component_dirs) {
+                let component = project.resolve_component(raw)?;
+                responses.push(task_commands::accept(
                     &project.project_dir,
                     &component,
-                    &task_id,
-                    phase.as_deref(),
-                )
-                .map(CommandOutput::message)
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Replay {
-                        session_file,
-                        max_turns,
-                    },
-            } => task_commands::replay_task_session(&session_file, max_turns)
-                .map(CommandOutput::message),
-            Command::Task {
-                command: TaskCommand::ApprovePolicy { path },
-            } => {
-                let project = context::ProjectContext::resolve(path.as_deref())?;
-                task_commands::approve_policy(&project.project_dir).map(CommandOutput::message)
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Unlock {
-                        component_dir,
-                        force,
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::unlock(&project.project_dir, &component, force)
-                    .map(CommandOutput::message)
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Recover {
-                        component_dir,
-                        task_id,
-                        attempt_id,
-                        disposition,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::recover(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    &attempt_id,
-                    disposition,
-                )
-                .map(CommandOutput::message)
-            }
-            Command::Task {
-                command:
-                    TaskCommand::Finalize {
-                        component_dir,
-                        task_id,
-                        attempt_id,
-                        disposition,
-                        commit,
-                        reason,
-                        ..
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let component = project.resolve_component(component_dir.as_deref())?;
-                task_commands::finalize(
-                    &project.project_dir,
-                    &component,
-                    &task_id,
-                    &attempt_id,
-                    disposition,
                     commit,
-                    reason.as_deref(),
-                    false,
-                )
-                .map(CommandOutput::message)
+                    message.as_deref(),
+                    review_ack.as_deref(),
+                    review_exception.as_deref(),
+                    true,
+                )?);
             }
-            Command::Component {
-                command: ComponentCommand::New { component_dir },
-            } => component_documents::create(&component_dir).map(|generated| {
-                CommandOutput::message(format!(
-                    "created component documents at {}",
-                    generated
-                        .paths
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-            }),
-            Command::Component {
-                command: ComponentCommand::Validate { component_dirs },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut messages = Vec::new();
-                let mut first_failure: Option<KvistError> = None;
-                for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    let component_path = project.component_path(&component)?;
-                    let validations = validate_component_documents(&component_path)?;
-                    if validations
-                        .iter()
-                        .all(|(_, validation)| validation.is_valid())
-                    {
-                        messages.push(format!(
-                            "valid component documents: {}{}",
-                            component.display(),
-                            if validations.iter().any(|(_, validation)| {
-                                !validation.recovery_blockers.is_empty()
-                            }) {
-                                " (blocked: resolve kvist-recovery-blocker placeholders before acceptance or execution)"
-                            } else {
-                                ""
-                            }
-                        ));
-                    } else if first_failure.is_none() {
-                        let diagnostics = validations
-                            .iter()
-                            .filter(|(_, validation)| !validation.is_valid())
-                            .map(|(path, validation)| {
-                                format!(
-                                    "{}:\n{}",
-                                    path.display(),
-                                    component_documents::format_diagnostics(
-                                        &validation.diagnostics
-                                    )
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        first_failure = Some(KvistError::ComponentDocumentValidationFailed {
-                            path: component.clone(),
-                            diagnostics,
-                        });
-                        messages.push(format!(
-                            "invalid component documents: {}",
-                            component.display()
-                        ));
-                    }
-                }
-                match first_failure {
-                    Some(error) => Err(error),
-                    None => Ok(CommandOutput::message(messages.join("\n"))),
-                }
-            }
-            Command::Component {
-                command:
-                    ComponentCommand::Accept {
-                        component_dirs,
-                        commit,
-                        message,
-                        review_ack,
-                        review_exception,
-                    },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                let mut messages = Vec::new();
-                for raw in component_dirs_first(&component_dirs) {
-                    let component = project.resolve_component(raw)?;
-                    messages.push(task_commands::accept(
-                        &project.project_dir,
-                        &component,
-                        commit,
-                        message.as_deref(),
-                        review_ack.as_deref(),
-                        review_exception.as_deref(),
-                        false,
-                    )?);
-                }
-                Ok(CommandOutput::message(messages.join("\n")))
-            }
-            Command::Component {
-                command: ComponentCommand::Commit { acceptance_id },
-            } => {
-                let project = context::ProjectContext::resolve(None)?;
-                task_commands::commit_accepted(&project.project_dir, &acceptance_id, false)
-                    .map(CommandOutput::message)
-            }
-            Command::Component {
-                command: ComponentCommand::Review { component_dir },
-            } => component_review_output(component_dir.as_deref(), false),
-            Command::Proposal { command } => execute_proposal(command, false),
-            Command::Completions { shell } => {
-                use clap::CommandFactory;
-                let mut cmd = Cli::command();
-                let mut buffer = Vec::new();
-                let generator: clap_complete::Shell = shell.into();
-                clap_complete::generate(generator, &mut cmd, "kvist", &mut buffer);
-                let script = String::from_utf8_lossy(&buffer).into_owned();
-                Ok(CommandOutput::message(script))
-            }
-            Command::Help { topic } => Ok(CommandOutput::message(crate::help::render(topic))),
-            Command::Utility(command) => crate::bark::commands::execute(command, false),
-            // As in the JSON branch: an unnormalized `run` alias is a
-            // normalization bug, surfaced as an error, not a panic.
-            Command::Run(_) => Err(usage_error(
-                "the `run` alias reached dispatch unnormalized".to_owned(),
-            )),
-            // Dispatched above before presentation handling; retained so the
-            // match stays total and the plain branch never sees it.
-            Command::AuthoringApply {
-                component,
-                intent_file,
-                flat_suite,
-            } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
-                .map(CommandOutput::message),
+            Ok(CommandOutput::message(responses.join("\n")))
         }
+        Command::Component {
+            command: ComponentCommand::Commit { acceptance_id },
+        } => {
+            let project = context::ProjectContext::resolve(None)?;
+            let response =
+                task_commands::commit_accepted(&project.project_dir, &acceptance_id, true)?;
+            Ok(CommandOutput::message(response))
+        }
+        Command::Component {
+            command: ComponentCommand::Review { component_dir },
+        } => component_review_output(component_dir.as_deref()),
+        Command::Proposal { command } => execute_proposal(command),
+        Command::Completions { shell } => {
+            use clap::CommandFactory;
+            let mut cmd = Cli::command();
+            let mut buffer = Vec::new();
+            let generator: clap_complete::Shell = shell.into();
+            clap_complete::generate(generator, &mut cmd, "kvist", &mut buffer);
+            // Generated scripts are ASCII; a lossy conversion can only
+            // ever replace bytes that would not round-trip, and it never
+            // panics on a truncated or otherwise malformed buffer.
+            let script = String::from_utf8_lossy(&buffer);
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "completions", "shell": format!("{shell:?}"),
+                "script": script,
+            })))
+        }
+        Command::Help { topic } => {
+            let text = crate::help::render(topic);
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "help", "topic": topic.map(|topic| topic.name()),
+                "text": text,
+            })))
+        }
+        Command::Utility(command) => crate::bark::commands::execute(command, true),
+        // `Run` is normalized to `Task` by `normalize_run_alias` in
+        // `execute`; an unnormalized alias reaching here is a bug in
+        // that normalization, reported as an error rather than a panic.
+        Command::Run(_) => Err(usage_error(
+            "the `run` alias reached dispatch unnormalized".to_owned(),
+        )),
+        // Dispatched above before presentation handling; retained so the
+        // match stays total and the JSON branch never sees it.
+        Command::AuthoringApply {
+            component,
+            intent_file,
+            flat_suite,
+        } => crate::authoring::apply::apply_scoped_intent(&component, &intent_file, flat_suite)
+            .map(CommandOutput::message),
     }
 }
-
 /// Options shared by `run` and `task run`.
 #[derive(Debug, clap::Args)]
 pub struct RunArguments {
@@ -3217,22 +2722,47 @@ fn component_dirs_first(component_dirs: &[PathBuf]) -> Vec<Option<&Path>> {
 /// the `task run` component/task disambiguation fallback. Outside a
 /// project or when discovery fails, this is false.
 #[allow(dead_code)]
-fn first_positional_is_component(args: &[String]) -> bool {
+/// Pure `task log` positional split given an explicit known-component
+/// set. `known == None` means discovery was unavailable (outside a
+/// project or a failed inspection), so the historical fallback
+/// applies: the first positional is the component whenever there are
+/// two or three positionals. With a known set, the first positional
+/// is the component only when it names a discovered component, so
+/// `task log TASK PHASE` and `task log maerg TASK PHASE` both
+/// resolve. Keeping this separate from live discovery makes the
+/// split testable without depending on the invoker's working
+/// directory or on the host's project state; the previous live
+/// discovery in the parse path raced with other tests that move the
+/// process cwd, making these unit tests flaky under `--workspace`.
+fn split_log_positionals_with_known(
+    args: Vec<String>,
+    known: Option<&std::collections::BTreeSet<PathBuf>>,
+) -> Result<(Option<PathBuf>, Vec<String>)> {
     let Some(first) = args.first() else {
-        return false;
+        return Err(usage_error(
+            "expected TASK_ID [PHASE] after an optional COMPONENT_DIR, got 0 positional argument(s)"
+                .to_owned(),
+        ));
     };
-    let Ok(project) = context::ProjectContext::resolve(None) else {
-        return false;
+    let is_component = match known {
+        Some(known) => known.contains(
+            &context::normalize_component_path(Path::new(first))
+                .unwrap_or_else(|_| PathBuf::from(first)),
+        ),
+        None => args.len() >= 2,
     };
-    let Ok(inspection) = crate::project_state::inspect_artifacts(&project.project_dir) else {
-        return false;
+    let (component_dir, tail) = if is_component && args.len() >= 2 {
+        (Some(PathBuf::from(first)), args[1..].to_vec())
+    } else {
+        (None, args)
     };
-    let normalized = context::normalize_component_path(Path::new(first))
-        .unwrap_or_else(|_| PathBuf::from(first));
-    inspection
-        .components
-        .iter()
-        .any(|component| component.path == normalized)
+    if !(1..=2).contains(&tail.len()) {
+        return Err(usage_error(format!(
+            "expected TASK_ID [PHASE] after an optional COMPONENT_DIR, got {} positional argument(s)",
+            tail.len()
+        )));
+    }
+    Ok((component_dir, tail))
 }
 
 /// Builds a parser-level usage error (exit status 2) from a message.
@@ -3401,23 +2931,19 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
             // project discovery is unavailable, so fall back to the
             // positional rule (first is the component when there
             // are two or three positionals).
-            let discoverable = context::ProjectContext::resolve(None)
-                .and_then(|project| {
-                    crate::project_state::inspect_artifacts(&project.project_dir).map(|_| ())
-                })
-                .is_ok();
-            let (component_dir, tail) =
-                if args.len() >= 2 && (first_positional_is_component(&args) || !discoverable) {
-                    (Some(PathBuf::from(&args[0])), args[1..].to_vec())
-                } else {
-                    (None, args)
-                };
-            if !(1..=2).contains(&tail.len()) {
-                return Err(usage_error(format!(
-                    "expected TASK_ID [PHASE] after an optional COMPONENT_DIR, got {} positional argument(s)",
-                    tail.len()
-                )));
-            }
+            let known: Option<std::collections::BTreeSet<PathBuf>> = (|| {
+                let project = context::ProjectContext::resolve(None).ok()?;
+                let inspection =
+                    crate::project_state::inspect_artifacts(&project.project_dir).ok()?;
+                Some(
+                    inspection
+                        .components
+                        .into_iter()
+                        .map(|component| component.path)
+                        .collect(),
+                )
+            })();
+            let (component_dir, tail) = split_log_positionals_with_known(args, known.as_ref())?;
             TaskCommand::Log {
                 args: Vec::new(),
                 component_dir,
@@ -3466,10 +2992,10 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
 /// Handles `kvist` with no command: inside a project it answers "where do I
 /// stand and what is next?" with the same overview as `kvist status` plus a
 /// help pointer; outside a project it prints the guided help.
-fn bare_invocation(json: bool) -> Result<CommandOutput> {
+fn bare_invocation(_json: bool) -> Result<CommandOutput> {
     use clap::CommandFactory;
 
-    if !json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         let directory = context::ProjectContext::resolve(None)
             .map(|project| project.project_dir)
             .or_else(|error| {
@@ -3489,35 +3015,17 @@ fn bare_invocation(json: bool) -> Result<CommandOutput> {
     match context::ProjectContext::resolve(None) {
         Ok(project) => {
             let inspection = project_state::inspect(&project.project_dir)?;
-            if json {
-                let report =
-                    status::render(&inspection, status::StatusFormat::Json, false, false, false);
-                Ok(CommandOutput::message(format!(
-                    r#"{{"status":"success","command":"status","report":{report}}}"#,
-                )))
-            } else {
-                let mut text = status::render_summary_markdown(&inspection, false);
-                text.push_str("\n\ntip: run `kvist help` for all commands");
-                Ok(CommandOutput::message(text))
-            }
+            Ok(CommandOutput::json(json!({
+                "status": "success",
+                "command": "status",
+                "report": status::render_json_value(&inspection, false, false, false, false),
+            })))
         }
-        Err(KvistError::NotInProject { .. }) => {
-            if json {
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "help",
-                    "usage": Cli::command().render_long_help().to_string(),
-                    "hint": "Run `kvist init <DIR>` to create a project."
-                })))
-            } else {
-                Ok(CommandOutput::message(crate::presentation::document(
-                    "Kvist",
-                    &crate::presentation::fence(
-                        &Cli::command().render_long_help().to_string(),
-                        "text",
-                    ),
-                )))
-            }
-        }
+        Err(KvistError::NotInProject { .. }) => Ok(CommandOutput::json(json!({
+            "status": "success", "command": "help",
+            "usage": Cli::command().render_long_help().to_string(),
+            "hint": "Run `kvist init <DIR>` to create a project."
+        }))),
         Err(error) => Err(error),
     }
 }
@@ -3532,20 +3040,16 @@ fn task_status_name(status: crate::task_queue::TaskStatus) -> &'static str {
     }
 }
 
-fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutput> {
+fn execute_proposal(command: ProposalCommand) -> Result<CommandOutput> {
     let resolve_root = |explicit: Option<&Path>| -> Result<PathBuf> {
         Ok(context::ProjectContext::resolve(explicit)?.project_dir)
     };
     let render_record = |action: &str, record: &crate::forma::ProposalRecord| -> CommandOutput {
-        if json {
-            CommandOutput::json(serde_json::json!({
-                "status": "success",
-                "command": format!("proposal-{action}"),
-                "proposal": record,
-            }))
-        } else {
-            CommandOutput::message(crate::forma::render_record_markdown(record))
-        }
+        CommandOutput::json(serde_json::json!({
+            "status": "success",
+            "command": format!("proposal-{action}"),
+            "proposal": record,
+        }))
     };
 
     match command {
@@ -3583,19 +3087,13 @@ fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutpu
                     include_closed: all,
                 },
             )?;
-            if json {
-                Ok(CommandOutput::json(serde_json::json!({
-                    "status": "success",
-                    "command": "proposal-list",
-                    "schema_version": crate::forma::PROPOSAL_SCHEMA_VERSION,
-                    "total_count": items.len(),
-                    "items": items,
-                })))
-            } else {
-                Ok(CommandOutput::message(crate::forma::render_list_markdown(
-                    &items,
-                )))
-            }
+            Ok(CommandOutput::json(serde_json::json!({
+                "status": "success",
+                "command": "proposal-list",
+                "schema_version": crate::forma::PROPOSAL_SCHEMA_VERSION,
+                "total_count": items.len(),
+                "items": items,
+            })))
         }
         ProposalCommand::Show { id, project } => {
             let root = resolve_root(project.as_deref())?;
@@ -3719,7 +3217,7 @@ fn execute_proposal(command: ProposalCommand, json: bool) -> Result<CommandOutpu
     }
 }
 
-fn component_review_output(component: Option<&Path>, json: bool) -> Result<CommandOutput> {
+fn component_review_output(component: Option<&Path>) -> Result<CommandOutput> {
     let project = context::ProjectContext::resolve(None)?;
     let component = project.resolve_component(component)?;
     let config = config::load(&project.project_dir)?;
@@ -3736,33 +3234,23 @@ fn component_review_output(component: Option<&Path>, json: bool) -> Result<Comma
         "kvist component accept {} --review-ack {id}",
         task_commands::decisions::shell_token(&component.to_string_lossy())
     );
-    Ok(CommandOutput::message(if json {
-        serde_json::json!({
-            "status":"success","command":"component-review","component_dir":context.component_dir,
-            "receipt_id":id,"receipt_path":path,"report":report,"next_command":next
-        })
-        .to_string()
-    } else {
-        format!(
-            "## Advisory component intent review\n\n{report}\n\nReceipt: `{}`\n\nTo acknowledge this receipt and accept this intent, run `{next}`. This does not certify implementation.",
-            path.display()
-        )
-    }))
+    Ok(CommandOutput::json(serde_json::json!({
+        "status":"success","command":"component-review","component_dir":context.component_dir,
+        "receipt_id":id,"receipt_path":path,"report":report,"next_command":next,
+        "rationale":"Advisory component intent review. Acknowledge this receipt and accept this intent with the next command; this does not certify implementation.",
+    })))
 }
 
 fn task_planning_output(
     component: &Path,
     operation: impl FnOnce(&Path, &Path) -> Result<task_commands::decisions::Output>,
-    json: bool,
 ) -> Result<CommandOutput> {
     let project = context::ProjectContext::resolve(None)?;
     let component = project.resolve_component(Some(component))?;
     let output = operation(&project.project_dir, &component)?;
-    Ok(CommandOutput::message(if json {
-        serde_json::json!({"status":"success","component_dir":component.to_string_lossy(),"plan":output.response()}).to_string()
-    } else {
-        output.markdown(&component)
-    }))
+    Ok(CommandOutput::json(serde_json::json!({
+        "status":"success","component_dir":component.to_string_lossy(),"plan":output.response()
+    })))
 }
 
 /// Resolve the standalone `skott` executable: an explicit path via the
@@ -3970,7 +3458,7 @@ fn run_headless_prompt(
 /// Returns `(directory, effective_global)`: the directory whose `kvist.toml`
 /// holds the project configuration when not global, and a usable base
 /// directory otherwise.
-fn execute_model_settings(command: &AgentCommand, json: bool) -> Result<CommandOutput> {
+fn execute_model_settings(command: &AgentCommand) -> Result<CommandOutput> {
     let (project, _) = agent_scope()?;
     match command {
         AgentCommand::Show { name, registry } => {
@@ -3985,13 +3473,9 @@ fn execute_model_settings(command: &AgentCommand, json: bool) -> Result<CommandO
                         "model profile `{name}` is not configured; run `kvist agent setup`"
                     ))
                 })?;
-            if json {
-                Ok(CommandOutput::json(json!({
-                    "status": "success", "command": "agent-show", "profile": profile,
-                })))
-            } else {
-                Ok(CommandOutput::message(profile.details_markdown()))
-            }
+            Ok(CommandOutput::json(json!({
+                "status": "success", "command": "agent-show", "profile": profile,
+            })))
         }
         AgentCommand::Enable {
             name,
@@ -4010,7 +3494,7 @@ fn execute_model_settings(command: &AgentCommand, json: bool) -> Result<CommandO
             } else {
                 model_settings::RegistryChange::Disable
             };
-            registry_mutation_output(&project, registry, name, expected_revision, change, json)
+            registry_mutation_output(&project, registry, name, expected_revision, change)
         }
         _ => Err(model_settings::failure(
             "unsupported model settings operation",
@@ -4024,7 +3508,6 @@ fn registry_mutation_output(
     name: &str,
     expected_revision: &str,
     change: model_settings::RegistryChange,
-    json: bool,
 ) -> Result<CommandOutput> {
     let report =
         model_settings::mutate_registry(project, registry, name, expected_revision, change)?;
@@ -4033,26 +3516,13 @@ fn registry_mutation_output(
         model_settings::RegistryChange::Disable => "agent-disable",
         model_settings::RegistryChange::Remove => "agent-remove",
     };
-    if json {
-        Ok(CommandOutput::json(json!({
-            "status": "success", "command": command, "message": report.message,
-            "warnings": report.warnings, "mutation": {
-                "fallback": report.fallback, "source": report.source.to_string_lossy(),
-                "previous_revision": report.previous_revision, "revision": report.revision,
-            },
-        })))
-    } else {
-        let warnings = report
-            .warnings
-            .iter()
-            .map(|warning| format!("- {warning}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(CommandOutput::message(format!(
-            "{}\n\nWarnings:\n{warnings}",
-            report.message
-        )))
-    }
+    Ok(CommandOutput::json(json!({
+        "status": "success", "command": command, "message": report.message,
+        "warnings": report.warnings, "mutation": {
+            "fallback": report.fallback, "source": report.source.to_string_lossy(),
+            "previous_revision": report.previous_revision, "revision": report.revision,
+        },
+    })))
 }
 
 fn remove_agent_models(
@@ -4789,75 +4259,72 @@ mod tests {
 
     #[test]
     fn parses_task_log_command() {
-        // Two positionals: the first is COMPONENT_DIR when it names
-        // a discovered component, otherwise TASK_ID with the second
-        // as PHASE. Outside a project the positional fallback
-        // treats the first as the component.
-        let cli = Cli::try_parse_from(["kvist", "task", "log", "maerg", "task-1"])
-            .expect("valid task log command");
-
-        let Command::Task {
-            command:
-                TaskCommand::Log {
-                    component_dir,
-                    task_id,
-                    phase,
-                    ..
-                },
-        } = normalized(cli)
-        else {
-            panic!("expected task log command");
-        };
-
-        // The invariant that must hold in every environment:
-        // `task-1` is the task and no phase is selected. Whether
-        // `maerg` resolves as the component depends on live
-        // discovery from the test process's cwd, which other
-        // tests may perturb; accept either resolution.
-        assert_eq!(task_id, "task-1".to_string());
-        assert_eq!(phase, None);
-        assert!(
-            component_dir.is_none() || component_dir.as_deref() == Some(Path::new("maerg")),
-            "unexpected component_dir: {component_dir:?}"
+        // Two positionals: the first is COMPONENT_DIR only when it
+        // names a discovered component; otherwise it is TASK_ID with
+        // the second as PHASE. Outside a project the positional
+        // fallback treats the first as the component. The split is
+        // tested against explicit known-component sets, so it does
+        // not depend on live discovery or the process cwd.
+        let known: std::collections::BTreeSet<PathBuf> =
+            [PathBuf::from("maerg")].into_iter().collect();
+        assert_eq!(
+            split_log_positionals_with_known(
+                vec!["maerg".to_owned(), "task-1".to_owned()],
+                Some(&known),
+            )
+            .unwrap(),
+            (Some(PathBuf::from("maerg")), vec!["task-1".to_owned()])
+        );
+        assert_eq!(
+            split_log_positionals_with_known(
+                vec!["task-1".to_owned(), "task-1-write-tests".to_owned()],
+                Some(&known),
+            )
+            .unwrap(),
+            (
+                None,
+                vec!["task-1".to_owned(), "task-1-write-tests".to_owned()]
+            )
+        );
+        // Discovery unavailable: the first positional is the
+        // component when there are two positionals.
+        assert_eq!(
+            split_log_positionals_with_known(vec!["maerg".to_owned(), "task-1".to_owned()], None,)
+                .unwrap(),
+            (Some(PathBuf::from("maerg")), vec!["task-1".to_owned()])
+        );
+        // A lone positional is always the task.
+        assert_eq!(
+            split_log_positionals_with_known(vec!["task-1".to_owned()], Some(&known)).unwrap(),
+            (None, vec!["task-1".to_owned()])
         );
     }
 
     #[test]
     fn parses_task_log_phase_selector() {
         // `task log TASK PHASE` (no component) and
-        // `task log COMPONENT TASK PHASE` both select the phase.
+        // `task log COMPONENT TASK PHASE` both select the phase,
+        // for an explicit known-component set.
+        let known: std::collections::BTreeSet<PathBuf> =
+            [PathBuf::from("maerg")].into_iter().collect();
         for (argv, with_component) in [
             (
-                vec!["kvist", "task", "log", "task-1", "task-1-write-tests"],
+                vec!["task-1".to_owned(), "task-1-write-tests".to_owned()],
                 false,
             ),
             (
                 vec![
-                    "kvist",
-                    "task",
-                    "log",
-                    "maerg",
-                    "task-1",
-                    "task-1-write-tests",
+                    "maerg".to_owned(),
+                    "task-1".to_owned(),
+                    "task-1-write-tests".to_owned(),
                 ],
                 true,
             ),
         ] {
-            let cli = Cli::try_parse_from(argv).expect("valid task log command");
-            let Command::Task {
-                command:
-                    TaskCommand::Log {
-                        component_dir,
-                        task_id,
-                        phase,
-                        ..
-                    },
-            } = normalized(cli)
-            else {
-                panic!("expected task log command");
-            };
-            assert_eq!(task_id, "task-1");
-            assert_eq!(phase.as_deref(), Some("task-1-write-tests"));
+            let (component_dir, tail) =
+                split_log_positionals_with_known(argv, Some(&known)).unwrap();
+            assert_eq!(tail[0], "task-1");
+            assert_eq!(tail.get(1).map(String::as_str), Some("task-1-write-tests"));
             if with_component {
                 assert_eq!(component_dir, Some(PathBuf::from("maerg")));
             } else {

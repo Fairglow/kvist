@@ -1091,6 +1091,67 @@ fn is_integration_only_test<'a>(args: impl Iterator<Item = &'a str>) -> bool {
 /// Exactly one package is required: zero would fix the workspace
 /// default member (the wrong component), and more than one would
 /// reintroduce sibling-suite target resolution failures.
+/// `test --offline --locked --lib --bins --package <name>` and
+/// nothing else: the package-scoped unit-test lane for one owning
+/// package. Naming exactly one package is what makes the run
+/// component-local; a bare `--workspace` spelling (or a second
+/// `--package`) would re-admit sibling members' unit tests.
+fn is_package_scoped_unit_test<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    let mut args = args.peekable();
+    if !args
+        .by_ref()
+        .take(crate::protocol::CARGO_UNIT_TEST_PACKAGE_PREFIX.len())
+        .eq(crate::protocol::CARGO_UNIT_TEST_PACKAGE_PREFIX)
+    {
+        return false;
+    }
+    if args.next() != Some("--package") {
+        return false;
+    }
+    let Some(name) = args.next() else {
+        return false;
+    };
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains(['/', '\\', '\0'])
+        || matches!(name, "." | "..")
+    {
+        return false;
+    }
+    args.next().is_none()
+}
+
+/// `clippy --offline --locked --lib --bins --package <name> -- -D
+/// warnings` and nothing else: the package-scoped unit-only clippy
+/// lane for one owning package, mirroring the unit-test lane.
+fn is_package_scoped_unit_clippy<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    let mut args = args.peekable();
+    if !args
+        .by_ref()
+        .take(crate::protocol::CARGO_CLIPPY_UNIT_PACKAGE_PREFIX.len())
+        .eq(crate::protocol::CARGO_CLIPPY_UNIT_PACKAGE_PREFIX)
+    {
+        return false;
+    }
+    if args.next() != Some("--package") {
+        return false;
+    }
+    let Some(name) = args.next() else {
+        return false;
+    };
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains(['/', '\\', '\0'])
+        || matches!(name, "." | "..")
+    {
+        return false;
+    }
+    args.next() == Some("--")
+        && args.next() == Some("-D")
+        && args.next() == Some("warnings")
+        && args.next().is_none()
+}
+
 fn is_package_scoped_clippy_fix<'a>(args: impl Iterator<Item = &'a str>) -> bool {
     let mut args = args.peekable();
     if !args
@@ -1136,6 +1197,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
             && (args.clone().eq(crate::protocol::CARGO_CONTRACT_TEST_ARGS)
                 || args.clone().eq(crate::protocol::CARGO_UNIT_TEST_ARGS)
                 || args.clone().eq(crate::protocol::CARGO_ALL_TEST_ARGS)
+                || is_package_scoped_unit_test(args.clone())
                 || is_integration_only_test(args.clone())));
     let fix = native
         && (args.clone().eq(crate::protocol::CARGO_FMT_FIX_ARGS)
@@ -1152,6 +1214,7 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
                 "warnings",
             ])
             || args.clone().eq(crate::protocol::CARGO_CLIPPY_UNIT_ARGS)
+            || is_package_scoped_unit_clippy(args.clone())
             || args
                 .clone()
                 .eq(crate::protocol::CARGO_CHECK_ALL_TARGETS_ARGS)

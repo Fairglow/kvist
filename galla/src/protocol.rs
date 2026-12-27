@@ -54,7 +54,10 @@ pub const CARGO_CONTRACT_TEST_ARGS: [&str; 5] =
 /// `src/` of every member, in library and binary targets. `--lib` and
 /// `--bins` together (rather than `--lib` alone) keep bin-only
 /// packages in the set, and `--workspace` selects every member rather
-/// than only the workspace's `default-members`.
+/// than only the workspace's `default-members`. This is the
+/// whole-workspace lane (`kvist verify`); a component task gate uses
+/// the package-scoped prefix below instead, so one member's unit
+/// tests cannot block unrelated tasks in another member.
 pub const CARGO_UNIT_TEST_ARGS: [&str; 6] = [
     "test",
     "--offline",
@@ -63,6 +66,16 @@ pub const CARGO_UNIT_TEST_ARGS: [&str; 6] = [
     "--bins",
     "--workspace",
 ];
+/// Package-scoped prefix of the unit-test lane for one owning
+/// package: `test --offline --locked --lib --bins --package <name>`.
+/// The caller appends exactly one `--package <name>` pair naming the
+/// owning component's package; naming the package is what restricts
+/// the run to that component's own `#[cfg(test)]` modules, so a red
+/// test in a sibling member defers that member's tasks instead of
+/// blocking this component's. `--lib --bins` keeps bin-only
+/// packages in the set.
+pub const CARGO_UNIT_TEST_PACKAGE_PREFIX: [&str; 5] =
+    ["test", "--offline", "--locked", "--lib", "--bins"];
 /// The fixed prefix of an integration-only invocation. The caller
 /// appends one `--test NAME` pair per integration target it wants
 /// to run: a bare `--tests` is a kind filter, not a restriction,
@@ -103,7 +116,9 @@ pub const CARGO_PUBLIC_DOC_ARGS: [&str; 6] = [
 /// integration pass), so a `tests/` compile error cannot gate a
 /// component task that cannot influence it. `--lib` and `--bins`
 /// together keep bin-only packages in the set, and `--workspace`
-/// selects every member rather than only `default-members`.
+/// selects every member rather than only `default-members`. This is
+/// the whole-workspace lane; a component task gate uses the
+/// package-scoped prefix below.
 pub const CARGO_CLIPPY_UNIT_ARGS: [&str; 9] = [
     "clippy",
     "--offline",
@@ -115,6 +130,16 @@ pub const CARGO_CLIPPY_UNIT_ARGS: [&str; 9] = [
     "-D",
     "warnings",
 ];
+/// Package-scoped prefix of the unit-only clippy lane for one owning
+/// package: `clippy --offline --locked --lib --bins --package
+/// <name> -- -D warnings`. The caller appends exactly one
+/// `--package <name>` pair followed by the `-- -D warnings` lint
+/// arguments, naming the owning component's package; naming the
+/// package is what restricts the lint to that component's own unit
+/// targets, so a lint failure in a sibling member cannot gate this
+/// component's tasks.
+pub const CARGO_CLIPPY_UNIT_PACKAGE_PREFIX: [&str; 5] =
+    ["clippy", "--offline", "--locked", "--lib", "--bins"];
 /// Compile-only check over every target, run before clippy in the
 /// contract-task gate so a suite compile error is reported (and
 /// repaired) as a compile error, not as a lint failure.

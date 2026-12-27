@@ -3057,6 +3057,20 @@ impl BaselineInputs {
     }
 }
 
+/// The exact unit-test command a component baseline runs for
+/// `component_dir`: package-scoped when the component declares a
+/// package, workspace-wide otherwise. Callers use this for retained
+/// diagnostics and recorded evidence so the label matches the
+/// command that actually ran.
+pub(crate) fn unit_test_command_label(config: &SandboxConfig, component_dir: &Path) -> String {
+    match cargo_context::package_name(config, component_dir) {
+        Ok(Some(package)) => {
+            format!("cargo test --offline --locked --lib --bins --package {package}")
+        }
+        _ => "cargo test --offline --locked --lib --bins --workspace".to_owned(),
+    }
+}
+
 pub(crate) fn check_rust_test_baseline(
     config: &SandboxConfig,
     project_root: &Path,
@@ -3096,6 +3110,16 @@ fn check_rust_test_baseline_inner(
     workspace: bool,
 ) -> Result<()> {
     let cancellation = sav::CancellationToken::new();
+    // A component baseline is that component's own unit gate, so it
+    // pins the test stage to the owning package whenever the
+    // component declares one; only a whole-workspace baseline (or a
+    // component without a package manifest) runs the workspace-wide
+    // unit stage. A sibling member's red unit test must defer that
+    // member's tasks, never this component's.
+    let component_package = (!workspace)
+        .then(|| cargo_context::package_name(config, source.component_dir))
+        .transpose()?
+        .flatten();
     with_offline_cargo_workspace(
         config,
         project_root,
@@ -3104,6 +3128,13 @@ fn check_rust_test_baseline_inner(
         Some(&cancellation),
         workspace,
         |request, projection| {
+            let unit_stage = component_package.as_ref().map_or(
+                native_cargo::OfflineCommand::TestUnit,
+                |package| native_cargo::OfflineCommand::TestUnitPackage {
+                    package: package.clone(),
+                },
+            );
+            let unit_command = format!("cargo {}", unit_stage.clone().arguments().join(" "));
             let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
             let unavailable = |cause: &str| KvistError::SandboxUnavailable {
                 runner: config.runner.clone(),
@@ -3125,12 +3156,7 @@ fn check_rust_test_baseline_inner(
             if let Some(inputs) = &inputs
                 && cache
                     .durable
-                    .lookup(
-                        project_root,
-                        source.component_dir,
-                        inputs,
-                        "cargo test --offline --locked --lib --bins --workspace",
-                    )
+                    .lookup(project_root, source.component_dir, inputs, &unit_command)
                     .is_some()
             {
                 tracing::debug!(
@@ -3153,7 +3179,7 @@ fn check_rust_test_baseline_inner(
                         output_limit: Some(output_limit),
                         live_stdout: None,
                     },
-                    native_cargo::OfflineCommand::TestUnit,
+                    unit_stage.clone(),
                     projection,
                     parallelism,
                     Some(&cancellation),
@@ -3225,12 +3251,9 @@ fn check_rust_test_baseline_inner(
                 // `None` for ordinary test failures (exit 101), which must
                 // never be remembered as a success.
                 if result.output.status.success() {
-                    cache.durable.store(
-                        project_root,
-                        source.component_dir,
-                        &inputs,
-                        "cargo test --offline --locked --lib --bins --workspace",
-                    );
+                    cache
+                        .durable
+                        .store(project_root, source.component_dir, &inputs, &unit_command);
                 }
                 cache.test = Some((inputs, failure.clone()));
             }
@@ -3788,6 +3811,14 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
     mut record: impl FnMut(&str, &ExecutionResult, bool, &[String]) -> Result<(T, bool, Vec<String>)>,
 ) -> Result<T> {
     let fallback = sav::CancellationToken::new();
+    // A non-contract task's unit gate is its own component's gate, so
+    // it pins the lint and test stages to the owning package whenever
+    // the component declares one. Contract tasks keep the
+    // workspace-wide stages (their suite is an integration target).
+    let component_package = (!contract_tests)
+        .then(|| cargo_context::package_name(config, source.component_dir))
+        .transpose()?
+        .flatten();
     with_offline_cargo_workspace(
         config,
         project_root,
@@ -3863,7 +3894,8 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     let check_named_cases = match &stage {
                         native_cargo::OfflineCommand::ContractTest => contract_tests,
                         native_cargo::OfflineCommand::TestIntegration { .. } => !contract_tests,
-                        native_cargo::OfflineCommand::TestUnit => projection
+                        native_cargo::OfflineCommand::TestUnit
+                        | native_cargo::OfflineCommand::TestUnitPackage { .. } => projection
                             .is_none_or(|projection| projection.integration_targets.is_empty()),
                         _ => false,
                     };
@@ -3879,6 +3911,7 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     // cases the unit stage does not run.
                     let expected: &[String] = match &stage {
                         native_cargo::OfflineCommand::TestUnit
+                        | native_cargo::OfflineCommand::TestUnitPackage { .. }
                         | native_cargo::OfflineCommand::TestIntegration { .. }
                         | native_cargo::OfflineCommand::ContractTest => named_cases,
                         _ => &[],
@@ -3912,7 +3945,11 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                     return Ok((evidence, passed, unobserved));
                 }
             };
-            for stage in native_cargo::OfflineCommand::pre_test_checks(contract_tests) {
+            let pre_test_stages = component_package.as_ref().map_or_else(
+                || native_cargo::OfflineCommand::pre_test_checks(contract_tests),
+                |package| native_cargo::OfflineCommand::pre_test_checks_for_package(package),
+            );
+            for stage in pre_test_stages {
                 let (evidence, passed, _) = verify(stage)?;
                 if !passed {
                     return Ok(evidence);
@@ -3943,8 +3980,13 @@ pub(crate) fn run_offline_cargo_quality_checks<T>(
                 // unobserved, not failed: the gate stays green on
                 // the evidence it could actually obtain, and the
                 // whole-workspace integration pass owns the rest.
-                let (unit_evidence, unit_passed, unit_unobserved) =
-                    verify(native_cargo::OfflineCommand::TestUnit)?;
+                let unit_stage = component_package.as_ref().map_or(
+                    native_cargo::OfflineCommand::TestUnit,
+                    |package| native_cargo::OfflineCommand::TestUnitPackage {
+                        package: package.clone(),
+                    },
+                );
+                let (unit_evidence, unit_passed, unit_unobserved) = verify(unit_stage)?;
                 if !unit_passed {
                     return Ok(unit_evidence);
                 }

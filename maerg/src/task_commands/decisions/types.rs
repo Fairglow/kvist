@@ -10,12 +10,14 @@ pub enum Action {
         #[arg(value_name = "RESPONSE_NUMBER", value_parser = clap::value_parser!(u32).range(1..))]
         number: u32,
     },
-    /// Inspect the current pause without invoking a model.
+    /// Inspect a task awaiting a human decision without invoking a model.
+    /// Blocked tasks are failures, not decisions: inspect them with
+    /// `kvist status COMPONENT TASK`.
     Show {
         #[arg(value_name = "TASK_ID")]
         task_id: Option<String>,
     },
-    /// Show current alternatives or generate them for the current pause.
+    /// Show current alternatives or generate them for a decision.
     Options {
         #[arg(long, value_name = "TASK_ID")]
         task: Option<String>,

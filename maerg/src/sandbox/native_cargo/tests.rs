@@ -256,6 +256,51 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
             "--workspace",
         ]
     );
+    // A component task gate pins the unit stage to the owning
+    // package, so a sibling member's red unit test cannot block
+    // this component's tasks.
+    assert_eq!(
+        OfflineCommand::TestUnitPackage {
+            package: "kvist-skott".to_owned()
+        }
+        .arguments(),
+        vec![
+            "test",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--package",
+            "kvist-skott",
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::LintUnitPackage {
+            package: "kvist-skott".to_owned()
+        }
+        .arguments(),
+        vec![
+            "clippy",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--bins",
+            "--package",
+            "kvist-skott",
+            "--",
+            "-D",
+            "warnings",
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::pre_test_checks_for_package("kvist-skott"),
+        vec![
+            OfflineCommand::LintUnitPackage {
+                package: "kvist-skott".to_owned()
+            },
+            OfflineCommand::Build
+        ]
+    );
     // Integration-only names every target, after the approved
     // prefix; the bare `--tests` flag is not used, because it is a
     // kind filter, not a restriction.

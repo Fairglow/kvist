@@ -407,12 +407,19 @@ fn pinned_contract_reverification_precedes_remediation_test_authoring() {
     queue.tasks[0].timestamps.completed_at = Some(queue.tasks[0].timestamps.updated_at.clone());
     contract.id = "scope-contract-tests".into();
     contract.kind = TaskKind::ContractTest;
-    contract.status = TaskStatus::Blocked;
+    // The pinned contract case anchors the decision under test, so
+    // it is awaiting-decision. A separate blocked task proves that
+    // blocked tasks never anchor capture: they are failures to
+    // inspect with `kvist status`, not decisions.
+    contract.status = TaskStatus::AwaitingDecision;
+    contract.blocked_reason = Some("Choose the revised scope".to_owned());
     contract.depends_on = vec![queue.tasks[0].id.clone()];
     contract.regression_tests = vec!["keeps_public_promise".into()];
     let mut source = queue.tasks[1].clone();
     source.id = "scope-source-review".into();
     source.kind = TaskKind::SourceReview;
+    source.status = TaskStatus::Blocked;
+    source.blocked_reason = Some("Independent verification failure".to_owned());
     source.depends_on = vec![contract.id.clone()];
     queue.tasks[1].depends_on = vec![source.id.clone()];
     queue.tasks.splice(1..1, [contract, source]);
@@ -547,16 +554,32 @@ fn completed_records_and_index_are_preserved_exactly() {
 fn ambiguous_pauses_and_unrelated_paused_updates_are_rejected() {
     let fixture = Fixture::new();
     let mut queue = fixture.input().queue;
+    // A blocked second task is not a decision: it must not make
+    // capture ambiguous, and it must not be selectable as a
+    // decision. Only the awaiting-decision task anchors capture.
     queue.tasks[1].status = TaskStatus::Blocked;
-    queue.tasks[1].blocked_reason = Some("Independent pause".to_owned());
+    queue.tasks[1].blocked_reason = Some("Independent failure".to_owned());
     write_queue(&fixture, &queue);
-    assert!(capture(fixture.project.path(), Path::new("."), None).is_err());
+    assert!(capture(fixture.project.path(), Path::new("."), None).is_ok());
+    assert!(
+        capture(
+            fixture.project.path(),
+            Path::new("."),
+            Some(&queue.tasks[1].id),
+        )
+        .is_err()
+    );
     let input = capture(
         fixture.project.path(),
         Path::new("."),
         Some(&queue.tasks[0].id),
     )
     .unwrap();
+    // Two awaiting-decision tasks are genuinely ambiguous without
+    // an explicit selection.
+    queue.tasks[1].status = TaskStatus::AwaitingDecision;
+    write_queue(&fixture, &queue);
+    assert!(capture(fixture.project.path(), Path::new("."), None).is_err());
     let mut draft = Draft {
         schema_version: 1,
         rationale: "Only resolve the selected pause".to_owned(),

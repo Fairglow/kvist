@@ -875,6 +875,17 @@ pub(crate) struct TaskLock {
 }
 
 impl TaskLock {
+    /// Acquires the component operation lock for a human shelf
+    /// operation (expose/discard), which must serialize with task
+    /// runs exactly as the automatic shelf maintenance does.
+    pub(crate) fn for_shelf_operation(
+        context: &TaskContext,
+        task_id: &str,
+        started_at: &Timestamp,
+    ) -> Result<Self> {
+        Self::for_context(context, task_id, started_at)
+    }
+
     fn for_context(context: &TaskContext, task_id: &str, started_at: &Timestamp) -> Result<Self> {
         let lock = Self::for_retry_batch(context, task_id, started_at)?;
         retry_all::ensure_no_pending(&context.component_dir)?;
@@ -6508,7 +6519,12 @@ fn execute_task_under_lock(
                 .map_err(classify_admission_error)?;
                 // The attribute closure records failures into
                 // `preflight_failures`; the verification loop seeds
-                // its known-failure set from it.
+                // its known-failure set from it. The label matches
+                // the unit-test command the baseline actually runs:
+                // package-scoped for a component with a package
+                // manifest, workspace-wide otherwise.
+                let unit_test_command =
+                    crate::sandbox::unit_test_command_label(sandbox_config, source.component_dir);
                 crate::sandbox::check_rust_test_baseline(
                     sandbox_config,
                     project_dir,
@@ -6522,7 +6538,7 @@ fn execute_task_under_lock(
                             &context,
                             &config,
                             "rust-test-baseline",
-                            "cargo test --offline --locked --lib --bins --workspace",
+                            &unit_test_command,
                             result,
                         )
                     },
@@ -6530,8 +6546,7 @@ fn execute_task_under_lock(
                         if !result.output.status.success() {
                             preflight_failures.push(VerificationResult {
                                 success: false,
-                                command: "cargo test --offline --locked --lib --bins --workspace"
-                                    .to_owned(),
+                                command: unit_test_command.clone(),
                                 exit_code: result.output.status.code(),
                                 timed_out: result.timed_out,
                                 output_limit_exceeded: result.output_limit_exceeded,
@@ -6548,7 +6563,7 @@ fn execute_task_under_lock(
                         }
                         let sites = repair::FailureSites::observe(
                             source,
-                            "cargo test --offline --locked --lib --bins --workspace",
+                            &unit_test_command,
                             &String::from_utf8_lossy(&result.output.stdout),
                             &String::from_utf8_lossy(&result.output.stderr),
                         );
@@ -6557,7 +6572,7 @@ fn execute_task_under_lock(
                             let redactions = evidence_redactions(&config);
                             let reason = redact_bounded(
                                 format!(
-                                    "The approved `cargo test --offline --locked --lib --bins --workspace` already fails outside this task's write scope; no inference ran.\n{}",
+                                    "The approved `{unit_test_command}` already fails outside this task's write scope; no inference ran.\n{}",
                                     sites.describe(&write_scope, suite.is_some()),
                                 ),
                                 &redactions,
@@ -8098,6 +8113,131 @@ fn blocked_run_error_with_disposition(
         KvistError::TaskLocallyBlocked { task_id, reason }
     } else {
         KvistError::TaskRunFailed { task_id, reason }
+    }
+}
+
+/// Human shelf operations: list, show, diff, expose, and discard
+/// parked detached-task shelves. Inspection is read-only and
+/// guard-free; exposure and discard acquire the component
+/// operation lock and authenticate against the approved execution
+/// policy, exactly as the automatic shelf maintenance does.
+/// Exposure writes the saved tree into the host working tree as
+/// uncommitted edits for the user to review with `git diff`; it
+/// never commits and never touches the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShelfAction {
+    List,
+    Show,
+    Diff,
+    Expose,
+    Discard,
+}
+
+/// Executes one shelf operation, returning its structured JSON
+/// result (prose under `rationale`, facts under their own keys).
+pub fn execute_shelf(
+    project_dir: &Path,
+    component_path: &Path,
+    action: ShelfAction,
+    item: Option<&str>,
+) -> Result<String> {
+    let context = validate_continuous_context(project_dir, component_path)?;
+    let config = crate::config::load(project_dir)?;
+    check_policy_approved(project_dir, &config)?;
+    let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
+    let needs_item = !matches!(action, ShelfAction::List);
+    let item = if needs_item {
+        Some(item.ok_or_else(|| {
+            KvistError::ArgumentParsing(clap::Error::raw(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "shelf show|diff|expose|discard require an ITEM",
+            ))
+        })?)
+    } else {
+        None
+    };
+    match action {
+        ShelfAction::List => {
+            let shelves = checkpoint::shelves::list_shelves(&context, &secret)?;
+            let rationale = if shelves.is_empty() {
+                "No parked shelves for this component.".to_owned()
+            } else {
+                format!("{} parked shelf(s) for this component.", shelves.len())
+            };
+            Ok(serde_json::json!({
+                "component": context.component_path.to_string_lossy(),
+                "shelves": shelves,
+                "rationale": rationale,
+            })
+            .to_string())
+        }
+        ShelfAction::Show => {
+            let item = item.unwrap();
+            let (summary, states) = checkpoint::shelves::show_shelf(&context, &secret, item)?;
+            Ok(serde_json::json!({
+                "summary": summary,
+                "files": states,
+                "next": [
+                    format!("Review the diff: `kvist shelf {} diff {}`", context.component_path.display(), item),
+                    format!("Expose the changes in the host tree (uncommitted): `kvist shelf {} expose {}`", context.component_path.display(), item),
+                    format!("Discard the shelf: `kvist shelf {} discard {}`", context.component_path.display(), item),
+                ],
+                "rationale": format!("Shelf `{item}` is parked; its saved tree is authenticated and unchanged until exposed or discarded."),
+            })
+            .to_string())
+        }
+        ShelfAction::Diff => {
+            let diff = checkpoint::shelves::shelf_diff(&context, &secret, item.unwrap())?;
+            Ok(serde_json::json!({
+                "item": item.unwrap(),
+                "diff": diff,
+                "rationale": "Unified diff of the shelf's saved tree against its base, computed from authenticated Git objects.",
+            })
+            .to_string())
+        }
+        ShelfAction::Expose => {
+            let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+            let lock = TaskLock::for_shelf_operation(&context, "shelf-expose", &at)?;
+            let result = checkpoint::shelves::expose_shelf(
+                &context,
+                &approval,
+                &secret,
+                &lock,
+                item.unwrap(),
+            );
+            let (result, released) = (result, lock.release());
+            match (result, released) {
+                (Ok(written), Ok(())) => Ok(serde_json::json!({
+                    "item": item.unwrap(),
+                    "written_paths": written,
+                    "rationale": format!("Exposed shelf `{}` into the host working tree as uncommitted edits. Review with `git diff`, then commit or discard as you choose. The shelf itself is unchanged.", item.unwrap()),
+                })
+                .to_string()),
+                (result, Ok(())) => result.map(|_| unreachable!()),
+                (_, Err(error)) => Err(error),
+            }
+        }
+        ShelfAction::Discard => {
+            let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+            let lock = TaskLock::for_shelf_operation(&context, "shelf-discard", &at)?;
+            let result = checkpoint::shelves::discard_shelf(
+                &context,
+                &approval,
+                &secret,
+                &lock,
+                item.unwrap(),
+            );
+            let released = lock.release();
+            match (result, released) {
+                (Ok(item), Ok(())) => Ok(serde_json::json!({
+                    "item": item,
+                    "rationale": format!("Discarded shelf `{item}`. Its private checkout and receipt were removed; the queue and host files are unchanged."),
+                })
+                .to_string()),
+                (Err(error), Ok(())) => Err(error),
+                (_, Err(error)) => Err(error),
+            }
+        }
     }
 }
 

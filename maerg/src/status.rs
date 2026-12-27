@@ -23,7 +23,154 @@ pub enum StatusFormat {
     Overview,
 }
 
+/// Inspects one task in one component, read-only and guard-free:
+/// no capture, no locks, no inference. This is the inspection
+/// surface for blocked and other non-decision tasks, so a fenced or
+/// in-progress task elsewhere in the component cannot hide the
+/// diagnostic for this one. The report leads with the first
+/// diagnostic (the failing test or compile error, not the whole
+/// nested verification transcript) and names the recovery command
+/// for the task's class: retry, reopen, decide, or disposition.
+/// Structured JSON: prose fields (`first_diagnostic`, `reason`,
+/// `brief`, `rationale`) are the Markdown Bark and Krona render;
+/// `next` and `retry` are the commands to run.
+pub fn render_task_value(
+    project_dir: &Path,
+    component: &Path,
+    task_id: &str,
+) -> crate::Result<serde_json::Value> {
+    let component_dir = project_dir.join(component);
+    let queue = task_commands::read_queue(&component_dir)?;
+    let task = crate::task_queue::current_phase(&queue.tasks, task_id).ok_or_else(|| {
+        crate::KvistError::TaskNotFound {
+            component: component.to_path_buf(),
+            task_id: task_id.to_owned(),
+        }
+    })?;
+    let label = crate::task_queue::visible_status(task, crate::bark::status_label(task.status));
+    let component_arg = crate::task_commands::decisions::component_argument(component);
+    let task_arg = crate::task_commands::decisions::shell_token(task.public_id());
+    let (first_diagnostic, reason) = match &task.blocked_reason {
+        Some(reason) => (
+            first_diagnostic(reason),
+            Some(reason.lines().next().unwrap_or("").trim().to_owned()),
+        ),
+        None => (None, None),
+    };
+    let next = match task.status {
+        TaskStatus::Blocked => vec![
+            format!(
+                "Reopen without inference: `kvist task transition {component_arg} {task_arg} pending`, then `kvist task run {component_arg} {task_arg}`."
+            ),
+            "A blocked task is a failure, not a decision: `kvist decision` is reserved for tasks awaiting a human decision.".to_owned(),
+        ],
+        TaskStatus::AwaitingDecision => vec![
+            format!("This task needs a human decision: `kvist decision {component_arg} show {task_arg}`."),
+            format!("Get alternatives with `kvist decision {component_arg} options --task {task_arg}`."),
+        ],
+        TaskStatus::InProgress => vec![format!(
+            "This task is in progress or fenced. Disposition its attempt first: `kvist recover {component_arg} task {task_arg}` (preview) or `kvist task log {component_arg} {task_arg}`."
+        )],
+        TaskStatus::Pending => vec![format!(
+            "Ready when its dependencies complete: `kvist task run {component_arg} {task_arg}`."
+        )],
+        TaskStatus::Completed => vec!["Completed. No action needed.".to_owned()],
+    };
+    let retry = (task.recovery_state.is_none() && matches!(task.status, TaskStatus::Blocked))
+        .then(|| task_commands::task_retry_command(component, task.public_id()));
+    Ok(serde_json::json!({
+        "component": component.to_string_lossy(),
+        "task": task.public_id(),
+        "title": task.title,
+        "phase": task.phase_label(),
+        "state": label,
+        "first_diagnostic": first_diagnostic,
+        "reason": reason,
+        "brief": task.description,
+        "purpose": task.purpose,
+        "expected_outcome": task.expected_outcome,
+        "requirements": task.requirements,
+        "regression_tests": task.regression_tests,
+        "next": next,
+        "retry": retry,
+        "rationale": first_diagnostic.as_deref().unwrap_or_else(|| {
+            reason.as_deref().unwrap_or("No reason recorded.")
+        }),
+    }))
+}
+
+/// Markdown rendering of one task's inspection, for presenters
+/// that still want a single prose block.
+pub fn render_task(project_dir: &Path, component: &Path, task_id: &str) -> crate::Result<String> {
+    let value = render_task_value(project_dir, component, task_id)?;
+    let mut out = format!(
+        "# {}\n\n**Task:** `{}`  \n**Phase:** {}  \n**State:** `{}`\n\n",
+        value["title"].as_str().unwrap_or(""),
+        value["task"].as_str().unwrap_or(""),
+        value["phase"].as_str().unwrap_or(""),
+        value["state"].as_str().unwrap_or(""),
+    );
+    if let Some(first) = value["first_diagnostic"].as_str() {
+        out.push_str(&format!("## First diagnostic\n\n{first}\n\n"));
+    }
+    if let Some(reason) = value["reason"].as_str() {
+        out.push_str(&format!("## Why execution paused\n\n{reason}\n\n"));
+    }
+    out.push_str(&format!(
+        "## Brief\n\n{}",
+        value["brief"].as_str().unwrap_or("")
+    ));
+    if let Some(purpose) = value["purpose"].as_str().filter(|text| !text.is_empty()) {
+        out.push_str(&format!("\n\n**Purpose:** {purpose}"));
+    }
+    if let Some(outcome) = value["expected_outcome"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+    {
+        out.push_str(&format!("\n\n**Expected outcome:** {outcome}"));
+    }
+    out.push_str("\n\n## Next steps\n\n");
+    if let Some(next) = value["next"].as_array() {
+        for step in next {
+            out.push_str(&format!("- {}\n", step.as_str().unwrap_or("")));
+        }
+    }
+    if let Some(retry) = value["retry"].as_str() {
+        out.push_str(&format!("\n**Retry without accepting:** `{retry}`.\n"));
+    }
+    Ok(out)
+}
+
+/// The first diagnostic worth a human's attention: the first
+/// `Failing libtest cases` entry, the first compiler/clippy
+/// `error…` line, or the first `Failing test:` line, with the
+/// leading narrative sentence dropped. Falls back to `None` when
+/// the reason carries no recognizable diagnostic, so the caller
+/// shows the reason's first line instead.
+fn first_diagnostic(reason: &str) -> Option<String> {
+    for line in reason.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("- ")
+            && (rest.starts_with("Failing") || rest.contains(" panicked at "))
+        {
+            return Some(rest.to_owned());
+        }
+        if line.starts_with("error") && line.contains(" --> ") {
+            return Some(line.to_owned());
+        }
+        if let Some(rest) = line.strip_prefix("Failing test:") {
+            return Some(rest.trim().to_owned());
+        }
+    }
+    None
+}
+
 /// Renders project inspection and read-only workflow diagnostics.
+/// Every status variant is read-only and guard-free: it reads
+/// artifacts and queues only, never acquires a lock, never checks
+/// a capture, and never refuses because some other task is
+/// in-progress or fenced. Call it at any time; a fenced task is
+/// reported as a fence, not as a reason to hide the status.
 pub fn render(
     inspection: &ProjectInspection,
     format: StatusFormat,
@@ -36,6 +183,130 @@ pub fn render(
         StatusFormat::Json => render_json(inspection, only_documents, only_impls, unfinished),
         StatusFormat::Overview => render_overview(inspection),
     }
+}
+
+/// Renders the status report as structured JSON: a compact
+/// `summary` by default (project state, per-component counts, the
+/// next ready task, and one line per attention item), with the
+/// full artifact/hold detail only when `verbose` is set. This is
+/// the default representation; `--verbose` is the only way to
+/// ask for more, so a bare `kvist status` stays short.
+pub fn render_json_value(
+    inspection: &ProjectInspection,
+    only_documents: bool,
+    only_impls: bool,
+    unfinished: bool,
+    verbose: bool,
+) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "format_version": 1,
+        "project_path": inspection.project_dir.to_string_lossy(),
+        "project_state": inspection.state.name(),
+        "component_root": inspection.component_root.as_ref().map(|root| root.to_string_lossy().into_owned()),
+        "root_diagnostic": inspection.root_diagnostic.clone(),
+        "guidance": inspection.guidance.clone(),
+        "discovery_error": inspection.discovery_error.clone(),
+    });
+    if verbose {
+        // The exhaustive report: artifacts, revalidation causes,
+        // holds, and checkpoints, as the legacy JSON render built it.
+        if let Ok(report) = serde_json::from_str::<serde_json::Value>(&render_json(
+            inspection,
+            only_documents,
+            only_impls,
+            unfinished,
+        )) {
+            value["detail"] = report;
+        }
+    }
+    let mut components = Vec::new();
+    let mut attention = Vec::new();
+    let execution_policy = std::cell::OnceCell::new();
+    for component in &inspection.components {
+        let queue = read_component_queue(inspection, component);
+        let execution = execution_blocker(
+            inspection,
+            component,
+            queue.as_ref().ok(),
+            &execution_policy,
+        );
+        let run = run_inspection(inspection, component, queue.as_ref().ok());
+        if unfinished
+            && execution.is_none()
+            && run.checkpoint.is_none()
+            && is_finished(component, queue.as_ref().ok())
+        {
+            continue;
+        }
+        let facts = queue
+            .as_ref()
+            .ok()
+            .map(|queue| queue_task_facts(queue, &run));
+        let (total, completed, ready_count, in_progress) =
+            facts.as_ref().map_or((0, 0, 0, 0), |facts| {
+                (
+                    facts.total,
+                    facts.completed,
+                    facts.ready_count,
+                    facts.in_progress,
+                )
+            });
+        let next = facts
+            .as_ref()
+            .and_then(|facts| facts.next.map(|task| task.public_id()));
+        let blocked: Vec<&Task> = facts
+            .as_ref()
+            .map_or(Vec::new(), |facts| facts.blocked.clone());
+        let awaiting: Vec<&Task> = facts
+            .as_ref()
+            .map_or(Vec::new(), |facts| facts.awaiting.clone());
+        components.push(serde_json::json!({
+            "path": component.path.to_string_lossy(),
+            "state": component.state.name(),
+            "total": total,
+            "completed": completed,
+            "ready_count": ready_count,
+            "in_progress": in_progress,
+            "stuck_count": blocked.len(),
+            "ask_count": awaiting.len(),
+            "next": next,
+            "execution_blocker": execution.as_ref().map(ExecutionBlocker::detail),
+            // The checkpoint hold is part of the short summary, not
+            // verbose-only detail: a dirty publishing checkout must
+            // be visible from a bare `kvist status`.
+            "checkpoint": run.checkpoint.as_ref().map(|blocker| serde_json::json!({
+                "blocker": blocker,
+                "guidance": checkpoint_guidance(blocker, &component.path),
+            })),
+        }));
+        for task in blocked.iter().chain(&awaiting) {
+            attention.push(serde_json::json!({
+                "component": component.path.to_string_lossy(),
+                "task": task.public_id(),
+                "state": crate::task_queue::visible_status(task, crate::bark::status_label(task.status)),
+                "reason": task.blocked_reason.as_deref().unwrap_or("no reason recorded"),
+                "next": if task.status == TaskStatus::AwaitingDecision {
+                    format!(
+                        "kvist decision {} show {}",
+                        crate::task_commands::decisions::component_argument(&component.path),
+                        crate::task_commands::decisions::shell_token(task.public_id())
+                    )
+                } else {
+                    format!(
+                        "kvist status {} {}",
+                        crate::task_commands::decisions::component_argument(&component.path),
+                        crate::task_commands::decisions::shell_token(task.public_id())
+                    )
+                },
+            }));
+        }
+    }
+    value["summary"] = serde_json::json!({
+        "components": components,
+        "attention": attention,
+        "rationale": "One line per component and per attention item; use --verbose for artifact, hold, and checkpoint detail.",
+    });
+    value
 }
 
 fn render_text(
@@ -692,7 +963,7 @@ fn guidance_entries(
             )
         };
         let next = format!(
-            "{next}; or analyze options: {}",
+            "{next}; inspect first: {}",
             crate::bark::blocked_decision_command(component_path, task.public_id())
         );
         let next = with_retry_guidance(next, component_path, task);
@@ -1408,6 +1679,26 @@ mod tests {
     use crate::project_state::{ComponentArtifactInspection, ComponentArtifactState};
     use crate::vcs::VcsInspection;
     use std::fs;
+
+    #[test]
+    fn first_diagnostic_leads_with_the_failing_test_not_the_narrative() {
+        let reason = "Authoring finished; public contract tests failed. Failing test: contract_x. assertion failed\n\
+                      Stdout:\nFailing libtest cases (1 observed):\n- contract_x panicked at tests/contract.rs:42:5: assertion failed";
+        assert_eq!(
+            first_diagnostic(reason).as_deref(),
+            Some("contract_x panicked at tests/contract.rs:42:5: assertion failed")
+        );
+        assert_eq!(
+            first_diagnostic("error[E0631]: type mismatch\n  --> tests/x.rs:9:3").as_deref(),
+            None,
+            "a bare error line without a location is not yet a diagnostic"
+        );
+        assert_eq!(
+            first_diagnostic("error[E0631]: type mismatch --> tests/x.rs:9:3").as_deref(),
+            Some("error[E0631]: type mismatch --> tests/x.rs:9:3")
+        );
+        assert_eq!(first_diagnostic("plain narrative, no diagnostic"), None);
+    }
 
     fn inspection_with_component(dir: &Path, component: ComponentInspection) -> ProjectInspection {
         ProjectInspection {

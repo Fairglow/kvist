@@ -594,14 +594,16 @@ mod tests {
     fn status_node_flags_carry_value_metadata() {
         let root = root();
         let status = node(&root, "status");
-        let format = status.find_flag_by_long("format").expect("format flag");
-        assert_eq!(
-            status.flags[format].possible_values,
-            vec!["text", "json", "overview"]
-        );
-        for flag in ["only-documents", "only-impls", "unfinished"] {
+        // Status has no --format: JSON is the only representation,
+        // and --verbose is a plain boolean asking for more detail.
+        assert!(status.find_flag_by_long("format").is_none());
+        let verbose = status.find_flag_by_long("verbose").expect("verbose flag");
+        assert!(!status.flags[verbose].takes_value);
+        for flag in ["only-documents", "only-impls", "unfinished", "details"] {
             assert!(!status.flags[status.find_flag_by_long(flag).unwrap()].takes_value);
         }
+        let project = status.find_flag_by_long("project").expect("project flag");
+        assert!(status.flags[project].takes_value);
     }
 
     #[test]

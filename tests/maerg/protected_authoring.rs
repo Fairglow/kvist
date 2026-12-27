@@ -43,7 +43,9 @@ fn contract_protected_authoring_context_recovery() {
             before.tasks[1], after.tasks[1],
             "the independent ready task must not be changed"
         );
-        assert!(project.checked(&["task", "next", "src"]).contains("first"));
+        let next: serde_json::Value =
+            serde_json::from_str(&project.checked(&["task", "next", "src"])).unwrap();
+        assert_eq!(next["ready_task_id"], "first");
     }
 }
 
@@ -59,7 +61,8 @@ fn contract_task_next_reports_ready_work_with_unrelated_blocker() {
     });
     let before = project.queue();
     let next = project.checked(&["task", "next", "src"]);
-    assert_eq!(next.lines().last(), Some("second"), "{next}");
+    let next_json: serde_json::Value = serde_json::from_str(&next).unwrap();
+    assert_eq!(next_json["ready_task_id"], "second", "{next}");
     assert_eq!(
         project.queue(),
         before,
@@ -469,14 +472,16 @@ fn contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch() {
         );
     };
     let inspect = |blocker: Option<&str>| {
-        for args in [
-            &["status", "--format", "json"][..],
-            &["--json", "doctor"][..],
-        ] {
+        for args in [&["status", "--verbose"][..], &["doctor"][..]] {
             let output = kvist(args);
             let report: serde_json::Value = serde_json::from_slice(&output.stdout)
                 .unwrap_or_else(|error| panic!("kvist {args:?}: {error}: {output:?}"));
-            let inspection = report.get("inspection").unwrap_or(&report);
+            // `status --verbose` nests the exhaustive report under
+            // `detail`; `doctor` nests it under `inspection`.
+            let inspection = report
+                .get("inspection")
+                .or_else(|| report.get("detail"))
+                .unwrap_or(&report);
             let toolchain = &inspection["toolchain"];
             assert_eq!(
                 toolchain["available"].as_bool(),

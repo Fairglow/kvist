@@ -84,6 +84,12 @@ fn capture_scope(
     Ok(input)
 }
 
+/// Decisions are reserved for human rulings: only a task in
+/// `awaiting-decision` can be captured for options, discussion, or
+/// planning. A `blocked` task is a failure to retry, classify, or
+/// fix; it is inspected with `kvist status COMPONENT TASK` and
+/// reopened with `kvist task transition … pending` or `kvist task
+/// run`, never with the decision machinery.
 fn select_paused<'a>(
     context: &TaskContext,
     queue: &'a TaskQueue,
@@ -91,12 +97,7 @@ fn select_paused<'a>(
 ) -> Result<&'a Task> {
     let paused = crate::task_queue::current_phases(&queue.tasks)
         .into_iter()
-        .filter(|task| {
-            matches!(
-                task.status,
-                TaskStatus::AwaitingDecision | TaskStatus::Blocked
-            )
-        })
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
         .collect::<Vec<_>>();
     match task {
         Some(id) => paused
@@ -106,13 +107,15 @@ fn select_paused<'a>(
             .ok_or_else(|| {
                 fail(
                     &context.component_dir,
-                    "selected task is not a known paused task",
+                    format!(
+                        "task `{id}` is not awaiting a decision; decisions are reserved for awaiting-decision tasks — inspect blocked tasks with `kvist status`"
+                    ),
                 )
             }),
         None if paused.len() == 1 => Ok(paused[0]),
         None => Err(fail(
             &context.component_dir,
-            "expected exactly one paused task; specify --task to resolve ambiguity",
+            "expected exactly one task awaiting a decision; specify --task to resolve ambiguity",
         )),
     }
 }

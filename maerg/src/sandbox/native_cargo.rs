@@ -27,6 +27,16 @@ pub(super) enum OfflineCommand {
     /// Unit-only clippy (`--lib --bins --workspace`), for non-contract
     /// task verification whose test gate is likewise unit-only.
     LintUnit,
+    /// Unit-only clippy pinned to one owning package
+    /// (`--lib --bins --package <name> -- -D warnings`), for
+    /// non-contract task verification in a multi-member workspace.
+    /// The argv is built from the approved prefix plus exactly one
+    /// `--package <name>` pair followed by `-- -D warnings`, so a
+    /// sibling member's lint failure cannot gate this component's
+    /// tasks. `package` must name the owning component's package.
+    LintUnitPackage {
+        package: String,
+    },
     /// Package-scoped `clippy --fix` for one owning component's
     /// package. The argv is built from the approved prefix plus
     /// exactly one `--package <name>` pair, so the fixer can never
@@ -40,6 +50,17 @@ pub(super) enum OfflineCommand {
     /// Unit tests only: the `#[cfg(test)]` modules inside `src/` of
     /// every member, in library and binary targets.
     TestUnit,
+    /// Unit tests only for one owning package
+    /// (`--lib --bins --package <name>`), for non-contract task
+    /// verification in a multi-member workspace. The argv is built
+    /// from the approved prefix plus exactly one `--package <name>`
+    /// pair, so only the owning component's `#[cfg(test)]` modules
+    /// run; a sibling member's red test defers that member's tasks
+    /// instead of blocking this component's. `package` must name the
+    /// owning component's package.
+    TestUnitPackage {
+        package: String,
+    },
     /// Integration tests only, restricted to the named integration
     /// targets. `--test NAME` only *adds* targets to the selected
     /// set (and `--tests` is a kind filter, not a restriction), so
@@ -78,6 +99,22 @@ impl OfflineCommand {
         } else {
             vec![Self::LintUnit, Self::Build]
         }
+    }
+
+    /// Pre-test stages for a non-contract task whose unit gate is
+    /// pinned to the owning package. Identical to
+    /// `pre_test_checks(false)` except the unit-only clippy stage is
+    /// package-scoped, matching the package-scoped unit test stage
+    /// that follows it. Contract tasks keep the workspace-wide
+    /// stages: their suite is an integration target and must compile
+    /// and lint under the whole-workspace gate.
+    pub(super) fn pre_test_checks_for_package(package: &str) -> Vec<Self> {
+        vec![
+            Self::LintUnitPackage {
+                package: package.to_owned(),
+            },
+            Self::Build,
+        ]
     }
 
     /// Integration tests only, for exactly `targets` — one `--test
@@ -131,6 +168,16 @@ impl OfflineCommand {
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),
+            Self::LintUnitPackage { package } => {
+                let mut arguments: Vec<String> = galla::protocol::CARGO_CLIPPY_UNIT_PACKAGE_PREFIX
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect();
+                arguments.push("--package".to_owned());
+                arguments.push(package.clone());
+                arguments.extend(["--".to_owned(), "-D".to_owned(), "warnings".to_owned()]);
+                arguments
+            }
             Self::LintFix { package } => {
                 let mut arguments: Vec<String> = galla::protocol::CARGO_CLIPPY_FIX_PREFIX
                     .iter()
@@ -149,6 +196,15 @@ impl OfflineCommand {
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),
+            Self::TestUnitPackage { package } => {
+                let mut arguments: Vec<String> = galla::protocol::CARGO_UNIT_TEST_PACKAGE_PREFIX
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect();
+                arguments.push("--package".to_owned());
+                arguments.push(package.clone());
+                arguments
+            }
             Self::TestAll => galla::protocol::CARGO_ALL_TEST_ARGS
                 .iter()
                 .map(|arg| (*arg).to_owned())

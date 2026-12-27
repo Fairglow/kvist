@@ -64,6 +64,9 @@ pub fn document(title: &str, body: &str) -> String {
 }
 
 /// Projects the remaining legacy human reports without changing native formats.
+/// Retained for its tests; command dispatch no longer routes through it
+/// because every command now returns structured JSON.
+#[allow(dead_code)]
 pub(crate) fn legacy_report(text: &str) -> String {
     let boxed = text.starts_with('╭');
     let mut output = String::new();

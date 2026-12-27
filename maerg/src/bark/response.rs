@@ -85,7 +85,11 @@ pub(super) fn document(mut value: Value, redactions: &[String]) -> io::Result<St
 }
 
 pub(super) fn display(value: Value, host: super::Theme) -> io::Result<()> {
-    let renderer = if host.is_enabled() {
+    // JSON is the only response format, so Bark renders every
+    // multi-line string value as Markdown, not just the named
+    // prose fields: a `text`, `report`, or `diff` is prose by
+    // construction, and single-line values stay literal YAML.
+    let mut renderer = if host.is_enabled() {
         blad::presentation::stdout_renderer(MARKDOWN_FIELDS)
     } else {
         blad::MarkdownRenderer::with_options(blad::RenderOptions {
@@ -93,6 +97,9 @@ pub(super) fn display(value: Value, host: super::Theme) -> io::Result<()> {
             ..blad::RenderOptions::plain()
         })
     };
+    let mut options = renderer.options().clone();
+    options.yaml_markdown_multiline = true;
+    renderer.set_options(options);
     let mut stdout = io::stdout().lock();
     renderer.render_json(&value, &mut stdout)?;
     stdout.flush()

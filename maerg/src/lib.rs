@@ -75,20 +75,15 @@ pub fn run() -> Result<cli::CommandOutput> {
         shell,
     };
     match cli::Cli::try_parse() {
+        // JSON is the only response format. In the shell the
+        // response is wrapped as a JSON error record for Bark to
+        // render; on the command line the same structured error is
+        // printed, so callers can always parse what they get.
         Ok(cli) if shell => cli::execute_for_shell(cli).map_err(response_error),
-        Ok(cli) if cli.json => cli::execute(cli.command, true).map_err(response_error),
-        Ok(cli) => cli::execute(cli.command, false),
+        Ok(cli) => cli::execute(cli.command, true).map_err(response_error),
         Err(error) => {
-            let json = std::env::args_os()
-                .skip(1)
-                .take_while(|arg| arg != "--")
-                .any(|arg| arg == "--json");
             let error = KvistError::from(error);
-            Err(if json || shell {
-                response_error(error)
-            } else {
-                error
-            })
+            Err(response_error(error))
         }
     }
 }

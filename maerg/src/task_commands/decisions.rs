@@ -42,8 +42,19 @@ pub struct Output {
 
 impl Output {
     pub(crate) fn response(&self) -> serde_json::Value {
+        // Prose is carried under Markdown-rendered fields, never as
+        // a free-text blob: `message` and `rationale` are the
+        // user-readable text, `details` the structured facts.
+        let rationale = self
+            .message
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("Decision.")
+            .to_owned();
         serde_json::json!({
-            "message": self.details.is_none().then_some(&self.message),
+            "message": self.message,
+            "rationale": rationale,
             "details": self.details,
             "markdown_path": self.markdown_path.as_deref().map(Path::to_string_lossy),
             "plan_id": self.plan_id,
@@ -263,28 +274,32 @@ pub fn response_actions(project: &Path, component: &Path) -> Result<Vec<Response
     engine::shortcuts::list(&engine::context_for(project, component)?)
 }
 
+/// A decision is a human choice, not a failure: only a task in
+/// `awaiting-decision` (an agent pause needing a human ruling) is a
+/// decision. A `blocked` task is a failure to retry, classify, or
+/// fix, and is inspected with `kvist status COMPONENT TASK` instead.
+/// `decision` therefore never lists or renders blocked tasks, so a
+/// user searching for a real decision is never buried under
+/// verification failures. Read-only inspection uses only the
+/// queue: no capture guards, so an unrelated fenced task in the
+/// component cannot hide a decision that is ready to be made.
 fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<Output> {
     let context = engine::context_for(project_dir, component)?;
     let queue = read_queue(&context.component_dir)?;
-    let paused = crate::task_queue::current_phases(&queue.tasks)
+    let decisions = crate::task_queue::current_phases(&queue.tasks)
         .into_iter()
-        .filter(|task| {
-            matches!(
-                task.status,
-                TaskStatus::Blocked | TaskStatus::AwaitingDecision
-            )
-        })
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
         .collect::<Vec<_>>();
-    if task_id.is_none() && paused.is_empty() {
+    if task_id.is_none() && decisions.is_empty() {
         let mut output = response(
-            "# Decisions and blockers\n\nNo tasks are paused.".into(),
+            "# Decisions\n\nNo task is awaiting a human decision.".into(),
             None,
         );
-        output.details = Some(serde_json::json!({"paused_tasks": []}));
+        output.details = Some(serde_json::json!({"decisions": []}));
         return Ok(output);
     }
-    if task_id.is_none() && paused.len() != 1 {
-        let list = paused
+    if task_id.is_none() && decisions.len() != 1 {
+        let list = decisions
             .iter()
             .map(|task| {
                 format!(
@@ -298,42 +313,33 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             .join("\n");
         let mut output = response(
             format!(
-                "# Decisions and blockers\n\n**Paused tasks:** {}\n\n{list}\n\nInspect a task: `kvist decision {} show TASK_ID`.",
-                paused.len(),
+                "# Decisions\n\n**Awaiting a decision:** {}\n\n{list}\n\nInspect one: `kvist decision {} show TASK_ID`.",
+                decisions.len(),
                 component_argument(component),
             ),
             None,
         );
         output.details = Some(serde_json::json!({
-            "paused_tasks": paused.iter().map(|task| {
+            "decisions": decisions.iter().map(|task| {
                 serde_json::json!({"task_id": task.public_id(), "title": task.title, "status": task.status})
             }).collect::<Vec<_>>(),
-            "guidance": "Use `decision show TASK_ID` to inspect one paused task.",
+            "guidance": "Use `decision show TASK_ID` to inspect one decision. Blocked tasks are failures, not decisions: inspect them with `kvist status COMPONENT TASK`.",
         }));
         return Ok(output);
     }
     let task = match task_id {
         Some(id) => crate::task_queue::current_phase(&queue.tasks, id),
-        None => paused.first().copied(),
+        None => decisions.first().copied(),
     }
     .ok_or_else(|| decision_error("the requested task is not in the current queue"))?;
     let status = crate::task_queue::visible_status(task, status_name(task.status));
-    if !matches!(
-        task.status,
-        TaskStatus::Blocked | TaskStatus::AwaitingDecision
-    ) {
-        let mut output = response(
-            format!(
-                "# {}\n\n**State:** {status}\n\nNo current decision.",
-                task.title
-            ),
-            None,
-        );
-        output.details = Some(serde_json::json!({
-            "task_id": task.public_id(), "title": task.title, "status": task.status,
-            "guidance": "There is no current decision for this task.",
-        }));
-        return Ok(output);
+    if task.status != TaskStatus::AwaitingDecision {
+        return Err(decision_error(&format!(
+            "task `{}` is `{status}`, not a decision; inspect it with `kvist status {} {}`",
+            task.public_id(),
+            component_argument(component),
+            shell_token(task.public_id()),
+        )));
     }
     let reason = task
         .blocked_reason
@@ -350,7 +356,11 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         task.description
     );
     let brief = saved_brief(task, reason);
-    let actions = engine::shortcuts::list_for_task(&context, task.public_id())?;
+    // Numbered responses are best-effort: they require a full
+    // capture, which an unrelated fenced task may refuse. The
+    // decision itself must stay inspectable, so a capture failure
+    // yields no responses rather than hiding the decision.
+    let actions = engine::shortcuts::list_for_task(&context, task.public_id()).unwrap_or_default();
     // Inline the retained proposal patch when one exists, so the
     // human can decide from `show` alone instead of hunting a
     // hash-named file under `.kvist/authoring/proposals`.

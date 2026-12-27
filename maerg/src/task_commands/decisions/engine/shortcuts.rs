@@ -157,14 +157,11 @@ impl<'a> Active<'a> {
             return Ok(None);
         }
         let queue = read_queue(&context.component_dir)?;
+        // Numbered responses are decisions, so only awaiting-decision
+        // tasks can anchor one; blocked tasks carry no responses.
         let phases = crate::task_queue::current_phases(&queue.tasks)
             .into_iter()
-            .filter(|task| {
-                matches!(
-                    task.status,
-                    TaskStatus::Blocked | TaskStatus::AwaitingDecision
-                )
-            })
+            .filter(|task| task.status == TaskStatus::AwaitingDecision)
             .map(|task| task.public_id().to_owned())
             .collect();
         Ok(Some(Self {

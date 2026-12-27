@@ -19,6 +19,7 @@ use crate::task_queue::valid_task_id;
 mod automatic;
 mod cleanliness;
 mod dispatch;
+mod inspect;
 mod landing;
 mod metadata;
 mod queue;
@@ -28,6 +29,7 @@ mod tree;
 
 pub(in crate::task_commands) use automatic::{DISCARDED, maintain_for_shared, needs_attention};
 pub(in crate::task_commands) use cleanliness::require_clean_checkout;
+pub(in crate::task_commands) use inspect::{discard_shelf, expose_shelf, show_shelf};
 pub(in crate::task_commands) use replay::publishing_contract_suite;
 
 const RECEIPT: &str = "receipt.json";
@@ -157,7 +159,7 @@ enum State {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+pub(super) struct Record {
     version: u32,
     binding: Binding,
     state: State,
@@ -328,6 +330,167 @@ fn fail(reason: impl AsRef<str>) -> KvistError {
     KvistError::VcsCommitFailed {
         reason: format!("detached task shelf: {}", reason.as_ref()),
     }
+}
+
+/// One parked shelf, as a user sees it: the item and component it
+/// belongs to, its state, the saved phase, and the changed paths
+/// between its base and saved tree. Read-only; authentication is
+/// verified by `read_record`, so a tampered receipt is reported as
+/// unreadable rather than trusted.
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::task_commands) struct ShelfSummary {
+    pub item: String,
+    pub component: String,
+    pub state: String,
+    pub saved_phase: Option<String>,
+    pub completed_phases: Vec<String>,
+    pub base: String,
+    pub changed_paths: Vec<String>,
+}
+
+impl ShelfSummary {
+    fn from_record(record: &Record, changed_paths: Vec<String>) -> Self {
+        let state = match &record.state {
+            State::Fresh => "fresh",
+            State::Materializing => "materializing",
+            State::Replaying => "replaying",
+            State::Running { .. } => "running",
+            State::Parked { .. } => "parked",
+            State::Landing { .. } => "landing",
+            State::Published { .. } => "published",
+        };
+        Self {
+            item: record.binding.item.clone(),
+            component: record.binding.component.clone(),
+            state: state.to_owned(),
+            saved_phase: record
+                .saved
+                .as_ref()
+                .map(|saved| saved.phase.task_id.clone()),
+            completed_phases: record.completed.keys().cloned().collect(),
+            base: record.binding.base.clone(),
+            changed_paths,
+        }
+    }
+}
+
+/// Lists every authenticated shelf slot under one component's
+/// namespace, sorted by item. Unreadable or unauthenticated slots
+/// are skipped (with a diagnostic) rather than aborting the list:
+/// inspection must stay usable when one shelf is damaged.
+pub(in crate::task_commands) fn list_shelves(
+    context: &TaskContext,
+    secret: &[u8],
+) -> Result<Vec<ShelfSummary>> {
+    let scope = Scope::for_context(context)?;
+    if !scope.open(context)? {
+        return Ok(Vec::new());
+    }
+    let mut summaries = Vec::new();
+    let entries = fs::read_dir(&scope.directory).map_err(|error| {
+        fail(format!(
+            "cannot list shelf storage `{}`: {error}",
+            scope.directory.display()
+        ))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| fail(format!("cannot list shelf slot: {error}")))?;
+        let slot = entry.path();
+        if !slot.is_dir() || !slot.join(RECEIPT).is_file() {
+            continue;
+        }
+        let Ok(record) = read_record(&slot, secret) else {
+            tracing::debug!(
+                slot = %slot.display(),
+                "skipping shelf slot whose receipt does not authenticate"
+            );
+            continue;
+        };
+        if let Err(error) = scope.require_owner(context, &record, &hash_key(&record.binding.item)?)
+        {
+            tracing::debug!(%error, "skipping shelf slot for another component");
+            continue;
+        }
+        let changed_paths = changed_paths_for(context, &record).unwrap_or_default();
+        summaries.push(ShelfSummary::from_record(&record, changed_paths));
+    }
+    summaries.sort_by(|a, b| a.item.cmp(&b.item));
+    Ok(summaries)
+}
+
+/// The human-facing state name of a record, for `show` output.
+/// Internal only: callers outside this module use `ShelfSummary`,
+/// which carries the state as a string.
+fn state_name(record: &Record) -> &'static str {
+    match &record.state {
+        State::Fresh => "fresh",
+        State::Materializing => "materializing",
+        State::Replaying => "replaying",
+        State::Running { .. } => "running",
+        State::Parked { .. } => "parked",
+        State::Landing { .. } => "landing",
+        State::Published { .. } => "published",
+    }
+}
+
+/// The changed paths between a record's base and its saved tree,
+/// using the same tree enumeration the landing path uses. Empty
+/// when the record has no saved tree (nothing parked yet) or the
+/// saved object is unavailable.
+fn changed_paths_for(context: &TaskContext, record: &Record) -> Result<Vec<String>> {
+    let Some(saved) = &record.saved else {
+        return Ok(Vec::new());
+    };
+    let base = tree::entries(context, &record.binding.base)?;
+    let saved_tree = tree::entries(context, &saved.tree)?;
+    let mut changed: Vec<String> = base
+        .keys()
+        .chain(saved_tree.keys().filter(|path| !base.contains_key(*path)))
+        .filter(|path| base.get(*path) != saved_tree.get(*path))
+        .cloned()
+        .collect();
+    changed.sort();
+    Ok(changed)
+}
+
+/// The unified diff of a shelf's saved tree against its base, for
+/// the human to review before applying. Read-only: the diff is
+/// computed from the authenticated Git objects, never from the
+/// private checkout.
+pub(in crate::task_commands) fn shelf_diff(
+    context: &TaskContext,
+    secret: &[u8],
+    item: &str,
+) -> Result<String> {
+    let record = find_record(context, secret, item)?;
+    let Some(saved) = &record.saved else {
+        return Ok(format!(
+            "Shelf `{item}` has no saved tree yet; nothing to show."
+        ));
+    };
+    let diff = git_text(
+        context,
+        None,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            &format!("{}..{}", record.binding.base, saved.tree),
+        ],
+    )?;
+    Ok(diff)
+}
+
+/// Loads one shelf's authenticated record by item, rejecting a
+/// missing or unauthenticated slot.
+pub(super) fn find_record(context: &TaskContext, secret: &[u8], item: &str) -> Result<Record> {
+    reject(!valid_task_id(item), "invalid shelf item identity")?;
+    let scope = Scope::for_context(context)?;
+    reject(!scope.open(context)?, "no shelf storage for this component")?;
+    let slot = scope.directory.join(hash_key(&item)?);
+    let record = read_record(&slot, secret)?;
+    scope.require_owner(context, &record, &hash_key(&item)?)?;
+    Ok(record)
 }
 
 fn reject(invalid: bool, reason: &str) -> Result<()> {
@@ -510,6 +673,19 @@ impl<'a> Store<'a> {
             record.generation != self.generation,
             "active shelf generation changed during the operation",
         )?;
+        Ok(Some(record))
+    }
+
+    /// Reads a shelf for a human operation (expose/discard), adopting
+    /// the receipt's generation instead of pinning the store's. A
+    /// human-built store has no generation of its own; the receipt
+    /// is the authority, and the operation lock serializes against
+    /// any concurrent generation change.
+    pub(super) fn read_for_human(&mut self) -> Result<Option<Record>> {
+        let Some(record) = self.discover()? else {
+            return Ok(None);
+        };
+        self.generation = record.generation;
         Ok(Some(record))
     }
 

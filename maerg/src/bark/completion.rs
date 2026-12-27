@@ -1150,16 +1150,18 @@ mod tests {
         let res = complete(&c, "status -");
         let got = values(&res);
         for flag in [
-            "--format",
+            "--verbose",
+            "--details",
             "--only-documents",
             "--only-impls",
             "--unfinished",
+            "--project",
             "--json",
             "--help",
         ] {
             assert!(got.contains(&flag), "missing {flag} in {got:?}");
         }
-        assert!(values(&complete(&c, "status --")).contains(&"--format"));
+        assert!(values(&complete(&c, "status --")).contains(&"--verbose"));
         assert!(complete(&c, "status -- ").is_empty());
     }
 
@@ -1278,24 +1280,26 @@ mod tests {
 
     #[test]
     fn option_value_completes_from_its_possible_values() {
+        // Status has no --format any more: JSON is the only
+        // representation, and --verbose is the only way to ask
+        // for more. A boolean flag takes no value, so completion
+        // moves on to the next flag instead of offering values.
         let c = completer();
-        assert_eq!(
-            values(&complete(&c, "status --format ")),
-            vec!["json", "overview", "text"]
+        let candidates = complete(&c, "status --verbose ");
+        let got = values(&candidates);
+        assert!(
+            got.contains(&"--details") && !got.contains(&"json"),
+            "boolean flag offers the next flag, not values: {got:?}"
         );
-        assert_eq!(values(&complete(&c, "status --format j")), vec!["json"]);
-        assert_eq!(values(&complete(&c, "status --format o")), vec!["overview"]);
     }
 
     #[test]
     fn inline_option_value_completes() {
+        // An inline `=` on a boolean flag offers only the boolean
+        // values, never a free-form domain.
         let c = completer();
-        assert_eq!(
-            values(&complete(&c, "status --format=")),
-            vec!["json", "overview", "text"]
-        );
-        assert_eq!(values(&complete(&c, "status --format=j")), vec!["json"]);
-        assert_eq!(values(&complete(&c, "status --format=o")), vec!["overview"]);
+        let candidates = complete(&c, "status --verbose=");
+        assert_eq!(values(&candidates), vec!["false", "true"]);
     }
 
     // ---- Stage 5: dynamic values ------------------------------------------

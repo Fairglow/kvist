@@ -480,9 +480,11 @@ fn status_style(theme: Theme, status: TaskStatus) -> String {
 /// The exact next command for a non-current task row, so a blocked or paused
 /// task never appears without the step that resolves it (same command logic
 /// as the status report).
-/// Builds the `kvist decision` analysis command for a paused task. A blocked
-/// task is a decision point, not a dead end: the decision workflow offers an
-/// analysis of the blocker and options for how to deal with it.
+/// Builds the inspection command for a blocked task. A blocked task is a
+/// failure, not a decision, so it is inspected with `kvist status
+/// COMPONENT TASK` — which reports the first diagnostic and the right
+/// recovery command — and never with `kvist decision`, which is reserved
+/// for tasks awaiting a human decision.
 pub(crate) fn blocked_decision_command(component: &str, task_id: &str) -> String {
     let component = if component
         .chars()
@@ -494,7 +496,7 @@ pub(crate) fn blocked_decision_command(component: &str, task_id: &str) -> String
         crate::task_commands::decisions::component_argument(std::path::Path::new(component))
     };
     format!(
-        "kvist decision {component} show {}",
+        "kvist status {component} {}",
         crate::task_commands::decisions::shell_token(task_id)
     )
 }
@@ -520,7 +522,7 @@ pub(crate) fn next_command_for(
                 )
             };
             Some(format!(
-                "{reopen}; or analyze options: {}",
+                "{reopen}; inspect first: {}",
                 blocked_decision_command(component, task.public_id())
             ))
         }
@@ -1182,9 +1184,9 @@ mod tests {
 
     #[test]
     fn tasks_next_command_names_reopening_transition_per_dependency_chain() {
-        // Completed chain: reopen without executing, and offer the decision
-        // analysis as the way forward (a blocked task is a decision point,
-        // not a dead end).
+        // Completed chain: reopen without executing, and point at
+        // `kvist status` for inspection. A blocked task is a failure,
+        // not a decision, so `kvist decision` is never offered for it.
         let ready = ready_task("done", TaskStatus::Completed, &[]);
         let blocked = ready_task("b1", TaskStatus::Blocked, &["done"]);
         let tasks = vec![blocked.clone(), ready];
@@ -1194,8 +1196,12 @@ mod tests {
             "reopen command must lead: {next}"
         );
         assert!(
-            next.contains("kvist decision maerg show b1"),
-            "decision analysis must be offered: {next}"
+            next.contains("kvist status maerg b1"),
+            "status inspection must be offered: {next}"
+        );
+        assert!(
+            !next.contains("kvist decision"),
+            "blocked tasks must not be routed to decisions: {next}"
         );
 
         // Incomplete chain: reopen with the incomplete-dependency count.
@@ -1210,8 +1216,8 @@ mod tests {
             "reopen command with dependency count must lead: {next}"
         );
         assert!(
-            next.contains("kvist decision maerg show b2"),
-            "decision analysis must be offered: {next}"
+            next.contains("kvist status maerg b2"),
+            "status inspection must be offered: {next}"
         );
 
         // Awaiting-decision points at the help topic; other states have none.

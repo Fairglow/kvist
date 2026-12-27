@@ -749,6 +749,15 @@ pub(crate) fn render_summary(
                     let task_id = task.public_id();
                     let details = if explicit_project {
                         doctor.clone()
+                    } else if task.status == TaskStatus::AwaitingDecision {
+                        let locator_text = locator.to_string_lossy().into_owned();
+                        format!(
+                            "kvist decision {} show {}",
+                            crate::task_commands::decisions::component_argument(
+                                std::path::Path::new(&locator_text)
+                            ),
+                            crate::task_commands::decisions::shell_token(task_id)
+                        )
                     } else {
                         crate::bark::blocked_decision_command(&locator.to_string_lossy(), task_id)
                     };

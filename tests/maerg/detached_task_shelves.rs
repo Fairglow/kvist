@@ -233,9 +233,19 @@ fn contract_detached_clean_checkout() {
     project.git(&["add", "--", OUTSIDE]);
     let before = checkout();
     let status = project.checked(&["status"]);
-    let lower = status.to_lowercase();
+    let status_json: serde_json::Value = serde_json::from_str(&status).unwrap();
+    let components = status_json["summary"]["components"]
+        .as_array()
+        .expect("status summary components");
+    let holds_checkout = components.iter().any(|component| {
+        component["checkpoint"].is_object()
+            && component["checkpoint"]
+                .to_string()
+                .to_lowercase()
+                .contains("checkout")
+    });
     assert!(
-        lower.contains("checkout") && (lower.contains("dirty") || lower.contains("clean")),
+        holds_checkout,
         "status did not show the publishing checkout hold:\n{status}"
     );
     assert_eq!(checkout(), before);

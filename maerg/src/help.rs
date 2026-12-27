@@ -191,14 +191,15 @@ How to achieve them
                               kvist task transition [DIR] TASK blocked --reason \"...\"
   in-progress -> awaiting-decision
                               kvist task transition [DIR] TASK awaiting-decision --reason \"...\"
-  blocked -> pending          fix the blocker (inspect it with `kvist decision DIR show TASK`
+  blocked -> pending          fix the blocker (inspect it with `kvist status DIR TASK`
                               or `kvist tasks`; e.g. add [[test_policy.commands]]
                               to kvist.toml), then kvist task transition [DIR] TASK pending
                               Review any changed policy at the next interactive task run.
                               For non-interactive runs, use kvist task approve-policy first.
-                              A blocked task is a decision point, not a dead end:
-                              analyze the blocker and options for dealing with it via
-                              kvist decision [DIR] show TASK (options / discuss / plan)
+                              A blocked task is a failure, not a decision: `kvist decision`
+                              is reserved for awaiting-decision tasks. Inspect the first
+                              diagnostic and the recovery command with
+                              `kvist status DIR TASK`, then reopen or retry it.
   blocked -> in-progress      delivery tasks: reopen pending, then run the public TASK
                               standalone tasks: kvist task transition [DIR] TASK in-progress
   awaiting-decision -> ...    kvist decision DIR plan --task TASK --guidance \"...\"
