@@ -152,8 +152,11 @@ pub(crate) fn review_intent(
         "component-intent-review",
         redactions.clone(),
     )?;
-    let mut evidence = evidence;
-    let result = session.request_advisory("decision-intent-review", brief, &mut evidence);
+    // Intent review judges a candidate against the whole project:
+    // give it the same read-only project-wide inspection as every
+    // other architect phase.
+    let mut evidence = evidence.with_architect(&context.project_dir);
+    let result = session.request_architect("decision-intent-review", brief, &mut evidence);
     session.finish(
         if result.is_ok() {
             "completed"

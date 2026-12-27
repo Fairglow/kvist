@@ -412,32 +412,6 @@ impl<'a> ReviewSession<'a> {
         &self.cancellation
     }
 
-    pub(crate) fn request_advisory(
-        &mut self,
-        phase: &'static str,
-        mut brief: serde_json::Value,
-        evidence: &mut ReviewEvidence,
-    ) -> Result<ReviewReport> {
-        if !self.decision_support
-            || !phase.starts_with("decision-")
-            || evidence.has_source_inspection()
-        {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason:
-                    "advisory decisions and independent compliance must use separate model sessions"
-                        .into(),
-            });
-        }
-        super::live::redact_values(&mut brief, &self.redactions);
-        let initial = evidence.advisory_text(brief);
-        if initial.len() > 32 * 1024 {
-            return Err(KvistError::AgentEvidenceFailed {
-                reason: "advisory request metadata exceeds 32 KiB; shorten the question or guidance and use artifact references".into(),
-            });
-        }
-        self.request_pages(phase, &initial, evidence, None)
-    }
-
     /// Architect session: project-wide read-only inspection, no token
     /// budget, and queue operations applied by the host between rounds.
     /// Returns the final report plus the queue operations the architect
@@ -725,7 +699,13 @@ impl<'a> ReviewSession<'a> {
                  When you can answer the missing input yourself from the inspected source, \
                  docs, or API, do so in the plan instead of returning needs_input; only \
                  return needs_input for facts that are genuinely not derivable from the \
-                 project, and say exactly what a human must supply."
+                 project, and say exactly what a human must supply. \
+                 Dependencies: express cross-component needs as `component/task-id` in \
+                 depends_on (bare IDs stay local). Never create a circular dependency chain, \
+                 across components or within one; if two tasks mutually need each other, \
+                 split them into smaller parts until each part depends only on earlier \
+                 parts, and propose the split as queue_operations (add/depend/undepend) \
+                 rather than leaving a cycle for the host to reject."
             }
             "decision-intent-review" => {
                 "Provide a separate bounded advisory intent review of the human-directed draft against the supplied local intent/root/parent constraints. You have no source access. Check that each phase has a bounded outcome, usable starting point, available or scheduled inputs, and evidence that distinguishes success from the old behavior. Flag private or unavailable inputs, missing fixture setup, unclear verification lanes, and unresolved choices for the operator; do not claim to have verified paths or run tests. Findings are nonbinding and not compliance certification; the human acknowledges them when approving the exact plan."
@@ -926,7 +906,7 @@ impl<'a> ReviewSession<'a> {
                         "type": "array", "maxItems": 32,
                         "items": {"type": "object", "additionalProperties": false,
                             "properties": {
-                                "op": {"enum": ["add", "update", "remove", "replace"]},
+                                "op": {"enum": ["add", "update", "remove", "replace", "depend", "undepend"]},
                                 "component": {"type": "string", "minLength": 1, "maxLength": 256},
                                 "task_id": {"type": "string", "minLength": 1, "maxLength": 64},
                                 "after": {"type": "string", "minLength": 1, "maxLength": 64},

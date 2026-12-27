@@ -1169,8 +1169,13 @@ pub(super) fn ask(
         task_id,
         redactions,
     )?;
-    let mut evidence = ReviewEvidence::new(files);
-    let outcome = session.request_advisory(phase, brief, &mut evidence);
+    // Every architect decision phase gets the same project-wide
+    // read-only inspection as refinement: drafting plans, options,
+    // and queue plans from excerpts alone is how cross-component
+    // dependencies and cycles get missed. Queue operations are only
+    // accepted from refinement; other phases still inspect freely.
+    let mut evidence = ReviewEvidence::new(files).with_architect(&context.project_dir);
+    let outcome = session.request_architect(phase, brief, &mut evidence);
     session.finish(
         if outcome.is_ok() {
             "completed"

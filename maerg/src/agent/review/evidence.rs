@@ -160,7 +160,10 @@ impl ReviewEvidence {
         if self.source_inspection {
             locations.push_str(
                 "List `.` for the paged component source and test index. Use exact listed paths. \
-                 Peer and dependency implementations are outside this review. ",
+                 Peer and dependency implementations are outside this review, except that a \
+                 dependency component's CONTRACT.md (keyed `<component>/CONTRACT.md`) is \
+                 supplied when the task depends on that component: judge the integration \
+                 against that contract, not its implementation. ",
             );
         }
         if self.public_api.is_some() {

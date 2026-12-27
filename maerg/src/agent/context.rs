@@ -525,6 +525,24 @@ fn selected_task(
         })?;
     let mut prerequisite_budget = 1024;
     let mut prerequisites = Vec::new();
+    // Cross-component dependencies (`component/task-id`) are dispatch
+    // prerequisites, not local brief material: the host only starts
+    // this task once that component's task is completed. Surface them
+    // so the developer knows the interface must already exist, not
+    // something to build.
+    for id in task.depends_on.iter().take(8) {
+        if crate::task_queue::DependencyRef::parse(id).is_some_and(|dep| !dep.is_local()) {
+            let entry = serde_json::json!({
+                "dependency": id,
+                "note": "cross-component prerequisite; its feature is already completed — consume it through its public contract, do not reimplement it",
+            });
+            let cost = escaped_bytes(&entry.to_string());
+            if cost <= prerequisite_budget {
+                prerequisites.push(entry);
+                prerequisite_budget -= cost;
+            }
+        }
+    }
     for (index, earlier) in task
         .depends_on
         .iter()
@@ -532,11 +550,15 @@ fn selected_task(
         .take(8)
         .enumerate()
         .filter_map(|(index, id)| {
-            queue
-                .tasks
-                .iter()
-                .find(|earlier| earlier.id == *id)
-                .map(|task| (index, task))
+            crate::task_queue::DependencyRef::parse(id)
+                .filter(|dep| dep.is_local())
+                .and_then(|dep| {
+                    queue
+                        .tasks
+                        .iter()
+                        .find(|earlier| earlier.id == dep.task_id)
+                        .map(|task| (index, task))
+                })
         })
     {
         let observation = if index < 2 && earlier.status == crate::task_queue::TaskStatus::Completed
