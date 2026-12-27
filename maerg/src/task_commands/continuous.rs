@@ -867,7 +867,9 @@ fn run_locked(
             .iter()
             .copied()
             .filter(|task| {
-                admits(task) && task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id)
+                admits(task)
+                    && task_is_ready_in_project(context, task, &queue)
+                    && !deferred.contains(&task.id)
             })
             .filter(|task| {
                 let Some(reason) = contract_gate::shared_hold(context, task, &queue) else {
@@ -2028,6 +2030,26 @@ pub(super) fn execute_review(
                     )));
                 }
                 files.insert(name.to_owned(), text);
+            }
+        }
+        // When the task depends on another component's task, the
+        // reviewer needs that component's contract to judge the
+        // integration: add its CONTRACT.md (read-only, digest-free —
+        // it is evidence, not a revision gate) under a namespaced
+        // key. Without this, a cross-component task is reviewed
+        // blind to the interface it consumes.
+        for dep in task
+            .depends_on
+            .iter()
+            .filter_map(|entry| crate::task_queue::DependencyRef::parse(entry))
+            .filter(|dep| !dep.is_local())
+        {
+            let dep_dir = source_tree
+                .project_dir
+                .join(&dep.component)
+                .join("CONTRACT.md");
+            if let Ok(text) = fs::read_to_string(&dep_dir) {
+                files.insert(format!("{}/CONTRACT.md", dep.component), text);
             }
         }
         let mut source = scope.source(files, &redactions).with_source_inspection();

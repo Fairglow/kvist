@@ -1184,7 +1184,11 @@ pub enum ShelfCommand {
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
     /// List or edit a component's `TODOS.yaml` queue through validated
-    /// operations (`add`, `update`, `remove`, `replace`).
+    /// operations (`add`, `update`, `remove`, `replace`, `depend`,
+    /// `undepend`). Dependencies may be local task IDs or
+    /// `component/task-id` cross-component references; the whole
+    /// project graph is validated (existence, acyclicity) before any
+    /// write.
     ///
     /// Without `--operations`, prints the queue as JSON. With
     /// `--operations FILE`, reads a JSON array of queue operations

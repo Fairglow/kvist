@@ -791,9 +791,62 @@ fn read_queue_snapshot(component_dir: &Path) -> Result<(TaskQueue, String)> {
 pub(crate) fn task_is_ready(task: &Task, tasks: &[Task]) -> bool {
     task.status == TaskStatus::Pending
         && task.depends_on.iter().all(|dependency| {
-            task_by_id(tasks, dependency).is_some_and(|task| task.status == TaskStatus::Completed)
+            // Qualified dependencies are enforced project-wide by
+            // `task_is_ready_in_project`; a local view cannot resolve
+            // them and must not treat them as satisfied.
+            let Some(dep) = crate::task_queue::DependencyRef::parse(dependency) else {
+                return false;
+            };
+            dep.is_local()
+                && task_by_id(tasks, &dep.task_id)
+                    .is_some_and(|task| task.status == TaskStatus::Completed)
         })
         && transitive_dependencies_completed(task, tasks)
+}
+
+/// Readiness with cross-component dependencies resolved against the
+/// whole project. Used at dispatch (continuous run and workspace run)
+/// so a task that needs another component's feature is not started
+/// before that feature's task completes. Falls back to the local
+/// check when the project view cannot be loaded.
+pub(crate) fn task_is_ready_in_project(
+    context: &TaskContext,
+    task: &Task,
+    queue: &TaskQueue,
+) -> bool {
+    if !task.depends_on.iter().any(|entry| {
+        crate::task_queue::DependencyRef::parse(entry).is_some_and(|dep| !dep.is_local())
+    }) {
+        return task_is_ready(task, &queue.tasks);
+    }
+    let queues = match load_project_queues(context) {
+        Ok(queues) => queues,
+        Err(_) => return false,
+    };
+    task.status == TaskStatus::Pending
+        && crate::task_queue::project_dependencies_completed(
+            &context.component_path.to_string_lossy(),
+            task,
+            &queues,
+        )
+}
+
+/// Loads every component's queue, keyed by component path. Queues
+/// that fail to parse are omitted (their own read paths report them);
+/// a task depending on an omitted queue is simply not ready.
+fn load_project_queues(context: &TaskContext) -> Result<crate::task_queue::ProjectQueues> {
+    let inspection = project_state::inspect_artifacts(&context.project_dir)?;
+    let component_root = inspection
+        .component_root
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut queues = BTreeMap::new();
+    for entry in &inspection.components {
+        let directory = context.project_dir.join(&component_root).join(&entry.path);
+        if let Ok(queue) = read_queue(&directory) {
+            queues.insert(entry.path.to_string_lossy().into_owned(), queue);
+        }
+    }
+    Ok(queues)
 }
 
 fn transitive_dependencies_completed(task: &Task, tasks: &[Task]) -> bool {

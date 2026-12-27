@@ -62,6 +62,11 @@ pub(super) fn apply_architect_operations(
             for operation in operations.iter().filter(|op| &op.component == component) {
                 apply_one(&mut queue, operation, &timestamp, &mut notes)?;
             }
+            // Project-wide dependency check against the current state
+            // of every other queue, so a cross-component dependency
+            // that would create a cycle (or point at nothing) is
+            // rejected before anything is written.
+            validate_cross_component_dependencies(project_dir, component, &queue)?;
             let serialized =
                 serialize(&queue).map_err(|error| KvistError::TaskQueueUnavailable {
                     path: context.component_dir.join("TODOS.yaml"),
@@ -78,6 +83,45 @@ pub(super) fn apply_architect_operations(
         results.extend(result?);
     }
     Ok(results)
+}
+
+/// Loads every component's queue from disk, substitutes the mutated
+/// queue for `component`, and validates the whole project graph
+/// (existence + acyclicity). Unreadable queues are skipped here: the
+/// per-component `parse` already validated the mutated queue, and a
+/// broken sibling queue is reported by its own read paths, not by
+/// blocking unrelated edits.
+fn validate_cross_component_dependencies(
+    project_dir: &Path,
+    component: &str,
+    mutated: &TaskQueue,
+) -> Result<()> {
+    let inspection = crate::project_state::inspect_artifacts(project_dir)?;
+    let component_root = inspection
+        .component_root
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut queues: crate::task_queue::ProjectQueues = BTreeMap::new();
+    for entry in &inspection.components {
+        let key = entry.path.to_string_lossy().into_owned();
+        if key == component {
+            queues.insert(key, mutated.clone());
+            continue;
+        }
+        let directory = project_dir.join(&component_root).join(&entry.path);
+        if let Ok(queue) = read_queue(&directory) {
+            queues.insert(key, queue);
+        }
+    }
+    crate::task_queue::validate_project_dependencies(&queues).map_err(|error| {
+        KvistError::TaskQueueUnavailable {
+            path: PathBuf::from("."),
+            reason: format!(
+                "queue edit rejected: {error}. Split the involved tasks so each part \
+                 depends only on earlier parts; do not create circular dependency chains."
+            ),
+        }
+    })?;
+    Ok(())
 }
 
 fn apply_one(
@@ -176,9 +220,75 @@ fn apply_one(
                 operation.component
             ));
         }
+        "depend" => {
+            // Dedicated dependency management: set `task.depends_on`
+            // from the operation's `task.depends_on` array (local IDs
+            // and/or `component/task-id` cross-component references).
+            let id = operation
+                .task_id
+                .as_deref()
+                .ok_or_else(|| error("`depend` requires `task_id`".into()))?;
+            let Some(patch) = operation.task.as_ref() else {
+                return Err(error(
+                    "`depend` requires `task` with a `depends_on` array".into(),
+                ));
+            };
+            let index = queue
+                .tasks
+                .iter()
+                .position(|task| task.id == id)
+                .ok_or_else(|| {
+                    error(format!(
+                        "`depend` target `{id}` not found in `{}`",
+                        operation.component
+                    ))
+                })?;
+            apply_patch(
+                &mut queue.tasks[index],
+                &serde_json::json!({ "depends_on": patch.get("depends_on").cloned().unwrap_or(serde_json::Value::Null) }),
+                timestamp,
+            )?;
+            notes.push(format!(
+                "set dependencies of `{id}` in `{}`",
+                operation.component
+            ));
+        }
+        "undepend" => {
+            // Remove one dependency entry (local or `component/task-id`)
+            // from a task, by exact string.
+            let id = operation
+                .task_id
+                .as_deref()
+                .ok_or_else(|| error("`undepend` requires `task_id`".into()))?;
+            let Some(after) = operation.after.as_deref() else {
+                return Err(error(
+                    "`undepend` requires `after` naming the dependency entry to remove".into(),
+                ));
+            };
+            let index = queue
+                .tasks
+                .iter()
+                .position(|task| task.id == id)
+                .ok_or_else(|| {
+                    error(format!(
+                        "`undepend` target `{id}` not found in `{}`",
+                        operation.component
+                    ))
+                })?;
+            let task = &mut queue.tasks[index];
+            if !task.depends_on.iter().any(|dep| dep == after) {
+                return Err(error(format!("task `{id}` does not depend on `{after}`")));
+            }
+            task.depends_on.retain(|dep| dep != after);
+            task.timestamps.updated_at = timestamp.clone();
+            notes.push(format!(
+                "removed dependency `{after}` from `{id}` in `{}`",
+                operation.component
+            ));
+        }
         other => {
             return Err(error(format!(
-                "unknown queue operation `{other}`; use add, update, remove, or replace"
+                "unknown queue operation `{other}`; use add, update, remove, replace, depend, or undepend"
             )));
         }
     }
@@ -449,6 +559,64 @@ tasks:
         assert_eq!(queue.tasks[1].id, "second");
         assert_eq!(queue.tasks[1].status, TaskStatus::Pending);
         assert!(notes[0].contains("second"));
+    }
+
+    #[test]
+    fn depend_sets_local_and_cross_component_dependencies() {
+        let mut queue = parse(BASE).unwrap();
+        let op = QueueOperation {
+            op: "depend".into(),
+            component: "skott".into(),
+            task_id: Some("first".into()),
+            after: None,
+            task: Some(json!({"depends_on": ["sav/feature", "galla/runtime"]})),
+        };
+        let mut notes = Vec::new();
+        apply_one(&mut queue, &op, &ts(), &mut notes).unwrap();
+        assert_eq!(
+            queue.tasks[0].depends_on,
+            vec!["galla/runtime".to_owned(), "sav/feature".to_owned()]
+        );
+        let undepend = QueueOperation {
+            op: "undepend".into(),
+            component: "skott".into(),
+            task_id: Some("first".into()),
+            after: Some("sav/feature".into()),
+            task: None,
+        };
+        apply_one(&mut queue, &undepend, &ts(), &mut notes).unwrap();
+        assert_eq!(queue.tasks[0].depends_on, vec!["galla/runtime".to_owned()]);
+        assert!(apply_one(&mut queue, &undepend, &ts(), &mut notes).is_err());
+    }
+
+    #[test]
+    fn depend_rejects_a_local_cycle_via_validation() {
+        let mut queue = parse(BASE).unwrap();
+        // Adding a second task that depends on `first`, then making
+        // `first` depend on it, must fail validation (local cycle /
+        // later-declared dependency).
+        let op = QueueOperation {
+            op: "add".into(),
+            component: "skott".into(),
+            task_id: None,
+            after: None,
+            task: Some(json!({
+                "id": "second", "title": "Second", "description": "Do second.",
+                "context": "Why second.", "purpose": "Value second.",
+                "expected_outcome": "Second done.", "kind": "test",
+                "depends_on": ["first"], "requirements": ["REQUIREMENTS.md#two"]
+            })),
+        };
+        let mut notes = Vec::new();
+        apply_one(&mut queue, &op, &ts(), &mut notes).unwrap();
+        let back = QueueOperation {
+            op: "depend".into(),
+            component: "skott".into(),
+            task_id: Some("first".into()),
+            after: None,
+            task: Some(json!({"depends_on": ["second"]})),
+        };
+        assert!(apply_one(&mut queue, &back, &ts(), &mut notes).is_err());
     }
 
     #[test]

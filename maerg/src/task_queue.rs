@@ -583,6 +583,16 @@ pub fn ready_task_ids(tasks: &[Task]) -> Vec<String> {
 /// re-run (blocked → in-progress is legal), so this drives the "next command"
 /// guidance rendered by status.
 pub fn dependencies_completed(task: &Task, tasks: &[Task]) -> bool {
+    // Local view only: qualified dependencies are enforced by the
+    // project-wide readiness check at dispatch. A queue-local caller
+    // must not treat an unresolvable qualified entry as satisfied.
+    if task
+        .depends_on
+        .iter()
+        .any(|entry| DependencyRef::parse(entry).is_some_and(|dep| !dep.is_local()))
+    {
+        return false;
+    }
     let mut stack: Vec<&str> = task.depends_on.iter().map(|d| d.as_str()).collect();
     let mut visited = std::collections::BTreeSet::new();
     while let Some(dep) = stack.pop() {
@@ -979,18 +989,30 @@ fn validate_tasks(
 
     for task in tasks {
         for dependency in &task.depends_on {
-            if dependency == &task.id {
+            let Some(dep) = DependencyRef::parse(dependency) else {
                 return Err(TaskQueueError::invalid(format!(
-                    "task `{}` cannot depend on itself",
+                    "task `{}` has malformed dependency `{dependency}`; use a bare task ID or `component/task-id`",
                     task.id
                 )));
+            };
+            if dep.is_local() {
+                if dep.task_id == task.id {
+                    return Err(TaskQueueError::invalid(format!(
+                        "task `{}` cannot depend on itself",
+                        task.id
+                    )));
+                }
+                if !positions.contains_key(dep.task_id.as_str()) {
+                    return Err(TaskQueueError::invalid(format!(
+                        "task `{}` depends on unknown task `{dependency}`",
+                        task.id
+                    )));
+                }
             }
-            if !positions.contains_key(dependency.as_str()) {
-                return Err(TaskQueueError::invalid(format!(
-                    "task `{}` depends on unknown task `{dependency}`",
-                    task.id
-                )));
-            }
+            // Qualified (cross-component) dependencies are checked for
+            // existence and acyclicity project-wide, by
+            // `validate_project_dependencies`; a single queue cannot
+            // see the target component.
         }
     }
 
@@ -999,7 +1021,10 @@ fn validate_tasks(
     let mut unfinished_items = BTreeSet::new();
     for (index, task) in tasks.iter().enumerate() {
         for dependency in &task.depends_on {
-            if positions[dependency.as_str()] >= index {
+            if let Some(dep) = DependencyRef::parse(dependency)
+                && dep.is_local()
+                && positions[dep.task_id.as_str()] >= index
+            {
                 return Err(TaskQueueError::invalid(format!(
                     "task `{}` must depend only on an earlier declared task",
                     task.id
@@ -1255,6 +1280,224 @@ fn validate_acyclic(
     Ok(())
 }
 
+/// Parses one `depends_on` entry.
+///
+/// A bare ID (`implementation`) names a task in the same component.
+/// A qualified ID (`skott/contract-tests`, or `sav/sub/thing` for a
+/// nested component) names a task in another component. Cross-component
+/// dependencies are the *only* way to express "this work needs that
+/// feature"; they are validated project-wide (existence, acyclicity)
+/// and enforced at dispatch, never silently ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyRef {
+    /// Component path relative to the project root; empty for local.
+    pub component: String,
+    /// Queue-local task ID in that component.
+    pub task_id: String,
+}
+
+impl DependencyRef {
+    pub(crate) fn parse(entry: &str) -> Option<Self> {
+        let (component, task_id) = match entry.rsplit_once('/') {
+            Some((component, task_id))
+                if !component.is_empty()
+                    && !task_id.is_empty()
+                    && component
+                        .split('/')
+                        .all(|part| !part.is_empty() && part != "." && part != "..")
+                    && task_id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) =>
+            {
+                (component.to_owned(), task_id.to_owned())
+            }
+            Some(_) => return None,
+            None if !entry.is_empty()
+                && entry
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) =>
+            {
+                (String::new(), entry.to_owned())
+            }
+            None => return None,
+        };
+        Some(Self { component, task_id })
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.component.is_empty()
+    }
+}
+
+/// A project-wide view of every component's queue, for cross-component
+/// dependency validation and readiness. Keys are component paths
+/// relative to the project root (`""` for the root component).
+pub(crate) type ProjectQueues = BTreeMap<String, TaskQueue>;
+
+/// Validates every cross-component dependency in `queues`: the target
+/// component and task must exist, and the whole project graph must be
+/// acyclic. Returns the first violation, naming the full cycle when
+/// one is found, so the offending tasks can be split up until the
+/// graph is a DAG.
+pub(crate) fn validate_project_dependencies(
+    queues: &ProjectQueues,
+) -> std::result::Result<(), TaskQueueError> {
+    // Index: (component, task id) -> (component, index).
+    let mut index: BTreeMap<(&str, &str), (&str, usize)> = BTreeMap::new();
+    for (component, queue) in queues {
+        for (position, task) in queue.tasks.iter().enumerate() {
+            index.insert(
+                (component.as_str(), task.id.as_str()),
+                (component.as_str(), position),
+            );
+        }
+    }
+    for (component, queue) in queues {
+        for task in &queue.tasks {
+            for entry in &task.depends_on {
+                let Some(dep) = DependencyRef::parse(entry) else {
+                    return Err(TaskQueueError::invalid(format!(
+                        "task `{}` in `{}` has malformed dependency `{entry}`; use a bare task ID or `component/task-id`",
+                        task.id, component
+                    )));
+                };
+                let target_component = if dep.is_local() {
+                    component.as_str()
+                } else {
+                    dep.component.as_str()
+                };
+                if !index.contains_key(&(target_component, dep.task_id.as_str())) {
+                    return Err(TaskQueueError::invalid(format!(
+                        "task `{}` in `{}` depends on unknown task `{}` in component `{target_component}`",
+                        task.id, component, dep.task_id
+                    )));
+                }
+            }
+        }
+    }
+    // Project-wide cycle detection over qualified keys.
+    let mut states: BTreeMap<String, VisitState> = BTreeMap::new();
+    let mut stack: Vec<String> = Vec::new();
+    for (component, queue) in queues {
+        for task in &queue.tasks {
+            visit_project_task(
+                component.as_str(),
+                &task.id,
+                queues,
+                &index,
+                &mut states,
+                &mut stack,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn visit_project_task<'a>(
+    component: &'a str,
+    task_id: &'a str,
+    queues: &'a ProjectQueues,
+    index: &BTreeMap<(&'a str, &'a str), (&'a str, usize)>,
+    states: &mut BTreeMap<String, VisitState>,
+    stack: &mut Vec<String>,
+) -> std::result::Result<(), TaskQueueError> {
+    let key = format!("{component}/{task_id}");
+    match states.get(&key).copied().unwrap_or(VisitState::Unvisited) {
+        VisitState::Visited => return Ok(()),
+        VisitState::Visiting => {
+            let cycle_start = stack.iter().position(|entry| *entry == key).unwrap_or(0);
+            let mut cycle: Vec<String> = stack[cycle_start..].to_vec();
+            cycle.push(key);
+            return Err(TaskQueueError::invalid(format!(
+                "cross-component dependency cycle: {} — split the involved tasks so each part depends only on earlier parts",
+                cycle.join(" -> ")
+            )));
+        }
+        VisitState::Unvisited => {}
+    }
+    states.insert(key.clone(), VisitState::Visiting);
+    stack.push(key.clone());
+    let Some((_, position)) = index.get(&(component, task_id)) else {
+        return Err(TaskQueueError::invalid(format!(
+            "dependency target `{component}/{task_id}` is missing"
+        )));
+    };
+    let task = &queues[component].tasks[*position];
+    for entry in &task.depends_on {
+        if let Some(dep) = DependencyRef::parse(entry) {
+            let target: &'a str = if dep.is_local() {
+                component
+            } else {
+                // Qualified targets borrow from the parsed entry; the
+                // entry lives in `queues`, so re-resolve via the index
+                // to keep a lifetime the map can accept.
+                match index.get(&(dep.component.as_str(), dep.task_id.as_str())) {
+                    Some(&(target, _)) => target,
+                    None => continue,
+                }
+            };
+            visit_project_task(target, &dep.task_id, queues, index, states, stack)?;
+        }
+    }
+    stack.pop();
+    states.insert(key, VisitState::Visited);
+    Ok(())
+}
+
+/// Whether every dependency of `task` (local and cross-component) is
+/// `completed` in the project view. Local dependencies resolve in the
+/// task's own queue; qualified ones in their component's queue.
+pub(crate) fn project_dependencies_completed(
+    component: &str,
+    task: &Task,
+    queues: &ProjectQueues,
+) -> bool {
+    let mut visited: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut pending: Vec<(String, String)> = task
+        .depends_on
+        .iter()
+        .filter_map(|entry| {
+            DependencyRef::parse(entry).map(|dep| {
+                (
+                    if dep.is_local() {
+                        component.to_owned()
+                    } else {
+                        dep.component.clone()
+                    },
+                    dep.task_id,
+                )
+            })
+        })
+        .collect();
+    while let Some((dep_component, dep_id)) = pending.pop() {
+        if !visited.insert((dep_component.clone(), dep_id.clone())) {
+            continue;
+        }
+        let Some(dep_task) = queues
+            .get(&dep_component)
+            .and_then(|queue| queue.tasks.iter().find(|candidate| candidate.id == dep_id))
+        else {
+            return false;
+        };
+        if dep_task.status != TaskStatus::Completed {
+            return false;
+        }
+        pending.extend(dep_task.depends_on.iter().filter_map(|entry| {
+            DependencyRef::parse(entry).map(|dep| {
+                (
+                    if dep.is_local() {
+                        dep_component.clone()
+                    } else {
+                        dep.component.clone()
+                    },
+                    dep.task_id,
+                )
+            })
+        }));
+    }
+    true
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VisitState {
     Unvisited,
@@ -1280,7 +1523,13 @@ fn visit_task(
     }
     states[index] = VisitState::Visiting;
     for dependency in &tasks[index].depends_on {
-        visit_task(positions[dependency.as_str()], tasks, positions, states)?;
+        // Qualified dependencies are project-wide; handled by
+        // `validate_project_dependencies`, not by this local walk.
+        if let Some(dep) = DependencyRef::parse(dependency)
+            && dep.is_local()
+        {
+            visit_task(positions[dep.task_id.as_str()], tasks, positions, states)?;
+        }
     }
     states[index] = VisitState::Visited;
     Ok(())
@@ -1320,7 +1569,9 @@ fn has_transitive_dependency_of_kind(
     let mut pending = task
         .depends_on
         .iter()
-        .map(|dependency| positions[dependency.as_str()])
+        .filter_map(|dependency| DependencyRef::parse(dependency))
+        .filter(|dep| dep.is_local())
+        .map(|dep| positions[dep.task_id.as_str()])
         .collect::<Vec<_>>();
     let mut visited = BTreeSet::new();
     while let Some(index) = pending.pop() {
@@ -1614,6 +1865,116 @@ mod tests {
                 "completed"
             ]
         );
+    }
+
+    #[test]
+    fn dependency_ref_parses_local_and_qualified_entries() {
+        let local = DependencyRef::parse("implementation").unwrap();
+        assert!(local.is_local());
+        assert_eq!(local.task_id, "implementation");
+        let qualified = DependencyRef::parse("skott/contract-tests").unwrap();
+        assert!(!qualified.is_local());
+        assert_eq!(qualified.component, "skott");
+        assert_eq!(qualified.task_id, "contract-tests");
+        let nested = DependencyRef::parse("sav/sub/thing").unwrap();
+        assert_eq!(nested.component, "sav/sub");
+        assert_eq!(nested.task_id, "thing");
+        assert!(DependencyRef::parse("").is_none());
+        assert!(DependencyRef::parse("/x").is_none());
+        assert!(DependencyRef::parse("skott/").is_none());
+        assert!(DependencyRef::parse("../escape").is_none());
+        assert!(DependencyRef::parse("has space").is_none());
+    }
+
+    fn queue_with(tasks: Vec<Task>) -> TaskQueue {
+        TaskQueue {
+            schema_version: 1,
+            component: ComponentState {
+                requirements_revision: format!("sha256:{}", "a".repeat(64)),
+                contract_revision: format!("sha256:{}", "b".repeat(64)),
+                design_revision: format!("sha256:{}", "c".repeat(64)),
+                parent_contract: None,
+                revalidation: Revalidation {
+                    state: RevalidationState::Current,
+                    checked_at: Timestamp::default_instant(),
+                    stale_since: None,
+                    causes: Vec::new(),
+                },
+            },
+            tasks,
+        }
+    }
+
+    #[test]
+    fn project_dependencies_accept_a_forward_cross_component_edge() {
+        let mut queues = ProjectQueues::new();
+        queues.insert(
+            "skott".to_owned(),
+            queue_with(vec![task("feature", TaskStatus::Pending, &[])]),
+        );
+        queues.insert(
+            "maerg".to_owned(),
+            queue_with(vec![task(
+                "consumer",
+                TaskStatus::Pending,
+                &["skott/feature"],
+            )]),
+        );
+        assert!(validate_project_dependencies(&queues).is_ok());
+    }
+
+    #[test]
+    fn project_dependencies_reject_unknown_targets() {
+        let mut queues = ProjectQueues::new();
+        queues.insert(
+            "maerg".to_owned(),
+            queue_with(vec![task(
+                "consumer",
+                TaskStatus::Pending,
+                &["skott/missing"],
+            )]),
+        );
+        let error = validate_project_dependencies(&queues).unwrap_err();
+        assert!(error.to_string().contains("unknown task `missing`"));
+    }
+
+    #[test]
+    fn project_dependencies_name_the_cycle_to_split() {
+        let mut queues = ProjectQueues::new();
+        queues.insert(
+            "a".to_owned(),
+            queue_with(vec![task("one", TaskStatus::Pending, &["b/two"])]),
+        );
+        queues.insert(
+            "b".to_owned(),
+            queue_with(vec![task("two", TaskStatus::Pending, &["a/one"])]),
+        );
+        let error = validate_project_dependencies(&queues).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("cycle"), "{message}");
+        assert!(message.contains("a/one"), "{message}");
+        assert!(message.contains("b/two"), "{message}");
+    }
+
+    #[test]
+    fn project_dependencies_completed_tracks_the_other_component() {
+        let mut queues = ProjectQueues::new();
+        queues.insert(
+            "skott".to_owned(),
+            queue_with(vec![task("feature", TaskStatus::Pending, &[])]),
+        );
+        queues.insert(
+            "maerg".to_owned(),
+            queue_with(vec![task(
+                "consumer",
+                TaskStatus::Pending,
+                &["skott/feature"],
+            )]),
+        );
+        let consumer = queues["maerg"].tasks[0].clone();
+        assert!(!project_dependencies_completed("maerg", &consumer, &queues));
+        queues.get_mut("skott").unwrap().tasks[0].status = TaskStatus::Completed;
+        assert!(project_dependencies_completed("maerg", &consumer, &queues));
     }
 
     #[test]

@@ -229,6 +229,38 @@ fn controlled_outputs(
     queue.component.revalidation.checked_at = at.clone();
     queue.component.revalidation.stale_since = None;
     queue.component.revalidation.causes.clear();
+    // Project-wide dependency check: a plan that introduces a
+    // cross-component dependency cycle (or an unknown target) is
+    // refused here, before anything is staged, exactly as queue
+    // operations are. Split the involved tasks until the graph is
+    // acyclic.
+    {
+        let inspection = crate::project_state::inspect_artifacts(&context.project_dir)?;
+        let component_root = inspection
+            .component_root
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut queues: crate::task_queue::ProjectQueues = BTreeMap::new();
+        for entry in &inspection.components {
+            let key = entry.path.to_string_lossy().into_owned();
+            if key == context.component_path.to_string_lossy().into_owned() {
+                queues.insert(key, queue.clone());
+                continue;
+            }
+            let directory = context.project_dir.join(&component_root).join(&entry.path);
+            if let Ok(sibling) = crate::task_commands::read_queue(&directory) {
+                queues.insert(key, sibling);
+            }
+        }
+        crate::task_queue::validate_project_dependencies(&queues).map_err(|error| {
+            fail(
+                &context.component_dir.join("TODOS.yaml"),
+                format!(
+                    "plan introduces an invalid cross-component dependency: {error}. \
+                     Split the involved tasks so each part depends only on earlier parts."
+                ),
+            )
+        })?;
+    }
     let text = serialize(&queue)
         .map_err(|error| fail(&context.component_dir.join("TODOS.yaml"), error.to_string()))?;
     bounded(&text, Path::new("TODOS.yaml"))?;
