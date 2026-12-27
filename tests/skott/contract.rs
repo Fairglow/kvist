@@ -879,3 +879,85 @@ fn contract_context_rollover() {
         "the predecessor's user entry resolves to the original prompt body"
     );
 }
+
+#[test]
+fn contract_shared_runtime_attachment() {
+    // Public contract (RUN-REQ-SHARED-RUNTIME, CONTRACT.md provided
+    // interfaces): `skott --attach JOURNAL` replays a journal read-only
+    // without provider configuration or owning the run. Piped stdout selects
+    // plain mode, so no --headless or --follow is added. The fixture is
+    // bounded and incomplete (no run_end), so the snapshot reports that no
+    // terminal disposition was observed. Control actions (--cancel-run and
+    // --guide) require the --control capability.
+    let root = tempfile::tempdir().expect("disposable directory");
+    let home = root.path().join("home");
+    let xdg = root.path().join("config");
+    fs::create_dir(&home).expect("isolated home");
+    fs::create_dir(&xdg).expect("isolated XDG config home");
+
+    let journal = root.path().join("journal.ndjson");
+    let fixture = concat!(
+        "{\"schema_version\":1,\"run_id\":\"fixture\",\"sequence\":1,\"event\":{\"type\":\"run_start\",\"data\":{\"host\":\"kvist\"}}}\n",
+        "{\"schema_version\":1,\"run_id\":\"fixture\",\"sequence\":2,\"event\":{\"type\":\"note\",\"data\":\"visible fixture event\"}}\n",
+    );
+    fs::write(&journal, fixture).expect("journal fixture");
+
+    let attach = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_skott"))
+            .current_dir(root.path())
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("XDG_CONFIG_DIRS", &home)
+            .arg("--attach")
+            .arg(&journal)
+            .args(args)
+            .output()
+            .expect("run Skott journal attachment")
+    };
+
+    let before = fs::read(&journal).expect("journal before attach");
+    let output = attach(&[]);
+    assert!(
+        output.status.success(),
+        "attach failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 attach output");
+    assert!(
+        stdout.contains("visible fixture event"),
+        "missing fixture note: {stdout}"
+    );
+    assert!(
+        stdout.contains("[incomplete run; snapshot only, no terminal disposition observed]"),
+        "missing incomplete-run marker: {stdout}"
+    );
+    assert_eq!(
+        fs::read(&journal).expect("journal after attach"),
+        before,
+        "read-only attach modified the journal"
+    );
+
+    for args in [
+        vec!["--cancel-run"],
+        vec!["--guide", "steer the fixture run"],
+    ] {
+        let before = fs::read(&journal).expect("journal before control rejection");
+        let output = attach(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "expected usage exit status 2 for {args:?}: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--control"),
+            "rejection must name --control for {args:?}: {stderr}"
+        );
+        assert_eq!(
+            fs::read(&journal).expect("journal after control rejection"),
+            before,
+            "rejected control action modified the journal"
+        );
+    }
+}
