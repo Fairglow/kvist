@@ -116,34 +116,39 @@ fn unsupported_invalid_and_resources_are_different_errors() {
 
 #[test]
 fn native_git_gantt_and_packet_views_are_available_only_in_debug_mode() {
-    for (source, native_geometry, native_records, label) in [
+    // Merman 0.13+ projects every family to spatial ASCII text with no
+    // trailing record dumps, so the debug pass-through now differs from the
+    // default view by geometry (branch rails, a time axis, a bit grid) rather
+    // than by appended evidence records. The default view still uses Blad's
+    // own projections for these families, never the native geometry.
+    for (source, native_geometry, default_geometry, label) in [
         (
             "gitGraph\ncommit id: \"base\"\nbranch feature\ncommit id: \"change\"\ncheckout main\nmerge feature",
-            "Arrows point to the child commit",
-            "GitGraph records",
+            "*----+",
+            "(main)",
             "change",
         ),
         (
             "gantt\ndateFormat YYYY-MM-DD\nsection Work\nBuild :2024-01-01, 3d",
-            "Gantt timeline (elapsed time)",
-            "Gantt records",
+            "Jan 1 - Jan 4",
+            "# [task1]",
             "Build",
         ),
         (
             "packet\n0-7 : \"Header\"\n8-31 : \"Payload\"",
-            "cells/bit",
-            "label(bytes=",
+            "+---------------+",
+            "0-7 (8)",
             "Payload",
         ),
     ] {
         let native = render_with_tree(source, true, None, MermaidTreeMode::Merman).unwrap();
         assert!(native.contains(native_geometry), "{source}\n{native}");
-        assert!(native.contains(native_records), "{source}\n{native}");
         assert!(native.contains(label), "{source}\n{native}");
 
         let default = render(source, true, None).unwrap();
         assert!(default.contains(label), "{source}\n{default}");
-        assert!(!default.contains(native_records), "{source}\n{default}");
+        assert!(default.contains(default_geometry), "{source}\n{default}");
+        assert!(!default.contains(native_geometry), "{source}\n{default}");
     }
 }
 

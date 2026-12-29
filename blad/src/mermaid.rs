@@ -58,8 +58,8 @@ use merman::ascii::{
 use merman::model::resources::{InputResourceLimitId, InputResourcePolicy, ResourceProfile};
 use merman::model::{OperationLedgerError, SemanticDiagramModel};
 use merman::{
-    AsciiRequest, MermaidConfig, ParseOptions, RenderError, RenderOutput, RenderTarget, Renderer,
-    SemanticParser,
+    AsciiRequest, CompatibilityPolicy, MermaidConfig, ParseOptions, RenderError, RenderOutput,
+    RenderTarget, Renderer, SemanticParser,
 };
 
 pub(crate) use merman::OperationControl as DiagramControl;
@@ -297,9 +297,20 @@ fn build_renderer() -> Result<Renderer, DiagramError> {
             .apply_limit(id, value)
             .map_err(|error| DiagramError::Resource(format!("input policy: {error}")))?;
     }
-    let parser = SemanticParser::new().with_site_config(MermaidConfig::from_value(
-        serde_json::json!({ "maxEdges": MAX_MODEL_ITEMS }),
-    ));
+    // Merman 0.13+ defaults to Mermaid 13 input semantics, under which a
+    // `Constrained` profile clamps any host `maxEdges` override back to 500
+    // (`max_edges_ceiling` in merman-core), so the 1025-edge source above
+    // would fail at parse time as an `Invalid` error instead of reaching
+    // `admit_model` as a `Resource` error. Pinning `CompatibilityPolicy::Mermaid12`
+    // keeps the pinned Mermaid 12.4.1 contract (500-edge default, no clamp),
+    // which is the upstream rollback recipe for consumers that need the old
+    // parse behavior; the host `maxEdges` lift to `MAX_MODEL_ITEMS` then works
+    // as before and `admit_model` stays the authoritative resource boundary.
+    let parser = SemanticParser::new()
+        .with_compatibility_policy(CompatibilityPolicy::Mermaid12)
+        .with_site_config(MermaidConfig::from_value(
+            serde_json::json!({ "maxEdges": MAX_MODEL_ITEMS }),
+        ));
     Ok(Renderer::new()
         .with_semantic_parser(parser)
         .with_parse_options(ParseOptions::strict())
@@ -1725,14 +1736,19 @@ mod budget_tests {
 
     #[test]
     fn merman_mode_retains_shape_details_in_native_mindmaps() {
+        // Merman 0.13+ renders the ASCII backend as spatial text for all 35
+        // families, so the debug pass-through no longer carries the
+        // `mindmapCircle` shape token; the circle shape survives as the
+        // authored `((Leaf))` notation, which Blad's own tree projection
+        // strips. The debug view still differs from the default view.
         let source = "mindmap\n  root\n    leaf((Leaf))";
         let raw = render_with_tree(source, false, None, MermaidTreeMode::Merman).unwrap();
         assert!(
-            raw.contains("Leaf") && raw.contains("mindmapCircle"),
+            raw.contains("((Leaf))"),
             "debug mode shows Merman's shape detail: {raw}"
         );
         let default = render(source, false, None).unwrap();
-        assert!(default.contains("Leaf") && !default.contains("mindmapCircle"));
+        assert!(default.contains("Leaf") && !default.contains("((Leaf))"));
     }
 
     #[test]

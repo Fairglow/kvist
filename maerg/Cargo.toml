@@ -45,7 +45,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 sav = { package = "kvist-sav", version = "0.3", path = "../sav" }
 skott = { package = "kvist-skott", version = "0.3", path = "../skott" }
-reedline = "0.53"
+reedline = "0.54"
 terminal_size = "0.4"
 blad = { package = "kvist-blad", version = "0.4", path = "../blad" }
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
