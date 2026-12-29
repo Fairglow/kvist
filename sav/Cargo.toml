@@ -23,11 +23,11 @@ name = "sav"
 path = "src/main.rs"
 
 [dependencies]
-agent-client-protocol-schema = { version = "=1.26.0", default-features = false, features = ["unstable_token_usage"] }
+agent-client-protocol-schema = { version = "1.26", default-features = false, features = ["unstable_token_usage"] }
 blad = { package = "kvist-blad", version = "0.4", path = "../blad" }
 clap = { version = "4.6", features = ["derive"] }
 hex = { version = "0.4" }
-nix = { version = "0.32.0", default-features = false, features = ["fs", "poll", "process", "signal", "socket"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "poll", "process", "signal", "socket"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"

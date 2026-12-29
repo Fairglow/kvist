@@ -61,7 +61,7 @@ galla = { package = "kvist-galla", version = "0.3", path = "../galla" }
 # built runner; the boundary tests stage that exact binary rather than a stale
 # target/debug copy.
 galla = { package = "kvist-galla", version = "0.3", path = "../galla" }
-uuid = { version = "1.29", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 
 [lints]
 workspace = true
