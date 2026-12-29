@@ -489,7 +489,12 @@ impl<'a> ReviewSession<'a> {
         let source_locations = evidence.inspection_locations();
         let mut notes = String::new();
         let mut inspected = BTreeSet::new();
-        let mut repeated = 0;
+        // Consecutive rounds that discovered nothing new (no fresh page).
+        let mut no_discovery_rounds = 0usize;
+        // Consecutive rounds whose request set was byte-identical to the
+        // previous round's: the model is circling on the same excerpts.
+        let mut repeated_signature_rounds = 0usize;
+        let mut last_request_signature: Option<String> = None;
         let architect = evidence.is_architect();
         let mut remaining = if architect { ARCHITECT_ROUNDS } else { ROUNDS };
         loop {
@@ -540,6 +545,34 @@ impl<'a> ReviewSession<'a> {
                 return Ok(report);
             }
             let requests = std::mem::take(&mut report.evidence_requests);
+            // A repeated evidence-request signature means the model is
+            // circling on the same excerpts. After two identical rounds,
+            // stop asking and force a final report from what has already
+            // been supplied, instead of burning the session budget on
+            // identical lookups.
+            let signature = requests
+                .iter()
+                .map(|request| {
+                    format!(
+                        "{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+                        request.path,
+                        request.start_line,
+                        request.end_line,
+                        request.query,
+                        request.operation,
+                        request.start_byte,
+                        request.cursor,
+                        request.prefix,
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if last_request_signature.as_deref() == Some(signature.as_str()) {
+                repeated_signature_rounds += 1;
+            } else {
+                repeated_signature_rounds = 0;
+                last_request_signature = Some(signature);
+            }
             if source_locations.is_some() {
                 pages.clear();
                 notes = redact_bounded(&report.report, &self.redactions, 4096);
@@ -573,12 +606,26 @@ impl<'a> ReviewSession<'a> {
                 let discovered = pages
                     .iter()
                     .any(|page| page.get("error").is_none() && page.get("notice").is_none());
-                repeated = if discovered { 0 } else { repeated + 1 };
-                if repeated == 3 && !architect {
+                no_discovery_rounds = if discovered {
+                    0
+                } else {
+                    no_discovery_rounds + 1
+                };
+                if no_discovery_rounds == 3 && !architect {
                     remaining = 0;
+                }
+                if architect {
+                    // Architect sessions consume one round per lookup
+                    // batch, just like non-architect sessions; without
+                    // this decrement the finite ARCHITECT_ROUNDS cap
+                    // could never fire.
+                    remaining = remaining.saturating_sub(1);
                 }
             } else {
                 remaining -= 1;
+            }
+            if repeated_signature_rounds >= 2 {
+                remaining = 0;
             }
             self.log(&serde_json::json!({
                 "type":"review_evidence_lookup","phase":phase,"requested":requests.len(),
@@ -830,7 +877,16 @@ impl<'a> ReviewSession<'a> {
                  Do not claim prior reviews happened."
             )
         };
-        let system_prompt = if let Some(locations) = source_locations {
+        let system_prompt = if evidence_rounds == 0 {
+            // The lookup budget is exhausted (round cap or repeated
+            // requests). Demand a final report from the evidence already
+            // supplied; do not offer further inspection.
+            format!(
+                "{system_prompt}\nEvidence lookup budget exhausted. Return the final report \
+                 now, using only the material supplied, with `evidence_requests` empty. State \
+                 exact missing checks and do not infer a result."
+            )
+        } else if let Some(locations) = source_locations {
             format!(
                 "{system_prompt}\n{locations} You have ongoing read-only access within the \
                  review time and token limits. To inspect, return `report` with compact \

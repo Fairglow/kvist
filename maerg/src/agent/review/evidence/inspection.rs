@@ -6,7 +6,7 @@ const PAGE: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Inspection {
+pub(crate) enum Inspection {
     ListFiles,
     ReadFile,
     SearchFiles,

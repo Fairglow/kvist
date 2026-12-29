@@ -7,7 +7,7 @@ use crate::authoring::dependencies::{DependencySources, PUBLIC_API, PUBLIC_API_R
 
 mod inspection;
 mod project;
-use inspection::Inspection;
+pub(crate) use inspection::Inspection;
 pub(crate) use project::ArchitectSnapshot;
 
 const INITIAL_BYTES: usize = 64 * 1024;
@@ -17,9 +17,13 @@ pub(crate) const ROUNDS: usize = 2;
 pub(crate) const REQUESTS_PER_ROUND: usize = 3;
 
 /// Evidence lookups available to an architect session. Unlike a review, an
-/// architect is expected to read broadly, so rounds are effectively bounded
-/// only by the session time and token budgets.
-pub(crate) const ARCHITECT_ROUNDS: usize = usize::MAX;
+/// architect is expected to read broadly, but the round budget is still
+/// finite: an unbounded loop that re-requests the same excerpts burns the
+/// whole wall budget without ever returning a final report. The cap is
+/// generous enough for broad inspection; when it is exhausted the host
+/// forces a final report from the evidence already supplied instead of
+/// letting the session run to the wall clock.
+pub(crate) const ARCHITECT_ROUNDS: usize = 12;
 /// Requests per architect round; larger than a review round because the
 /// architect may inspect several components in one pass.
 pub(crate) const ARCHITECT_REQUESTS_PER_ROUND: usize = 8;
@@ -40,14 +44,16 @@ pub(crate) struct ReviewEvidence {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EvidenceRequest {
-    path: String,
-    start_line: Option<usize>,
-    end_line: Option<usize>,
-    query: Option<String>,
-    operation: Option<Inspection>,
-    start_byte: Option<usize>,
-    cursor: Option<usize>,
-    prefix: Option<String>,
+    // Fields are pub(crate) so the request loop can fingerprint a
+    // request set for repetition detection without serializing it.
+    pub(crate) path: String,
+    pub(crate) start_line: Option<usize>,
+    pub(crate) end_line: Option<usize>,
+    pub(crate) query: Option<String>,
+    pub(crate) operation: Option<Inspection>,
+    pub(crate) start_byte: Option<usize>,
+    pub(crate) cursor: Option<usize>,
+    pub(crate) prefix: Option<String>,
 }
 
 impl ReviewEvidence {
