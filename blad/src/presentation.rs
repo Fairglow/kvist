@@ -142,41 +142,7 @@ fn render_markdown_value(
         }
         Value::Array(items) => {
             if items.iter().all(|item| item.is_object()) && !items.is_empty() {
-                if !document.is_empty() {
-                    document.push_str("\n\n");
-                }
-                let columns: Vec<String> = items
-                    .iter()
-                    .flat_map(|item| {
-                        item.as_object()
-                            .into_iter()
-                            .flat_map(|object| object.keys().cloned())
-                    })
-                    .collect::<Vec<_>>();
-                let mut seen = Vec::new();
-                for column in columns {
-                    if !seen.contains(&column) {
-                        seen.push(column);
-                    }
-                }
-                document.push_str(&format!(
-                    "| {} |\n|{}|\n",
-                    seen.join(" | "),
-                    seen.iter().map(|_| "---").collect::<Vec<_>>().join("|")
-                ));
-                for item in items {
-                    let object = item.as_object().unwrap();
-                    let cells: Vec<String> = seen
-                        .iter()
-                        .map(|column| {
-                            object
-                                .get(column)
-                                .map(scalar_markdown)
-                                .unwrap_or_else(|| "-".to_owned())
-                        })
-                        .collect();
-                    document.push_str(&format!("| {} |\n", cells.join(" | ")));
-                }
+                render_object_table(items, depth, fields, document);
             } else {
                 for item in items {
                     render_markdown_value(item, key, depth, fields, document)?;
@@ -198,6 +164,256 @@ fn render_markdown_value(
         }
     }
     Ok(())
+}
+
+/// Column heading for a table cell, by source key. The canonical
+/// keys stay machine-oriented (`ready_count`, `execution_blocker`);
+/// the Markdown projection shortens them so the table reads at a
+/// glance, keeping the meaning in a short word instead of a long
+/// field name. Unknown keys fall back to the key itself.
+fn column_heading(key: &str) -> String {
+    match key {
+        "completed" => "done",
+        "ready_count" => "ready",
+        "in_progress" => "active",
+        "stuck_count" => "stuck",
+        "ask_count" => "ask",
+        "execution_blocker" => "blocker",
+        "total" => "total",
+        other => other,
+    }
+    .to_owned()
+}
+
+/// Whether a column is worth printing at all: a column every row
+/// leaves empty or null carries no information, and an all-empty
+/// column only wastes vertical space. A column present on some
+/// rows is kept, with `-` for the rows that lack it.
+fn column_has_data(items: &[&serde_json::Map<String, Value>], key: &str) -> bool {
+    items.iter().any(|object| match object.get(key) {
+        Some(Value::Null) => false,
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(values)) => !values.is_empty(),
+        Some(_) => true,
+        None => false,
+    })
+}
+
+/// Preferred left-to-right order for table columns: identity first,
+/// then state and counts, then the rest in key order. Canonical
+/// maps iterate alphabetically, which would bury the identity
+/// column; this keeps the table scannable.
+const COLUMN_ORDER: &[&str] = &[
+    "path",
+    "component",
+    "task",
+    "state",
+    "total",
+    "completed",
+    "ready_count",
+    "in_progress",
+    "stuck_count",
+    "ask_count",
+    "next",
+    "execution_blocker",
+    "checkpoint",
+    "reason",
+    "kind",
+    "label",
+    "title",
+    "status",
+];
+
+fn column_rank(key: &str) -> (usize, String) {
+    (
+        COLUMN_ORDER
+            .iter()
+            .position(|known| *known == key)
+            .unwrap_or(usize::MAX),
+        key.to_owned(),
+    )
+}
+
+/// Renders a homogeneous array of objects as one table. Columns use
+/// the short headings from [`column_heading`]; a column whose
+/// values are all empty or null is omitted entirely (it carries no
+/// information). Object-valued cells never land in the table: the
+/// cell shows a short summary and the full object is rendered as a
+/// readable list right after the table, keyed by the row's identity
+/// (its `path`, `task`, or `component` value, else its position).
+/// `null` cells render as `-`, numbers and strings verbatim, and
+/// arrays as a comma-joined list of their scalars.
+fn render_object_table(items: &[Value], _depth: usize, fields: &[&str], document: &mut String) {
+    let objects: Vec<&serde_json::Map<String, Value>> = items
+        .iter()
+        .map(|item| item.as_object().expect("object table rows are objects"))
+        .collect();
+    let mut columns: Vec<String> = Vec::new();
+    for object in &objects {
+        for key in object.keys() {
+            if !columns.contains(key) {
+                columns.push(key.clone());
+            }
+        }
+    }
+    columns.sort_by_key(|key| column_rank(key));
+    columns.retain(|key| column_has_data(&objects, key));
+    // A `component` column that is the same on every row adds no
+    // information: in a scoped report every row belongs to the one
+    // component under inspection, so the column is dropped. Mixed
+    // values keep the column, where it distinguishes rows.
+    if columns.contains(&"component".to_owned())
+        && objects.iter().all(|object| {
+            object
+                .get("component")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.is_empty() && text == first_component(&objects))
+        })
+    {
+        columns.retain(|key| key != "component");
+    }
+    if !document.is_empty() {
+        document.push_str("\n\n");
+    }
+    document.push_str(&format!(
+        "| {} |\n|{}|\n",
+        columns
+            .iter()
+            .map(|key| column_heading(key))
+            .collect::<Vec<_>>()
+            .join(" | "),
+        columns.iter().map(|_| "---").collect::<Vec<_>>().join("|")
+    ));
+    let mut details: Vec<(String, &serde_json::Map<String, Value>)> = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        let cells: Vec<String> = columns
+            .iter()
+            .map(|key| {
+                object.get(key).map_or_else(
+                    || "-".to_owned(),
+                    |value| match value {
+                        Value::Object(_) => {
+                            let summary = object_summary(value);
+                            if summary.is_empty() {
+                                "-".to_owned()
+                            } else {
+                                summary
+                            }
+                        }
+                        Value::Array(items)
+                            if !items.is_empty() && items.iter().all(Value::is_object) =>
+                        {
+                            format!("{} items", items.len())
+                        }
+                        other => scalar_markdown(other),
+                    },
+                )
+            })
+            .collect();
+        document.push_str(&format!("| {} |\n", cells.join(" | ")));
+        if object.values().any(|value| {
+            value.is_object()
+                || value
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty() && items.iter().all(Value::is_object))
+        }) {
+            let label = object
+                .get("path")
+                .or_else(|| object.get("task"))
+                .or_else(|| object.get("component"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("row {}", index + 1));
+            details.push((label, object));
+        }
+    }
+    for (label, object) in details {
+        document.push_str("\n\n");
+        document.push_str(&format!("**{}**\n\n", label));
+        for (key, value) in object {
+            if value.is_object() {
+                render_nested_object(document, &column_heading(key), value, fields);
+            } else if value
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(Value::is_object))
+            {
+                // An array of objects (the scoped `tasks` list, a
+                // detail `attention` list) gets its own table under
+                // the row it belongs to, not a JSON blob in a cell.
+                document.push_str(&format!("**{}**\n\n", column_heading(key)));
+                render_object_table(value.as_array().unwrap(), _depth, fields, document);
+            }
+        }
+    }
+}
+
+/// The first row's `component` value, for the uniform-column check.
+fn first_component<'a>(objects: &[&'a serde_json::Map<String, Value>]) -> &'a str {
+    objects
+        .first()
+        .and_then(|object| object.get("component"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// One-line summary of an object-valued cell: its `label`, `state`,
+/// or `kind` when present, else its first scalar value. Keeps the
+/// table scannable without dumping a JSON blob into a cell.
+fn object_summary(value: &Value) -> String {
+    for key in ["label", "state", "kind"] {
+        if let Some(text) = value
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+        {
+            return text.to_owned();
+        }
+    }
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find_map(|(_, field)| match field {
+            Value::String(text) if !text.is_empty() => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            Value::Bool(flag) => Some(flag.to_string()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Renders one object-valued field as a readable bullet list under a
+/// bold heading: `**blocker**` followed by `- label: …`, `- kind: …`
+/// and so on, recursing one level for nested objects. Structured
+/// checkpoint blockers keep their kind-specific fields (task, paths,
+/// ledger, commit, reason) instead of collapsing to JSON.
+fn render_nested_object(document: &mut String, heading: &str, value: &Value, fields: &[&str]) {
+    let Some(object) = value.as_object() else {
+        document.push_str(&format!("- **{heading}:** {}\n", scalar_markdown(value)));
+        return;
+    };
+    document.push_str(&format!("**{heading}**\n\n"));
+    for (key, field) in object {
+        if field.is_object() {
+            render_nested_object(document, &column_heading(key), field, fields);
+        } else if field.is_array()
+            && field
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item.is_object()))
+        {
+            document.push_str(&format!("- **{key}:**\n\n"));
+            for item in field.as_array().unwrap() {
+                render_nested_object(document, &column_heading(key), item, fields);
+            }
+        } else {
+            document.push_str(&format!(
+                "- **{}:** {}\n",
+                column_heading(key),
+                scalar_markdown(field)
+            ));
+        }
+    }
+    let _ = fields;
 }
 
 fn render_markdown_field(
@@ -222,12 +438,23 @@ fn render_markdown_field(
 }
 
 /// A scalar as Markdown text: strings verbatim (single-line values
-/// stay literal), `null` as `-`, everything else as its JSON
-/// spelling.
+/// stay literal), `null` as `-`, arrays as a comma-joined list of
+/// their scalars, and everything else as its JSON spelling. Objects
+/// are never spelled as JSON here: callers route them to a list.
 fn scalar_markdown(value: &Value) -> String {
     match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "-".to_owned(),
+        Value::String(text) if !text.is_empty() => text.clone(),
+        Value::String(_) | Value::Null => "-".to_owned(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => text.clone(),
+                Value::Null => "-".to_owned(),
+                Value::Array(_) | Value::Object(_) => item.to_string(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         other => other.to_string(),
     }
 }
@@ -451,6 +678,113 @@ mod tests {
         assert!(nested.contains("| path | state |"), "{nested}");
         assert!(nested.contains("| . | current |"), "{nested}");
         assert!(nested.contains("**status:** success"), "{nested}");
+    }
+
+    #[test]
+    fn status_rows_use_short_headings_and_blockers_are_lists_not_json() {
+        let value = serde_json::json!({
+            "status": "success",
+            "command": "status",
+            "summary": {
+                "components": [{
+                    "path": "maerg",
+                    "state": "stale",
+                    "total": 414,
+                    "completed": 372,
+                    "ready_count": 37,
+                    "in_progress": 0,
+                    "stuck_count": 4,
+                    "ask_count": 1,
+                    "next": null,
+                    "execution_blocker": {
+                        "kind": "fence",
+                        "label": "cannot use TODO queue after revalidation: task `x`"
+                    },
+                    "checkpoint": null
+                }],
+                "attention": [{
+                    "component": "maerg",
+                    "task": "blocked-task",
+                    "state": "blocked",
+                    "reason": "Rust quality verification failed.",
+                    "next": "kvist status maerg blocked-task"
+                }],
+                "rationale": "One row for the component."
+            }
+        });
+        let markdown = markdown_document(&value, &["rationale"]).unwrap();
+        // Short headings, not the raw canonical field names.
+        // `next` is null on the only row, so that column is dropped
+        // too; the heading row is exactly the columns with data.
+        assert!(
+            markdown.contains(
+                "| path | state | total | done | ready | active | stuck | ask | blocker |"
+            ),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("ready_count"), "{markdown}");
+        assert!(!markdown.contains("stuck_count"), "{markdown}");
+        assert!(!markdown.contains("execution_blocker"), "{markdown}");
+        assert!(
+            markdown
+                .contains("| maerg | stale | 414 | 372 | 37 | 0 | 4 | 1 | cannot use TODO queue"),
+            "{markdown}"
+        );
+        // The blocker is a readable list after the table, not a
+        // JSON blob inside a cell.
+        assert!(!markdown.contains("{\"kind\""), "{markdown}");
+        assert!(markdown.contains("**blocker**"), "{markdown}");
+        assert!(markdown.contains("- **kind:** fence"), "{markdown}");
+        assert!(
+            markdown.contains("- **label:** cannot use TODO queue"),
+            "{markdown}"
+        );
+        // A null checkpoint column carries no data and is omitted.
+        assert!(!markdown.contains("| checkpoint"), "{markdown}");
+        // The attention table drops its redundant component column
+        // (every row names the same component), keeping task, state,
+        // reason and the next command.
+        assert!(
+            markdown.contains("| task | state | next | reason |"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("| blocked-task | blocked | kvist status maerg blocked-task | Rust quality verification failed. |"), "{markdown}");
+    }
+
+    #[test]
+    fn uniform_component_column_is_dropped_and_empty_columns_are_omitted() {
+        // A scoped status for one component: every attention row
+        // names the same component, so the column is redundant.
+        // A column that is empty on every row is omitted entirely.
+        let value = serde_json::json!({
+            "summary": {
+                "components": [{
+                    "path": "maerg",
+                    "state": "stale",
+                    "total": 2,
+                    "completed": 1,
+                    "ready_count": 1,
+                    "in_progress": 0,
+                    "stuck_count": 1,
+                    "ask_count": 0,
+                    "next": null,
+                    "execution_blocker": null,
+                    "checkpoint": null,
+                    "tasks": [
+                        {"task": "a", "state": "pending", "reason": ""},
+                        {"task": "b", "state": "blocked", "reason": "nope"}
+                    ]
+                }],
+                "attention": []
+            }
+        });
+        let markdown = markdown_document(&value, &[]).unwrap();
+        assert!(!markdown.contains("| checkpoint"), "{markdown}");
+        // `tasks` rows keep all three columns: `reason` is present
+        // on one row, so the column stays (empty cells render `-`).
+        assert!(markdown.contains("| task | state | reason |"), "{markdown}");
+        assert!(markdown.contains("| a | pending | - |"), "{markdown}");
+        assert!(markdown.contains("| b | blocked | nope |"), "{markdown}");
     }
 
     #[test]
