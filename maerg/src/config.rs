@@ -607,12 +607,38 @@ pub struct ProjectConfig {
 /// not parseable). It is the lowest-precedence default: an explicit
 /// `--format` flag wins, then the `KVIST_FORMAT` environment
 /// variable, then this setting. See [`crate::output_format`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+///
+/// `yaml_markdown_multiline` is a Bark presentation preference, not
+/// an encoding choice: when YAML is selected, multi-line string
+/// values are rendered as Markdown by Blad. It defaults to `true`
+/// (the behaviour Bark has always had) and only affects YAML
+/// presentation; JSON and Markdown output ignore it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
     /// Default output format for commands that do not specify one.
     #[serde(default)]
     pub format: Option<crate::output_format::OutputFormat>,
+    /// Render multi-line string values as Markdown when the YAML
+    /// format is selected. Defaults to `true`.
+    #[serde(default = "default_yaml_markdown_multiline")]
+    pub yaml_markdown_multiline: bool,
+}
+
+fn default_yaml_markdown_multiline() -> bool {
+    true
+}
+
+impl Default for OutputConfig {
+    /// An absent `[output]` table keeps the historical defaults:
+    /// no format (the CLI's JSON default, Bark's YAML default) and
+    /// multi-line Markdown in YAML on.
+    fn default() -> Self {
+        Self {
+            format: None,
+            yaml_markdown_multiline: true,
+        }
+    }
 }
 
 /// Approval-bound continuous execution policy.
@@ -999,7 +1025,7 @@ fn parse_output_config(config_path: &Path, table: &toml::Table) -> Result<Output
                 invalid_configuration(
                     config_path,
                     &format!(
-                        "invalid output configuration: {error} (format must be one of: json, yaml, markdown)"
+                        "invalid output configuration: {error} (format must be one of: json, yaml, markdown; yaml_markdown_multiline must be a boolean)"
                     ),
                 )
             })
@@ -2956,7 +2982,14 @@ mod tests {
             "schema_version = 1\ncomponent_root = \"src\"\n",
         );
         let config = load(root.path()).expect("load project config");
-        assert_eq!(config.output.format, None, "no [output] means the JSON default");
+        assert_eq!(
+            config.output.format, None,
+            "no [output] means the JSON default"
+        );
+        assert!(
+            config.output.yaml_markdown_multiline,
+            "multi-line Markdown in YAML is on by default"
+        );
 
         for (spelling, expected) in [
             ("markdown", crate::output_format::OutputFormat::Markdown),
@@ -2973,6 +3006,32 @@ mod tests {
             let config = load(root.path()).expect("load project config");
             assert_eq!(config.output.format, Some(expected), "{spelling}");
         }
+    }
+
+    #[test]
+    fn output_yaml_markdown_multiline_is_opt_out_and_type_checked() {
+        let root = tempfile::tempdir().expect("tempdir");
+        write_project_config(
+            root.path(),
+            "schema_version = 1\ncomponent_root = \"src\"\n[output]\nyaml_markdown_multiline = false\n",
+        );
+        let config = load(root.path()).expect("load project config");
+        assert!(!config.output.yaml_markdown_multiline);
+        assert_eq!(config.output.format, None);
+
+        write_project_config(
+            root.path(),
+            "schema_version = 1\ncomponent_root = \"src\"\n[output]\nformat = \"yaml\"\nyaml_markdown_multiline = \"yes\"\n",
+        );
+        assert!(load(root.path()).is_err(), "non-boolean must be rejected");
+        write_project_config(
+            root.path(),
+            "schema_version = 1\ncomponent_root = \"src\"\n[output]\nunknown_field = true\n",
+        );
+        assert!(
+            load(root.path()).is_err(),
+            "unknown [output] field must be rejected"
+        );
     }
 
     #[test]

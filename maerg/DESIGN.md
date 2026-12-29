@@ -2010,9 +2010,14 @@ warnings use that same diagnostic route.
 Captured commands select JSON before dispatch. In Bark, subprocess stdout
 carries newline-framed response objects, including structured failures; stderr
 holds diagnostics. Direct JSON invocations report failures on stderr instead.
-The full-screen host redacts decoded values before serializing them as YAML;
-malformed stdout is a capture failure, never a successful text fallback. Local
-shell commands and parser help use structured responses too.
+The full-screen host redacts decoded values before rendering them in the
+operator's selected output format (YAML by default); malformed stdout is a
+capture failure, never a successful text fallback. Local shell commands and
+parser help use structured responses too. Shell children always emit
+canonical JSON; the host resolves the format per command (explicit
+`--format`, then `KVIST_FORMAT`, then the stored `[output]` preference) and
+renders through Blad, so a child that rendered YAML or Markdown would break
+the host's one-line protocol.
 Blad receives the complete bounded viewport document and host width/theme.
 Only renderer-produced SGR is decoded into ratatui styles; child terminal
 controls are made inert before persistence/rendering.
@@ -2041,17 +2046,19 @@ keeps ratatui's reset color. The transcript panel is a top-only panel with a
 proportional scrollbar on its right edge that tracks the current window into
 the full per-component transcript.
 
-**Response presentation.** Store complete YAML responses in collision-free
-`yaml+markdown` fences in the existing transcript. Blad projects nominated prose
-fields within those blocks. The line editor uses the same projection outside
-the full-screen host. Keep code, command strings, logs and other literal fields
-out of Markdown parsing. Scripts can consume the compact JSON directly.
+**Response presentation.** Store complete responses in collision-free fences
+in the existing transcript, in the operator's selected format (JSON, YAML, or
+Markdown; YAML by default). Blad projects nominated prose fields within YAML
+blocks. The line editor uses the same projection outside the full-screen host.
+Keep code, command strings, logs and other literal fields out of Markdown
+parsing. Scripts can consume the compact JSON directly.
 
 Direct dispatch marks native output before reaching the process boundary.
 Human results are rendered through Blad instead of printing their Markdown
-source. Bark retains its response framing and redaction, then delegates YAML
-projection to Blad; captured stderr and host diagnostics use Blad log
-formatting rather than the response parser. Markdown input retains supported
+source. Bark retains its response framing and redaction, then delegates
+format projection to Blad (JSON fence, `yaml+markdown`, or the generic
+Markdown projection, per the stored `[output]` preference); captured stderr
+and host diagnostics use Blad log formatting rather than the response parser. Markdown input retains supported
 Mermaid fences. Protocol output and terminal control sequences do not pass
 through content rendering.
 

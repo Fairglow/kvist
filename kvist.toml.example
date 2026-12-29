@@ -43,6 +43,16 @@ environment_allowlist = ["PATH", "RUST_BACKTRACE", "CARGO_HOME", "RUSTC", "RUST_
 # [review]
 # required = true
 
+[output]
+# Default output format: json (default), yaml, or markdown.
+# In Bark, an absent format defaults to yaml; change it with the
+# F2 menu (Output format) or `kvist format set`. --format and
+# KVIST_FORMAT override this per command.
+# format = "yaml"
+# Render multi-line string values as Markdown when YAML is
+# selected (default true). Set false to keep them literal.
+# yaml_markdown_multiline = true
+
 [task_run]
 # Local unaccepted checkpoints: task, item (default), component, or manual.
 # Changes require `kvist task approve-policy`.

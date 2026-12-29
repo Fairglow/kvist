@@ -69,11 +69,18 @@ surfaces below describe the same authority boundaries for operators and tools.
      directory (`cd` or `cd -` returns to the project root); direct invocation
      validates and reports the target without changing the caller's directory.
      `exit` (alias `quit`) ends the current session.
-   - Both Bark hosts display the structured command response as YAML, including
-     when `--json` is supplied in the shell. Blad applies Markdown to prose fields
-     such as `message`, `report`, and `hint`, not to identifiers, paths, commands,
-     or raw logs. YAML with rendered prose is a terminal view, not an export.
-     Run `kvist --json COMMAND` directly for compact JSON (NDJSON for `prompt`).
+   - Both Bark hosts display the structured command response through Blad in
+     the operator's selected output format — JSON, YAML (the default), or
+     Markdown — including when `--json` is supplied in the shell (the shell
+     is a presenter, not a format consumer). The selection is stored in
+     `[output]` in `kvist.toml`, changeable from the F2 menu (Output format)
+     or `kvist format set`; an explicit `--format` or `KVIST_FORMAT`
+     overrides it for one command. In YAML, Blad applies Markdown to prose
+     fields such as `message`, `report`, and `hint`, and — when the stored
+     `yaml_markdown_multiline` preference is on (the default) — to
+     multi-line string values, not to identifiers, paths, commands, or raw
+     logs. Rendered output is a terminal view, not an export. Run
+     `kvist --json COMMAND` directly for compact JSON (NDJSON for `prompt`).
      Diagnostics and prompts are separate from result stdout. Direct invocations
      render human reports through Blad (without ANSI when redirected). Explicit
      JSON, stable text and completion exports keep their native representation.

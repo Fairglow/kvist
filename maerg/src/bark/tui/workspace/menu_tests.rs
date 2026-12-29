@@ -92,6 +92,65 @@ fn auto_commit_selection_is_persisted_and_reflected_on_reopen() {
 }
 
 #[test]
+fn output_format_selection_is_persisted_and_reflected_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::init::initialize(dir.path()).unwrap();
+    let mut workspace = Workspace::new(dir.path()).unwrap();
+    // Bark's default is YAML with multi-line Markdown on.
+    assert_eq!(
+        workspace.preference.format,
+        crate::output_format::OutputFormat::Yaml
+    );
+    assert!(workspace.preference.yaml_markdown_multiline);
+    workspace.open_menu(Page::OutputFormat).unwrap();
+    assert_eq!(
+        menu(&workspace).choices[menu(&workspace).selected].label,
+        "YAML: indented, lossless, readable structure (default)"
+    );
+    // Pick JSON: the first entry.
+    workspace.overlay_key(KeyCode::Home.into()).unwrap();
+    workspace.overlay_key(KeyCode::Enter.into()).unwrap();
+    assert_eq!(
+        workspace.preference.format,
+        crate::output_format::OutputFormat::Json
+    );
+    assert_eq!(
+        menu(&workspace).choices[menu(&workspace).selected].label,
+        "JSON: compact, single-line, machine-readable"
+    );
+    // Toggle the YAML multi-line Markdown projection off; the
+    // format stays JSON.
+    workspace.overlay_key(KeyCode::End.into()).unwrap();
+    workspace.overlay_key(KeyCode::Enter.into()).unwrap();
+    assert!(
+        !workspace.preference.yaml_markdown_multiline,
+        "toggle flips the projection, not the format"
+    );
+    assert_eq!(
+        workspace.preference.format,
+        crate::output_format::OutputFormat::Json
+    );
+    let config = crate::config::load(dir.path()).unwrap();
+    assert_eq!(
+        config.output.format,
+        Some(crate::output_format::OutputFormat::Json)
+    );
+    assert!(!config.output.yaml_markdown_multiline);
+    drop(workspace);
+    let restored = Workspace::new(dir.path()).unwrap();
+    assert_eq!(
+        restored.preference.format,
+        crate::output_format::OutputFormat::Json
+    );
+    assert!(!restored.preference.yaml_markdown_multiline);
+    let menu = restored.build_menu(Page::OutputFormat).unwrap();
+    assert_eq!(
+        menu.choices[menu.selected].label,
+        "JSON: compact, single-line, machine-readable"
+    );
+}
+
+#[test]
 fn recalled_status_prefills_focus_and_observes_explicit_values_before_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::new(dir.path()).unwrap();

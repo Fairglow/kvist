@@ -49,6 +49,74 @@ pub(crate) fn set_task_run_commit(
     replace_file_atomically(&path, &after)
 }
 
+/// The Bark output-format preference: the format and the YAML
+/// multi-line Markdown projection, as one persisted setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputPreference {
+    pub format: crate::output_format::OutputFormat,
+    pub yaml_markdown_multiline: bool,
+}
+
+/// Persists a Bark output-format preference into `[output]` in
+/// `kvist.toml`, preserving every other setting and comment.
+///
+/// The write is guarded by the current value (`expected`): a stale
+/// menu or command is refused rather than overwriting a newer
+/// choice. An absent `[output]` table is created; an absent
+/// `yaml_markdown_multiline` key is written explicitly, because
+/// the default is `true` and a stored `false` must survive a
+/// reload. This only changes presentation: it never approves
+/// policy or changes execution.
+pub(crate) fn set_output_preference(
+    project: &Path,
+    expected: OutputPreference,
+    preference: OutputPreference,
+) -> Result<()> {
+    let path = absolute(&project.join("kvist.toml"))?;
+    safe_path(&path)?;
+    let _lock = SourceLock::acquire(&path)?;
+    let before = read_optional(&path)?
+        .ok_or_else(|| failure("initialize the project before changing the output format"))?;
+    // Bark has always defaulted to YAML (the CLI defaults to JSON);
+    // an absent `[output].format` is therefore the YAML default
+    // for this writer's callers.
+    let output = crate::config::load(project)?.output;
+    let current = OutputPreference {
+        format: output
+            .format
+            .unwrap_or(crate::output_format::OutputFormat::Yaml),
+        yaml_markdown_multiline: output.yaml_markdown_multiline,
+    };
+    if current != expected {
+        return Err(failure(
+            "output format changed; reopen the menu before editing",
+        ));
+    }
+    let mut document = before
+        .parse::<DocumentMut>()
+        .map_err(|error| failure(format!("invalid project TOML: {error}")))?;
+    if !document.contains_key("output") {
+        document["output"] = Item::Table(toml_edit::Table::new());
+    }
+    let table = document
+        .get_mut("output")
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| failure("output must be a table"))?;
+    table.insert("format", value(preference.format.as_str()));
+    table.insert(
+        "yaml_markdown_multiline",
+        value(preference.yaml_markdown_multiline),
+    );
+    let after = document.to_string();
+    crate::config::validate_project_configuration_contents(&path, project, &after)?;
+    if read_optional(&path)?.as_deref() != Some(&before) {
+        return Err(failure(
+            "project configuration changed; reopen the menu before editing",
+        ));
+    }
+    replace_file_atomically(&path, &after)
+}
+
 /// A source-specific registry edit, never a role/policy edit.
 #[derive(Debug, Clone, Copy)]
 pub enum RegistryChange {

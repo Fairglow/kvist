@@ -55,6 +55,11 @@ pub enum UtilityCommand {
         #[command(subcommand)]
         action: Option<ThemeAction>,
     },
+    /// Show the Bark output format, or persist a new one.
+    Format {
+        #[command(subcommand)]
+        action: Option<FormatAction>,
+    },
     /// Show where to configure Kvist settings.
     Settings,
     /// Inspect task locks, or remove stale (non-live) locks.
@@ -75,6 +80,25 @@ pub enum ThemeAction {
     Set {
         #[arg(value_name = "THEME")]
         value: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FormatAction {
+    /// Show the current output format and YAML Markdown projection.
+    Show,
+    /// Persist an output format (`json`, `yaml`, or `markdown`).
+    Set {
+        #[arg(value_enum, value_name = "FORMAT")]
+        format: crate::output_format::OutputFormat,
+        /// Render multi-line string values as Markdown when YAML
+        /// is selected (the default).
+        #[arg(long, action = clap::ArgAction::SetTrue)]
+        multiline: bool,
+        /// Keep multi-line string values literal in YAML output.
+        /// Wins over `--multiline` when both are given.
+        #[arg(long, action = clap::ArgAction::SetTrue)]
+        no_multiline: bool,
     },
 }
 
@@ -244,8 +268,71 @@ pub(crate) fn execute(command: UtilityCommand, structured: bool) -> Result<Comma
                 ))
             }
         },
+        UtilityCommand::Format { action } => match action {
+            Some(FormatAction::Set {
+                format,
+                multiline,
+                no_multiline,
+            }) => {
+                let project = ProjectContext::resolve(None)?;
+                let current = super::response::OutputPreference::load(&project.project_dir);
+                let yaml_markdown_multiline = if no_multiline {
+                    false
+                } else if multiline {
+                    true
+                } else {
+                    current.yaml_markdown_multiline
+                };
+                let preference = crate::model_settings::OutputPreference {
+                    format,
+                    yaml_markdown_multiline,
+                };
+                crate::model_settings::set_output_preference(
+                    &project.project_dir,
+                    crate::model_settings::OutputPreference {
+                        format: current.format,
+                        yaml_markdown_multiline: current.yaml_markdown_multiline,
+                    },
+                    preference,
+                )?;
+                Ok(output(
+                    structured,
+                    "format",
+                    format!(
+                        "Output format set to: {} (YAML multi-line Markdown: {})",
+                        format.as_str(),
+                        if yaml_markdown_multiline { "on" } else { "off" }
+                    ),
+                    json!({
+                        "format": format.as_str(),
+                        "yaml_markdown_multiline": yaml_markdown_multiline,
+                    }),
+                ))
+            }
+            Some(FormatAction::Show) | None => {
+                let project = ProjectContext::resolve(None)?;
+                let current = super::response::OutputPreference::load(&project.project_dir);
+                Ok(output(
+                    structured,
+                    "format",
+                    format!(
+                        "Output format: {} (YAML multi-line Markdown: {})",
+                        current.format.as_str(),
+                        if current.yaml_markdown_multiline {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    json!({
+                        "format": current.format.as_str(),
+                        "yaml_markdown_multiline": current.yaml_markdown_multiline,
+                    }),
+                ))
+            }
+        },
         UtilityCommand::Settings => {
-            let text = "Use `kvist theme` and `kvist agent role` to inspect settings, or press F2 in the full-screen workspace.";
+            let text = "Use `kvist theme`, `kvist format` and `kvist agent role` to inspect settings, or press F2 in the full-screen workspace.";
             Ok(output(
                 structured,
                 "settings",

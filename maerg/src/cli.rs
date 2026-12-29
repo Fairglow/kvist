@@ -1734,14 +1734,14 @@ fn structured_value(output: &CommandOutput) -> Option<serde_json::Value> {
 
 pub(crate) fn execute_for_shell(cli: Cli) -> Result<CommandOutput> {
     // The shell always receives the canonical structured value as
-    // JSON: Bark renders it as YAML with Markdown prose fields at
-    // its own boundary. `KVIST_FORMAT` and `[output].format` do not
-    // apply here — the shell is a presenter, not a format consumer —
-    // but an explicit `--format` on the command line is honored by
-    // rendering the same value in that format.
-    let format = cli.format;
-    let json = cli.json || format == Some(crate::output_format::OutputFormat::Json);
-    execute_with_format(cli.command, json, format)
+    // compact JSON: Bark renders it in the selected format at its
+    // own boundary, through Blad. `KVIST_FORMAT`, `[output].format`
+    // and an explicit `--format` do not apply here — the host owns
+    // presentation, and it resolves the format itself (explicit
+    // flag, then `KVIST_FORMAT`, then the stored preference). Forcing
+    // JSON here keeps the host's one-line protocol intact: a child
+    // that rendered YAML or Markdown would break the host's parser.
+    execute_with_format(cli.command, true, None)
 }
 
 fn validation_output(

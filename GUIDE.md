@@ -92,12 +92,15 @@ for explicit project selection. Redirected bare invocation stays finite.
 - **Command Footer:** The same command surface as the CLI with full
   tab-completion (static from the command grammar, dynamic from the project
   state) and keyboard-shortcut help rendered the same way `skott` does it.
-- **Structured Output:** Bark presents command responses as YAML through Blad,
-  with Markdown rendered in prose fields and paths, IDs, and logs kept literal.
-  Run `kvist --json COMMAND` directly for machine-readable JSON rather than
+- **Structured Output:** Bark presents command responses through Blad in the
+  selected output format — JSON, YAML (the default), or Markdown — with
+  Markdown rendered in prose fields and paths, IDs, and logs kept literal.
+  Change it from the workspace menu (Output format) or `kvist format set`;
+  `--format` and `KVIST_FORMAT` override it for one command. Run
+  `kvist --json COMMAND` directly for machine-readable JSON rather than
   parsing the terminal view.
-- **Workspace Menu:** Components, role assignments, models, appearance, history,
-  help and quit share one hierarchy. Pickers highlight and mark their current
+- **Workspace Menu:** Components, role assignments, models, appearance, output
+  format, history, help and quit share one hierarchy. Pickers highlight and mark their current
   value. Type to filter component/model lists; Ctrl+P in Components pins/unpins
   the highlighted entry (at most 12 pins and 12 recent components). Back-navigation
   preserves the parent selection/filter and command draft. Component selection

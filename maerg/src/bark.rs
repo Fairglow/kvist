@@ -241,6 +241,8 @@ fn run_with_responses(
     directory: &Path,
     arguments: &[String],
     theme: Theme,
+    preference: response::OutputPreference,
+    explicit_format: Option<crate::output_format::OutputFormat>,
 ) -> io::Result<std::process::ExitStatus> {
     use std::process::Stdio;
 
@@ -270,7 +272,14 @@ fn run_with_responses(
             if line.len() > response::MAX_BYTES {
                 return Err(response::too_large());
             }
-            response::display(response::parse(&line)?, theme)?;
+            // The child always emits canonical JSON; the host renders
+            // it in the resolved format (explicit `--format`, then
+            // `KVIST_FORMAT`, then the stored preference). An invalid
+            // `KVIST_FORMAT` is an error, not a silent fallback.
+            let resolved = preference
+                .resolve(explicit_format)
+                .map_err(io::Error::other)?;
+            response::display(response::parse(&line)?, theme, resolved)?;
         }
     })();
     if display.is_err() {
@@ -287,6 +296,7 @@ struct Shell {
     focus: Arc<Mutex<Option<String>>>,
     journal: SessionJournal,
     theme: Theme,
+    preference: response::OutputPreference,
     last_failed: bool,
 }
 
@@ -309,7 +319,9 @@ impl Shell {
             }
             Err(error) => {
                 self.last_failed = error.exit_code() != 0;
-                if let Err(source) = response::display(error.response(), self.theme) {
+                if let Err(source) =
+                    response::display(error.response(), self.theme, self.preference)
+                {
                     blad::diagnostic!("error: failed to report command failure: {source}");
                 }
                 self.journal.append(journal_entry(
@@ -333,13 +345,16 @@ impl Shell {
             Some(Utility(UtilityCommand::Exit)) => return Ok(None),
             Some(Utility(UtilityCommand::Cd { component })) => {
                 let focus = commands::resolve_focus(&self.project, component.as_deref())?;
-                response::display(commands::focus_response(&focus), self.theme).map_err(
-                    |source| KvistError::Io {
-                        operation: "render shell response in",
-                        path: self.directory.clone(),
-                        source,
-                    },
-                )?;
+                response::display(
+                    commands::focus_response(&focus),
+                    self.theme,
+                    self.preference,
+                )
+                .map_err(|source| KvistError::Io {
+                    operation: "render shell response in",
+                    path: self.directory.clone(),
+                    source,
+                })?;
                 self.directory = focus.directory;
                 *self.focus.lock().unwrap_or_else(|error| error.into_inner()) =
                     focus.component.map(|path| path.display().to_string());
@@ -355,13 +370,16 @@ impl Shell {
                     run.task_ids_ref(),
                 )? =>
             {
-                response::display(cli::run_policy_cancelled_response(), self.theme).map_err(
-                    |source| KvistError::Io {
-                        operation: "render shell response in",
-                        path: self.directory.clone(),
-                        source,
-                    },
-                )?;
+                response::display(
+                    cli::run_policy_cancelled_response(),
+                    self.theme,
+                    self.preference,
+                )
+                .map_err(|source| KvistError::Io {
+                    operation: "render shell response in",
+                    path: self.directory.clone(),
+                    source,
+                })?;
                 return Ok(Some(std::process::ExitStatus::from_raw(
                     i32::from(KvistError::TaskRunApprovalDeclined.exit_code()) << 8,
                 )));
@@ -371,7 +389,13 @@ impl Shell {
         let status = if launches_terminal(command.as_ref(), parsed.json) {
             run_foreground(&self.directory, &arguments)
         } else {
-            run_with_responses(&self.directory, &arguments, self.theme)
+            run_with_responses(
+                &self.directory,
+                &arguments,
+                self.theme,
+                self.preference,
+                parsed.format,
+            )
         }
         .map_err(|source| KvistError::Io {
             operation: "run Kvist command in",
@@ -388,6 +412,11 @@ impl Shell {
         {
             self.theme = Theme::resolve(&self.project.project_dir);
         }
+        // A `format set` persists `[output]`; pick it up so the next
+        // command renders in the new format. Reading after every
+        // command also honours hand-edits, at the cost of one config
+        // load per line — the same cost the TUI's refresh already pays.
+        self.preference = response::OutputPreference::load(&self.project.project_dir);
         Ok(Some(status))
     }
 }
@@ -983,6 +1012,7 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
         focus: focus.clone(),
         journal: SessionJournal::new(project_dir),
         theme,
+        preference: response::OutputPreference::load(project_dir),
         last_failed: false,
     };
     let prefill = ComponentPrefill::new(root.clone(), focus.clone());

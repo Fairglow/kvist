@@ -308,6 +308,7 @@ impl Workspace {
                         &format!("{prompt}\n\n**y:** proceed. **n / Esc:** cancel."),
                         *scroll,
                         self.theme,
+                        self.preference,
                     )?;
                 }
                 Overlay::RunPolicy {
@@ -323,6 +324,7 @@ impl Workspace {
                         &format!("{prompt}\n\n{}", approval.question()),
                         *scroll,
                         self.theme,
+                        self.preference,
                     )?;
                 }
                 Overlay::Quit => {
@@ -340,6 +342,7 @@ impl Workspace {
                         &super::actions::view_help(),
                         *scroll,
                         self.theme,
+                        self.preference,
                     )?;
                 }
                 Overlay::Details {
@@ -347,7 +350,15 @@ impl Workspace {
                     markdown,
                     scroll,
                 } => {
-                    *scroll = document(frame, popup, title, markdown, *scroll, self.theme)?;
+                    *scroll = document(
+                        frame,
+                        popup,
+                        title,
+                        markdown,
+                        *scroll,
+                        self.theme,
+                        self.preference,
+                    )?;
                 }
             }
         }
@@ -432,6 +443,7 @@ fn document(
     source: &str,
     scroll: usize,
     theme: crate::bark::Theme,
+    preference: crate::bark::response::OutputPreference,
 ) -> io::Result<usize> {
     let style = render::panel(theme);
     let block = Block::bordered()
@@ -442,7 +454,7 @@ fn document(
         .border_style(render::border(theme))
         .style(style);
     let inner = block.inner(area);
-    let text = render::markdown(source, inner.width, theme)?;
+    let text = render::markdown(source, inner.width, theme, preference)?;
     let start = scroll.min(text.lines.len().saturating_sub(usize::from(inner.height)));
     let end = (start + usize::from(inner.height)).min(text.lines.len());
     frame.render_widget(block, area);
@@ -679,6 +691,7 @@ mod tests {
             &workspace.source,
             77,
             crate::bark::Theme::dark(),
+            workspace.preference,
         )
         .unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -820,8 +833,14 @@ mod tests {
         let Some(super::super::Overlay::Menu(menu)) = &workspace.overlay else {
             panic!("expected settings menu");
         };
-        // 7 base entries + the "Run one task only" entry (idle) + Quit.
-        assert_eq!(menu.choices.len(), 9);
+        // 8 base entries (including "Output format") + the
+        // "Run one task only" entry (idle) + Quit.
+        assert_eq!(menu.choices.len(), 10);
+        assert!(
+            menu.choices
+                .iter()
+                .any(|entry| entry.label.starts_with("Output format"))
+        );
         assert!(menu.choices.iter().any(|entry| entry.label == "Quit"));
         assert!(
             menu.choices

@@ -94,6 +94,7 @@ pub(super) struct Workspace {
     dirty: bool,
     width: u16,
     theme: crate::bark::Theme,
+    preference: crate::bark::response::OutputPreference,
     history: Vec<String>,
     history_index: Option<usize>,
     history_draft: String,
@@ -378,7 +379,7 @@ impl Workspace {
             theme: crate::bark::Theme::resolve(&project),
             status: StatusContext::load(&project),
             command_directory: project.clone(),
-            project,
+            project: project.clone(),
             focus,
             tree,
             prefill,
@@ -396,6 +397,7 @@ impl Workspace {
             mask_answers: false,
             dirty: true,
             width: 80,
+            preference: crate::bark::response::OutputPreference::load(&project),
             history,
             history_index: None,
             history_draft: String::new(),
@@ -426,7 +428,8 @@ impl Workspace {
         };
         workspace.refresh();
         workspace.append(&format!(
-            "\n\n# Kvist workspace\n\nCommand responses are shown as YAML. {}.\n\n",
+            "\n\n# Kvist workspace\n\nCommand responses are shown as {}. Change the format in the F2 menu (Output format) or with `format set`. {}.\n\n",
+            workspace.preference.format.as_str(),
             bindings::footer()
         ))?;
         if let Some(diagnostic) = crate::project_state::inspect_toolchain(&workspace.project)
@@ -448,6 +451,20 @@ impl Workspace {
     }
 
     fn refresh(&mut self) {
+        // Pick up a `format set` (or a hand-edit) so the next
+        // command renders in the new format. On an unreadable
+        // configuration the previous preference is kept: the
+        // notice below already reports the problem, and dropping
+        // the operator's choice would be worse than keeping it.
+        if let Ok(config) = crate::config::load(&self.project) {
+            self.preference = crate::bark::response::OutputPreference {
+                format: config
+                    .output
+                    .format
+                    .unwrap_or(crate::output_format::OutputFormat::Yaml),
+                yaml_markdown_multiline: config.output.yaml_markdown_multiline,
+            };
+        }
         match crate::config::load(&self.project) {
             Ok(config) => {
                 self.commit_frequency = Some(config.task_run.commit);
@@ -594,7 +611,7 @@ impl Workspace {
     /// read back from the last frame (which tracks the terminal), so a
     /// resize or a split-view pane change rewraps the markdown.
     fn render_transcript(&mut self) -> io::Result<Text<'static>> {
-        render::markdown(&self.source, self.width, self.theme)
+        render::markdown(&self.source, self.width, self.theme, self.preference)
     }
 
     fn skott_focused(&self) -> bool {

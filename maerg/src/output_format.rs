@@ -50,6 +50,15 @@
 //! themselves. Krona always renders Markdown — it never surfaces raw
 //! JSON or YAML — so this module is also the place that tells Krona
 //! which formats exist and how they relate.
+//!
+//! Bark is the exception that proves the rule: it *does* choose a
+//! format, because the operator asked for one. Bark's children
+//! always emit the canonical JSON value; the host then renders it
+//! through Blad in the operator's stored `[output]` preference
+//! (YAML by default for Bark, unlike the CLI's JSON default),
+//! honouring an explicit `--format` or `KVIST_FORMAT` per command.
+//! The YAML multi-line Markdown projection is a separate stored
+//! preference (`[output].yaml_markdown_multiline`), on by default.
 
 use std::fmt;
 

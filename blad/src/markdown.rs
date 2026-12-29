@@ -152,6 +152,50 @@ impl MarkdownRenderer {
         self.render_markdown(&crate::presentation::yaml_document(value)?, w)
     }
 
+    /// Renders a structured value in one of the three output formats
+    /// — `json`, `yaml`, or `markdown` — through this renderer.
+    ///
+    /// `json` embeds the value as a literal `json` fence (parseable
+    /// text, no prose projection); `yaml` is the `yaml+markdown`
+    /// projection used by [`Self::render_json`]; `markdown` lifts
+    /// the renderer's named prose fields out as Markdown and keeps
+    /// the remaining structure as a YAML block. All three go through
+    /// Blad's Markdown rendering, so styling, width, and prose
+    /// handling are identical to the rest of the host's output.
+    ///
+    /// # Errors
+    ///
+    /// Propagates serialization, rendering, and writer errors.
+    pub fn render_value(
+        &self,
+        value: &serde_json::Value,
+        format: &str,
+        w: &mut impl Write,
+    ) -> std::io::Result<()> {
+        let document = match format.trim().to_ascii_lowercase().as_str() {
+            "json" => crate::presentation::json_document(value)?,
+            "yaml" => crate::presentation::yaml_document(value)?,
+            "markdown" | "md" => {
+                let fields: Vec<&str> = self
+                    .options
+                    .yaml_markdown_fields
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                crate::presentation::markdown_document(value, &fields)?
+            }
+            other => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "unknown output format `{other}`; expected one of: json, yaml, markdown (alias: md)"
+                    ),
+                ));
+            }
+        };
+        self.render_markdown(&document, w)
+    }
+
     /// Renders a known input format without content detection or conversion.
     ///
     /// # Errors

@@ -43,6 +43,7 @@ pub(super) enum Page {
     Model(ModelKey),
     Appearance,
     Theme,
+    OutputFormat,
     History,
 }
 
@@ -112,6 +113,10 @@ pub(super) enum Action {
     SetCommitFrequency {
         expected: CommitFrequency,
         mode: CommitFrequency,
+    },
+    SetOutputFormat {
+        expected: crate::model_settings::OutputPreference,
+        preference: crate::model_settings::OutputPreference,
     },
     Help,
     Quit,
@@ -200,6 +205,10 @@ impl Workspace {
                     Entry::new("Role assignments", Action::Open(Page::Roles)),
                     Entry::new("Models", Action::Open(Page::Models)),
                     Entry::new("Appearance", Action::Open(Page::Appearance)),
+                    Entry::new(
+                        format!("Output format: {}", self.preference.format.as_str()),
+                        Action::Open(Page::OutputFormat),
+                    ),
                     Entry::new("View (F3 cycle)", Action::Open(Page::View)),
                     Entry::new("History", Action::Open(Page::History)),
                     Entry::new("Help", Action::Help),
@@ -329,6 +338,69 @@ impl Workspace {
                 })
                 .collect()
             }
+            Page::OutputFormat => {
+                // The YAML multi-line Markdown projection is a
+                // separate, independent choice: it only affects
+                // YAML presentation, and changing the format keeps
+                // it. Each entry therefore carries the full
+                // expected/current preference pair.
+                let expected = crate::model_settings::OutputPreference {
+                    format: self.preference.format,
+                    yaml_markdown_multiline: self.preference.yaml_markdown_multiline,
+                };
+                let mut entries = vec![
+                    Entry::new(
+                        "JSON: compact, single-line, machine-readable",
+                        Action::SetOutputFormat {
+                            expected,
+                            preference: crate::model_settings::OutputPreference {
+                                format: crate::output_format::OutputFormat::Json,
+                                yaml_markdown_multiline: expected.yaml_markdown_multiline,
+                            },
+                        },
+                    )
+                    .current(self.preference.format == crate::output_format::OutputFormat::Json),
+                    Entry::new(
+                        "YAML: indented, lossless, readable structure (default)",
+                        Action::SetOutputFormat {
+                            expected,
+                            preference: crate::model_settings::OutputPreference {
+                                format: crate::output_format::OutputFormat::Yaml,
+                                yaml_markdown_multiline: expected.yaml_markdown_multiline,
+                            },
+                        },
+                    )
+                    .current(self.preference.format == crate::output_format::OutputFormat::Yaml),
+                    Entry::new(
+                        "Markdown: human rendering with tables and prose",
+                        Action::SetOutputFormat {
+                            expected,
+                            preference: crate::model_settings::OutputPreference {
+                                format: crate::output_format::OutputFormat::Markdown,
+                                yaml_markdown_multiline: expected.yaml_markdown_multiline,
+                            },
+                        },
+                    )
+                    .current(
+                        self.preference.format == crate::output_format::OutputFormat::Markdown,
+                    ),
+                ];
+                entries.push(Entry::new(
+                    if self.preference.yaml_markdown_multiline {
+                        "YAML multi-line values as Markdown: on"
+                    } else {
+                        "YAML multi-line values as Markdown: off"
+                    },
+                    Action::SetOutputFormat {
+                        expected,
+                        preference: crate::model_settings::OutputPreference {
+                            format: expected.format,
+                            yaml_markdown_multiline: !expected.yaml_markdown_multiline,
+                        },
+                    },
+                ));
+                entries
+            }
             Page::History => {
                 let last = self.transcript.latest();
                 let mut entries =
@@ -347,6 +419,9 @@ impl Workspace {
         let title = match &page {
             Page::Appearance => "Appearance",
             Page::Theme => "Appearance / Theme",
+            Page::OutputFormat => {
+                "Output format (persisted in [output]; --format and KVIST_FORMAT override per command)"
+            }
             Page::CommitFrequency => "Auto-commit policy (see status for retained runs)",
             Page::History => "History (PageUp reaches all older segments)",
             other => {
@@ -751,6 +826,56 @@ impl Workspace {
                         mode.as_str()
                     );
                     self.overlay = Some(Overlay::Menu(self.build_menu(Page::CommitFrequency)?));
+                }
+            }
+            Action::SetOutputFormat {
+                expected,
+                preference,
+            } => {
+                self.overlay = Some(Overlay::Menu(menu));
+                if self.running.is_some()
+                    || self.skott.as_ref().is_some_and(|skott| skott.is_busy())
+                {
+                    return Err(io::Error::other(
+                        "wait for the current run before changing the output format",
+                    ));
+                }
+                if preference != expected {
+                    crate::model_settings::set_output_preference(
+                        &self.project,
+                        expected,
+                        preference,
+                    )
+                    .map_err(io::Error::other)?;
+                    self.preference = crate::bark::response::OutputPreference {
+                        format: preference.format,
+                        yaml_markdown_multiline: preference.yaml_markdown_multiline,
+                    };
+                    // Update the root entry in place so reopening
+                    // the root menu shows the new format without a
+                    // full rebuild.
+                    if let Some(parent) = self.menu_stack.last_mut()
+                        && let Some(entry) = parent
+                            .choices
+                            .iter_mut()
+                            .find(|entry| matches!(entry.action, Action::Open(Page::OutputFormat)))
+                    {
+                        *entry = Entry::new(
+                            format!("Output format: {}", preference.format.as_str()),
+                            Action::Open(Page::OutputFormat),
+                        );
+                    }
+                    self.dirty = true;
+                    self.notice = format!(
+                        "Output format set to {} (YAML multi-line Markdown: {}); stored in [output] in kvist.toml.",
+                        preference.format.as_str(),
+                        if preference.yaml_markdown_multiline {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    );
+                    self.overlay = Some(Overlay::Menu(self.build_menu(Page::OutputFormat)?));
                 }
             }
             Action::Help => {

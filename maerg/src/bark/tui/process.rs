@@ -276,6 +276,7 @@ pub(super) struct Stream {
     redactions: Vec<String>,
     redactor: crate::agent::redaction::StreamRedactor,
     responses: bool,
+    preference: response::OutputPreference,
 }
 
 /// Render a captured line with terminal carriage-return semantics.
@@ -321,12 +322,21 @@ impl Default for Stream {
 
 impl Stream {
     pub(super) fn with_redactions(redactions: Vec<String>, responses: bool) -> Self {
+        Self::with_preference(redactions, responses, response::OutputPreference::default())
+    }
+
+    pub(super) fn with_preference(
+        redactions: Vec<String>,
+        responses: bool,
+        preference: response::OutputPreference,
+    ) -> Self {
         let redactor = crate::agent::redaction::StreamRedactor::new(&redactions);
         Self {
             pending: String::new(),
             redactions,
             redactor,
             responses,
+            preference,
         }
     }
 
@@ -347,7 +357,12 @@ impl Stream {
     fn complete_record(&mut self) -> io::Result<String> {
         let pending = std::mem::take(&mut self.pending);
         if self.responses {
-            response::document(response::parse(pending.as_bytes())?, &self.redactions)
+            // The child always emits canonical JSON; the host
+            // renders it in the resolved format (explicit
+            // `--format`, then `KVIST_FORMAT`, then the stored
+            // preference) through Blad.
+            self.preference
+                .document(&response::parse(pending.as_bytes())?, &self.redactions)
         } else {
             Ok(self.redactor.absorb(&collapse_cr(&pending)))
         }
@@ -393,6 +408,50 @@ mod tests {
         assert!(rendered.contains("tokens: 12") && rendered.contains("done: true"));
         assert!(rendered.contains("**Done**") && !rendered.contains("secret"));
         assert_eq!(rendered.matches("```yaml+markdown").count(), 2);
+    }
+
+    #[test]
+    fn stream_renders_each_selected_format_through_blad() {
+        let record = "{\"status\":\"success\",\"report\":\"# Review\\n\\n**Readable** output.\",\"count\":3}\n";
+        let yaml = Stream::with_preference(
+            vec![],
+            true,
+            response::OutputPreference {
+                format: crate::output_format::OutputFormat::Yaml,
+                yaml_markdown_multiline: true,
+            },
+        )
+        .push(record)
+        .unwrap();
+        assert!(yaml.contains("```yaml+markdown"), "{yaml}");
+        assert!(yaml.contains("count: 3"), "{yaml}");
+
+        let json = Stream::with_preference(
+            vec![],
+            true,
+            response::OutputPreference {
+                format: crate::output_format::OutputFormat::Json,
+                yaml_markdown_multiline: true,
+            },
+        )
+        .push(record)
+        .unwrap();
+        assert!(json.contains("```json"), "{json}");
+        assert!(json.contains("\"count\":3"), "{json}");
+
+        let markdown = Stream::with_preference(
+            vec![],
+            true,
+            response::OutputPreference {
+                format: crate::output_format::OutputFormat::Markdown,
+                yaml_markdown_multiline: true,
+            },
+        )
+        .push(record)
+        .unwrap();
+        assert!(markdown.contains("# report"), "{markdown}");
+        assert!(markdown.contains("**Readable**"), "{markdown}");
+        assert!(markdown.contains("**count:** 3"), "{markdown}");
     }
 
     #[test]

@@ -94,10 +94,17 @@ The system MUST provide Bark as the deterministic CLI shell, executable via
    `reedline` for commands, subcommands, component paths, task IDs, and Sovra
    decision option numbers.
 3. **Structured Responses**: Bark MUST use JSON for finite command results and
-   NDJSON for streaming results, display them as YAML through Blad, and render
-   only designated prose fields as Markdown. Structured fields MUST not be
-   repeated as a second presentation-only report. Direct `--json` consumers
-   MUST be able to parse the response without parsing presentation text.
+   NDJSON for streaming results, and display them through Blad in the
+   operator's selected output format — JSON, YAML, or Markdown — rendered
+   from the same canonical value. The default is YAML, with multi-line
+   string values rendered as Markdown (a separate, stored preference);
+   JSON and Markdown selections render the same value in those formats.
+   The selection is stored in `[output]` in `kvist.toml`, changeable from
+   the workspace menu or `kvist format set`; an explicit `--format` or
+   `KVIST_FORMAT` overrides it for one command. Structured fields MUST not
+   be repeated as a second presentation-only report. Direct `--json`
+   consumers MUST be able to parse the response without parsing
+   presentation text.
 
 4. **Deterministic Scripting**: Bark MUST execute idempotently in headless
    environments, returning standard POSIX exit codes (0 for success, non-zero

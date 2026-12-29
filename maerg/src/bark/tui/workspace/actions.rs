@@ -7,7 +7,7 @@ use crate::{bark, cli, presentation};
 
 impl Workspace {
     pub(super) fn append_response(&mut self, value: serde_json::Value) -> io::Result<()> {
-        self.append_prepared(&bark::response::document(value, &self.redactions)?)
+        self.append_prepared(&self.preference.document(&value, &self.redactions)?)
     }
 
     pub(super) fn submit(&mut self, terminal: &mut Screen) -> io::Result<()> {
@@ -256,8 +256,27 @@ impl Workspace {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
         self.follow = true;
+        // The stream resolves the format per command: an explicit
+        // `--format` in the typed line wins for that command only,
+        // then `KVIST_FORMAT`, then the stored preference. A
+        // malformed flag is a parse error the child reports as a
+        // structured response; resolving here only picks the
+        // presentation of whatever the child emits.
+        let explicit_format = arguments
+            .iter()
+            .skip_while(|argument| argument.as_str() != "--format")
+            .nth(1)
+            .and_then(|value| crate::output_format::OutputFormat::parse(value).ok());
+        let resolved = self
+            .preference
+            .resolve(explicit_format)
+            .unwrap_or(self.preference);
         self.streams = std::array::from_fn(|index| {
-            super::super::process::Stream::with_redactions(self.redactions.clone(), index == 0)
+            super::super::process::Stream::with_preference(
+                self.redactions.clone(),
+                index == 0,
+                resolved,
+            )
         });
         self.running = Some(Running::spawn_with_feed(
             &self.command_directory,

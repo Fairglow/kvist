@@ -146,6 +146,7 @@ pub(super) fn markdown(
     source: &str,
     width: u16,
     host: crate::bark::Theme,
+    preference: crate::bark::response::OutputPreference,
 ) -> io::Result<Text<'static>> {
     let (base, _) = chrome(host);
     let theme = match base.bg {
@@ -169,9 +170,11 @@ pub(super) fn markdown(
             theme,
             palette: Some(palette),
             yaml_markdown_fields: crate::bark::response::markdown_fields(),
-            // Kvist's transcript prose (reasons, guidance, reports)
-            // is commonly multi-line; render it as Markdown by default.
-            yaml_markdown_multiline: true,
+            // The YAML multi-line Markdown projection is the
+            // operator's stored preference; the transcript's
+            // already-stored fences re-render under the current
+            // toggle, so a change takes effect on the next frame.
+            yaml_markdown_multiline: preference.yaml_markdown_multiline,
             ..Default::default()
         });
         renderer.set_width(Some(usize::from(width.max(1))));
@@ -255,7 +258,13 @@ mod tests {
     #[test]
     fn markdown_uses_blad_for_tables_code_math_and_diagrams() {
         let source = "# Hello\n\n| A | B |\n|---|---|\n| x | y |\n\n```rust\nlet value = 42;\n```\n\n$\\alpha$\n\n```mermaid\nflowchart LR\n A --> B\n```\n";
-        let text = markdown(source, 72, crate::bark::Theme::dark()).unwrap();
+        let text = markdown(
+            source,
+            72,
+            crate::bark::Theme::dark(),
+            crate::bark::response::OutputPreference::default(),
+        )
+        .unwrap();
         let plain = text
             .lines
             .iter()
@@ -279,11 +288,54 @@ mod tests {
     }
 
     #[test]
+    fn yaml_multiline_preference_controls_prose_projection() {
+        let source =
+            "```yaml+markdown\nreport: |-\n  # Review\n\n  **Readable** output.\ncount: 3\n```\n";
+        let plain = |text: &Text<'static>| {
+            text.lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let on = markdown(
+            source,
+            72,
+            crate::bark::Theme::dark(),
+            crate::bark::response::OutputPreference {
+                format: crate::output_format::OutputFormat::Yaml,
+                yaml_markdown_multiline: true,
+            },
+        )
+        .unwrap();
+        assert!(plain(&on).contains("Review"), "{}", plain(&on));
+        let off = markdown(
+            source,
+            72,
+            crate::bark::Theme::dark(),
+            crate::bark::response::OutputPreference {
+                format: crate::output_format::OutputFormat::Yaml,
+                yaml_markdown_multiline: false,
+            },
+        )
+        .unwrap();
+        assert!(plain(&off).contains("count: 3"), "{}", plain(&off));
+        // With the toggle off the multi-line value stays a literal
+        // YAML block: the heading is not promoted to a heading.
+        assert!(
+            !plain(&off).lines().any(|line| line.trim() == "Review"),
+            "{}",
+            plain(&off)
+        );
+    }
+
+    #[test]
     fn authored_controls_do_not_become_terminal_actions() {
         let text = markdown(
             "# Hello\x1b]52;c;secret\x07",
             80,
             crate::bark::Theme::dark(),
+            crate::bark::response::OutputPreference::default(),
         )
         .unwrap();
         assert!(
@@ -306,7 +358,13 @@ mod tests {
         assert_eq!(base.bg, Some(Color::Rgb(238, 238, 238)));
         assert_eq!(base.fg, Some(Color::Rgb(17, 34, 51)));
         assert_eq!(accent, Color::Rgb(18, 52, 86));
-        let text = markdown("# Custom heading", 80, theme).unwrap();
+        let text = markdown(
+            "# Custom heading",
+            80,
+            theme,
+            crate::bark::response::OutputPreference::default(),
+        )
+        .unwrap();
         assert!(
             text.lines
                 .iter()
