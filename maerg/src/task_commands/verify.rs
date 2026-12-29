@@ -202,58 +202,6 @@ impl VerifyReport {
             "guidance": self.guidance,
         })
     }
-
-    /// Human-readable Markdown form.
-    pub(crate) fn to_markdown(&self) -> String {
-        let mut parts = Vec::new();
-        parts.push(format!(
-            "# Project verification\n\n`kvist verify{}` against `{}`.",
-            if self.fix { " --fix" } else { "" },
-            self.project_dir.display()
-        ));
-        parts.push(format!("Test selection: {}.", self.tests.stage_label()));
-        for stage in &self.stages {
-            let status = if stage.passed {
-                if stage.cached {
-                    "passed (cached — inputs unchanged since the last green check)"
-                } else {
-                    "passed"
-                }
-            } else {
-                "FAILED"
-            };
-            let mut line = format!("## {}\n\n{status}.", stage.stage);
-            if stage.fixes_applied > 0 {
-                line.push_str(&format!(
-                    "\n\n{} automatic fix pass(es) applied.",
-                    stage.fixes_applied
-                ));
-            }
-            if !stage.changed.is_empty() {
-                line.push_str("\n\nChanged:\n\n");
-                for path in &stage.changed {
-                    line.push_str(&format!("- `{path}`\n"));
-                }
-            }
-            if !stage.detail.is_empty() {
-                line.push_str(&format!("\n\n```\n{}\n```", stage.detail));
-            }
-            parts.push(line);
-        }
-        parts.push(format!(
-            "Validated without change: {count} completed task(s) in components \
-             whose inputs are unchanged since this check ran green. Expedite \
-             these first before starting new development.",
-            count = self.validated_without_change
-        ));
-        if let Some(repair) = &self.repair {
-            parts.push(format!("## Cross-component repair\n\n{repair}"));
-        }
-        if !self.green() {
-            parts.push(format!("## Next step\n\n{}", self.guidance));
-        }
-        parts.join("\n\n")
-    }
 }
 
 /// Run the whole-project verification. With `fix`, apply the project's
@@ -1182,11 +1130,6 @@ mod tests {
             repair: None,
         };
         assert_eq!(unit_only.to_json()["tests"], "test (unit only)");
-        assert!(
-            unit_only
-                .to_markdown()
-                .contains("Test selection: test (unit only).")
-        );
     }
 
     #[test]
@@ -1220,6 +1163,5 @@ mod tests {
         };
         assert!(!red.green());
         assert_eq!(red.to_json()["status"], "error");
-        assert!(red.to_markdown().contains("FAILED"));
     }
 }

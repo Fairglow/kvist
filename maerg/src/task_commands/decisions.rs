@@ -62,10 +62,6 @@ impl Output {
             "actions": self.actions,
         })
     }
-
-    pub(crate) fn markdown(self, component: &Path) -> String {
-        self.message + &engine::shortcuts::markdown(component, &self.actions)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

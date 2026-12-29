@@ -302,12 +302,6 @@ fn project_status_shows_unmatched_attempts_as_an_execution_fence() {
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("removed.jsonl"), "retained evidence\n").unwrap();
     let inspection = crate::project_state::inspect(project.path()).unwrap();
-    let markdown = crate::status_markdown::render_status_markdown(
-        &inspection, false, false, false, false, false,
-    );
-    assert!(markdown.contains("removed.jsonl"), "{markdown}");
-    assert!(markdown.contains("recover . attempts"), "{markdown}");
-    assert!(!markdown.contains("kvist task run"), "{markdown}");
     let value = crate::status::render_status_value(&inspection, false, false, false, false, false);
     let json = serde_json::to_string(&value).unwrap();
     assert!(json.contains("removed.jsonl"), "{json}");

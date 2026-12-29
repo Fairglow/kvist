@@ -58,11 +58,6 @@ pub(crate) fn redact(text: &str, values: &[String]) -> String {
     result
 }
 
-/// Wraps a command result as a standalone Markdown document.
-pub fn document(title: &str, body: &str) -> String {
-    format!("# {}\n\n{}", literal(title), report(body).trim_end())
-}
-
 /// Projects the remaining legacy human reports without changing native formats.
 /// Retained for its tests; command dispatch no longer routes through it
 /// because every command now returns structured JSON.

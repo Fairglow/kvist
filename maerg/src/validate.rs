@@ -1,10 +1,7 @@
 //! Read-only artifact and accepted-intent validation reports.
 
-use std::fmt::Write;
-
 use serde::Serialize;
 
-use crate::presentation::literal;
 use crate::project_state::{
     self, ComponentArtifactState, ComponentState, ProjectInspection, RevalidationCause,
 };
@@ -65,77 +62,9 @@ impl ValidationReport {
         self.valid
     }
 
-    /// Renders the complete report as Markdown.
-    pub fn to_markdown(&self) -> String {
-        let mut output = String::from("# Artifact Validation\n\n");
-        let result = if self.is_valid() {
-            "all artifacts valid"
-        } else {
-            "issues found"
-        };
-        let _ = writeln!(output, "Result: {result}\n\n## Project artifacts\n");
-        render_entries(&mut output, &self.root_artifacts);
-        for (label, diagnostic) in [
-            ("Project diagnostic", &self.root_diagnostic),
-            ("Discovery error", &self.discovery_error),
-        ] {
-            if let Some(diagnostic) = diagnostic {
-                let _ = writeln!(output, "\n**{label}:** {}", literal(diagnostic));
-            }
-        }
-        if self.vcs_diagnostic.is_some() || !self.vcs_issues.is_empty() {
-            let _ = writeln!(output, "\n## Durable artifact tracking\n");
-            if let Some(diagnostic) = &self.vcs_diagnostic {
-                let _ = writeln!(output, "- {}", literal(diagnostic));
-            }
-            for issue in &self.vcs_issues {
-                let _ = writeln!(output, "- {}", literal(issue));
-            }
-        }
-        for component in &self.components {
-            let _ = writeln!(
-                output,
-                "\n## Component: {}\n\n**State:** {}\n",
-                literal(&component.path),
-                component.state
-            );
-            render_entries(&mut output, &component.artifacts);
-            for issue in &component.intent_issues {
-                let _ = writeln!(output, "\n- {}", literal(issue));
-            }
-            for cause in &component.revalidation_causes {
-                let _ = writeln!(
-                    output,
-                    "\n- {} changed (expected {}, observed {}).",
-                    literal(&cause.path),
-                    literal(&cause.expected_revision),
-                    literal(&cause.observed_revision)
-                );
-            }
-        }
-        output
-    }
-
     /// Renders the complete report as compact JSON.
     pub fn to_json(&self) -> String {
         serde_json::json!(self).to_string()
-    }
-}
-
-fn render_entries(output: &mut String, entries: &[ValidationEntry]) {
-    if entries.is_empty() {
-        output.push_str("No artifacts could be inspected in this scope.\n");
-        return;
-    }
-    output.push_str("| Artifact | State | Reason |\n| --- | --- | --- |\n");
-    for entry in entries {
-        let _ = writeln!(
-            output,
-            "| {} | {} | {} |",
-            literal(&entry.path),
-            entry.state,
-            literal(entry.reason.as_deref().unwrap_or(""))
-        );
     }
 }
 

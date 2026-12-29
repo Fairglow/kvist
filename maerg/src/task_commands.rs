@@ -8565,83 +8565,6 @@ struct PendingDecisionCount {
     count: usize,
 }
 
-impl RunSelectionReport {
-    pub(crate) fn markdown(self) -> String {
-        let mut parts = Vec::new();
-        if !self.message.is_empty() {
-            parts.push(self.message);
-        }
-        if !self.stage_summaries.is_empty() {
-            parts.push(format!(
-                "## Verification\n\n{}",
-                self.stage_summaries.join("\n")
-            ));
-        }
-        let Some(summary) = self.workspace else {
-            return parts.join("\n\n");
-        };
-        parts.push(summary.guidance);
-        if let Some(integration) = &summary.integration {
-            parts.push(format!("## Integration\n\n{integration}"));
-        }
-        let mut detail = String::from("## Workspace\n\n");
-        detail.push_str(&format!(
-            "| Queue | Count |\n| --- | --- |\n\
-             | Awaiting decisions | {} |\n\
-             | Blocked | {} |\n\
-             | Pending | {} |\n\
-             | In progress | {} |\n",
-            summary.awaiting_decision, summary.blocked, summary.pending, summary.in_progress,
-        ));
-        if let Some(readiness) = summary.readiness {
-            detail.push_str(&format!(
-                "\nDependency-ready pending phases: {}; deferred this pass: {}. Dependency readiness does not imply dispatch eligibility.",
-                readiness.dependency_ready, readiness.deferred_ready,
-            ));
-        }
-        if !summary.decisions.is_empty() {
-            detail.push_str("\n\nReview queued decisions:\n");
-            let commands = summary
-                .decisions
-                .iter()
-                .map(|decision| {
-                    let argument = decisions::component_argument(Path::new(&decision.component));
-                    format!("- {}: `kvist decision {argument}`", decision.count)
-                })
-                .collect::<Vec<_>>();
-            detail.push_str(&commands.join("\n"));
-        }
-        parts.push(detail);
-        parts.join("\n\n")
-    }
-
-    /// Renders a Mermaid flowchart of this pass's outcomes, for transcripts
-    /// that support it: each component that ran, whether it advanced, and
-    /// the queue state left behind. Returns `None` when nothing ran, so
-    /// callers can omit the diagram instead of drawing an empty one.
-    pub(crate) fn mermaid_summary(&self) -> Option<String> {
-        let summary = self.workspace.as_ref()?;
-        let states = [
-            (summary.awaiting_decision, "awaiting decision"),
-            (summary.blocked, "blocked"),
-            (summary.pending, "pending"),
-            (summary.in_progress, "in progress"),
-        ];
-        let present: Vec<(usize, &str)> =
-            states.into_iter().filter(|(count, _)| *count > 0).collect();
-        if present.is_empty() {
-            return None;
-        }
-        let mut diagram = String::from("flowchart LR\n  START([Run])");
-        for (index, (count, label)) in present.iter().enumerate() {
-            diagram.push_str(&format!(
-                "\n  N{index}[\"{count} {label}\"]\n  START --> N{index}"
-            ));
-        }
-        Some(diagram)
-    }
-}
-
 pub(crate) fn run_selection(
     project: &context::ProjectContext,
     component: Option<&Path>,
@@ -11453,7 +11376,7 @@ mod tests {
     }
 
     #[test]
-    fn run_report_markdown_tables_and_mermaid_workspace() {
+    fn run_report_workspace_serializes_the_counts_the_cli_emits() {
         let report = RunSelectionReport {
             component: None,
             message: "Ran 1 task.".into(),
@@ -11472,42 +11395,19 @@ mod tests {
                 "- ❌ **cargo test** — failed (2 failed)".into(),
             ],
         };
-        let markdown = report.markdown();
-        assert!(markdown.contains("## Verification"), "{markdown}");
-        assert!(
-            markdown.contains("**cargo test** — failed (2 failed)"),
-            "{markdown}"
+        // The CLI emits `remaining` as the serialized summary and
+        // `message` as prose; rendering is Bark's job, not the
+        // report's.
+        let remaining = serde_json::to_value(report.workspace.unwrap()).unwrap();
+        assert_eq!(remaining["awaiting_decision"], 1);
+        assert_eq!(remaining["blocked"], 2);
+        assert_eq!(remaining["pending"], 3);
+        assert_eq!(remaining["in_progress"], 0);
+        assert_eq!(
+            remaining["guidance"],
+            "Run `kvist status --unfinished` to inspect remaining work."
         );
-        assert!(markdown.contains("| Queue | Count |"), "{markdown}");
-        assert!(
-            markdown.contains("| Awaiting decisions | 1 |"),
-            "{markdown}"
-        );
-        assert!(markdown.contains("| Blocked | 2 |"), "{markdown}");
-    }
-
-    #[test]
-    fn run_report_mermaid_lists_present_queue_states_only() {
-        let report = RunSelectionReport {
-            component: None,
-            message: String::new(),
-            workspace: Some(WorkspaceRunSummary {
-                awaiting_decision: 1,
-                blocked: 0,
-                pending: 3,
-                in_progress: 0,
-                readiness: None,
-                decisions: Vec::new(),
-                guidance: String::new(),
-                integration: None,
-            }),
-            stage_summaries: Vec::new(),
-        };
-        let diagram = report.mermaid_summary().expect("queue states present");
-        assert!(diagram.starts_with("flowchart LR"), "{diagram}");
-        assert!(diagram.contains("awaiting decision"), "{diagram}");
-        assert!(diagram.contains("pending"), "{diagram}");
-        assert!(!diagram.contains("blocked"), "{diagram}");
+        assert_eq!(report.stage_summaries.len(), 2);
     }
 
     #[test]

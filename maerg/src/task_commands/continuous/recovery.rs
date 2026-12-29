@@ -114,27 +114,6 @@ impl RecoveryReport {
             apply_command: None,
         }
     }
-
-    pub(crate) fn markdown(&self) -> String {
-        let title = match self.state {
-            RecoveryState::Preview => "Recovery preview",
-            RecoveryState::Applied => "Recovery applied",
-            RecoveryState::Partial => "Recovery incomplete",
-            RecoveryState::AlreadyApplied => "Recovery already applied",
-            RecoveryState::AlreadyPending => "Already pending",
-            RecoveryState::NoRetainedRun => "No retained run",
-            RecoveryState::NoRetiredAttempts => "No unmatched attempt journals",
-            RecoveryState::CleanBaseline => "Clean baseline",
-            RecoveryState::NothingToRecover => "Nothing to recover",
-            RecoveryState::Cancelled => "Recovery cancelled",
-        };
-        let mut body = self.message.clone();
-        if let Some(command) = &self.apply_command {
-            body.push_str("\n\n**To apply this recovery**, run:\n\n");
-            body.push_str(&crate::presentation::fence(command, "sh"));
-        }
-        crate::presentation::document(title, &body)
-    }
 }
 
 enum Action {

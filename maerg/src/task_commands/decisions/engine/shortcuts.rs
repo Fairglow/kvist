@@ -513,26 +513,6 @@ pub(in crate::task_commands::decisions) fn resolve(
     ))
 }
 
-pub(in crate::task_commands::decisions) fn markdown(
-    component: &Path,
-    actions: &[ResponseAction],
-) -> String {
-    if actions.is_empty() {
-        return "\n\n## Responses\n\nNo current responses. Request options or prepare a plan.\n"
-            .into();
-    }
-    let mut text = "\n\n## Current responses\n\n".to_owned();
-    for action in actions {
-        text.push_str(&format!(
-            "- `kvist decision {} do {}` — {}\n",
-            component_argument(component),
-            action.number,
-            action.description,
-        ));
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
