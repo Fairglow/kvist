@@ -595,6 +595,24 @@ pub struct ProjectConfig {
     pub task_run: TaskRunConfig,
     /// Component advisory review policy.
     pub review: ReviewConfig,
+    /// Default output format for command responses.
+    pub output: OutputConfig,
+}
+
+/// Default output encoding for command responses.
+///
+/// `format` is one of `json` (the default: compact, single-line,
+/// NDJSON-shaped), `yaml` (indented, lossless, still
+/// machine-parseable), or `markdown` (alias `md`: human rendering,
+/// not parseable). It is the lowest-precedence default: an explicit
+/// `--format` flag wins, then the `KVIST_FORMAT` environment
+/// variable, then this setting. See [`crate::output_format`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    /// Default output format for commands that do not specify one.
+    #[serde(default)]
+    pub format: Option<crate::output_format::OutputFormat>,
 }
 
 /// Approval-bound continuous execution policy.
@@ -966,7 +984,28 @@ fn parse(config_path: &Path, project_root: &Path, contents: &str) -> Result<Proj
             })
             .transpose()?
             .unwrap_or_default(),
+        output: parse_output_config(config_path, table)?,
     })
+}
+
+/// Parses the optional `[output]` table. An unknown field or an
+/// unknown format spelling is a hard configuration error, never a
+/// silent fallback to JSON.
+fn parse_output_config(config_path: &Path, table: &toml::Table) -> Result<OutputConfig> {
+    table
+        .get("output")
+        .map(|value| {
+            value.clone().try_into().map_err(|error| {
+                invalid_configuration(
+                    config_path,
+                    &format!(
+                        "invalid output configuration: {error} (format must be one of: json, yaml, markdown)"
+                    ),
+                )
+            })
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 /// Reads and normalizes only the `component_root` field of `kvist.toml`.
@@ -2907,6 +2946,47 @@ mod tests {
         );
         let config = load(root.path()).expect("load project config");
         assert_eq!(config.component_root, std::path::PathBuf::from("src"));
+    }
+
+    #[test]
+    fn output_format_defaults_to_json_and_accepts_markdown_and_yaml() {
+        let root = tempfile::tempdir().expect("tempdir");
+        write_project_config(
+            root.path(),
+            "schema_version = 1\ncomponent_root = \"src\"\n",
+        );
+        let config = load(root.path()).expect("load project config");
+        assert_eq!(config.output.format, None, "no [output] means the JSON default");
+
+        for (spelling, expected) in [
+            ("markdown", crate::output_format::OutputFormat::Markdown),
+            ("md", crate::output_format::OutputFormat::Markdown),
+            ("yaml", crate::output_format::OutputFormat::Yaml),
+            ("json", crate::output_format::OutputFormat::Json),
+        ] {
+            write_project_config(
+                root.path(),
+                &format!(
+                    "schema_version = 1\ncomponent_root = \"src\"\n[output]\nformat = \"{spelling}\"\n"
+                ),
+            );
+            let config = load(root.path()).expect("load project config");
+            assert_eq!(config.output.format, Some(expected), "{spelling}");
+        }
+    }
+
+    #[test]
+    fn output_format_rejects_unknown_spellings() {
+        let root = tempfile::tempdir().expect("tempdir");
+        for bad in ["overview", "text", "yml", ""] {
+            write_project_config(
+                root.path(),
+                &format!(
+                    "schema_version = 1\ncomponent_root = \"src\"\n[output]\nformat = \"{bad}\"\n"
+                ),
+            );
+            assert!(load(root.path()).is_err(), "{bad} must be rejected");
+        }
     }
 
     #[test]

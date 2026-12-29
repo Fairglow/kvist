@@ -514,6 +514,14 @@ pub enum KvistError {
         /// Complete JSON object written without a plain-text error prefix.
         output: String,
     },
+    /// A human Markdown failure report (e.g. `validate` findings) that
+    /// belongs on stderr verbatim, not encoded as JSON. Only used when
+    /// `--json` was not requested.
+    #[error("{output}")]
+    HumanReport {
+        /// Complete Markdown report written to stderr.
+        output: String,
+    },
     /// A command-boundary response addressed to a JSON consumer.
     #[error("{source}")]
     JsonResponse {
@@ -986,6 +994,9 @@ impl KvistError {
                     "status": "error", "error": format!("could not encode command failure: {error}")
                 }),
             },
+            Self::HumanReport { output } => json!({
+                "status": "error", "error": output.lines().next().unwrap_or("").trim(),
+            }),
             Self::JsonResponse { source, .. } => source.response(),
             _ => json!({"status": "error", "error": self.to_string()}),
         }
@@ -1019,6 +1030,9 @@ impl KvistError {
                 })
                 .render_output(output, &mut rendered)?;
                 blad::presentation::StderrLog.write_all(&rendered)
+            }
+            Self::HumanReport { output } => {
+                blad::presentation::StderrLog.write_all(output.as_bytes())
             }
             _ => blad::presentation::write_stderr(format_args!("error: {self}")),
         }

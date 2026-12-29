@@ -595,9 +595,10 @@ mod tests {
     fn status_node_flags_carry_value_metadata() {
         let root = root();
         let status = node(&root, "status");
-        // Status has no --format: JSON is the only representation,
+        // Status has a global --format flag (json/yaml/markdown),
         // and --verbose is a plain boolean asking for more detail.
-        assert!(status.find_flag_by_long("format").is_none());
+        let format = status.find_flag_by_long("format").expect("format flag");
+        assert!(status.flags[format].takes_value);
         let verbose = status.find_flag_by_long("verbose").expect("verbose flag");
         assert!(!status.flags[verbose].takes_value);
         for flag in ["only-documents", "only-impls", "unfinished", "details"] {
@@ -727,6 +728,7 @@ mod tests {
                 "--allow-control".to_owned(),
                 "--stop-after-one".to_owned(),
                 "--json".to_owned(),
+                "--format".to_owned(),
                 "--help".to_owned(),
                 "-h".to_owned()
             ]

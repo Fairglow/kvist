@@ -38,6 +38,7 @@ pub mod logging;
 mod markdown_structure;
 pub mod model_settings;
 pub mod observed_intent;
+pub mod output_format;
 pub mod presentation;
 pub mod project_state;
 pub mod prompt_input;
@@ -75,12 +76,21 @@ pub fn run() -> Result<cli::CommandOutput> {
         shell,
     };
     match cli::Cli::try_parse() {
-        // JSON is the only response format. In the shell the
-        // response is wrapped as a JSON error record for Bark to
-        // render; on the command line the same structured error is
-        // printed, so callers can always parse what they get.
+        // In the shell the response is wrapped as a JSON error record
+        // for Bark to render; on the command line the same structured
+        // error is printed, so callers can always parse what they get.
+        // Human Markdown failure reports (e.g. `validate` findings)
+        // are exempt: they print verbatim to stderr.
         Ok(cli) if shell => cli::execute_for_shell(cli).map_err(response_error),
-        Ok(cli) => cli::execute(cli.command, true).map_err(response_error),
+        Ok(cli) => {
+            let json = cli.json;
+            let format = cli.format;
+            let command = cli.command;
+            cli::execute_with_format(command, json, format).map_err(|error| match error {
+                KvistError::HumanReport { .. } => error,
+                error => response_error(error),
+            })
+        }
         Err(error) => {
             let error = KvistError::from(error);
             Err(response_error(error))

@@ -110,11 +110,22 @@ the core concepts, the lifecycle, and the task states with their legal \
 transitions."
 )]
 pub struct Cli {
-    /// Accepted for compatibility. Every command already returns
-    /// structured JSON; Bark renders it as YAML with Markdown
-    /// prose fields, and Krona formats it for display.
+    /// Accepted for compatibility. Forces `--format json` for this
+    /// invocation, outranking `KVIST_FORMAT` and `[output].format`.
     #[arg(long, global = true, hide = true)]
     pub json: bool,
+
+    /// Output format for this invocation: `json` (default: compact,
+    /// single-line, NDJSON-shaped), `yaml` (indented, lossless
+    /// conversion of the same data — readable and still
+    /// machine-parseable), or `markdown` (alias `md`: human
+    /// rendering of the same data with tables and Mermaid —
+    /// readable for people, not parseable). Overrides
+    /// `KVIST_FORMAT` and `[output].format`. There is no
+    /// `overview` or `text` format: level of detail is selected
+    /// by scope and flags, not encoding.
+    #[arg(long, global = true, value_enum, value_name = "FORMAT")]
+    pub format: Option<crate::output_format::OutputFormat>,
 
     /// Command to execute. Omit it for the interactive workspace; redirected
     /// invocation produces a finite overview or help.
@@ -591,11 +602,13 @@ pub enum Command {
     #[command(visible_alias = "overview")]
     Status {
         /// Component to summarize, or a project directory to inspect.
-        /// Literal `.` selects the root component.
+        /// Literal `.` selects the root component. Without it, status
+        /// shows the level-1 project overview (one row per component).
         #[arg(value_name = "COMPONENT_DIR")]
         path: Option<PathBuf>,
         /// Task to inspect within the component; with it, status reports
-        /// that one task instead of the project overview.
+        /// that one task (level 3) instead of the project overview.
+        /// Full task diagnostics require this level (or `--verbose`).
         #[arg(value_name = "TASK_ID")]
         task_id: Option<String>,
         /// Explicit project directory; otherwise find the nearest Kvist project.
@@ -618,6 +631,9 @@ pub enum Command {
         /// Show non-current components and current components with incomplete tasks.
         #[arg(long)]
         unfinished: bool,
+        // Output encoding is the global `--format` flag (json, yaml,
+        // or markdown/md). Level of detail is selected by scope and
+        // flags above, never by `--format`.
     },
     /// Select or transition component tasks.
     Task {
@@ -1437,24 +1453,68 @@ impl From<TaskStatusArgument> for TaskStatus {
 }
 
 /// Successful command output written by the binary at the process boundary.
+///
+/// A command produces one canonical structured value and a Markdown
+/// rendering of that same value. Which one reaches stdout is decided
+/// once, at dispatch, by the resolved [`OutputFormat`]: JSON and YAML
+/// are lossless encodings of the canonical value; Markdown is the
+/// human rendering. Native payloads (completion scripts, the `cd`
+/// shell hook) are not responses and bypass formatting entirely.
+///
+/// `text` is the already-rendered stdout payload. `markdown` is the
+/// rich Markdown rendering retained for presenters (Bark, Krona) that
+/// render for humans; when the caller asked for JSON/YAML the stdout
+/// payload is the canonical value and `markdown` still carries the
+/// human view. `native` marks payloads that no format may re-encode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
     text: String,
+    markdown: Option<String>,
     native: bool,
 }
 
 impl CommandOutput {
+    /// A canonical structured value, with no Markdown rendering of its
+    /// own: dispatch renders it as JSON/YAML, or as the generic
+    /// `yaml+markdown` projection when Markdown is requested.
     pub(crate) fn json(value: serde_json::Value) -> Self {
         Self {
             text: value.to_string(),
-            native: true,
+            markdown: None,
+            native: false,
         }
     }
 
+    /// A canonical structured value plus its rich Markdown rendering
+    /// of the same data. The value is the source of truth; the
+    /// Markdown is a presentation of it.
+    pub(crate) fn rendered(value: serde_json::Value, markdown: String) -> Self {
+        Self {
+            text: value.to_string(),
+            markdown: Some(markdown),
+            native: false,
+        }
+    }
+
+    /// Free text with no canonical value. Kept for commands whose
+    /// output is genuinely prose (help, log dumps); dispatch wraps it
+    /// in the standard `{status, text, rationale}` envelope so the
+    /// format rule still applies.
     pub(crate) fn message(message: impl Into<String>) -> Self {
         Self {
             text: message.into(),
+            markdown: None,
             native: false,
+        }
+    }
+
+    /// A native (non-JSON) payload printed verbatim: completion
+    /// scripts and the `cd` shell hook.
+    pub(crate) fn native(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            markdown: None,
+            native: true,
         }
     }
 
@@ -1462,16 +1522,28 @@ impl CommandOutput {
         Self::message("")
     }
 
+    /// Whether this output is a native payload that no format may
+    /// re-encode.
+    pub(crate) fn is_native(&self) -> bool {
+        self.native
+    }
+
+    /// The rich Markdown rendering, when the command produced one.
+    pub(crate) fn markdown(&self) -> Option<&str> {
+        self.markdown.as_deref()
+    }
+
     /// Returns whether dispatch produced no response to write.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
 
-    /// Writes the response to stdout. Every response is structured
-    /// JSON; native (non-JSON) payloads are only the completion
-    /// scripts and the `cd` shell hook, which no presenter can
-    /// reformat. Bark renders JSON as YAML with Markdown prose
-    /// fields at the shell boundary.
+    /// Writes the response to stdout. The payload is already in the
+    /// resolved format (JSON, YAML, or Markdown); native payloads
+    /// print verbatim. The single trailing newline keeps JSON
+    /// output NDJSON-shaped: one compact object per line. Bark and
+    /// Krona receive the structured value (shell mode) and render
+    /// it themselves.
     ///
     /// # Errors
     ///
@@ -1494,7 +1566,30 @@ impl std::fmt::Display for CommandOutput {
 ///
 /// This dispatch layer deliberately contains no process handling; callers can
 /// test command behavior and choose how errors are presented.
+///
+/// The format rule is enforced here, once: a command produces one
+/// canonical structured value (plus, when it has one, a Markdown
+/// rendering of the same data), and dispatch renders it in the
+/// resolved [`OutputFormat`] — JSON by default, YAML as a lossless
+/// conversion, Markdown as the human rendering. `--json` is a
+/// compatibility alias for `--format json`. Human presentation
+/// (Bark, Krona) renders the structured value itself; the CLI
+/// never decides a different dataset for a different format.
 pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
+    execute_with_format(command, json, None)
+}
+
+/// Executes a command with an explicit `--format` selection.
+///
+/// `explicit_format` is the `--format` flag value when the caller
+/// gave one. Resolution order: explicit flag, `KVIST_FORMAT`,
+/// `[output].format` in the resolved project's `kvist.toml`, then
+/// the built-in JSON default. An invalid `KVIST_FORMAT` is an error.
+pub fn execute_with_format(
+    command: Option<Command>,
+    json: bool,
+    explicit_format: Option<crate::output_format::OutputFormat>,
+) -> Result<CommandOutput> {
     let command = command.map(normalize_run_alias);
     let json_agent_command = if json {
         match &command {
@@ -1517,14 +1612,20 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     } else {
         None
     };
-    // Every command answers with one structured JSON response.
-    // The JSON dispatch path below is the only dispatch; human
-    // presentation (YAML with Markdown prose fields) is Bark's job
-    // at the shell boundary, and Krona's at the TUI boundary. The
-    // `json` flag is retained for callers that distinguish them,
-    // but both now produce structured JSON.
-    let _ = json;
-    let output = execute_raw(command, true).map_err(|error| {
+    // `--json` forces JSON and outranks every other default source,
+    // including `--format`; it is retained as a compatibility alias.
+    let explicit = if json {
+        Some(crate::output_format::OutputFormat::Json)
+    } else {
+        explicit_format
+    };
+    let configured = configured_output_format(&command);
+    let format = crate::output_format::OutputFormat::resolve(explicit, configured)
+        .map_err(|error| KvistError::ArgumentParsing(clap::Error::raw(
+            clap::error::ErrorKind::InvalidValue,
+            error,
+        )))?;
+    let output = execute_raw(command, json, format).map_err(|error| {
         if let Some(command) = json_agent_command {
             KvistError::JsonCommandFailure {
                 output: serde_json::json!({
@@ -1536,30 +1637,86 @@ pub fn execute(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             error
         }
     })?;
-    Ok(structured_output(output))
+    Ok(render_output(output, format))
 }
 
-/// Normalizes a dispatch result into the single structured JSON
-/// response every command returns. Results that already carry a
-/// JSON object are returned as-is; a bare JSON value is wrapped;
-/// free-text results (Markdown reports, log dumps, scripts) are
-/// carried under `text` with a user-readable `rationale` summary
-/// derived from the first nonblank line, so Bark can render the
-/// prose as Markdown while Krona can still use the structured
-/// envelope. Completions scripts and the `cd` shell hook keep
-/// their native, non-JSON representation, which is not a response
-/// a presenter can reformat.
-fn structured_output(output: CommandOutput) -> CommandOutput {
-    if output.is_empty() {
+/// The `[output].format` default for the project a command targets,
+/// when one can be resolved cheaply and safely. A missing or
+/// unreadable `kvist.toml` yields no configured default: the command
+/// itself will report the configuration problem if it needs the
+/// configuration, and format resolution must not mask it.
+fn configured_output_format(command: &Option<Command>) -> Option<crate::output_format::OutputFormat> {
+    let project_dir = match command {
+        Some(Command::Status { project, .. })
+        | Some(Command::Doctor { path: project, .. })
+        | Some(Command::Validate { path: project, .. }) => project.as_deref(),
+        _ => None,
+    };
+    let root = match project_dir {
+        Some(path) => std::env::current_dir().ok()?.join(path),
+        None => context::ProjectContext::resolve(None).ok()?.project_dir,
+    };
+    crate::config::load(&root)
+        .ok()
+        .and_then(|config| config.output.format)
+}
+
+/// Renders a dispatch result in the resolved format.
+///
+/// Native payloads (completion scripts, the `cd` hook) print
+/// verbatim in every format. Structured results render as JSON or
+/// YAML through the lossless path; Markdown uses the command's own
+/// rich rendering when it produced one, else the generic
+/// `yaml+markdown` projection of the canonical value. Free-text
+/// results are wrapped in the standard envelope first, so the
+/// format rule applies to them too.
+fn render_output(output: CommandOutput, format: crate::output_format::OutputFormat) -> CommandOutput {
+    if output.is_empty() || output.is_native() {
+        // Native payloads (completion scripts, the `cd` hook) are not
+        // responses and print verbatim in every format.
         return output;
+    }
+    if let Some(markdown) = output.markdown() {
+        if format == crate::output_format::OutputFormat::Markdown {
+            return CommandOutput::native(markdown.to_owned());
+        }
+        // JSON/YAML: render the canonical value losslessly.
+        if let Some(value) = blad::presentation::json_value(&output.text) {
+            return match crate::output_format::render_lossless(&value, format) {
+                Ok(text) => CommandOutput::native(text),
+                Err(error) => CommandOutput::native(format!("error: {error}")),
+            };
+        }
+        return output;
+    }
+    match structured_value(&output) {
+        Some(value) => match format {
+            crate::output_format::OutputFormat::Markdown => {
+                CommandOutput::native(crate::presentation::report(&output.text))
+            }
+            _ => match crate::output_format::render_lossless(&value, format) {
+                Ok(text) => CommandOutput::native(text),
+                Err(error) => CommandOutput::native(format!("error: {error}")),
+            },
+        },
+        None => output,
+    }
+}
+
+/// Extracts the canonical structured value from a dispatch result.
+///
+/// Results that already carry a JSON object are returned as-is;
+/// free-text results are carried under `text` with a user-readable
+/// `rationale` summary derived from the first nonblank line, so
+/// presenters can still use the structured envelope.
+fn structured_value(output: &CommandOutput) -> Option<serde_json::Value> {
+    if output.is_empty() || output.is_native() {
+        return None;
     }
     if let Some(value) = blad::presentation::json_value(&output.text)
         && value.is_object()
     {
-        return CommandOutput::json(value);
-    }
-    if output.native {
-        return output;
+        return Some(value);
     }
     let text = output.text.trim().to_owned();
     let rationale = text
@@ -1568,7 +1725,7 @@ fn structured_output(output: CommandOutput) -> CommandOutput {
         .find(|line| !line.is_empty())
         .unwrap_or("Command completed.")
         .to_owned();
-    CommandOutput::json(json!({
+    Some(json!({
         "status": "success",
         "text": text,
         "rationale": rationale,
@@ -1576,29 +1733,61 @@ fn structured_output(output: CommandOutput) -> CommandOutput {
 }
 
 pub(crate) fn execute_for_shell(cli: Cli) -> Result<CommandOutput> {
-    // The shell receives the same structured JSON as every other
-    // caller; Bark renders it as YAML with Markdown prose fields.
-    // Status keeps its short summary by default and takes
-    // `--verbose` for detail, exactly as on the command line.
-    execute(cli.command, true)
+    // The shell always receives the canonical structured value as
+    // JSON: Bark renders it as YAML with Markdown prose fields at
+    // its own boundary. `KVIST_FORMAT` and `[output].format` do not
+    // apply here — the shell is a presenter, not a format consumer —
+    // but an explicit `--format` on the command line is honored by
+    // rendering the same value in that format.
+    let format = cli.format;
+    let json = cli.json || format == Some(crate::output_format::OutputFormat::Json);
+    execute_with_format(cli.command, json, format)
 }
 
-fn validation_output(path: Option<&Path>, component: Option<&Path>) -> Result<CommandOutput> {
+fn validation_output(
+    path: Option<&Path>,
+    component: Option<&Path>,
+    format: crate::output_format::OutputFormat,
+) -> Result<CommandOutput> {
     let inspection = inspect_named(path, component, false)?;
     let report = crate::validate::validate(&inspection, component.is_some())?;
-    let output = report.to_json();
+    let value: serde_json::Value = serde_json::from_str(&report.to_json()).map_err(|error| {
+        KvistError::JsonCommandFailure {
+            output: format!("invalid validation JSON: {error}"),
+        }
+    })?;
+    let output = CommandOutput::rendered(value.clone(), report.to_markdown());
     if report.is_valid() {
-        Ok(CommandOutput::json(serde_json::from_str(&output).map_err(
-            |error| KvistError::JsonCommandFailure {
-                output: format!("invalid validation JSON: {error}"),
-            },
-        )?))
+        Ok(output)
     } else {
-        Err(KvistError::JsonCommandFailure { output })
+        // Findings fail the command, but the report itself is still
+        // delivered in the resolved format: JSON/YAML as a JSON
+        // failure record, Markdown as a human report.
+        match format {
+            crate::output_format::OutputFormat::Markdown => Err(KvistError::HumanReport {
+                output: report.to_markdown(),
+            }),
+            _ => {
+                // The report itself is the failure record, marked
+                // with the error status; no extra wrapper layer.
+                let mut record = value.clone();
+                if let Some(object) = record.as_object_mut() {
+                    object.insert("status".to_owned(), json!("error"));
+                    object.insert("command".to_owned(), json!("validate"));
+                }
+                Err(KvistError::JsonCommandFailure {
+                    output: record.to_string(),
+                })
+            }
+        }
     }
 }
 
-fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
+fn execute_raw(
+    command: Option<Command>,
+    json: bool,
+    format: crate::output_format::OutputFormat,
+) -> Result<CommandOutput> {
     let Some(command) = command else {
         return bare_invocation(true);
     };
@@ -1932,10 +2121,21 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                     (project_dir, "already-converted", None)
                 }
             };
-            Ok(CommandOutput::json(json!({
-                "status": "success", "command": "init", "project_path": project_path.to_string_lossy(),
-                "outcome": outcome, "guidance": guidance,
-            })))
+            let mut report = format!(
+                "# Project Initialized\n\n**Project:** {}\n**Outcome:** {}\n",
+                crate::presentation::literal(&project_path.to_string_lossy()),
+                outcome
+            );
+            if let Some(guidance) = guidance {
+                report.push_str(&format!("\n**Guidance:** {}\n", guidance));
+            }
+            Ok(CommandOutput::rendered(
+                json!({
+                    "status": "success", "command": "init", "project_path": project_path.to_string_lossy(),
+                    "outcome": outcome, "guidance": guidance,
+                }),
+                report,
+            ))
         }
         Command::Shelf {
             component_dir,
@@ -2031,26 +2231,52 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                     })
                 })
                 .collect::<Vec<_>>();
-            Ok(CommandOutput::message(
-                serde_json::json!({
+            let mut report = format!(
+                "# Component Tree\n\n**Component root:** {}\n\n| Component | State |\n| --- | --- |\n",
+                crate::presentation::literal(&configuration.component_root.to_string_lossy())
+            );
+            for component in &components {
+                let _ = std::fmt::Write::write_fmt(
+                    &mut report,
+                    format_args!(
+                        "| {} | {} |\n",
+                        crate::presentation::literal(component["path"].as_str().unwrap_or("")),
+                        crate::presentation::literal(component["state"].as_str().unwrap_or(""))
+                    ),
+                );
+            }
+            Ok(CommandOutput::rendered(
+                json!({
                     "status": "success",
                     "command": "tree",
                     "component_root": configuration.component_root.to_string_lossy(),
                     "components": components,
-                })
-                .to_string(),
+                }),
+                report,
             ))
         }
         Command::Doctor { path, component } => {
+            // Doctor is the detailed diagnostic view: the same
+            // canonical status value, always at detail level, with
+            // its Markdown rendering. `status` stays the short
+            // overview; doctor is where the detail lives.
             let inspection = inspect_named(path.as_deref(), component.as_deref(), true)?;
-            let status_json =
-                status::render(&inspection, status::StatusFormat::Json, false, false, false);
-            Ok(CommandOutput::message(format!(
-                "{{\"status\":\"success\",\"command\":\"doctor\",\"inspection\":{status_json}}}"
-            )))
+            let scoped = component.is_some();
+            let value = status::render_status_value(&inspection, false, false, false, true, scoped);
+            let markdown = crate::status_markdown::render_status_markdown(
+                &inspection, false, false, false, true, scoped,
+            );
+            Ok(CommandOutput::rendered(
+                json!({
+                    "status": "success",
+                    "command": "doctor",
+                    "inspection": value,
+                }),
+                markdown,
+            ))
         }
         Command::Validate { path, component } => {
-            validation_output(path.as_deref(), component.as_deref())
+            validation_output(path.as_deref(), component.as_deref(), format)
         }
         Command::Verify {
             path,
@@ -2136,9 +2362,51 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
             })
             .to_string();
             if report.complete() {
-                Ok(CommandOutput::message(response))
-            } else {
+                Ok(CommandOutput::json(serde_json::from_str(&response).map_err(
+                    |error| KvistError::JsonCommandFailure {
+                        output: format!("invalid repair JSON: {error}"),
+                    },
+                )?))
+            } else if format.is_lossless() {
                 Err(KvistError::JsonCommandFailure { output: response })
+            } else {
+                let mut report_text = format!(
+                    "# Artifact Recovery\n\n**Project:** {}\n**State before:** {}\n**State after:** {}\n",
+                    crate::presentation::literal(&project.project_dir.to_string_lossy()),
+                    report.state_before.name(),
+                    report.state_after.name(),
+                );
+                for queue in &report.queues {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut report_text,
+                        format_args!(
+                            "- `{}`: {}{}\n",
+                            crate::presentation::literal(&queue.path),
+                            queue.outcome,
+                            queue
+                                .detail
+                                .as_deref()
+                                .map(|detail| format!(
+                                    " ({})",
+                                    crate::presentation::literal(detail)
+                                ))
+                                .unwrap_or_default()
+                        ),
+                    );
+                }
+                for (path, reason) in &report.blockers {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut report_text,
+                        format_args!(
+                            "- Blocker: `{}`: {}\n",
+                            crate::presentation::literal(path),
+                            crate::presentation::literal(reason)
+                        ),
+                    );
+                }
+                Err(KvistError::HumanReport {
+                    output: report_text,
+                })
             }
         }
         Command::Status {
@@ -2151,6 +2419,9 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
             only_impls,
             unfinished,
         } => {
+            let _ = json; // Format is resolved once, at dispatch.
+            // Level 3: one task. One canonical task value; JSON and
+            // YAML encode it, Markdown renders it.
             if let Some(task_id) = task_id {
                 let component = path.ok_or_else(|| {
                     KvistError::ArgumentParsing(clap::Error::raw(
@@ -2160,25 +2431,40 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                 })?;
                 let project = context::ProjectContext::resolve(project.as_deref())?;
                 let component = project.resolve_component(Some(&component))?;
-                return Ok(CommandOutput::json(json!({
-                    "status": "success",
-                    "command": "status",
-                    "task": status::render_task_value(&project.project_dir, &component, &task_id)?,
-                })));
+                let task =
+                    status::render_task_value(&project.project_dir, &component, &task_id)?;
+                let markdown = status::render_task_markdown(&task)?;
+                return Ok(CommandOutput::rendered(
+                    json!({
+                        "status": "success",
+                        "command": "status",
+                        "task": task,
+                    }),
+                    markdown,
+                ));
             }
-            let (inspection, _) = inspect_status(path.as_deref(), project.as_deref())?;
-            let mut report = status::render_json_value(
+            // Levels 1 and 2: one canonical status value, built at
+            // the requested scope. `--verbose`/`--details` widen the
+            // same value with artifact detail; `--format` only ever
+            // chooses the encoding of that value.
+            let (inspection, scoped) = inspect_status(path.as_deref(), project.as_deref())?;
+            let value = status::render_status_value(
                 &inspection,
                 only_documents,
                 only_impls,
                 unfinished,
                 verbose || details,
+                scoped,
             );
-            if let Some(object) = report.as_object_mut() {
-                object.insert("status".to_owned(), json!("success"));
-                object.insert("command".to_owned(), json!("status"));
-            }
-            Ok(CommandOutput::json(report))
+            let markdown = crate::status_markdown::render_status_markdown(
+                &inspection,
+                only_documents,
+                only_impls,
+                unfinished,
+                verbose || details,
+                scoped,
+            );
+            Ok(CommandOutput::rendered(value, markdown))
         }
         Command::Task {
             command:
@@ -2268,11 +2554,43 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                     }));
                 }
             }
-            Ok(CommandOutput::json(json!({
-                "status": "success", "command": "task-next",
-                "component_dir": results.first().and_then(|entry| entry["component_dir"].as_str()),
-                "ready_task_id": results.first().and_then(|entry| entry["ready_task_id"].as_str()),
-            })))
+            // The human `task next` report names the ready task
+            // directly; a multi-component report lists each one.
+            let report = if results.len() == 1 {
+                let ready = results[0]["ready_task_id"].as_str();
+                let body = match ready {
+                    Some(task) => task.to_owned(),
+                    None => "No ready task.".to_owned(),
+                };
+                format!("# Task Result\n\n{body}")
+            } else {
+                let mut report = String::from("# Task Result\n\n");
+                for entry in &results {
+                    let component = entry["component_dir"].as_str().unwrap_or("");
+                    let ready = entry["ready_task_id"].as_str();
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut report,
+                        format_args!(
+                            "- **{}**: {}\n",
+                            crate::presentation::literal(component),
+                            match ready {
+                                Some(task) => format!("`{task}` is ready."),
+                                None => "no ready task.".to_owned(),
+                            }
+                        ),
+                    );
+                }
+                report
+            };
+            Ok(CommandOutput::rendered(
+                json!({
+                    "status": "success", "command": "task-next",
+                    "component_dir": results.first().and_then(|entry| entry["component_dir"].as_str()),
+                    "ready_task_id": results.first().and_then(|entry| entry["ready_task_id"].as_str()),
+                    "components": results,
+                }),
+                report,
+            ))
         }
         Command::Task {
             command:
@@ -2489,9 +2807,22 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
                 .iter()
                 .map(|path| path.to_string_lossy())
                 .collect::<Vec<_>>();
-            Ok(CommandOutput::json(json!({
-                "status": "success", "command": "component-new", "document_paths": paths,
-            })))
+            let mut report = format!(
+                "# Component Created\n\ncreated component documents in `{}`:\n",
+                crate::presentation::literal(&component_dir.to_string_lossy())
+            );
+            for path in &paths {
+                let _ = std::fmt::Write::write_fmt(
+                    &mut report,
+                    format_args!("- `{}`\n", crate::presentation::literal(path)),
+                );
+            }
+            Ok(CommandOutput::rendered(
+                json!({
+                    "status": "success", "command": "component-new", "document_paths": paths,
+                }),
+                report,
+            ))
         }
         Command::Component {
             command: ComponentCommand::Validate { component_dirs },
@@ -2543,9 +2874,44 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
             })
             .to_string();
             if valid {
-                Ok(CommandOutput::message(response))
-            } else {
+                Ok(CommandOutput::json(serde_json::from_str(&response).map_err(
+                    |error| KvistError::JsonCommandFailure {
+                        output: format!("invalid component validation JSON: {error}"),
+                    },
+                )?))
+            } else if format.is_lossless() {
                 Err(KvistError::JsonCommandFailure { output: response })
+            } else {
+                let mut report = String::from("# Component Validation\n\n");
+                for diagnostic in &diagnostics {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut report,
+                        format_args!(
+                            "- `{}`: {}:{}: {}\n",
+                            crate::presentation::literal(
+                                diagnostic["document"].as_str().unwrap_or("")
+                            ),
+                            diagnostic["line"].as_u64().unwrap_or(0),
+                            diagnostic["column"].as_u64().unwrap_or(0),
+                            crate::presentation::literal(
+                                diagnostic["message"].as_str().unwrap_or("")
+                            )
+                        ),
+                    );
+                }
+                for blocker in &blockers {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut report,
+                        format_args!(
+                            "- Blocker: `{}`: {}\n",
+                            crate::presentation::literal(
+                                blocker["document"].as_str().unwrap_or("")
+                            ),
+                            crate::presentation::literal(blocker["reason"].as_str().unwrap_or(""))
+                        ),
+                    );
+                }
+                Err(KvistError::HumanReport { output: report })
             }
         }
         Command::Component {
@@ -2596,17 +2962,29 @@ fn execute_raw(command: Option<Command>, _json: bool) -> Result<CommandOutput> {
             // ever replace bytes that would not round-trip, and it never
             // panics on a truncated or otherwise malformed buffer.
             let script = String::from_utf8_lossy(&buffer);
-            Ok(CommandOutput::json(json!({
-                "status": "success", "command": "completions", "shell": format!("{shell:?}"),
-                "script": script,
-            })))
+            // Completion scripts are native payloads: the raw script
+            // is the command's product, printed verbatim by default
+            // so shells can source it directly. `--json` wraps it
+            // in a structured envelope; `--format yaml`/`markdown`
+            // leave the script alone (it is not a response).
+            if json {
+                Ok(CommandOutput::json(json!({
+                    "status": "success", "command": "completions", "shell": format!("{shell:?}"),
+                    "script": script,
+                })))
+            } else {
+                Ok(CommandOutput::native(script.into_owned()))
+            }
         }
         Command::Help { topic } => {
             let text = crate::help::render(topic);
-            Ok(CommandOutput::json(json!({
-                "status": "success", "command": "help", "topic": topic.map(|topic| topic.name()),
-                "text": text,
-            })))
+            Ok(CommandOutput::rendered(
+                json!({
+                    "status": "success", "command": "help", "topic": topic.map(|topic| topic.name()),
+                    "text": text,
+                }),
+                format!("# Kvist Help\n\n{text}"),
+            ))
         }
         Command::Utility(command) => crate::bark::commands::execute(command, true),
         // `Run` is normalized to `Task` by `normalize_run_alias` in
@@ -3094,7 +3472,7 @@ fn bare_invocation(_json: bool) -> Result<CommandOutput> {
             Ok(CommandOutput::json(json!({
                 "status": "success",
                 "command": "status",
-                "report": status::render_json_value(&inspection, false, false, false, false),
+                "report": status::render_status_value(&inspection, false, false, false, false, false),
             })))
         }
         Err(KvistError::NotInProject { .. }) => Ok(CommandOutput::json(json!({
@@ -4654,9 +5032,12 @@ mod tests {
         .expect("generates JSON output");
 
         let output = outcome.to_string();
-        assert!(output.contains(r#""command":"init""#));
-        let expected_path = project.path().to_string_lossy().replace('\\', "\\\\");
-        assert!(output.contains(&format!(r#""project_path":"{expected_path}""#)));
+        let value: serde_json::Value = serde_json::from_str(&output).expect("compact JSON");
+        assert_eq!(value["command"], "init");
+        assert_eq!(
+            value["project_path"],
+            project.path().to_string_lossy().as_ref()
+        );
     }
 
     #[test]
@@ -4670,5 +5051,18 @@ mod tests {
         assert_eq!(in_progress, crate::task_queue::TaskStatus::InProgress);
         assert_eq!(blocked, crate::task_queue::TaskStatus::Blocked);
         assert_eq!(completed, crate::task_queue::TaskStatus::Completed);
+    }
+}
+
+#[cfg(test)]
+mod format_parse_tests {
+    use super::*;
+    #[test]
+    fn global_format_parses() {
+        let cli = Cli::try_parse_from(["kvist", "--format", "markdown", "status"]).unwrap();
+        assert_eq!(cli.format, Some(crate::output_format::OutputFormat::Markdown));
+        let cli = Cli::try_parse_from(["kvist", "status", "--format", "md"]).unwrap();
+        assert_eq!(cli.format, Some(crate::output_format::OutputFormat::Markdown));
+        assert!(Cli::try_parse_from(["kvist", "--format", "overview", "status"]).is_err());
     }
 }

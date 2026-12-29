@@ -73,7 +73,7 @@ impl ValidationReport {
         } else {
             "issues found"
         };
-        let _ = writeln!(output, "**Result:** {result}\n\n## Project artifacts\n");
+        let _ = writeln!(output, "Result: {result}\n\n## Project artifacts\n");
         render_entries(&mut output, &self.root_artifacts);
         for (label, diagnostic) in [
             ("Project diagnostic", &self.root_diagnostic),
