@@ -28,6 +28,49 @@ struct HeldInput {
     signature: String,
 }
 
+/// A durable record that the developer asked for an input that does not
+/// exist yet (a missing producer API or fixture), as opposed to a
+/// generic stall. The first such deferral is recorded once; a later
+/// dispatch on the same evidence fails fast with the recorded gap and
+/// tells the operator to supply the input or schedule a producer,
+/// instead of re-running the developer and the architect on unchanged
+/// evidence.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProducerGap {
+    need: String,
+    checked: String,
+    unblocks: String,
+    signature: String,
+}
+
+fn producer_gap_from_reason(reason: &str) -> Option<(String, String, String)> {
+    // The blocked_information failure carries the request in a stable
+    // shape: "Need: …\n\nChecked: …\n\nUnblocks: …".
+    let need = reason
+        .split("Need: ")
+        .nth(1)?
+        .split("\n\nChecked: ")
+        .next()?
+        .trim()
+        .to_owned();
+    let checked = reason
+        .split("\n\nChecked: ")
+        .nth(1)?
+        .split("\n\nUnblocks: ")
+        .next()?
+        .trim()
+        .to_owned();
+    let unblocks = reason
+        .split("\n\nUnblocks: ")
+        .nth(1)?
+        .split("\n\nProvide the answer")
+        .next()?
+        .trim()
+        .to_owned();
+    (!need.is_empty() && !checked.is_empty()).then_some((need, checked, unblocks))
+}
+
 pub(super) struct Handoff {
     key: String,
     pub(super) guidance: Option<String>,
@@ -219,6 +262,44 @@ pub(super) fn prepare(
             "{} Supply the missing input before retrying; the architect was not asked again on unchanged evidence.",
             held.reason
         )));
+    }
+    // A developer that asked for a missing producer input (rather than
+    // stalling generically) gets a durable, signed gap record. A later
+    // dispatch on the same evidence fails fast with the recorded gap
+    // and the producer-scheduling remedy, instead of re-running the
+    // developer and the architect on unchanged evidence.
+    let gap_path = directory.join(format!("{key}-producer-gap.json"));
+    if let Some((need, checked, unblocks)) = producer_gap_from_reason(referral.reason) {
+        let gap_signature = hmac_sha256(
+            key.as_bytes(),
+            format!("producer-gap\n{need}\n{checked}\n{unblocks}").as_bytes(),
+        );
+        if crate::contract_tests::metadata(&gap_path)?.is_some() {
+            let stored: ProducerGap =
+                serde_json::from_str(&store::read_text(&gap_path)?).map_err(|error| {
+                    evidence_error(format!("invalid retained producer gap: {error}"))
+                })?;
+            if stored.signature != gap_signature {
+                return Err(evidence_error("retained producer gap is not authenticated"));
+            }
+            return Err(deferred(&format!(
+                "producer gap (unchanged evidence): need: {}; checked: {}; unblocks: {}. \
+                 Supply the input, or schedule a producer delivery for it (the architect can \
+                 propose one via queue operations); the developer was not re-invoked.",
+                redact_bounded(stored.need.clone(), &redactions, 1024),
+                redact_bounded(stored.checked.clone(), &redactions, 1024),
+                redact_bounded(stored.unblocks.clone(), &redactions, 1024),
+            )));
+        }
+        let record = serde_json::to_string(&ProducerGap {
+            need,
+            checked,
+            unblocks,
+            signature: gap_signature,
+        })
+        .map_err(|error| evidence_error(format!("serialize producer gap: {error}")))?;
+        store::directory(&directory)?;
+        store::write_new(&gap_path, &record)?;
     }
     blad::diagnostic!(
         "Task `{}` is pending. Asking the architect for a more concrete handoff.",

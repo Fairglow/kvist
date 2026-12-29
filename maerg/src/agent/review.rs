@@ -747,6 +747,13 @@ impl<'a> ReviewSession<'a> {
                  docs, or API, do so in the plan instead of returning needs_input; only \
                  return needs_input for facts that are genuinely not derivable from the \
                  project, and say exactly what a human must supply. \
+                 If the stall is a missing producer (a public API, fixture, or delivery the \
+                 phase depends on that does not exist yet), do not return needs_input for it: \
+                 propose a producer delivery with `queue_operations` (add the producer phase \
+                 before this phase, then depend this phase on it) so the gap is scheduled \
+                 instead of re-diagnosed, and return a plan that first checks for the producer. \
+                 A producer proposal is validated by the host and applied before the advice \
+                 is judged. \
                  Dependencies: express cross-component needs as `component/task-id` in \
                  depends_on (bare IDs stay local). Never create a circular dependency chain, \
                  across components or within one; if two tasks mutually need each other, \
