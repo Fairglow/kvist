@@ -895,16 +895,19 @@ not authored Unicode. `--mermaid source` skips the engine and shows source.
 | `treeView-beta` | Nested directory/file trees (`└──`/`├──`), optional node descriptions | Rendered by Blad's own bounded projection (4,096 nodes, depth 64); the `treeView-beta` header is required (Merman's detector) |
 | `mindmap` | Nested mind-map trees from the root node | Rendered by Blad's own bounded projection; Mermaid shape markers (`(...)`, `[...]`, `((...))`, etc.) and icons are not represented |
 | `gitGraph`, `gantt`, `timeline`, `journey`, `kanban`, `packet`, `xychart-beta` | Branch rails, schedule bars, grouped events, journey scores, board columns, bit ranges and charts | Blad's bounded projections omit Merman's semantic record dumps |
-| `block` / `block-beta` | Grouped block diagrams: labelled blocks, nested `block` groups, directional edges | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
-| `agentflow` / `agentflow-beta` | Agent workflows: named flows with typed steps (input/task shapes), nested flows, cross-flow edges | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
-| `usecase-beta` | Actors, system boundaries, use cases, directed and extended relationships | Rendered by Merman 0.12's clean spatial ASCII projection, which appends no evidence records |
+| `block` / `block-beta` | Grouped block diagrams: labelled blocks, nested `block` groups, directional edges | Rendered by Merman's clean spatial ASCII projection, which appends no evidence records |
+| `agentflow` / `agentflow-beta` | Agent workflows: named flows with typed steps (input/task shapes), nested flows, cross-flow edges | Rendered by Merman's clean spatial ASCII projection, which appends no evidence records |
+| `usecase-beta` | Actors, system boundaries, use cases, directed and extended relationships | Rendered by Merman's clean spatial ASCII projection, which appends no evidence records |
 | `swimlane-beta` | Swimlane flows: parallel lanes (subgraphs) with cross-lane labelled edges | Parses to Merman's flowchart model, so it inherits Blad's flowchart admission and projection |
+| `pie` | Percentage bars on a shared scale, in model order, with an optional title | Rendered by Merman 0.14's clean spatial ASCII projection; empty or all-zero data is unsupported rather than a text summary |
 
 For inspection, `--mermaid-tree merman` shows Merman's native output, including
-GitGraph branch tracks, Gantt timelines and Packet bit grids with their appended
-records, or structured text when no spatial rendering is available. This debug
-output is best-effort and not a stable format. The default view retains source
-with an explanation for unsupported families or topology.
+GitGraph branch tracks, Gantt timelines and Packet bit grids, or structured
+text when no spatial rendering is available. Merman 0.13+ projects every
+family to spatial text without appended record dumps, so the debug view now
+differs from the default view by geometry. This debug output is best-effort
+and not a stable format. The default view retains source with an explanation
+for unsupported families or topology.
 
 ER cardinalities deliberately use textual Mermaid endpoint tags, not graphical
 crow's-foot glyphs: `||` means exactly one, `o|` zero or one, `|{` one or more,

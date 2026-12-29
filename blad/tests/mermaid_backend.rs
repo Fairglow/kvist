@@ -100,8 +100,11 @@ fn unicode_labels_are_not_transliterated_in_ascii_mode() {
 
 #[test]
 fn unsupported_invalid_and_resources_are_different_errors() {
+    // Pie is admitted since Merman 0.14 (see
+    // `pie_renders_clean_percentage_bars`); an unadmitted family still
+    // reports `Unsupported`, distinct from parse and resource failures.
     assert!(matches!(
-        render("pie\n\"A\": 2", false, None),
+        render("sankey-beta\nA,B,1", false, None),
         Err(DiagramError::Unsupported(_))
     ));
     assert!(matches!(
@@ -111,6 +114,51 @@ fn unsupported_invalid_and_resources_are_different_errors() {
     assert!(matches!(
         render(&"x".repeat(65_537), false, None),
         Err(DiagramError::Resource(_))
+    ));
+}
+
+/// Merman 0.13+ projects pie to clean spatial percentage bars with no
+/// record dump, so it renders through the ASCII backend like the other
+/// spatial families. The default view keeps every label, draws bars, and
+/// shows no escape sequences or evidence records; degenerate data (empty,
+/// all-zero, negative, non-finite) is unsupported, not a text summary.
+#[test]
+fn pie_renders_clean_percentage_bars() {
+    let source = "pie title Pets\n\"Dogs\" : 386\n\"Cats\" : 85\n\"Fish\" : 25";
+    for ascii in [false, true] {
+        let text = render(source, ascii, Some(80)).unwrap();
+        for label in ["Pets", "Dogs", "Cats", "Fish"] {
+            assert!(text.contains(label), "missing {label:?} in {text}");
+        }
+        assert!(text.contains('%'), "percentage shown in {text}");
+        assert!(!text.contains('\x1b'), "{text}");
+        assert!(!text.contains("records"), "{text}");
+        assert!(!text.contains("<svg"), "{text}");
+        if ascii {
+            assert!(text.is_ascii(), "{text}");
+        }
+    }
+    // Model order is preserved: the first slice stays first.
+    let text = render(source, false, None).unwrap();
+    assert!(
+        text.find("Dogs").unwrap() < text.find("Cats").unwrap(),
+        "{text}"
+    );
+    // Empty and all-zero data parse but have no diagrammatic projection:
+    // they are unsupported, not a text summary. Negative values are a
+    // parse error, distinct from both.
+    for degenerate in ["pie\n", "pie\n\"A\": 0\n\"B\": 0"] {
+        assert!(
+            matches!(
+                render(degenerate, false, None),
+                Err(DiagramError::Unsupported(_))
+            ),
+            "degenerate pie must be unsupported: {degenerate:?}"
+        );
+    }
+    assert!(matches!(
+        render("pie\n\"A\": -1\n\"B\": 2", false, None),
+        Err(DiagramError::Invalid(_))
     ));
 }
 

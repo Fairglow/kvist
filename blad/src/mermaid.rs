@@ -1,13 +1,18 @@
-//! Bounded native Mermaid-to-text adapter (Merman 0.12, MIT OR Apache-2.0).
+//! Bounded native Mermaid-to-text adapter (Merman 0.14, MIT OR Apache-2.0).
 //!
 //! The admitted profile is spatial flowchart, sequence, state, class and ER,
-//! plus block diagrams, agent flows, use-case diagrams and swimlanes, all of
-//! which Merman 0.12 projects to spatial text without backend evidence
-//! records: boxes/shape approximations, labelled directed connections,
-//! groups, notes, class members and ER attributes/cardinalities. Browser
-//! interactions, actor properties/links, animation, accessibility metadata,
-//! configuration directives, front matter and rich HTML labels (other than
-//! `<br>` line breaks) are unsupported. Styling is not interpreted.
+//! plus block diagrams, agent flows, use-case diagrams, swimlanes and pie,
+//! all of which Merman 0.14 projects to spatial text without backend
+//! evidence records: boxes/shape approximations, labelled directed
+//! connections, groups, notes, class members and ER attributes/cardinalities,
+//! and percentage bars for pie. Browser interactions, actor properties/links,
+//! animation, accessibility metadata, configuration directives, front matter
+//! and rich HTML labels (other than `<br>` line breaks) are unsupported.
+//! Styling is not interpreted.
+//!
+//! Input semantics are pinned to Mermaid 12 (`CompatibilityPolicy::Mermaid12`)
+//! so the adapter's own resource ceilings stay authoritative; see
+//! `build_renderer`.
 //!
 //! Class/ER scenes that Merman resolves through its textual `relations:`
 //! projection are rejected rather than misrepresented as fully routed
@@ -16,11 +21,12 @@
 //!
 //! Blad renders `treeView`, `mindmap`, `gitGraph`, `gantt`, `timeline`,
 //! `journey`, `kanban`, `packet` and `xychart` from their typed models, and
-//! renders `block`, `agentflow`, `usecase` and `swimlane` through Merman's
-//! clean spatial ASCII projections, so no backend evidence records reach the
-//! default view for any admitted family. Merman's native output, including
-//! spatial tracks or structured records, is available as a best-effort debug
-//! view rather than a stable format.
+//! renders `block`, `agentflow`, `usecase`, `swimlane` and `pie` through
+//! Merman's clean spatial ASCII projections, so no backend evidence records
+//! reach the default view for any admitted family. Merman 0.13+ projects
+//! every family to spatial text without record dumps, so the debug view now
+//! differs from the default view by geometry rather than by appended records;
+//! it remains a best-effort view rather than a stable format.
 //!
 //! Labels admit only authored `<br>` line breaks (`<br/>`, `<br >`, and
 //! `<BR>` all work); they map to real text line breaks. Any *other* literal
@@ -424,6 +430,7 @@ fn preflight(
                 | "kanban"
                 | "packet"
                 | "xychart-beta"
+                | "pie"
                 | "block"
                 | "block-beta"
                 | "agentflow"
@@ -432,7 +439,7 @@ fn preflight(
                 | "swimlane-beta"
         ) {
             return unsupported(
-                "expected flowchart, sequence, state, class, ER, mindmap, treeView, gantt, timeline, journey, kanban, packet, xychart-beta, block, agentflow, usecase or swimlane syntax",
+                "expected flowchart, sequence, state, class, ER, mindmap, treeView, gantt, timeline, journey, kanban, packet, xychart-beta, pie, block, agentflow, usecase or swimlane syntax",
             );
         }
         for (offset, _) in source.match_indices('<') {
@@ -590,6 +597,32 @@ fn admit_model(model: &SemanticDiagramModel) -> Result<(), DiagramError> {
             ceiling("xychart plots", model.plots.len(), 16)?;
             let total = model.plots.iter().map(|p| p.values.len()).sum::<usize>();
             ceiling("xychart data points", total, MAX_NODES)?;
+            return Ok(());
+        }
+        SemanticDiagramModel::Pie(model) => {
+            ceiling("pie slices", model.sections.len(), MAX_NODES)?;
+            // The ASCII backend only admits a diagrammatic projection for
+            // nonempty, finite, non-negative slices with a positive total;
+            // anything else degrades to a text summary, which the
+            // `Diagrammatic` gate below rejects as unsupported. Admit the
+            // same shape here so degenerate input is a resource/unsupported
+            // decision at the model boundary, not a silent fallback.
+            if model.sections.is_empty()
+                || model
+                    .sections
+                    .iter()
+                    .any(|section| !section.value.is_finite() || section.value < 0.0)
+                || model
+                    .sections
+                    .iter()
+                    .map(|section| section.value)
+                    .sum::<f64>()
+                    <= 0.0
+            {
+                return unsupported(
+                    "pie slices must be finite, non-negative, and sum to a positive total",
+                );
+            }
             return Ok(());
         }
         SemanticDiagramModel::Block(model) => {
@@ -1753,7 +1786,9 @@ mod budget_tests {
 
     #[test]
     fn unsupported_families_are_still_rejected_in_text_mode() {
-        let source = "pie\n\"A\": 2";
+        // Pie is admitted (Merman 0.14); a family with no feature enabled
+        // still reports `Unsupported` rather than a parse or resource error.
+        let source = "sankey-beta\nA,B,1";
         assert!(matches!(
             render(source, false, None),
             Err(DiagramError::Unsupported(_)),

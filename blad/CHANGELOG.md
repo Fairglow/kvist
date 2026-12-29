@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Upgraded to **Merman 0.14**. Input semantics are pinned to Mermaid 12
+  (`CompatibilityPolicy::Mermaid12`) so Blad's resource ceilings stay
+  authoritative under Merman 0.13+'s Mermaid 13 defaults. New **`pie`**
+  family renders clean spatial percentage bars; Merman 0.13+ also removed
+  the record dumps from the `--mermaid-tree merman` debug view.
 - New **`--yaml-markdown-multiline`** heuristic extends the opt-in YAML prose
   projection to every multi-line string in YAML documents and `yaml+markdown`
   fences, independent of field name. Single-line values and named fields are

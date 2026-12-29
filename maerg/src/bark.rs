@@ -57,17 +57,11 @@ use tree::build_root;
 /// Name of the completion menu registered with the line editor.
 const COMPLETION_MENU: &str = "kvist_completion";
 
-/// The visible columns reserved for the short prompt when sizing the
-/// key-hint ghost text: covers `kvist <component>/ (<branch>) ✘ ❯ ` with a
-/// long branch and component. The current status badge's width is subtracted
-/// on top, so the hint ends before the badge and the badge is never hidden.
-const KEY_HINT_PROMPT_RESERVE: usize = 30;
-
 /// The shell prompt: a single separator rule between the output and the
-/// input, then the status prompt; the key hints ride the input line as ghost
-/// text (reedline renders nothing below the input, so the hints use the
-/// standard placeholder position) and the status badge sits on the input
-/// line's right edge.
+/// input, then the status prompt; the status badge sits on the input line's
+/// right edge, and the key hints sit on the row below the input as a prompt
+/// footer (reedline 0.54's `Prompt::render_prompt_footer`), which yields to
+/// an open completion menu instead of fighting the ghost-text hint.
 struct KvistPrompt {
     theme: Theme,
     branch: Option<String>,
@@ -114,16 +108,31 @@ impl Prompt for KvistPrompt {
     fn right_prompt_on_last_line(&self) -> bool {
         true
     }
+
+    /// Key hints on the row below the input. `screen_width` is the
+    /// terminal's width, so the same whole-group, drop-from-the-tail sizing
+    /// `key_hints` already uses keeps the line inside the screen; the
+    /// footer reserves no room for the prompt or the status badge because
+    /// it is not drawn on their line. Reedline drops the footer first when
+    /// a completion menu needs the rows, and hides it with the hints once
+    /// a line is submitted.
+    fn render_prompt_footer(&self, screen_width: u16) -> Cow<'_, str> {
+        let hints = key_hints(self.theme, usize::from(screen_width));
+        if hints.is_empty() {
+            Cow::Borrowed("")
+        } else {
+            Cow::Owned(hints)
+        }
+    }
 }
 
-/// The line editor's hint source: the default completion ghost, and — on an
-/// empty buffer — the most important key hints, sized so they end before the
-/// right-hand status badge (reedline drops the badge whenever it would
-/// overlap the hint line), and always fit the line without truncation.
+/// The line editor's hint source: the default completion ghost. The key
+/// hints no longer ride here — they are the prompt footer below the input
+/// (see [`KvistPrompt::render_prompt_footer`]), which reedline 0.54 draws
+/// on its own row and drops first when a menu needs the rows, instead of
+/// sharing the input line with the status badge.
 struct KvistHinter {
-    theme: Theme,
     inner: DefaultHinter,
-    badge_width: Arc<Mutex<usize>>,
 }
 
 impl Hinter for KvistHinter {
@@ -135,26 +144,8 @@ impl Hinter for KvistHinter {
         use_ansi_coloring: bool,
         cwd: &str,
     ) -> String {
-        let hint = self
-            .inner
-            .handle(line, pos, history, use_ansi_coloring, cwd);
-        if !hint.is_empty() {
-            return hint;
-        }
-        if line.is_empty() {
-            let width = style::terminal_size().map(|(width, _)| width).unwrap_or(80);
-            let badge = *self
-                .badge_width
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            return key_hints(
-                self.theme,
-                width
-                    .saturating_sub(KEY_HINT_PROMPT_RESERVE)
-                    .saturating_sub(badge),
-            );
-        }
-        String::new()
+        self.inner
+            .handle(line, pos, history, use_ansi_coloring, cwd)
     }
 
     fn complete_hint(&self) -> String {
@@ -758,14 +749,13 @@ pub(crate) fn confirm(prompt: &str) -> bool {
     }
 }
 
-/// Builds the line editor with the Kvist completer, the key-hint hinter, the
-/// IDE completion menu, and file-backed history at `.kvist/history`.
+/// Builds the line editor with the Kvist completer, the history-hint
+/// hinter, the IDE completion menu, and file-backed history at
+/// `.kvist/history`.
 fn build_editor(
     completer: Box<KvistCompleter>,
     prefill: ComponentPrefill,
     project_dir: &Path,
-    theme: Theme,
-    badge_width: Arc<Mutex<usize>>,
 ) -> std::result::Result<Reedline, KvistError> {
     let completion_menu = Box::new(
         IdeMenu::default()
@@ -886,9 +876,7 @@ fn build_editor(
         .with_highlighter(Box::new(prefill))
         .with_history(history)
         .with_hinter(Box::new(KvistHinter {
-            theme,
             inner: DefaultHinter::default(),
-            badge_width,
         }))
         .with_menu(ReedlineMenu::EngineCompleter(completion_menu))
         .with_edit_mode(edit_mode)
@@ -1019,18 +1007,7 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
     let completer = Box::new(KvistCompleter::new(root, state.clone(), focus));
     let status = StatusContext::load(project_dir);
 
-    // The visible width of the current status badge; the empty-buffer key
-    // hints are sized to end before it (reedline hides the badge when the
-    // hint line would overlap it).
-    let badge_width = Arc::new(Mutex::new(0));
-
-    let mut editor = build_editor(
-        completer,
-        prefill.clone(),
-        project_dir,
-        theme,
-        badge_width.clone(),
-    )?;
+    let mut editor = build_editor(completer, prefill.clone(), project_dir)?;
 
     let initial_branch = state
         .lock()
@@ -1062,9 +1039,6 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
             .ok()
             .and_then(|guard| guard.branch().map(str::to_owned));
         let status_label = status_bar_label(shell.theme, &current_status);
-        *badge_width
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = style::visible_len(&status_label);
         let prompt = KvistPrompt {
             theme: shell.theme,
             branch,
@@ -1170,6 +1144,31 @@ mod tests {
             ["prompt", "one\n\ttwo"]
         );
         assert!(command_arguments("kvist prompt 'unfinished").is_err());
+    }
+
+    #[test]
+    fn prompt_footer_carries_key_hints_fitting_the_screen_width() {
+        // The footer is reedline 0.54's row below the input: it keeps the
+        // whole-group, drop-from-the-tail sizing of `key_hints`, reserves no
+        // room for the prompt or the status badge (it is not on their line),
+        // and is empty when no group fits so reedline draws no footer row.
+        let prompt = KvistPrompt {
+            theme: Theme::plain(),
+            branch: None,
+            component: None,
+            failed: false,
+            status_label: String::new(),
+        };
+        assert_eq!(
+            prompt.render_prompt_footer(100),
+            "TAB complete · ↑↓ pick · ESC close · Ctrl+C cancel · Ctrl+D exit"
+        );
+        assert_eq!(
+            prompt.render_prompt_footer(50),
+            "TAB complete · ↑↓ pick · ESC close · Ctrl+C cancel"
+        );
+        assert_eq!(prompt.render_prompt_footer(11), "");
+        assert_eq!(prompt.render_prompt_footer(0), "");
     }
 
     #[test]

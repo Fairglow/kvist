@@ -91,6 +91,10 @@ merman = { version = "0.14", default-features = false, features = [
     "diagram-kanban",
     "diagram-packet",
     "diagram-xychart",
+    # Merman 0.13+ projects pie to clean spatial percentage bars with no
+    # record dump, so it is admitted through the ASCII backend like the
+    # other spatial families (see `admit_model`).
+    "diagram-pie",
 ] }
 ratatui = "0.30"
 toml = "1.2"
