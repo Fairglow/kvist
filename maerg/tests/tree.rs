@@ -64,17 +64,6 @@ fn cli_renders_a_stable_ascii_tree_with_component_statuses() {
         .map(|component| component["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths, vec![".", "alpha", "zebra"]);
-
-    let markdown = Command::new(env!("CARGO_BIN_EXE_kvist"))
-        .args(["--format", "markdown", "tree"])
-        .arg(project.path())
-        .output()
-        .expect("run Markdown kvist tree");
-    let text = String::from_utf8(markdown.stdout).expect("tree output is UTF-8");
-    assert!(text.starts_with("# Component Tree"), "{text}");
-    assert!(text.contains("| . | Complete |"), "{text}");
-    assert!(text.contains("| alpha |"), "{text}");
-    assert!(text.contains("| zebra | Complete |"), "{text}");
 }
 
 #[test]

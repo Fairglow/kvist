@@ -36,19 +36,21 @@ fn phase_one_cli_workflow_initializes_generates_validates_and_renders() {
     assert!(validate.status.success());
     assert!(validate.stderr.is_empty());
 
-    let tree = run_kvist(&["--format", "markdown", "tree", project_path]);
+    let tree = run_kvist(&["tree", project_path]);
     assert!(tree.status.success());
     assert!(tree.stderr.is_empty());
-    let text = String::from_utf8_lossy(&tree.stdout);
-    assert!(text.contains("| network |"), "{text}");
-    assert!(text.contains("missing"), "{text}");
-    let json = run_kvist(&["tree", project_path]);
-    let value: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert!(value["components"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|component| component["path"] == "network"));
-
+    let value: serde_json::Value = serde_json::from_slice(&tree.stdout).expect("JSON");
+    assert!(
+        value["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|component| component["path"] == "network"
+                && component["state"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("missing")),
+        "{value}"
+    );
     assert!(Path::new(&requirements).is_file());
 }

@@ -543,7 +543,9 @@ fn task_next_selects_the_first_ready_task_without_writing_the_queue() {
 
     assert!(output.status.success());
     assert_eq!(output.stderr, b"");
-    assert_eq!(output.stdout, b"# Task Result\n\nimplement-code\n");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["command"], "task-next");
+    assert_eq!(value["ready_task_id"], "implement-code");
     assert_eq!(fs::read(&queue_path).expect("read after"), before);
 }
 
@@ -575,10 +577,10 @@ fn task_transition_writes_auditable_atomic_state_change() {
 
     assert!(output.status.success());
     assert_eq!(output.stderr, b"");
-    assert_eq!(
-        output.stdout,
-        b"# Task Result\n\ntransitioned implement-code to in-progress\n"
-    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["command"], "task-transition");
+    assert_eq!(value["target_status"], "in-progress");
+    assert_eq!(value["task_id"], "implement-code");
     let queue = fs::read_to_string(&queue_path).expect("read updated queue");
     assert!(queue.contains("id: \"implement-code\""));
     assert!(queue.contains("status: in-progress"));
@@ -716,8 +718,9 @@ fn component_accept_resolves_staleness_and_updates_queue_revisions() {
     fs::write(&requirements_path, &updated).expect("write updated requirements");
 
     // Verify it is stale under status
-    let output = run_kvist(&project, &["status", "--format", "text", "."]);
-    assert!(String::from_utf8_lossy(&output.stdout).contains("state: stale"));
+    let output = run_kvist(&project, &["status", "."]);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["summary"]["components"][0]["state"], "stale");
 
     let output = run_kvist(&project, &["component", "accept", "."]);
     assert!(output.status.success());
@@ -728,7 +731,8 @@ fn component_accept_resolves_staleness_and_updates_queue_revisions() {
 
     // Verify it is no longer stale under status
     let output = run_kvist(&project, &["status", "."]);
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("state: stale"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_ne!(value["summary"]["components"][0]["state"], "stale");
 
     // Verify TODOS.yaml has been updated with the correct SHA-256 hash
     use sha2::{Digest, Sha256};
@@ -992,10 +996,14 @@ tasks: []
     fs::write(child_dir.join("TODOS.yaml"), child_queue).expect("write child queue");
     track_project(&project);
 
-    let status = run_kvist(&project, &["status", "--format", "text", "--project", "."]);
+    let status = run_kvist(&project, &["status", "--project", "."]);
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
     assert!(
-        String::from_utf8_lossy(&status.stdout)
-            .contains("component: ordinary/component state: invalid")
+        value["summary"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == "ordinary/component" && row["state"] == "invalid")
     );
 
     let output = run_kvist(&project, &["component", "accept", "src/ordinary/component"]);
@@ -4054,41 +4062,71 @@ fn workspace_status_reports_unassigned_checkpoint_item_before_dispatch() {
         assert!(result.status.success(), "{result:?}");
     }
 
-    for args in [
-        &["status", "--unfinished"][..],
-        &["status", "src"],
-        &["status", "src", "--format", "text"],
-        &["status", "src", "--format", "overview"],
-    ] {
+    for args in [&["status", "--unfinished"][..], &["status", "src"]] {
         let result = run_kvist(&project, args);
         assert!(result.status.success(), "{result:?}");
-        let displayed = String::from_utf8(result.stdout).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let src = value["summary"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["path"] == "src")
+            .expect("src row");
+        // The checkpoint blocks dispatch, and `next` is suppressed
+        // while it holds: level 1 carries the short label, level 2
+        // the structured blocker.
+        if args == &["status", "--unfinished"] {
+            assert_eq!(
+                src["checkpoint"]["blocker"],
+                "Checkpoint blocked: unassigned task"
+            );
+        } else {
+            assert_eq!(
+                src["checkpoint"]["blocker"],
+                serde_json::json!({"kind": "unassigned_item", "task_id": "viewport-correction"})
+            );
+        }
+        assert!(src["next"].is_null());
         assert!(
-            displayed.contains("Checkpoint blocked: unassigned task"),
-            "{displayed}"
+            !serde_json::to_string(&value)
+                .unwrap()
+                .contains("kvist task run src")
         );
-        assert!(displayed.contains("viewport-correction"), "{displayed}");
-        assert!(!displayed.contains("kvist task run src"), "{displayed}");
+    }
+    // `--format text`/`overview` are not formats.
+    for bad in ["text", "overview"] {
+        assert!(
+            !run_kvist(&project, &["status", "src", "--format", bad])
+                .status
+                .success()
+        );
     }
     let native = run_kvist(&project, &["--json", "status", "src"]);
     assert!(native.status.success(), "{native:?}");
     let report: serde_json::Value = serde_json::from_slice(&native.stdout).unwrap();
+    let src = report["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src")
+        .expect("src row");
     assert_eq!(
-        report["components"][0]["checkpoint"]["blocker"],
+        src["checkpoint"]["blocker"],
         serde_json::json!({"kind":"unassigned_item","task_id":"viewport-correction"})
     );
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
 
     let run = run_kvist(&project, &["task", "run"]);
     assert!(run.status.success(), "{run:?}");
-    let displayed = String::from_utf8(run.stdout).unwrap();
-    assert!(displayed.contains("Skipped component src"), "{displayed}");
+    let run_value: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    let displayed = run_value["message"].as_str().unwrap();
+    assert!(displayed.contains("Skipped component `src`"), "{displayed}");
     assert!(
-        displayed.contains("viewport-correction has no delivery item"),
+        displayed.contains("viewport-correction` has no delivery item"),
         "{displayed}"
     );
     assert!(
-        displayed.contains("Component z-peer execution is complete"),
+        displayed.contains("Component `z-peer` execution is complete"),
         "{displayed}"
     );
     assert_eq!(fs::read_to_string(queue_path).unwrap(), before);

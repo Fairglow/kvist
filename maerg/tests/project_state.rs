@@ -32,34 +32,31 @@ fn doctor_reports_state_diagnostics_without_writing() {
 
     let before = fs::read_to_string(project.path().join("kvist.toml")).expect("read before");
     let output = run_kvist(&[
-        "--format",
-        "markdown",
         "doctor",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("**State:** partial"), "{stdout}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    // The doctor value carries the project state and every artifact's
+    // state; rendering them is Bark's job, not the CLI's.
+    assert_eq!(value["inspection"]["project_state"], "partial");
+    let artifacts = value["inspection"]["detail"]["root_artifacts"]
+        .as_array()
+        .expect("root artifacts");
     assert!(
-        stdout.lines().any(|line| {
-            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            cells.get(1) == Some(&"ROOT\\_CONTRACT.md") && cells.get(2) == Some(&"missing")
+        artifacts.iter().any(|artifact| {
+            artifact["path"] == "ROOT_CONTRACT.md" && artifact["status"] == "missing"
         }),
-        "{stdout}"
+        "{value}"
     );
     // The guidance names the repair preview and its approval gate.
-    let json = run_kvist(&[
-        "doctor",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    let value: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
     let guidance = value["inspection"]["detail"]["guidance"]
         .as_str()
         .unwrap_or("");
     assert!(guidance.contains("kvist repair"), "{guidance}");
-    assert!(!stdout.contains("future explicit migration/repair command"));
+    assert!(!guidance.contains("future explicit migration/repair command"));
     assert!(!project.path().join(".kvist-recovery").exists());
     assert_eq!(
         fs::read_to_string(project.path().join("kvist.toml")).expect("read after"),
