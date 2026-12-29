@@ -1,64 +1,64 @@
-//! The single output-format rule for every Kvist command.
+//! Output formats and the one rule that governs them.
 //!
-//! Every command builds one structured value — its canonical data — and
-//! renders that value in exactly one of three formats:
+//! Every command builds one structured value — its canonical data —
+//! and the binary always writes that value as one compact,
+//! single-line JSON object (NDJSON-shaped): no pretty-printing, no
+//! indentation. JSON is the only form the CLI ever emits. Rendering
+//! is the caller's job: Bark (the Kvist shell) renders the canonical
+//! JSON value through Blad in the operator's selected format, and
+//! any other consumer may render it however it likes, from the same
+//! data.
 //!
-//! * **JSON** (default): the value as one compact, single-line JSON
-//!   object — no pretty-printing, no indentation. This is the machine
-//!   format and the source of truth for the data. Because every
-//!   response occupies exactly one line, JSON output is NDJSON-shaped:
-//!   one object per line, suitable for appendable streams, journals,
-//!   and line-oriented consumers. The single trailing newline added by
-//!   the process boundary is the only line break.
-//! * **YAML** (`--format yaml`): a *lossless*, indented conversion of
-//!   the same JSON value. Same fields, same values, same order of
-//!   meaning; only the encoding differs. YAML is the readable form of
-//!   the exact same structure: it stays machine-parseable, unlike
-//!   Markdown, and a YAML consumer can read exactly what a JSON
-//!   consumer reads. Choose YAML to inspect the structure by eye;
-//!   choose JSON to parse it.
-//! * **Markdown** (`--format markdown`, alias `md`): a human rendering of
-//!   the *same* value, built by a command-specific Markdown renderer.
-//!   Structure and presentation may differ — tables, Mermaid diagrams,
-//!   headings, and prose — but the information must not. Markdown is
-//!   for human digestion and real readability, at the cost of
-//!   parseability: it is a presentation, not an encoding, and it is
-//!   not meant to be parsed back into data. A Markdown rendering never
-//!   adds data the JSON does not carry and never drops data the JSON
-//!   carries, except where the renderer deliberately summarizes a
-//!   collection (counts) and points at the drill-down command that
-//!   exposes the full rows. Markdown is never a different dataset.
+//! The three formats Bark can select:
 //!
-//! There is no `overview` format and no `text` format: "overview" is a
-//! *level of detail* (the default scope of a command), not an encoding.
-//! Levels of detail are selected by scope and flags (`--details`,
-//! `--verbose`, component/task positionals), never by `--format`.
+//! * **JSON**: the canonical value, one compact line — the machine
+//!   format and the source of truth for the data.
+//! * **YAML**: a *lossless*, indented conversion of the same JSON
+//!   value. Same fields, same values, same order of meaning; only
+//!   the encoding differs. YAML is the readable form of the exact
+//!   same structure: it stays machine-parseable, unlike Markdown,
+//!   and a YAML consumer can read exactly what a JSON consumer
+//!   reads.
+//! * **Markdown**: a human rendering of the *same* value, built by
+//!   Blad's generic projection. Structure and presentation may
+//!   differ — tables, headings, lists — but the information must
+//!   not. Markdown is for human digestion and real readability, at
+//!   the cost of parseability: it is a presentation, not an
+//!   encoding, and it is not meant to be parsed back into data.
 //!
-//! Precedence for choosing the format, highest first:
+//! There is no `overview` format and no `text` format: "overview" is
+//! a *level of detail* (the default scope of a command), not an
+//! encoding. Levels of detail are selected by scope and flags
+//! (`--details`, `--verbose`, component/task positionals), never by
+//! `--format`.
 //!
-//! 1. An explicit `--format` flag on the command line.
+//! Bark resolves the format per command, highest precedence first:
+//!
+//! 1. An explicit `--format` flag on the typed line.
 //! 2. The `KVIST_FORMAT` environment variable.
-//! 3. `[output].format` in `kvist.toml`.
-//! 4. The built-in default, `json`.
+//! 3. `[output].format` in `kvist.toml` (YAML by default in Bark,
+//!    unlike the CLI's JSON-only output).
+//! 4. The built-in YAML default for Bark.
 //!
 //! An invalid value at any level is a hard error, never a silent
-//! fallback: a misspelled format must fail loudly instead of printing
-//! in a format the caller did not ask for.
+//! fallback: a misspelled format must fail loudly instead of
+//! printing in a format the caller did not ask for. `--json` is a
+//! compatibility alias that selects the JSON form; the CLI already
+//! emits it, so it changes nothing about the wire format.
 //!
-//! Presenters that render Markdown for humans (Bark, Krona) do not
-//! choose a format; they receive the structured value and render it
-//! themselves. Krona always renders Markdown — it never surfaces raw
-//! JSON or YAML — so this module is also the place that tells Krona
-//! which formats exist and how they relate.
+//! Presenters that render Markdown for humans (Bark, Krona) receive
+//! the structured value and render it themselves. Krona always
+//! renders Markdown — it never surfaces raw JSON or YAML — so this
+//! module is also the place that tells Krona which formats exist
+//! and how they relate.
 //!
-//! Bark is the exception that proves the rule: it *does* choose a
-//! format, because the operator asked for one. Bark's children
-//! always emit the canonical JSON value; the host then renders it
-//! through Blad in the operator's stored `[output]` preference
-//! (YAML by default for Bark, unlike the CLI's JSON default),
-//! honouring an explicit `--format` or `KVIST_FORMAT` per command.
-//! The YAML multi-line Markdown projection is a separate stored
-//! preference (`[output].yaml_markdown_multiline`), on by default.
+//! Bark is the host that *does* choose a format, because the
+//! operator asked for one. Its children always emit the canonical
+//! JSON value; the host then renders it through Blad in the
+//! operator's stored `[output]` preference, honouring an explicit
+//! `--format` or `KVIST_FORMAT` per command. The YAML multi-line
+//! Markdown projection is a separate stored preference
+//! (`[output].yaml_markdown_multiline`), on by default.
 
 use std::fmt;
 
@@ -100,12 +100,6 @@ impl OutputFormat {
         }
     }
 
-    /// Whether this format is a lossless encoding of the canonical
-    /// value (JSON and YAML). Markdown is a rendering, not an encoding.
-    pub const fn is_lossless(self) -> bool {
-        matches!(self, Self::Json | Self::Yaml)
-    }
-
     /// Parses a format name, accepting `md` as an alias for
     /// `markdown`. Case-insensitive; surrounding whitespace is
     /// trimmed. Returns the accepted spellings in the error so a
@@ -119,28 +113,6 @@ impl OutputFormat {
                 "unknown output format `{other}`; expected one of: json, yaml, markdown (alias: md)"
             )),
         }
-    }
-
-    /// Resolves the effective format for a command from its sources,
-    /// highest precedence first: explicit flag, `KVIST_FORMAT`,
-    /// configured `[output].format`, then the `json` default.
-    ///
-    /// `explicit` is the `--format` flag value when the caller gave
-    /// one. `configured` is the already-validated `[output].format`
-    /// from `kvist.toml` (absent when the project has no such
-    /// section). Invalid environment values are an error, not a
-    /// fallback.
-    pub fn resolve(
-        explicit: Option<Self>,
-        configured: Option<Self>,
-    ) -> Result<Self, String> {
-        if let Some(format) = explicit {
-            return Ok(format);
-        }
-        if let Ok(raw) = std::env::var(ENV_VAR) {
-            return Self::parse(&raw).map_err(|error| format!("{ENV_VAR}: {error}"));
-        }
-        Ok(configured.unwrap_or_default())
     }
 }
 
@@ -160,35 +132,6 @@ impl<'de> serde::Deserialize<'de> for OutputFormat {
     {
         let raw = String::deserialize(deserializer)?;
         Self::parse(&raw).map_err(serde::de::Error::custom)
-    }
-}
-
-/// Renders a canonical JSON value in a lossless format.
-///
-/// `Json` is compact: exactly one line, no indentation, no
-/// pretty-printing — the NDJSON shape. `Yaml` is the same value
-/// serialized as indented YAML, with key order preserved exactly as
-/// the value carries it: readable structure that remains
-/// machine-parseable, unlike Markdown. This function is the *only*
-/// path by which a JSON value becomes YAML, so the two encodings can
-/// never drift.
-///
-/// # Errors
-///
-/// Returns an error if the value cannot be serialized in the
-/// requested format (in practice only a YAML serialization failure).
-pub fn render_lossless(value: &serde_json::Value, format: OutputFormat) -> Result<String, String> {
-    match format {
-        OutputFormat::Json => Ok(serde_json::to_string(value).map_err(|error| {
-            format!("cannot render JSON output: {error}")
-        })?),
-        OutputFormat::Yaml => serde_yaml::to_string(value).map_err(|error| {
-            format!("cannot render YAML output: {error}")
-        }),
-        OutputFormat::Markdown => Err(
-            "Markdown is a rendering, not a lossless encoding; use a command's Markdown renderer"
-                .to_owned(),
-        ),
     }
 }
 
@@ -212,40 +155,12 @@ mod tests {
     }
 
     #[test]
-    fn lossless_rendering_preserves_every_field() {
-        let value = serde_json::json!({
-            "status": "success",
-            "count": 3,
-            "items": ["a", "b", "c"],
-            "nested": {"flag": true, "note": "line one\nline two"},
-            "nothing": null,
-        });
-        let json = render_lossless(&value, OutputFormat::Json).unwrap();
-        // JSON is compact and NDJSON-shaped: exactly one line, no
-        // indentation, no pretty-printing.
-        assert!(!json.contains('\n'), "JSON must be one line: {json:?}");
-        assert!(!json.contains("  "), "JSON must not be indented: {json:?}");
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-            value
-        );
-        let yaml = render_lossless(&value, OutputFormat::Yaml).unwrap();
-        // YAML is indented and multi-line: the readable form of the
-        // same structure, still machine-parseable.
-        assert!(yaml.contains('\n'), "YAML must be multi-line");
-        assert!(yaml.contains("  "), "YAML must be indented");
-        let parsed: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
-        let round_tripped: serde_json::Value =
-            serde_json::to_value(parsed).unwrap();
-        assert_eq!(round_tripped, value, "YAML must be lossless:\n{yaml}");
-        assert!(render_lossless(&value, OutputFormat::Markdown).is_err());
-    }
-
-    #[test]
-    fn default_is_json_and_lossless_formats_are_json_and_yaml() {
+    fn stable_spellings_and_json_default() {
+        assert_eq!(OutputFormat::Json.as_str(), "json");
+        assert_eq!(OutputFormat::Yaml.as_str(), "yaml");
+        assert_eq!(OutputFormat::Markdown.as_str(), "markdown");
+        // The CLI's only emitted form is JSON; Bark's stored default
+        // is YAML, which is why this default is the JSON one.
         assert_eq!(OutputFormat::default(), OutputFormat::Json);
-        assert!(OutputFormat::Json.is_lossless());
-        assert!(OutputFormat::Yaml.is_lossless());
-        assert!(!OutputFormat::Markdown.is_lossless());
     }
 }

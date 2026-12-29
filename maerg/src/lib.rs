@@ -49,7 +49,6 @@ mod rust_readiness;
 pub mod sandbox;
 pub mod skott_embedded;
 pub mod status;
-mod status_markdown;
 pub mod task_commands;
 pub mod task_queue;
 pub mod toolchain;
@@ -79,17 +78,14 @@ pub fn run() -> Result<cli::CommandOutput> {
         // In the shell the response is wrapped as a JSON error record
         // for Bark to render; on the command line the same structured
         // error is printed, so callers can always parse what they get.
-        // Human Markdown failure reports (e.g. `validate` findings)
-        // are exempt: they print verbatim to stderr.
+        // Every result — success or failure — is one compact JSON
+        // line; the binary never renders Markdown or YAML.
         Ok(cli) if shell => cli::execute_for_shell(cli).map_err(response_error),
         Ok(cli) => {
-            let json = cli.json;
-            let format = cli.format;
-            let command = cli.command;
-            cli::execute_with_format(command, json, format).map_err(|error| match error {
-                KvistError::HumanReport { .. } => error,
-                error => response_error(error),
-            })
+            // `--format` is accepted for Bark to parse and honour at
+            // its own boundary; the CLI itself always emits JSON.
+            let _ = cli.format;
+            cli::execute(cli.command, cli.json).map_err(response_error)
         }
         Err(error) => {
             let error = KvistError::from(error);

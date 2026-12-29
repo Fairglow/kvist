@@ -16,9 +16,10 @@ use crate::{
 /// diagnostic (the failing test or compile error, not the whole
 /// nested verification transcript) and names the recovery command
 /// for the task's class: retry, reopen, decide, or disposition.
-/// Structured JSON: prose fields (`first_diagnostic`, `reason`,
-/// `brief`, `rationale`) are the Markdown Bark and Krona render;
-/// `next` and `retry` are the commands to run.
+/// The canonical value is one compact JSON line; prose fields
+/// (`first_diagnostic`, `reason`, `brief`, `rationale`) are the
+/// Markdown Bark renders, and `next` and `retry` are the commands
+/// to run.
 pub fn render_task_value(
     project_dir: &Path,
     component: &Path,
@@ -84,74 +85,6 @@ pub fn render_task_value(
     }))
 }
 
-/// Renders one task's inspection as Markdown, from the canonical
-/// task value produced by [`render_task_value`]. The Markdown
-/// carries exactly the value's fields — title, phase, state,
-/// first diagnostic, reason, brief, purpose, expected outcome,
-/// requirements, regression tests, next steps, and retry — laid
-/// out for a human; nothing is added or dropped.
-pub fn render_task_markdown(value: &serde_json::Value) -> crate::Result<String> {
-    use std::fmt::Write;
-    let literal = |text: &str| crate::presentation::literal(text);
-    let mut out = format!(
-        "# {}\n\n**Task:** `{}`  \n**Component:** `{}`  \n**Phase:** {}  \n**State:** `{}`\n\n",
-        literal(value["title"].as_str().unwrap_or("")),
-        literal(value["task"].as_str().unwrap_or("")),
-        literal(value["component"].as_str().unwrap_or("")),
-        literal(value["phase"].as_str().unwrap_or("")),
-        literal(value["state"].as_str().unwrap_or("")),
-    );
-    if let Some(first) = value["first_diagnostic"].as_str() {
-        let _ = writeln!(out, "## First diagnostic\n\n{}", literal(first));
-    }
-    if let Some(reason) = value["reason"].as_str() {
-        let _ = writeln!(out, "\n## Why execution paused\n\n{}", literal(reason));
-    }
-    let brief = value["brief"].as_str().unwrap_or("");
-    if !brief.is_empty() {
-        let _ = writeln!(out, "\n## Brief\n\n{}", literal(brief));
-    }
-    if let Some(purpose) = value["purpose"].as_str().filter(|text| !text.is_empty()) {
-        let _ = writeln!(out, "\n**Purpose:** {}", literal(purpose));
-    }
-    if let Some(outcome) = value["expected_outcome"]
-        .as_str()
-        .filter(|text| !text.is_empty())
-    {
-        let _ = writeln!(out, "\n**Expected outcome:** {}", literal(outcome));
-    }
-    let requirements = value["requirements"].as_array();
-    if let Some(items) = requirements.filter(|items| !items.is_empty()) {
-        out.push_str("\n## Requirements\n\n");
-        for item in items {
-            let _ = writeln!(out, "- {}", literal(item.as_str().unwrap_or("")));
-        }
-    }
-    let tests = value["regression_tests"].as_array();
-    if let Some(items) = tests.filter(|items| !items.is_empty()) {
-        out.push_str("\n## Regression tests\n\n");
-        for item in items {
-            let _ = writeln!(out, "- {}", literal(item.as_str().unwrap_or("")));
-        }
-    }
-    if let Some(next) = value["next"].as_array().filter(|items| !items.is_empty()) {
-        out.push_str("\n## Next steps\n\n");
-        for step in next {
-            let _ = writeln!(out, "- {}", literal(step.as_str().unwrap_or("")));
-        }
-    }
-    if let Some(retry) = value["retry"].as_str() {
-        let _ = writeln!(out, "\n**Retry without accepting:** `{}`.", literal(retry));
-    }
-    Ok(out)
-}
-
-/// Legacy Markdown rendering of one task, kept for callers that
-/// still ask for a prose block directly.
-pub fn render_task(project_dir: &Path, component: &Path, task_id: &str) -> crate::Result<String> {
-    render_task_markdown(&render_task_value(project_dir, component, task_id)?)
-}
-
 /// The first diagnostic worth a human's attention: the first
 /// `Failing libtest cases` entry, the first compiler/clippy
 /// `error…` line, or the first `Failing test:` line, with the
@@ -177,9 +110,9 @@ fn first_diagnostic(reason: &str) -> Option<String> {
 }
 
 /// Builds the canonical status value: the single dataset every
-/// format renders. JSON and YAML encode it losslessly; Markdown
-/// renders it with tables and Mermaid. The level of detail is a
-/// property of the *scope*, never of the format:
+/// presentation renders. The binary emits it as one compact JSON
+/// line; Bark renders it through Blad in the selected format.
+/// The level of detail is a property of the *scope*:
 ///
 /// - Level 1 (`kvist status`, no component): one row per component —
 ///   state, task counts, next task, and a short execution-blocker
@@ -228,12 +161,7 @@ pub fn render_status_value(
     if verbose {
         // The exhaustive record: artifacts, revalidation causes,
         // holds, and checkpoints, built from the same inspection.
-        value["detail"] = render_detail_value(
-            inspection,
-            only_documents,
-            only_impls,
-            unfinished,
-        );
+        value["detail"] = render_detail_value(inspection, only_documents, only_impls, unfinished);
     }
     let mut components = Vec::new();
     let mut attention = Vec::new();
@@ -287,10 +215,12 @@ pub fn render_status_value(
         // the full disposition text (which embeds attempt evidence)
         // belongs to level 3 / `--verbose`. The kind is always
         // present so every format can name the blocker class.
-        let execution_blocker = execution.as_ref().map(|blocker| serde_json::json!({
-            "kind": blocker.kind(),
-            "label": blocker.label(),
-        }));
+        let execution_blocker = execution.as_ref().map(|blocker| {
+            serde_json::json!({
+                "kind": blocker.kind(),
+                "label": blocker.label(),
+            })
+        });
         let mut row = serde_json::json!({
             "path": component.path.to_string_lossy(),
             "state": component.state.name(),
@@ -520,14 +450,8 @@ pub(crate) fn next_dispatch_task<'a>(
 #[derive(Clone)]
 pub(super) enum ExecutionBlocker {
     Prerequisite(String),
-    Policy {
-        detail: String,
-        tracking: bool,
-    },
-    Fence {
-        detail: String,
-        archive: bool,
-    },
+    Policy { detail: String, tracking: bool },
+    Fence { detail: String, archive: bool },
 }
 
 impl ExecutionBlocker {
@@ -877,12 +801,13 @@ fn render_detail_value(
         // have to rediscover the topology. Only at detail level, and
         // only when the artifact filter includes DESIGN.md.
         if !only_impls {
-            let component_dir = inspection
-                .project_dir
-                .join(crate::project_state::component_relative_dir(
-                    inspection,
-                    &component.path,
-                ));
+            let component_dir =
+                inspection
+                    .project_dir
+                    .join(crate::project_state::component_relative_dir(
+                        inspection,
+                        &component.path,
+                    ));
             if let Some(missing) = design_structure_drift(&component_dir) {
                 record["design_structure_drift"] = serde_json::json!(missing);
             }
@@ -896,11 +821,7 @@ fn render_detail_value(
 /// The exact next command for a blocked or awaiting-decision task
 /// at detail level: reopening a blocked task (naming incomplete
 /// dependencies), or the decision command for an awaiting one.
-fn detail_next_command(
-    component: &Path,
-    task: &Task,
-    tasks: &[Task],
-) -> String {
+fn detail_next_command(component: &Path, task: &Task, tasks: &[Task]) -> String {
     let argument = crate::task_commands::decisions::component_argument(component);
     match task.status {
         TaskStatus::AwaitingDecision => format!(
@@ -909,7 +830,10 @@ fn detail_next_command(
         ),
         TaskStatus::Blocked => {
             if crate::task_queue::dependencies_completed(task, tasks) {
-                format!("kvist task transition {argument} {} pending", task.public_id())
+                format!(
+                    "kvist task transition {argument} {} pending",
+                    task.public_id()
+                )
             } else {
                 let n = crate::task_queue::incomplete_dependency_count(task, tasks);
                 let unit = if n == 1 { "task" } else { "tasks" };
@@ -1086,13 +1010,6 @@ mod tests {
             inspection.vcs.summary,
             "all required durable artifacts are tracked"
         );
-        let markdown = crate::status_markdown::render_status_markdown(
-            &inspection, false, false, false, true, false,
-        );
-        assert!(
-            markdown.contains("a retained task lock prevents a new run"),
-            "{markdown}"
-        );
         let value = render_status_value(&inspection, false, false, false, true, false);
         let detail = serde_json::to_string(&value).unwrap();
         assert!(
@@ -1111,13 +1028,18 @@ mod tests {
         let inspection = inspection_with_component(Path::new("/proj"), stale_component());
         let value = render_status_value(&inspection, false, false, false, true, false);
         let detail = serde_json::to_string(&value).unwrap();
-        assert!(detail.contains("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "{detail}");
-        assert!(detail.contains("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), "{detail}");
-        let markdown = crate::status_markdown::render_status_markdown(
-            &inspection, false, false, false, true, false,
+        assert!(
+            detail.contains(
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ),
+            "{detail}"
         );
-        assert!(markdown.contains("REQUIREMENTS.md"), "{markdown}");
-        assert!(markdown.contains("git diff HEAD -- comp/REQUIREMENTS.md"), "{markdown}");
+        assert!(
+            detail.contains(
+                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ),
+            "{detail}"
+        );
     }
 
     fn queue_with_blocked_reason(reason: &str) -> String {
@@ -1155,7 +1077,7 @@ tasks:
     }
 
     #[test]
-    fn blocked_reason_is_shown_in_full_in_markdown() {
+    fn blocked_reason_is_shown_in_full_in_the_value() {
         let dir = tempfile::tempdir().unwrap();
         let component = dir.path().join("comp");
         fs::create_dir_all(&component).unwrap();
@@ -1174,13 +1096,15 @@ tasks:
             recovery_blockers: Vec::new(),
         };
         let inspection = inspection_with_component(dir.path(), blocked);
-        let markdown = crate::status_markdown::render_status_markdown(
-            &inspection, false, false, false, true, false,
+        let value = render_status_value(&inspection, false, false, false, true, false);
+        let detail = serde_json::to_string(&value).unwrap();
+        // The reason is carried in full: no ellipsis truncation anywhere.
+        assert!(!detail.contains('…'), "reason was truncated: {detail}");
+        assert!(detail.contains(reason), "full reason missing: {detail}");
+        assert!(
+            detail.contains("kvist task transition comp a pending"),
+            "{detail}"
         );
-        // The reason is shown in full: no ellipsis truncation anywhere.
-        assert!(!markdown.contains('…'), "reason was truncated: {markdown}");
-        assert!(markdown.contains(reason), "full reason missing: {markdown}");
-        assert!(markdown.contains("kvist task transition comp a pending"), "{markdown}");
     }
 
     #[test]
