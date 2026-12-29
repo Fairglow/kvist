@@ -24,7 +24,10 @@ fn cli_initializes_an_empty_directory_with_the_complete_artifact_set() {
     let output = run_init(project.path());
 
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("initialized Kvist project"));
+    // Default output is JSON; the Markdown rendering is opt-in.
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value["command"], "init");
+    assert_eq!(value["status"], "success");
     assert!(output.stderr.is_empty());
     for artifact in root_artifacts() {
         assert_eq!(

@@ -59,71 +59,86 @@ fn copy_valid_component_artifacts(project: &TempDir, relative_path: &str) {
 }
 
 #[test]
-fn status_reports_a_current_initialized_project_in_stable_text_and_json() {
+fn status_reports_a_current_initialized_project_in_json_yaml_and_markdown() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
-    let project_path = project.path().to_string_lossy();
-    let project_path_escaped = project_path.replace('\\', "\\\\");
+    let path = project.path().to_str().expect("UTF-8 project path");
 
-    let text = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(text.status.success());
-    assert!(text.stderr.is_empty());
-    assert_eq!(
-        String::from_utf8(text.stdout).expect("UTF-8 text output"),
-        format!(
-            "status-format-version: 1\nproject: {project_path_escaped}\nproject-state: current\ncomponent-root: src\nroot-artifact: kvist.toml: valid (configuration version 1)\nroot-artifact: VISION.md: valid (version 1)\nroot-artifact: ARCHITECTURE.md: valid (version 1)\nroot-artifact: ROOT_CONTRACT.md: valid (version 1)\nroot-artifact: src/REQUIREMENTS.md: valid (REQUIREMENTS.md version 1)\nroot-artifact: src/CONTRACT.md: valid (CONTRACT.md version 1)\nroot-artifact: src/DESIGN.md: valid (DESIGN.md version 1)\nroot-artifact: src/TODOS.yaml: valid (TODO queue version 1)\nroot-artifact: src/IMPL.md: valid (version 1)\ncomponent: . state: current\n  REQUIREMENTS.md: valid\n  CONTRACT.md: valid\n  DESIGN.md: valid\n  TODOS.yaml: valid\n  IMPL.md: valid\n  revalidation-causes: []\n"
-        )
-    );
-
-    let json = run_kvist(&[
-        "status",
-        "--format",
-        "json",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    // Default: JSON, one lean summary row per component. Root-artifact
+    // detail is verbose-only; the overview carries no validation data.
+    let json = run_kvist(&["status", path]);
     assert!(json.status.success());
     assert!(json.stderr.is_empty());
-    let output = String::from_utf8(json.stdout).expect("UTF-8 JSON output");
-    assert!(output.starts_with("{\"format_version\":1,\"project_path\":"));
-    assert!(output.contains("\"project_state\":\"current\""));
-    assert!(output.contains("\"component_root\":\"src\""));
-    assert!(
-        output.contains("\"path\":\"kvist.toml\",\"status\":\"valid (configuration version 1)\"")
+    let value: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("default output is JSON");
+    assert_eq!(value["command"], "status");
+    assert_eq!(value["project_state"], "current");
+    assert_eq!(value["component_root"], "src");
+    assert_eq!(value["summary"]["components"].as_array().unwrap().len(), 1);
+    assert_eq!(value["summary"]["components"][0]["path"], ".");
+    assert_eq!(value["summary"]["components"][0]["state"], "current");
+    assert!(value.get("detail").is_none(), "no verbose detail by default");
+    assert!(value.get("root_artifacts").is_none());
+
+    // YAML is a lossless conversion of the same value.
+    let yaml = run_kvist(&["--format", "yaml", "status", path]);
+    assert!(yaml.status.success());
+    let parsed: serde_yaml::Value =
+        serde_yaml::from_slice(&yaml.stdout).expect("YAML parses");
+    assert_eq!(
+        serde_json::to_value(parsed).expect("YAML round-trips"),
+        value,
+        "YAML must carry exactly the JSON data"
     );
-    assert!(output.contains("\"path\":\"VISION.md\",\"status\":\"valid (version 1)\""));
-    assert!(output.contains("\"path\":\"ARCHITECTURE.md\",\"status\":\"valid (version 1)\""));
-    assert!(output.contains("\"path\":\"ROOT_CONTRACT.md\",\"status\":\"valid (version 1)\""));
-    assert!(output.contains(
-        "\"path\":\"src/REQUIREMENTS.md\",\"status\":\"valid (REQUIREMENTS.md version 1)\""
-    ));
-    assert!(
-        output
-            .contains("\"path\":\"src/CONTRACT.md\",\"status\":\"valid (CONTRACT.md version 1)\"")
+
+    // Markdown renders the same row as a table plus a Mermaid diagram.
+    let markdown = run_kvist(&["--format", "markdown", "status", path]);
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).expect("UTF-8 Markdown");
+    assert!(text.starts_with("# Project Status"));
+    assert!(text.contains("| . | current |"));
+    assert!(text.contains("```mermaid"));
+
+    // Verbose adds the exhaustive detail record to the same value.
+    let verbose = run_kvist(&["status", "--verbose", path]);
+    let detail: serde_json::Value =
+        serde_json::from_slice(&verbose.stdout).expect("verbose JSON");
+    assert_eq!(detail["summary"]["components"][0]["path"], ".");
+    let artifacts: Vec<&str> = detail["detail"]["root_artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|artifact| artifact["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        artifacts,
+        vec![
+            "kvist.toml",
+            "VISION.md",
+            "ARCHITECTURE.md",
+            "ROOT_CONTRACT.md",
+            "src/REQUIREMENTS.md",
+            "src/CONTRACT.md",
+            "src/DESIGN.md",
+            "src/TODOS.yaml",
+            "src/IMPL.md",
+        ]
     );
-    assert!(
-        output.contains("\"path\":\"src/DESIGN.md\",\"status\":\"valid (DESIGN.md version 1)\"")
+    assert_eq!(
+        detail["detail"]["components"][0]["artifacts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
     );
-    assert!(
-        output.contains("\"path\":\"src/TODOS.yaml\",\"status\":\"valid (TODO queue version 1)\"")
+    assert_eq!(detail["detail"]["components"][0]["revalidation_causes"], serde_json::json!([]));
+    assert_eq!(detail["detail"]["components"][0]["recovery_blockers"], serde_json::json!([]));
+    assert_eq!(detail["detail"]["discovery_error"], serde_json::Value::Null);
+    assert_eq!(detail["detail"]["conversion"], serde_json::Value::Null);
+    assert_eq!(
+        detail["detail"]["guidance"],
+        "project is ready for Phase 1 read-only commands"
     );
-    assert!(output.contains("\"path\":\"src/IMPL.md\",\"status\":\"valid (version 1)\""));
-    assert!(output.contains("\"root_diagnostic\":null"));
-    assert!(output.contains("\"guidance\":\"project is ready for Phase 1 read-only commands\""));
-    assert!(output.contains("\"path\":\".\",\"state\":\"current\""));
-    assert!(output.contains("\"path\":\"REQUIREMENTS.md\",\"state\":\"valid\""));
-    assert!(output.contains("\"path\":\"CONTRACT.md\",\"state\":\"valid\""));
-    assert!(output.contains("\"path\":\"DESIGN.md\",\"state\":\"valid\""));
-    assert!(output.contains("\"path\":\"TODOS.yaml\",\"state\":\"valid\""));
-    assert!(output.contains("\"path\":\"IMPL.md\",\"state\":\"valid\""));
-    assert!(output.contains("\"revalidation_causes\":[]"));
-    assert!(output.contains("\"recovery_blockers\":[]"));
-    assert!(output.contains("\"discovery_error\":null"));
-    assert!(output.contains("\"conversion\":null"));
 }
 
 #[test]
@@ -196,25 +211,59 @@ fn status_surfaces_component_missing_unsupported_stale_and_blocked_states_withou
     .expect("write blocked root queue");
     let before = fs::read(project.path().join("src/TODOS.yaml")).expect("read queue before");
 
-    let output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    let output = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("component: . state: blocked"));
-    assert!(stdout.contains("component: missing state: missing"));
-    assert!(stdout.contains("component: stale state: stale"));
-    assert!(stdout.contains(
-        "cause: component-requirements-revision-changed REQUIREMENTS.md expected sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    ));
-    assert!(stdout.contains(
-        "component: parent-stale state: stale\n  REQUIREMENTS.md: valid\n  CONTRACT.md: valid\n  DESIGN.md: valid\n  TODOS.yaml: valid\n  IMPL.md: valid\n  cause: parent-contract-revision-changed ../CONTRACT.md expected sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    ));
-    assert!(stdout.contains("component: unsupported state: unsupported-version"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let states: Vec<(&str, &str)> = value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["path"].as_str().unwrap(),
+                row["state"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(states.contains(&(".", "blocked")));
+    assert!(states.contains(&("missing", "missing")));
+    assert!(states.contains(&("stale", "stale")));
+    assert!(states.contains(&("parent-stale", "stale")));
+    assert!(states.contains(&("unsupported", "unsupported-version")));
+    // Revalidation causes are verbose detail, not overview data.
+    let verbose = run_kvist(&[
+        "status",
+        "--verbose",
+        project.path().to_str().expect("UTF-8 project path"),
+    ]);
+    let detail: serde_json::Value = serde_json::from_slice(&verbose.stdout).expect("verbose JSON");
+    let stale = detail["detail"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["path"] == "stale")
+        .expect("stale component");
+    assert_eq!(
+        stale["revalidation_causes"][0]["kind"],
+        "component-requirements-revision-changed"
+    );
+    assert_eq!(stale["revalidation_causes"][0]["path"], "REQUIREMENTS.md");
+    assert_eq!(
+        stale["revalidation_causes"][0]["expected_revision"],
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let parent = detail["detail"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["path"] == "parent-stale")
+        .expect("parent-stale component");
+    assert_eq!(
+        parent["revalidation_causes"][0]["kind"],
+        "parent-contract-revision-changed"
+    );
+    assert_eq!(parent["revalidation_causes"][0]["path"], "../CONTRACT.md");
     assert_eq!(
         fs::read(project.path().join("src/TODOS.yaml")).expect("read queue after"),
         before
@@ -237,16 +286,27 @@ fn status_escapes_control_characters_in_text_component_paths() {
     )
     .expect("write stale queue");
 
-    let output = run_kvist(&[
-        "status",
+    // JSON encodes the control character; Markdown escapes it as a
+    // literal so a forged newline cannot split a table row.
+    let json = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
+    assert!(json.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
+    assert!(value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["path"] == "stale\nforged" && row["state"] == "stale"));
+    let markdown = run_kvist(&[
         "--format",
-        "text",
+        "markdown",
+        "status",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("component: stale\\nforged state: stale"));
-    assert!(!stdout.contains("component: stale\nforged state: stale"));
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).expect("UTF-8 Markdown");
+    // A newline in a path renders as `<br>`, never as a row break.
+    assert!(text.contains("| stale<br>forged | stale |"), "{text}");
+    assert!(!text.contains("| stale\nforged |"), "{text}");
 }
 
 #[test]
@@ -266,95 +326,62 @@ fn status_filters_components_and_artifacts() {
     )
     .expect("write stale queue");
 
-    // 1. Test the stable text status first (shows current root, stale-comp, and all artifacts)
-    let default_output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    let path = project.path().to_str().expect("UTF-8 project path");
+    // 1. Default: both components in the summary; artifact detail is
+    //    verbose-only.
+    let default_output = run_kvist(&["status", path]);
     assert!(default_output.status.success());
-    let default_stdout = String::from_utf8(default_output.stdout).expect("UTF-8 text output");
-    assert!(default_stdout.contains("component: . state: current"));
-    assert!(default_stdout.contains("component: stale-comp state: stale"));
-    assert!(default_stdout.contains("  REQUIREMENTS.md: valid"));
-    assert!(default_stdout.contains("  CONTRACT.md: valid"));
-    assert!(default_stdout.contains("  DESIGN.md: valid"));
-    assert!(default_stdout.contains("  TODOS.yaml: valid"));
-    assert!(default_stdout.contains("  IMPL.md: valid"));
-    assert!(default_stdout.contains("  revalidation-causes: []"));
+    let default: serde_json::Value = serde_json::from_slice(&default_output.stdout).unwrap();
+    let paths: Vec<&str> = default["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec![".", "stale-comp"]);
 
-    // 2. Test --only-documents
-    let documents_output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        "--only-documents",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(documents_output.status.success());
-    let documents_stdout = String::from_utf8(documents_output.stdout).expect("UTF-8 text output");
-    assert!(documents_stdout.contains("component: . state: current"));
-    assert!(documents_stdout.contains("  REQUIREMENTS.md: valid"));
-    assert!(documents_stdout.contains("  CONTRACT.md: valid"));
-    assert!(documents_stdout.contains("  DESIGN.md: valid"));
-    assert!(!documents_stdout.contains("  TODOS.yaml: valid"));
-    assert!(!documents_stdout.contains("  IMPL.md: valid"));
-    assert!(
-        documents_stdout.contains("revalidation-causes: []")
-            || documents_stdout.contains("cause: component-requirements-revision-changed")
+    // 2. --only-documents filters the verbose artifact listing.
+    let documents = run_kvist(&["status", "--verbose", "--only-documents", path]);
+    let documents: serde_json::Value = serde_json::from_slice(&documents.stdout).unwrap();
+    let artifacts: Vec<&str> = documents["detail"]["components"][0]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|artifact| artifact["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(artifacts, vec!["REQUIREMENTS.md", "CONTRACT.md", "DESIGN.md"]);
+
+    // 3. --only-impls keeps only IMPL.md and drops revalidation causes.
+    let impls = run_kvist(&["status", "--verbose", "--only-impls", path]);
+    let impls: serde_json::Value = serde_json::from_slice(&impls.stdout).unwrap();
+    let artifacts: Vec<&str> = impls["detail"]["components"][0]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|artifact| artifact["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(artifacts, vec!["IMPL.md"]);
+    assert_eq!(
+        impls["detail"]["components"][0]["revalidation_causes"],
+        serde_json::json!([])
     );
 
-    // 3. Test --only-impls
-    let impls_output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        "--only-impls",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(impls_output.status.success());
-    let impls_stdout = String::from_utf8(impls_output.stdout).expect("UTF-8 text output");
-    assert!(impls_stdout.contains("component: . state: current"));
-    assert!(!impls_stdout.contains("  REQUIREMENTS.md: valid"));
-    assert!(!impls_stdout.contains("  CONTRACT.md: valid"));
-    assert!(!impls_stdout.contains("  DESIGN.md: valid"));
-    assert!(!impls_stdout.contains("  TODOS.yaml: valid"));
-    assert!(impls_stdout.contains("  IMPL.md: valid"));
-    // Revalidation causes are excluded from --only-impls
-    assert!(!impls_stdout.contains("revalidation-causes"));
+    // 4. --unfinished omits the finished root component.
+    let unfinished = run_kvist(&["status", "--unfinished", path]);
+    let unfinished: serde_json::Value = serde_json::from_slice(&unfinished.stdout).unwrap();
+    let paths: Vec<&str> = unfinished["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec!["stale-comp"]);
 
-    // 4. Test --unfinished (omits current, shows stale-comp)
-    let unfinished_output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        "--unfinished",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(unfinished_output.status.success());
-    let unfinished_stdout = String::from_utf8(unfinished_output.stdout).expect("UTF-8 text output");
-    assert!(!unfinished_stdout.contains("component: . state: current"));
-    assert!(unfinished_stdout.contains("component: stale-comp state: stale"));
-
-    // 5. Test JSON with --unfinished and --only-impls
-    let json_output = run_kvist(&[
-        "status",
-        "--format",
-        "json",
-        "--unfinished",
-        "--only-impls",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(json_output.status.success());
-    let json_stdout = String::from_utf8(json_output.stdout).expect("UTF-8 JSON output");
-    assert!(!json_stdout.contains("\"path\":\".\""));
-    assert!(json_stdout.contains("\"path\":\"stale-comp\""));
-    assert!(json_stdout.contains("\"path\":\"IMPL.md\""));
-    assert!(!json_stdout.contains("\"path\":\"REQUIREMENTS.md\""));
-    assert!(!json_stdout.contains("\"path\":\"CONTRACT.md\""));
-    assert!(!json_stdout.contains("\"path\":\"DESIGN.md\""));
-    assert!(!json_stdout.contains("\"path\":\"TODOS.yaml\""));
+    // 5. The same filters apply to the Markdown rendering.
+    let markdown = run_kvist(&["--format", "markdown", "status", "--unfinished", path]);
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("| stale-comp | stale |"), "{text}");
+    assert!(!text.contains("| . | current |"), "{text}");
 }
 
 #[test]
@@ -395,24 +422,18 @@ fn status_transparent_namespace_parent_contract() {
     .replace("path: ../CONTRACT.md", "path: ../../CONTRACT.md");
     fs::write(component_dir.join("TODOS.yaml"), child_queue).expect("write queue");
 
-    // Let's run status
-    let output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    let path = project.path().to_str().expect("UTF-8 project path");
+    let output = run_kvist(&["status", path]);
     assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 text output");
-    // Ensure both . and ordinary/component are discovered and current
-    assert!(stdout.contains("component: . state: current"));
-    let ordinary_component = Path::new("ordinary")
-        .join("component")
-        .to_string_lossy()
-        .into_owned()
-        .replace('\\', "\\\\");
-    assert!(stdout.contains(&format!("component: {ordinary_component} state: current")));
-    assert!(!stdout.contains("cause:"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let states: Vec<(&str, &str)> = value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["path"].as_str().unwrap(), row["state"].as_str().unwrap()))
+        .collect();
+    assert!(states.contains(&(".", "current")));
+    assert!(states.contains(&("ordinary/component", "current")));
 
     // Modify the root contract to trigger parent-contract staleness.
     let root_contract_path = project.path().join("src/CONTRACT.md");
@@ -420,20 +441,20 @@ fn status_transparent_namespace_parent_contract() {
     contents.push_str("\n\n<!-- dynamic change -->\n");
     fs::write(&root_contract_path, contents).expect("modify root contract");
 
-    let output_stale = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(output_stale.status.success());
-    let stdout_stale = String::from_utf8(output_stale.stdout).expect("UTF-8 text output");
-    // The diagnostic path crosses the transparent directory.
-    assert!(stdout_stale.contains(&format!("component: {ordinary_component} state: stale")));
-    let relative_contract = "../../CONTRACT.md";
-    assert!(stdout_stale.contains(&format!(
-        "cause: parent-contract-revision-changed {relative_contract}"
-    )));
+    let verbose = run_kvist(&["status", "--verbose", path]);
+    let detail: serde_json::Value = serde_json::from_slice(&verbose.stdout).unwrap();
+    let child = detail["detail"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["path"] == "ordinary/component")
+        .expect("child component");
+    assert_eq!(child["state"], "stale");
+    assert_eq!(
+        child["revalidation_causes"][0]["kind"],
+        "parent-contract-revision-changed"
+    );
+    assert_eq!(child["revalidation_causes"][0]["path"], "../../CONTRACT.md");
 }
 
 #[test]
@@ -451,13 +472,14 @@ fn status_attributes_contract_and_design_changes_independently() {
 
         let output = run_kvist(&[
             "status",
-            "--format",
-            "text",
+            "--verbose",
             project.path().to_str().expect("UTF-8 project path"),
         ]);
         assert!(output.status.success());
-        let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
-        assert!(stdout.contains(&format!("cause: {cause} {filename}")));
+        let detail: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let root = &detail["detail"]["components"][0];
+        assert_eq!(root["revalidation_causes"][0]["kind"], cause);
+        assert_eq!(root["revalidation_causes"][0]["path"], filename);
     }
 }
 
@@ -483,98 +505,69 @@ fn parent_requirements_and_design_do_not_stale_a_child() {
         fs::write(path, contents).expect("change parent document");
     }
 
-    let output = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    let output = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
     assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
-    assert!(stdout.contains("component: . state: stale"));
-    assert!(stdout.contains("component: child state: current"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let states: Vec<(&str, &str)> = value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["path"].as_str().unwrap(), row["state"].as_str().unwrap()))
+        .collect();
+    assert!(states.contains(&(".", "stale")));
+    assert!(states.contains(&("child", "current")));
 }
 
 #[test]
-fn status_overview_reports_compact_docs_and_task_progress() {
+fn status_markdown_reports_one_row_per_component_and_default_is_json() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
+    let path = project.path().to_str().expect("UTF-8 project path");
 
-    // Test with --format overview
-    let output = run_kvist(&[
-        "status",
-        "--format",
-        "overview",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 status");
-    assert!(stdout.contains("Project Status"));
-    // The compact status table uses very short columns: Component | State |
-    // ready | stuck | ask | Next.
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.split('|').map(str::trim).eq([
-                "Component",
-                "State",
-                "ready",
-                "stuck",
-                "ask",
-                "Next"
-            ]))
-    );
-    // A component with no tasks carries the "No tasks" signal in the ready cell.
-    assert!(stdout.lines().any(|line| {
-        line.split('|')
-            .map(str::trim)
-            .take(3)
-            .eq([".", "current", "No tasks"])
-    }));
+    // Markdown: one table row per component, plus a Mermaid diagram.
+    let markdown = run_kvist(&["--format", "markdown", "status", path]);
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).expect("UTF-8 Markdown");
+    assert!(text.starts_with("# Project Status"));
+    assert!(text.contains("| Component | State | Done | Ready | In progress | Stuck | Ask | Next |"));
+    assert!(text.contains("| . | current | 0/0 | 0 | 0 | 0 | 0 | - |"), "{text}");
+    assert!(text.contains("```mermaid"));
 
-    // A bare `status` defaults to the same human-friendly view.
-    let output2 = run_kvist(&[
-        "status",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(output2.status.success());
-    let stdout2 = String::from_utf8(output2.stdout).expect("UTF-8 status");
-    assert!(stdout2.contains("Project Status"));
-    assert_eq!(stdout2, stdout);
+    // The default is JSON, not Markdown.
+    let default = run_kvist(&["status", path]);
+    assert!(default.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&default.stdout).expect("default is JSON");
+    assert_eq!(value["summary"]["components"].as_array().unwrap().len(), 1);
+    assert_eq!(value["summary"]["components"][0]["path"], ".");
+    assert_eq!(value["summary"]["components"][0]["total"], 0);
 }
 
 #[test]
-fn status_overview_lists_changed_documents_with_revisions_and_diff_hint() {
+fn status_details_list_changed_documents_with_revisions_and_diff_hint() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
     let design = project.path().join("src").join("DESIGN.md");
     let mut contents = fs::read_to_string(&design).expect("read design");
     contents.push_str("\n\n<!-- changed -->\n");
     fs::write(design, contents).expect("change design");
+    let path = project.path().to_str().expect("UTF-8 project path");
 
-    let output = run_kvist(&[
-        "status",
-        "--details",
-        "--format",
-        "overview",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 overview");
-    assert!(stdout.contains("Component: ."));
-    assert!(stdout.contains("State: stale"));
-    assert!(stdout.contains("### Changed document: DESIGN.md"));
-    for revision in ["expected", "observed"] {
-        assert!(stdout.lines().any(|line| {
-            let mut fields = line.split('|').map(str::trim);
-            fields.next() == Some(revision)
-                && fields
-                    .next()
-                    .is_some_and(|digest| digest.starts_with("sha256:"))
-        }));
-    }
-    assert!(stdout.contains("git diff HEAD -- src/DESIGN.md"));
-    assert!(stdout.contains("kvist component accept ."));
+    // Verbose JSON carries the changed document with both revisions.
+    let verbose = run_kvist(&["status", "--verbose", path]);
+    let detail: serde_json::Value = serde_json::from_slice(&verbose.stdout).unwrap();
+    let cause = &detail["detail"]["components"][0]["revalidation_causes"][0];
+    assert_eq!(cause["path"], "DESIGN.md");
+    assert_ne!(cause["expected_revision"], cause["observed_revision"]);
+    assert!(cause["expected_revision"].as_str().unwrap().starts_with("sha256:"));
+
+    // Markdown renders the same cause as a table plus a diff hint.
+    let markdown = run_kvist(&["--format", "markdown", "status", "--verbose", path]);
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).expect("UTF-8 Markdown");
+    assert!(text.contains("## Component: ."), "{text}");
+    assert!(text.contains("| DESIGN.md | component-design-revision-changed |"), "{text}");
+    assert!(text.contains("git diff HEAD -- src/DESIGN.md"), "{text}");
+    assert!(text.contains("kvist component accept"), "{text}");
 
     let validation = run_kvist(&[
         "--json",
@@ -591,8 +584,6 @@ fn status_overview_lists_changed_documents_with_revisions_and_diff_hint() {
     assert_ne!(cause["expected_revision"], cause["observed_revision"]);
 }
 
-/// A blocked component lists each blocked task with its reason and the exact
-/// next command, plus any awaiting-decision tasks, in both text and overview.
 #[test]
 fn status_blocked_details_list_reasons_and_exact_next_commands() {
     let project = TempDir::new().expect("project");
@@ -678,101 +669,66 @@ fn status_blocked_details_list_reasons_and_exact_next_commands() {
     )
     .expect("write fixture queue");
 
-    let text = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(text.status.success());
-    let stdout = String::from_utf8(text.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("component: . state: blocked"));
-    assert!(stdout.contains(
-        "Next Step: 2 blocked task(s) need resolution; 'kvist help task-states' explains states and transitions."
-    ));
-    assert!(stdout.contains("blocked: blocked-ready"));
-    // The reason is shown in full: no ellipsis truncation.
-    assert!(stdout.contains(
-        "reason: missing test-command policy for component `x`. Please define a command for it in `kvist.toml` under `[test_policy]` and approve it"
-    ));
-    assert!(stdout.contains("next: kvist task transition . blocked-ready pending"));
-    assert!(stdout.contains("blocked: blocked-waiting"));
-    assert!(stdout.contains("reason: Waiting on dep-task."));
-    assert!(stdout.contains(
-        "next: kvist task transition . blocked-waiting pending (1 dependency task incomplete)"
-    ));
-    assert!(stdout.contains("decision: paused"));
-    assert!(stdout.contains("reason: Awaiting decision on product direction."));
-    assert!(stdout.contains("next: human decision needed; kvist decision . show paused"));
+    let path = project.path().to_str().expect("UTF-8 project path");
 
-    let overview = run_kvist(&[
-        "status",
-        "--details",
-        "--format",
-        "overview",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(overview.status.success());
-    let stdout = String::from_utf8(overview.stdout).expect("UTF-8 overview output");
-    assert!(stdout.contains("1 awaiting-decision"));
-    assert!(stdout.contains("kvist help task-states"));
-    assert!(stdout.contains("### blocked: blocked-ready"));
-    // The reason is shown in full: no ellipsis truncation.
-    assert!(stdout.contains(
-        "missing test-command policy for component `x`. Please define a command for it in `kvist.toml` under `[test_policy]` and approve it"
-    ));
-    assert!(stdout.contains("kvist task transition . blocked-ready pending"));
-    assert!(stdout.contains("### blocked: blocked-waiting"));
-    assert!(stdout.contains(
-        "kvist task transition . blocked-waiting pending (1 dependency task incomplete)"
-    ));
-    assert!(stdout.contains("### awaiting-decision: paused"));
-    assert!(stdout.contains("human decision needed; kvist decision . show paused"));
+    // Level 1: one row, counts only (2 stuck, 1 ask); no reasons.
+    let level1 = run_kvist(&["status", path]);
+    assert!(level1.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&level1.stdout).unwrap();
+    let row = &value["summary"]["components"][0];
+    assert_eq!(row["path"], ".");
+    assert_eq!(row["state"], "blocked");
+    assert_eq!(row["stuck_count"], 2);
+    assert_eq!(row["ask_count"], 1);
+    assert!(value["summary"]["attention"].as_array().unwrap().is_empty());
 
-    let scoped = run_kvist(&[
-        "status",
-        ".",
-        "--project",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(scoped.status.success());
-    let stdout = String::from_utf8(scoped.stdout).expect("UTF-8 scoped overview");
-    // The compact status table uses very short columns (ready / stuck / ask):
-    // two stuck (blocked) tasks and one awaiting a decision. Check the stuck and
-    // ask cells (indices 3 and 4) cell-wise so column padding does not break a
-    // naive substring match.
-    assert!(
-        stdout.lines().any(|line| {
-            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            cells.get(3) == Some(&"2") && cells.get(4) == Some(&"1")
-        }),
-        "{stdout}"
-    );
-    assert!(stdout.contains("kvist doctor --component . "), "{stdout}");
-    assert!(
-        !stdout.contains("Preview retry for all unfinished tasks"),
-        "{stdout}"
-    );
-    let doctor = run_kvist(&[
-        "doctor",
-        "--component",
-        ".",
-        project.path().to_str().unwrap(),
-    ]);
-    assert!(doctor.status.success());
-    let stdout = String::from_utf8(doctor.stdout).unwrap();
+    // Level 2: unfinished tasks with first-line reasons, plus
+    // attention items with the exact next command.
+    let level2 = run_kvist(&["status", ".", "--project", path]);
+    assert!(level2.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&level2.stdout).unwrap();
+    let row = &value["summary"]["components"][0];
+    let tasks: Vec<&str> = row["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["task"].as_str().unwrap())
+        .collect();
+    assert_eq!(tasks, vec!["dep-task", "blocked-ready", "blocked-waiting", "paused"]);
+    let attention = value["summary"]["attention"].as_array().unwrap();
+    assert_eq!(attention.len(), 3);
+    assert_eq!(attention[0]["task"], "blocked-ready");
     assert_eq!(
-        stdout
-            .matches("Preview retry for all unfinished tasks: kvist recover . task --all.")
-            .count(),
-        1,
-        "{stdout}"
+        attention[0]["reason"],
+        "missing test-command policy for component `x`. Please define a command for it in `kvist.toml` under `[test_policy]` and approve it"
     );
+    assert_eq!(attention[0]["next"], "kvist status . blocked-ready");
+    assert_eq!(attention[2]["task"], "paused");
+    assert_eq!(attention[2]["next"], "kvist decision . show paused");
+
+    // Verbose Markdown renders the full reasons and the exact
+    // next commands, in the same data.
+    let verbose = run_kvist(&["--format", "markdown", "status", "--verbose", path]);
+    assert!(verbose.status.success());
+    let text = String::from_utf8(verbose.stdout).expect("UTF-8 Markdown");
+    assert!(text.contains("missing test-command policy for component"), "{text}");
+    assert!(text.contains("kvist task transition . blocked-ready pending"), "{text}");
+    assert!(text.contains("kvist task transition . blocked-waiting pending (1 dependency task incomplete)"), "{text}");
+    assert!(text.contains("kvist decision . show paused"), "{text}");
+    assert!(text.contains("Awaiting decision on product direction."), "{text}");
+    // The full reason is shown, not truncated with an ellipsis.
+    assert!(!text.contains("…"), "{text}");
+
+    // The scoped Markdown view carries the same counts as the table.
+    let scoped = run_kvist(&["--format", "markdown", "status", ".", "--project", path]);
+    assert!(scoped.status.success());
+    let text = String::from_utf8(scoped.stdout).unwrap();
+    assert!(text.contains("| . | blocked |"), "{text}");
+    assert!(text.contains("blocked-ready"), "{text}");
 }
 
-/// The stable text report names a next step for unsupported-version components.
 #[test]
-fn status_text_reports_next_step_for_unsupported_version() {
+fn status_reports_next_step_for_unsupported_version() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
 
@@ -783,23 +739,31 @@ fn status_text_reports_next_step_for_unsupported_version() {
     )
     .expect("write unsupported queue");
 
-    let text = run_kvist(&[
-        "status",
+    let output = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["path"] == "unsupported" && row["state"] == "unsupported-version"));
+
+    let markdown = run_kvist(&[
         "--format",
-        "text",
+        "markdown",
+        "status",
+        "--verbose",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
-    assert!(text.status.success());
-    let stdout = String::from_utf8(text.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("component: unsupported state: unsupported-version"));
-    assert!(stdout.contains("Next Step: "));
-    assert!(stdout.contains("'kvist help concepts'"));
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("## Component: unsupported"), "{text}");
+    assert!(text.contains("**State:** unsupported-version"), "{text}");
+    assert!(text.contains("kvist doctor"), "{text}");
 }
 
-/// An invalid project state is never shown bare: the overview names the
-/// offending artifact with its reason and the concrete unblocking action.
 #[test]
-fn status_overview_names_invalid_queue_defect_and_repair_action() {
+fn status_names_invalid_queue_defect_and_validate_explains_it() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
 
@@ -832,22 +796,21 @@ fn status_overview_names_invalid_queue_defect_and_repair_action() {
     )
     .expect("write unsorted queue");
 
-    let output = run_kvist(&[
-        "status",
-        "--format",
-        "overview",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    // Status reports the state; the defect itself is validate's job.
+    let output = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
     assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 overview");
-    assert!(stdout.contains("(invalid)"));
-    assert!(stdout.contains("TODOS.yaml is invalid"));
-    assert!(stdout.contains("kvist validate --component ."));
-    assert!(!stdout.contains("must be lexically sorted"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["project_state"], "invalid");
+    assert!(value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["path"] == "." && row["state"] == "invalid"));
+
     let validation = run_kvist(&["validate", project.path().to_str().unwrap()]);
     assert_eq!(validation.status.code(), Some(1));
     let report = String::from_utf8(validation.stderr).unwrap();
-    assert!(report.contains("must be lexically sorted and duplicate-free"));
+    assert!(report.contains("must be lexically sorted and duplicate-free"), "{report}");
 }
 
 #[test]
@@ -919,33 +882,51 @@ fn status_inspection_preserves_checkpoint_and_fence_diagnostics() {
         assert!(git.status.success(), "{args:?}: {:?}", git);
     }
 
-    let status = |format| {
-        let output = run_kvist(&[
-            "status",
-            "--format",
-            format,
-            project.path().to_str().expect("UTF-8 project path"),
-        ]);
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).expect("UTF-8 status output")
-    };
     let before = fs::read(&path).expect("queue before status");
-    let text = status("text");
-    assert!(
-        text.contains("checkpoint: Checkpoint blocked: unassigned task"),
-        "{text}"
+    // Level 1 names the checkpoint label; verbose JSON carries the
+    // structured blocker with its exact task id; Markdown renders
+    // the same record.
+    let level1 = run_kvist(&["status", project.path().to_str().expect("UTF-8 project path")]);
+    assert!(level1.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&level1.stdout).unwrap();
+    assert_eq!(
+        value["summary"]["components"][0]["checkpoint"]["blocker"],
+        "Checkpoint blocked: unassigned task"
     );
-    assert!(text.contains("    task: unassigned-work"), "{text}");
-    let json = status("json");
-    assert!(json.contains("\"kind\":\"unassigned_item\""), "{json}");
-    assert!(json.contains("\"task_id\":\"unassigned-work\""), "{json}");
+    let verbose = run_kvist(&[
+        "status",
+        "--verbose",
+        project.path().to_str().expect("UTF-8 project path"),
+    ]);
+    let detail: serde_json::Value = serde_json::from_slice(&verbose.stdout).unwrap();
+    let checkpoint = &detail["detail"]["components"][0]["checkpoint"];
+    assert_eq!(checkpoint["blocker"]["kind"], "unassigned_item");
+    assert_eq!(checkpoint["blocker"]["task_id"], "unassigned-work");
+    let markdown = run_kvist(&[
+        "--format",
+        "markdown",
+        "status",
+        "--verbose",
+        project.path().to_str().expect("UTF-8 project path"),
+    ]);
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("Checkpoint blocked: unassigned task"), "{text}");
+    assert!(text.contains("unassigned-work"), "{text}");
 
     let attempts = project.path().join("src/.kvist-attempts");
     fs::create_dir(&attempts).expect("create attempts directory");
     let journal = attempts.join("acceptance-retired.jsonl");
     fs::write(&journal, "{}\n").expect("write unmatched task journal");
-    for format in ["text", "json"] {
-        let report = status(format);
+    for args in [
+        &["status"][..],
+        &["--format", "markdown", "status"][..],
+        &["--format", "yaml", "status"][..],
+    ] {
+        let mut invocation = args.to_vec();
+        invocation.push(project.path().to_str().expect("UTF-8 project path"));
+        let output = run_kvist(&invocation);
+        assert!(output.status.success(), "{output:?}");
+        let report = String::from_utf8(output.stdout).unwrap();
         assert!(report.contains("acceptance-retired.jsonl"), "{report}");
         assert!(report.contains("unmatched retained attempt"), "{report}");
     }
@@ -961,80 +942,67 @@ fn status_inspection_preserves_checkpoint_and_fence_diagnostics() {
 #[test]
 fn status_reports_uninitialized_project_action() {
     let project = TempDir::new().expect("project");
+    let path = project.path().to_str().expect("UTF-8 project path");
 
-    let overview = run_kvist(&[
-        "status",
-        "--format",
-        "overview",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(overview.status.success());
-    let stdout = String::from_utf8(overview.stdout).expect("UTF-8 overview");
-    assert!(stdout.contains("(uninitialized)"));
-    assert!(stdout.contains("kvist.toml: missing"));
-    assert!(stdout.contains("Initialize with kvist init "), "{stdout}");
-
-    let text = run_kvist(&[
-        "status",
-        "--format",
-        "text",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
-    assert!(text.status.success());
-    let stdout = String::from_utf8(text.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("project-state: uninitialized"));
-    assert!(stdout.contains("root-artifact: kvist.toml: missing"));
-    assert!(stdout.contains("Next Step: Run 'kvist init' to create the Phase 1 root artifacts."));
-
-    let json = run_kvist(&[
-        "status",
-        "--format",
-        "json",
-        project.path().to_str().expect("UTF-8 project path"),
-    ]);
+    let json = run_kvist(&["status", path]);
     assert!(json.status.success());
-    let stdout = String::from_utf8(json.stdout).expect("UTF-8 JSON output");
-    assert!(stdout.contains("\"project_state\":\"uninitialized\""));
-    assert!(stdout.contains("{\"path\":\"kvist.toml\",\"status\":\"missing\"}"));
-    assert!(
-        stdout.contains("\"guidance\":\"run `kvist init` to create the Phase 1 root artifacts\"")
-    );
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["project_state"], "uninitialized");
+
+    // Verbose detail names the missing root artifacts and guidance.
+    let verbose = run_kvist(&["status", "--verbose", path]);
+    let detail: serde_json::Value = serde_json::from_slice(&verbose.stdout).unwrap();
+    assert!(detail["detail"]["root_artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|artifact| artifact["path"] == "kvist.toml" && artifact["status"] == "missing"));
+    assert!(detail["detail"]["guidance"]
+        .as_str()
+        .unwrap()
+        .contains("kvist init"));
+
+    let markdown = run_kvist(&["--format", "markdown", "status", "--verbose", path]);
+    assert!(markdown.status.success());
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("**State:** uninitialized"), "{text}");
+    assert!(text.contains("| kvist.toml | missing |"), "{text}");
 }
 
-/// A non-queue invalid artifact is explained in the stable text and JSON
-/// reports with its exact reason and approval-gated recovery actions.
 #[test]
-fn status_text_and_json_report_root_artifact_diagnostics() {
+fn status_verbose_reports_root_artifact_diagnostics() {
     let project = TempDir::new().expect("project");
     initialize(project.path()).expect("initialize");
     fs::write(project.path().join("VISION.md"), "# Not a Kvist vision\n").expect("corrupt vision");
 
-    let text = run_kvist(&[
+    let output = run_kvist(&[
         "status",
-        "--format",
-        "text",
+        "--verbose",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
-    assert!(text.status.success());
-    let stdout = String::from_utf8(text.stdout).expect("UTF-8 text output");
-    assert!(stdout.contains("project-state: invalid"));
-    assert!(stdout.contains(
-        "root-artifact: VISION.md: invalid (line 1 must be `<!-- kvist-vision-version: <positive integer> -->`)"
-    ));
-    assert!(stdout.contains("Next Step: Run 'kvist repair'"));
-    assert!(stdout.contains("Destructive changes require approval of the exact proposal"));
-    assert!(!stdout.contains("repair --salvage"));
+    assert!(output.status.success());
+    let detail: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(detail["project_state"], "invalid");
+    assert_eq!(detail["detail"]["root_diagnostic"], serde_json::Value::Null);
+    let vision = detail["detail"]["root_artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|artifact| artifact["path"] == "VISION.md")
+        .expect("VISION.md artifact");
+    assert_eq!(
+        vision["status"],
+        "invalid (line 1 must be `<!-- kvist-vision-version: <positive integer> -->`)"
+    );
 
-    let json = run_kvist(&[
-        "status",
+    // Markdown renders the same root-artifact table.
+    let markdown = run_kvist(&[
         "--format",
-        "json",
+        "markdown",
+        "status",
+        "--verbose",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
-    assert!(json.status.success());
-    let stdout = String::from_utf8(json.stdout).expect("UTF-8 JSON output");
-    assert!(stdout.contains("\"root_diagnostic\":null"));
-    assert!(stdout.contains(
-        "{\"path\":\"VISION.md\",\"status\":\"invalid (line 1 must be `<!-- kvist-vision-version: <positive integer> -->`)\"}"
-    ));
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("| VISION.md | invalid (line 1 must be"), "{text}");
 }

@@ -15,10 +15,11 @@ fn global_json_flag_generates_structured_outputs() {
         .output()
         .expect("run init --json");
     assert!(init_output.status.success());
-    let init_stdout = String::from_utf8(init_output.stdout).expect("UTF-8 text output");
-    assert!(init_stdout.contains("\"status\":\"success\""));
-    assert!(init_stdout.contains("\"command\":\"init\""));
-    assert!(init_stdout.contains("\"project_path\""));
+    let init_value: serde_json::Value =
+        serde_json::from_slice(&init_output.stdout).expect("compact JSON");
+    assert_eq!(init_value["status"], "success");
+    assert_eq!(init_value["command"], "init");
+    assert!(init_value["project_path"].is_string());
 
     // 2. Test status --json
     let status_output = Command::new(env!("CARGO_BIN_EXE_kvist"))
@@ -30,9 +31,10 @@ fn global_json_flag_generates_structured_outputs() {
         .output()
         .expect("run status --json");
     assert!(status_output.status.success());
-    let status_stdout = String::from_utf8(status_output.stdout).expect("UTF-8 text output");
-    assert!(status_stdout.contains("\"format_version\":1"));
-    assert!(status_stdout.contains("\"project_state\":\"current\""));
+    let status_value: serde_json::Value =
+        serde_json::from_slice(&status_output.stdout).expect("compact JSON");
+    assert_eq!(status_value["format_version"], 1);
+    assert_eq!(status_value["project_state"], "current");
 
     // 3. Test tree --json
     let tree_output = Command::new(env!("CARGO_BIN_EXE_kvist"))
@@ -44,10 +46,11 @@ fn global_json_flag_generates_structured_outputs() {
         .output()
         .expect("run tree --json");
     assert!(tree_output.status.success());
-    let tree_stdout = String::from_utf8(tree_output.stdout).expect("UTF-8 text output");
-    assert!(tree_stdout.contains("\"status\":\"success\""));
-    assert!(tree_stdout.contains("\"command\":\"tree\""));
-    assert!(tree_stdout.contains("\"components\""));
+    let tree_value: serde_json::Value =
+        serde_json::from_slice(&tree_output.stdout).expect("compact JSON");
+    assert_eq!(tree_value["status"], "success");
+    assert_eq!(tree_value["command"], "tree");
+    assert!(tree_value["components"].is_array());
 
     // 4. Test component validate --json
     let validate_output = Command::new(env!("CARGO_BIN_EXE_kvist"))
@@ -65,10 +68,11 @@ fn global_json_flag_generates_structured_outputs() {
         .output()
         .expect("run component validate --json");
     assert!(validate_output.status.success());
-    let validate_stdout = String::from_utf8(validate_output.stdout).expect("UTF-8 text output");
-    assert!(validate_stdout.contains("\"status\":\"success\""));
-    assert!(validate_stdout.contains("\"command\":\"component-validate\""));
-    assert!(validate_stdout.contains("\"valid\":true"));
+    let validate_value: serde_json::Value =
+        serde_json::from_slice(&validate_output.stdout).expect("compact JSON");
+    assert_eq!(validate_value["status"], "success");
+    assert_eq!(validate_value["command"], "component-validate");
+    assert_eq!(validate_value["valid"], true);
 }
 
 #[test]

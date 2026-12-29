@@ -25,7 +25,9 @@ fn component_new_creates_all_deterministic_valid_documents() {
     let output = run_component(&["component", "new", component.to_str().expect("UTF-8 path")]);
 
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("created component documents"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value["command"], "component-new");
+    assert!(value["document_paths"].as_array().unwrap().len() == 3);
     assert!(output.stderr.is_empty());
     for (kind, template) in [
         (DocumentKind::Requirements, COMPONENT_REQUIREMENTS_TEMPLATE),
@@ -81,6 +83,8 @@ fn component_validate_reports_the_document_with_line_aware_errors() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args([
+            "--format",
+            "markdown",
             "component",
             "validate",
             component.to_str().expect("UTF-8 component path"),
@@ -94,4 +98,24 @@ fn component_validate_reports_the_document_with_line_aware_errors() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("DESIGN.md"));
     assert!(stderr.contains("1:1: expected the document version marker"));
+    // The JSON failure record carries the same diagnostics.
+    let json = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .args([
+            "component",
+            "validate",
+            component.to_str().expect("UTF-8 component path"),
+        ])
+        .current_dir(project.path())
+        .output()
+        .expect("run kvist component");
+    let record: serde_json::Value =
+        serde_json::from_slice(&json.stderr).expect("JSON failure record");
+    assert_eq!(record["valid"], false);
+    assert!(record["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|diagnostic| diagnostic["document"]
+            .as_str()
+            .is_some_and(|document| document.ends_with("DESIGN.md"))));
 }

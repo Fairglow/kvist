@@ -94,11 +94,18 @@ surfaces below describe the same authority boundaries for operators and tools.
 
 - **`kvist init [PROJECT_DIR]`**: Creates root artifacts (`VISION.md`,
   `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`) without overwriting existing files.
-- **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--format overview|text|json]`**:
-  Defaults to a compact project or exact-component overview. Issues include
-  commands for further inspection. Queue dependency readiness is distinct from
-  dispatch admission; deferred checkpoints alone do not prevent dispatch.
-  Explicit detail and native format options remain available.
+- **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--verbose] [--only-documents] [--only-impls] [--unfinished]`**:
+  Defaults to JSON: a lean overview (one row per component with task
+  counts, the next task, and short blocker labels). The global
+  `--format` flag selects `yaml` (lossless conversion of the same
+  value) or `markdown`/`md` (tables and a Mermaid state diagram of
+  the same data); there is no `overview` or `text` format. A second
+  positional (`kvist status COMPONENT TASK`) inspects one task.
+  `--verbose` adds the exhaustive artifact, hold, and checkpoint
+  `detail` record. Issues include commands for further inspection.
+  Queue dependency readiness is distinct from dispatch admission;
+  deferred checkpoints alone do not prevent dispatch. Intent-document
+  validity belongs to `validate`, detailed diagnostics to `doctor`.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
   operational diagnostics, including full blocker evidence and recovery guidance.

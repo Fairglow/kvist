@@ -9,11 +9,16 @@ fn run(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn human_commands_render_through_blad_but_machine_routes_remain_native() {
+fn default_output_is_json_and_markdown_is_opt_in() {
     let dir = tempfile::tempdir().unwrap();
     let initialized = run(dir.path(), &["init"]);
     assert!(initialized.status.success());
-    assert!(String::from_utf8_lossy(&initialized.stdout).starts_with("# "));
+    // `init` defaults to JSON; Markdown is an explicit opt-in.
+    let value: serde_json::Value =
+        serde_json::from_slice(&initialized.stdout).expect("default is JSON");
+    assert_eq!(value["command"], "init");
+    let markdown = run(dir.path(), &["--format", "markdown", "init", dir.path().to_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&markdown.stdout).starts_with("# Project Initialized"));
     assert!(
         Command::new("git")
             .args(["init", "--quiet"])
@@ -30,6 +35,22 @@ fn human_commands_render_through_blad_but_machine_routes_remain_native() {
             .unwrap()
             .success()
     );
+
+    for args in [
+        vec!["--format", "markdown", "status"],
+        vec!["--format", "markdown", "doctor"],
+        vec!["--format", "markdown", "validate"],
+        vec!["--format", "markdown", "tree"],
+        vec!["--format", "markdown", "help"],
+        vec!["--format", "markdown", "task", "next", "."],
+    ] {
+        let output = run(dir.path(), &args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.starts_with("# "), "{args:?}: {text}");
+        assert!(!text.contains('\x1b'), "{args:?}: {text}");
+    }
+    // The default for every one of these is JSON.
     for args in [
         vec!["status"],
         vec!["doctor"],
@@ -40,84 +61,91 @@ fn human_commands_render_through_blad_but_machine_routes_remain_native() {
     ] {
         let output = run(dir.path(), &args);
         assert!(output.status.success(), "{args:?}: {output:?}");
-        let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.starts_with("# "), "{args:?}: {text}");
-        assert!(!text.contains('\x1b'), "{args:?}: {text}");
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("default is JSON");
+        // Every command's JSON is a structured object; `validate`
+        // reports `valid` instead of `status`.
+        assert!(value.is_object(), "{args:?}");
+        if args[0] == "validate" {
+            assert_eq!(value["valid"], true, "{args:?}");
+        } else {
+            assert_eq!(value["status"], "success", "{args:?}");
+        }
     }
-    let text = run(dir.path(), &["status", "--format", "text"]);
-    assert!(String::from_utf8_lossy(&text.stdout).starts_with("status-format-version: 1"));
-    let json = run(dir.path(), &["status", "--format", "json"]);
-    assert!(serde_json::from_slice::<serde_json::Value>(&json.stdout).is_ok());
-    let global_json = run(dir.path(), &["--json", "status"]);
-    assert_eq!(json.stdout, global_json.stdout);
+    // `--format yaml` is a lossless conversion of the JSON value.
+    let json: serde_json::Value =
+        serde_json::from_slice(&run(dir.path(), &["status"]).stdout).unwrap();
+    let yaml = run(dir.path(), &["--format", "yaml", "status"]);
+    let parsed: serde_yaml::Value = serde_yaml::from_slice(&yaml.stdout).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), json);
+    // `overview` and `text` are not formats.
+    for bad in ["overview", "text"] {
+        let output = run(dir.path(), &["--format", bad, "status"]);
+        assert!(!output.status.success(), "{bad} must be rejected");
+    }
     let completions = run(dir.path(), &["completions", "bash"]);
     assert!(String::from_utf8_lossy(&completions.stdout).starts_with("_kvist()"));
 }
 
 #[test]
-fn bark_status_uses_the_compact_report_unless_json_was_requested() {
+fn bark_shell_receives_the_canonical_json_value() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &["init"]).status.success());
-    for args in [&["status"][..], &["status", "."]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
-            .current_dir(dir.path())
-            .env("KVIST_BARK_RESPONSE", "1")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let mut rendered = Vec::new();
-        blad::MarkdownRenderer::with_options(blad::RenderOptions::plain())
-            .render_markdown(response["report"].as_str().unwrap(), &mut rendered)
-            .unwrap();
-        assert_eq!(run(dir.path(), args).stdout, rendered);
-        assert!(response.get("root_artifacts").is_none(), "{response}");
-    }
+    // The shell always receives the canonical structured value as
+    // JSON; Bark renders it as YAML with Markdown prose fields.
     let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
         .current_dir(dir.path())
         .env("KVIST_BARK_RESPONSE", "1")
-        .args(["--json", "status", "."])
+        .args(["status"])
         .output()
         .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["command"], "status");
     assert_eq!(
-        output.stdout,
-        run(dir.path(), &["--json", "status", "."]).stdout
+        response["summary"]["components"].as_array().unwrap().len(),
+        1
     );
+    assert!(response.get("root_artifacts").is_none(), "{response}");
+    let direct = run(dir.path(), &["status"]);
+    assert_eq!(output.stdout, direct.stdout);
 }
 
 #[test]
-fn incomplete_human_repair_is_a_rendered_report_and_explicit_json_stays_native() {
+fn repair_failures_render_in_the_resolved_format() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("kvist.toml"),
         "schema_version = 1\ncomponent_root = \"src\"\n",
     )
     .unwrap();
-    let human = run(dir.path(), &["repair", "--dry-run"]);
-    assert!(!human.status.success());
-    assert!(String::from_utf8_lossy(&human.stderr).starts_with("# Artifact Recovery\n\n"));
-    let machine = run(dir.path(), &["--json", "repair", "--dry-run"]);
+    // Default (JSON): a JSON failure record on stderr.
+    let machine = run(dir.path(), &["repair", "--dry-run"]);
     assert!(!machine.status.success());
     assert!(serde_json::from_slice::<serde_json::Value>(&machine.stderr).is_ok());
+    // Markdown: a human report on stderr.
+    let human = run(dir.path(), &["--format", "markdown", "repair", "--dry-run"]);
+    assert!(!human.status.success());
+    assert!(String::from_utf8_lossy(&human.stderr).starts_with("# Artifact Recovery\n\n"));
 }
 
 #[test]
 fn validate_names_every_artifact_and_its_state() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &["init"]).status.success());
-    let output = run(dir.path(), &["validate"]);
+    let output = run(dir.path(), &["--format", "markdown", "validate"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.starts_with("# Artifact Validation"), "{text}");
     assert!(text.contains("Result: all artifacts valid"), "{text}");
     assert!(!text.contains("**Result:**"), "{text}");
-    // The rigorous listing names each root artifact.
+    // The rigorous listing names each root artifact (`literal()`
+    // escapes `_` in Markdown, so ROOT_CONTRACT.md renders escaped).
     for file in [
         "kvist.toml",
         "VISION.md",
         "ARCHITECTURE.md",
-        "ROOT_CONTRACT.md",
+        "ROOT\\_CONTRACT.md",
     ] {
         assert!(has_row(&text, &[file, "valid", ""]), "{text}");
     }
@@ -165,13 +193,14 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &["init"]).status.success());
     std::fs::write(dir.path().join("VISION.md"), "# Not a Kvist vision\n").unwrap();
-    let output = run(dir.path(), &["validate"]);
+    let output = run(dir.path(), &["--format", "markdown", "validate"]);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("Result: issues found"), "{text}");
     assert!(
         text.lines().any(|line| {
-            let mut cells = line.split('|').map(str::trim);
+            // Rows start with `|`, so the first split cell is empty.
+            let mut cells = line.split('|').map(str::trim).skip(1);
             cells.next() == Some("VISION.md")
                 && cells.next() == Some("issue")
                 && cells
@@ -201,8 +230,19 @@ fn validate_reports_each_invalid_artifact_with_its_reason() {
 }
 
 fn has_row(text: &str, expected: &[&str]) -> bool {
-    text.lines()
-        .any(|line| line.split('|').map(str::trim).eq(expected.iter().copied()))
+    text.lines().any(|line| {
+        // Rows start with `|`, so the first split cell is empty.
+        // Trailing empty cells (an empty Next/Reason column) may or
+        // may not appear in the split, so compare the first
+        // `expected.len()` cells and allow a trailing empty split
+        // cell beyond them.
+        let cells: Vec<&str> = line.split('|').map(str::trim).skip(1).collect();
+        cells.len() >= expected.len()
+            && cells[..expected.len()]
+                .iter()
+                .zip(expected.iter())
+                .all(|(cell, want)| cell == want)
+    })
 }
 
 #[test]
@@ -359,15 +399,24 @@ tasks:
     recovery_state: null
 "#;
     std::fs::write(&queue_path, format!("{header}{tasks}")).unwrap();
+    // Delivery-item phases collapse to one visible task per item:
+    // the queue has 6 records but only 2 visible tasks.
     let output = run(dir.path(), &["status", "."]);
     assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
-    // The compact status table uses very short columns (ready / stuck / ask):
-    // one dependency-ready task, nothing stuck, nothing awaiting a decision.
-    assert!(
-        has_row(&text, &[".", "current", "dep", "0", "0", ""]),
-        "{text}"
-    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = &value["summary"]["components"][0];
+    assert_eq!(row["total"], 2, "{value}");
+    assert_eq!(row["completed"], 1);
+    assert_eq!(row["ready_count"], 1);
+    assert_eq!(row["stuck_count"], 0);
+    assert_eq!(row["ask_count"], 0);
+    // No approved execution policy in this fixture: the blocker
+    // suppresses `next`, and Markdown marks the ready cell `dep`.
+    assert!(row["execution_blocker"].is_object(), "{value}");
+    assert!(row["next"].is_null(), "{value}");
+    let markdown = run(dir.path(), &["--format", "markdown", "status", "."]);
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(has_row(&text, &[".", "current", "1/2", "dep"]), "{text}");
     assert!(!text.contains("done-implementation"), "{text}");
     assert!(!text.contains("**Documents:**"), "{text}");
     let tasks = tasks
@@ -380,14 +429,11 @@ tasks:
     for args in [&["status"][..], &["status", "."]] {
         let output = run(dir.path(), args);
         assert!(output.status.success(), "{output:?}");
-        let text = String::from_utf8(output.stdout).unwrap();
-        // A finished component shows `done` with no counts: it is known to be
-        // all-complete, so the tally is superfluous in the overview.
-        assert!(
-            has_row(&text, &[".", "current", "done", "-", "-", ""]),
-            "{text}"
-        );
-        assert!(!text.lines().any(|line| line == "Attention"), "{text}");
-        assert!(!text.contains("ready-task"), "{text}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let row = &value["summary"]["components"][0];
+        assert_eq!(row["completed"], row["total"], "{value}");
+        assert_eq!(row["ready_count"], 0);
+        assert!(row["next"].is_null());
+        assert!(value["summary"]["attention"].as_array().unwrap().is_empty());
     }
 }

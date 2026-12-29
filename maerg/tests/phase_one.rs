@@ -36,13 +36,19 @@ fn phase_one_cli_workflow_initializes_generates_validates_and_renders() {
     assert!(validate.status.success());
     assert!(validate.stderr.is_empty());
 
-    let tree = run_kvist(&["tree", project_path]);
+    let tree = run_kvist(&["--format", "markdown", "tree", project_path]);
     assert!(tree.status.success());
     assert!(tree.stderr.is_empty());
-    assert!(
-        String::from_utf8_lossy(&tree.stdout)
-            .contains("network [incomplete: missing TODOS.yaml; missing IMPL.md]")
-    );
+    let text = String::from_utf8_lossy(&tree.stdout);
+    assert!(text.contains("| network |"), "{text}");
+    assert!(text.contains("missing"), "{text}");
+    let json = run_kvist(&["tree", project_path]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
+    assert!(value["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|component| component["path"] == "network"));
 
     assert!(Path::new(&requirements).is_file());
 }

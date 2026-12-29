@@ -29,6 +29,18 @@ MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
   `collapsed`, `expanded`, and `hidden`.
 - Staged action descriptors from Sovra and delivery slices from Forma MUST be presented
   in a dedicated confirmation panel for explicit human acceptance prior to execution.
+- **Markdown-only rendering:** Krona MUST render every command and tool
+  result as Markdown through Blad, and MUST never surface raw JSON or
+  YAML in its responses. Krona receives the structured value and
+  renders it with tables and Mermaid diagrams where the data supports
+  them (component states, task progress, queue tables, run outcomes).
+  The three CLI formats (`json`, `yaml`, `markdown`/`md`) are known to
+  Krona: JSON and YAML are lossless encodings of one canonical value
+  and Markdown is its human rendering — Krona uses the Markdown
+  rendering and the `yaml+markdown` projection (JSON with Markdown
+  prose fields), never the raw encodings. Where a command provides a
+  rich Markdown rendering, Krona MUST prefer it over the generic
+  projection.
 
 ### RUN-REQ-BARK-INTEGRATION
 

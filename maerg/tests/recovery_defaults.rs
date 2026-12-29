@@ -150,12 +150,13 @@ fn missing_timestamp_metadata_is_repaired_without_changing_task_state_or_authori
             .env("XDG_STATE_HOME", state.path())
             .current_dir(project.path())
             .arg("status")
-            .arg("--format")
-            .arg("text")
+            .arg("--verbose")
             .output()
             .expect("status");
-        let guidance = String::from_utf8_lossy(&status.stdout);
-        assert!(guidance.contains("Run 'kvist repair'"), "{guidance}");
+        let value: serde_json::Value =
+            serde_json::from_slice(&status.stdout).expect("verbose JSON");
+        let guidance = value["detail"]["guidance"].as_str().unwrap_or("");
+        assert!(guidance.contains("kvist repair"), "{guidance}");
         assert!(!guidance.contains("repair --salvage"), "{guidance}");
         let (ok, preview) = repair(project.path(), &["--dry-run"]);
         assert!(!ok, "{preview}");

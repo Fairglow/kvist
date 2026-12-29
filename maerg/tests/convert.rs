@@ -132,7 +132,8 @@ fn cli_init_reports_existing_project_conversion() {
     let output = run_init(project.path());
 
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("draft Kvist artifacts"));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value["outcome"], "draft-conversion");
     assert!(output.stderr.is_empty());
 }
 

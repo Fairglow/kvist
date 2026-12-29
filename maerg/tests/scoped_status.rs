@@ -54,8 +54,11 @@ fn text(output: Output) -> String {
 
 fn component_rows(text: &str) -> Vec<&str> {
     text.lines()
-        .skip_while(|line| !line.starts_with("Component") || !line.contains("| Next"))
-        .skip(1)
+        .skip_while(|line| {
+            !line.trim_start_matches(['|', ' ']).starts_with("Component")
+                || !line.contains("| Next")
+        })
+        .skip(2)
         .take_while(|line| !line.trim().is_empty())
         .collect()
 }
@@ -63,15 +66,21 @@ fn component_rows(text: &str) -> Vec<&str> {
 fn has_component(text: &str, path: &str) -> bool {
     component_rows(text).iter().any(|line| {
         // The compact table has six columns (Component | State | ready | stuck |
-        // ask | Next); the component path is the first cell. Split on the column
-        // separator ` | ` (space-pipe-space) rather than every `|`, so a component
-        // path that itself contains a `|` does not add a spurious split point: the
-        // embedded pipe is escaped by `literal()` as `\|` and carries no surrounding
-        // spaces, so it is not a separator. The first field is unescaped back to the
-        // plain path for comparison.
+        // ask | Next); the component path is the first cell after the leading
+        // `|`. Split on the column separator ` | ` (space-pipe-space) rather
+        // than every `|`, so a component path that itself contains a `|` does
+        // not add a spurious split point: the embedded pipe is escaped by
+        // `literal()` as `\|` and carries no surrounding spaces, so it is not
+        // a separator. The first field is unescaped back to the plain path
+        // for comparison.
         line.split(" | ")
             .next()
-            .map(|cell| cell.trim().trim_start_matches('|').replace("\\|", "|"))
+            .map(|cell| {
+                cell.trim()
+                    .trim_start_matches('|')
+                    .trim()
+                    .replace("\\|", "|")
+            })
             .is_some_and(|cell| cell == path)
     })
 }
@@ -79,23 +88,24 @@ fn has_component(text: &str, path: &str) -> bool {
 #[test]
 fn project_status_is_one_row_per_component_and_details_are_explicit() {
     let project = project();
-    let overview = text(run(project.path(), &["status"]));
+    let overview = text(run(project.path(), &["--format", "markdown", "status"]));
     assert_eq!(component_rows(&overview).len(), 7, "{overview}");
     assert!(has_component(&overview, "."), "{overview}");
-    assert!(overview.contains("No tasks"), "{overview}");
+    // Empty queues read `0/0` in the Done column, with no task rows.
+    assert!(overview.contains("| . | current | 0/0 |"), "{overview}");
     assert!(has_component(&overview, "alpha"), "{overview}");
     assert!(!overview.contains("all valid"), "{overview}");
     assert!(has_component(&overview, "pipe|child"), "{overview}");
     assert!(!overview.contains("## Component:"), "{overview}");
     assert!(!overview.contains("| VCS artifact |"), "{overview}");
     assert!(!overview.contains("### Changed document:"), "{overview}");
-    let detailed = text(run(project.path(), &["status", "--details"]));
+    assert!(overview.contains("```mermaid"), "{overview}");
+    let detailed = text(run(project.path(), &["--format", "markdown", "status", "--details"]));
     assert_eq!(detailed.matches("## Component:").count(), 7, "{detailed}");
-    assert!(
-        detailed.contains("Tasks: 0/0 completed; no ready task"),
-        "{detailed}"
-    );
-    assert!(text(run(project.path(), &["doctor"])).contains("## Component: alpha"));
+    // Detail renders the artifact table for each component; a
+    // task-free queue carries no attention rows.
+    assert!(detailed.contains("| REQUIREMENTS.md | valid |"), "{detailed}");
+    assert!(text(run(project.path(), &["--format", "markdown", "doctor"])).contains("## Component: alpha"));
 }
 
 #[test]
@@ -117,37 +127,33 @@ fn component_selection_is_exact_normalized_and_shared_by_every_format() {
         "src/alpha".to_owned(),
         project.path().join("src/alpha").display().to_string(),
     ] {
-        let output = text(run(project.path(), &["status", &argument]));
+        let output = text(run(project.path(), &["--format", "markdown", "status", &argument]));
         assert!(
-            has_component(&output, "alpha") && output.contains("No tasks"),
+            has_component(&output, "alpha") && output.contains("| alpha | current | 0/0 |"),
             "{output}"
         );
         assert!(!output.contains("## Component:"), "{output}");
         assert!(!has_component(&output, "beta"), "{output}");
         assert!(!has_component(&output, "alpha/child"), "{output}");
-        let doctor = text(run(project.path(), &["doctor", "--component", &argument]));
+        let doctor = text(run(project.path(), &["--format", "markdown", "doctor", "--component", &argument]));
         assert_eq!(doctor.matches("## Component:").count(), 1, "{doctor}");
         assert!(doctor.contains("## Component: alpha\n"), "{doctor}");
     }
-    let native = run(project.path(), &["status", "alpha", "--format", "json"]);
-    assert!(native.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&native.stdout).unwrap();
+    // Every format selects exactly this component; JSON and YAML
+    // carry the same summary value.
+    let value: serde_json::Value =
+        serde_json::from_slice(&run(project.path(), &["status", "alpha"]).stdout).unwrap();
     assert_eq!(value["format_version"], 1);
-    assert_eq!(value["components"].as_array().unwrap().len(), 1);
-    assert_eq!(value["components"][0]["path"], "alpha");
-    assert_eq!(
-        native.stdout,
-        run(project.path(), &["--json", "status", "alpha"]).stdout
-    );
-    let native_text = text(run(
-        project.path(),
-        &["status", "alpha", "--format", "text"],
-    ));
-    assert!(native_text.starts_with("status-format-version: 1\n"));
-    assert_eq!(native_text.matches("\ncomponent: ").count(), 1);
-    assert!(native_text.contains("\ncomponent: alpha state: current\n"));
+    assert_eq!(value["summary"]["components"].as_array().unwrap().len(), 1);
+    assert_eq!(value["summary"]["components"][0]["path"], "alpha");
+    let yaml = text(run(project.path(), &["--format", "yaml", "status", "alpha"]));
+    let parsed: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), value);
     for component in [".", "space child", "pipe|child", "./-flag"] {
-        let output = text(run(project.path(), &["status", component]));
+        let output = text(run(
+            project.path(),
+            &["--format", "markdown", "status", component],
+        ));
         assert_eq!(component_rows(&output).len(), 1, "{output}");
     }
 }
@@ -175,13 +181,10 @@ fn dot_component_roots_do_not_leak_peer_artifact_or_vcs_details() {
         )
         .unwrap();
     }
-    let selected = text(run(
-        project.path(),
-        &["status", "src/alpha", "--format", "json"],
-    ));
+    let selected = text(run(project.path(), &["status", "src/alpha"]));
     let value: serde_json::Value = serde_json::from_str(&selected).unwrap();
-    assert_eq!(value["components"].as_array().unwrap().len(), 1);
-    assert_eq!(value["components"][0]["path"], "src/alpha");
+    assert_eq!(value["summary"]["components"].as_array().unwrap().len(), 1);
+    assert_eq!(value["summary"]["components"][0]["path"], "src/alpha");
     assert!(!selected.contains("src/beta/"), "{selected}");
     assert!(!selected.contains("src/alpha/child/"), "{selected}");
 }
@@ -210,15 +213,19 @@ fn scoped_validation_reports_native_diagnostics_without_inspecting_peer_results(
 
     let outside = tempfile::tempdir().unwrap();
     let target = project.path().to_str().unwrap();
+    // Status reports the invalid state and that the queue is
+    // unavailable; the diagnostic itself belongs to validate.
     let status = text(run(
         outside.path(),
         &["status", "--project", target, "src/src"],
     ));
-    assert!(
-        status.contains(&format!("kvist validate --component src/src {target}")),
-        "{status}"
+    let value: serde_json::Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(value["summary"]["components"][0]["state"], "invalid");
+    assert_eq!(
+        value["summary"]["components"][0]["execution_blocker"]["label"],
+        "task queue unavailable"
     );
-    assert!(!status.contains("YAML"), "{status}");
+    assert!(!status.contains("not a valid queue"), "{status}");
     let invalid = run(
         outside.path(),
         &["--json", "validate", "--component", "src/src", target],
@@ -346,47 +353,65 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
                 .success()
         );
     }
+    // Level 1 (Markdown): one row with the counts; attention is
+    // level 2, so the overview carries no reasons at all.
     for args in [&["status"][..], &["status", "."]] {
-        let status = text(run(project.path(), args));
-        // The compact status table uses very short columns (ready / stuck /
-        // ask): one ready task, one stuck (blocked), one awaiting a decision.
-        // In-progress is not an overview column — it is not actionable here, so
-        // it stays out of the compact table to save space.
-        // The compact ready/stuck/ask cells read 1 / 1 / 1 for this queue (one
-        // ready, one stuck, one awaiting). Check cell-wise so the table's column
-        // padding does not break a naive substring match.
+        let mut invocation = vec!["--format", "markdown"];
+        invocation.extend_from_slice(args);
+        let status = text(run(project.path(), &invocation));
         assert!(
             component_rows(&status).iter().any(|row| {
+                // Cells: 1 path, 2 state, 3 done, 4 ready,
+                // 5 in progress, 6 stuck, 7 ask, 8 next.
                 let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-                cells.get(2) == Some(&"1")
-                    && cells.get(3) == Some(&"1")
+                cells.get(3) == Some(&"1/5")
                     && cells.get(4) == Some(&"1")
+                    && cells.get(5) == Some(&"1")
+                    && cells.get(6) == Some(&"1")
+                    && cells.get(7) == Some(&"1")
             }),
-            "compact ready/stuck/ask cells 1/1/1: {status}"
+            "counts 1/5, ready 1, in progress 1, stuck 1, ask 1: {status}"
         );
         assert!(
-            status.contains("pending-work - kvist task run ."),
+            status.contains("pending-work \u{2014} \\`kvist task run .\\`"),
             "{status}"
         );
-        for task in ["blocked", "decision"] {
-            let line = status
-                .lines()
-                .find(|line| line.contains(&format!("kvist decision . show {task}")))
-                .unwrap();
-            assert!(
-                line.contains("Explicit human arbitration required."),
-                "{line}"
-            );
-        }
         assert!(!status.contains("Full evidence"), "{status}");
-        assert!(!status.contains("```"), "{status}");
+        // The level-1 JSON carries the same counts and no reasons.
+        let json = text(run(project.path(), args));
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let row = &value["summary"]["components"][0];
+        assert_eq!(row["total"], 5);
+        assert_eq!(row["completed"], 1);
+        assert_eq!(row["ready_count"], 1);
+        assert_eq!(row["in_progress"], 1);
+        assert_eq!(row["stuck_count"], 1);
+        assert_eq!(row["ask_count"], 1);
+        assert_eq!(row["next"], "pending-work");
+        // Bare `status` (level 1) carries no attention items; the
+        // scoped `status .` (level 2) does.
+        if args == ["status"] {
+            assert!(value["summary"]["attention"].as_array().unwrap().is_empty());
+        }
     }
+    // Level 2: attention items with first-line reasons and the
+    // exact next command; full evidence stays outside status.
+    let scoped = text(run(project.path(), &["status", "."]));
+    let value: serde_json::Value = serde_json::from_str(&scoped).unwrap();
+    let attention = value["summary"]["attention"].as_array().unwrap();
+    assert_eq!(attention.len(), 2);
+    assert_eq!(attention[0]["task"], "blocked");
+    assert_eq!(attention[0]["reason"], "Explicit human arbitration required.");
+    assert_eq!(attention[0]["next"], "kvist status . blocked");
+    assert_eq!(attention[1]["task"], "decision");
+    assert_eq!(attention[1]["next"], "kvist decision . show decision");
+    assert!(!scoped.contains("Full evidence"), "{scoped}");
     let detail = text(run(project.path(), &["decision", ".", "show", "decision"]));
     assert!(
         detail.contains("Full evidence belongs outside status."),
         "{detail}"
     );
-    let validation = text(run(project.path(), &["validate"]));
+    let validation = text(run(project.path(), &["--format", "markdown", "validate"]));
     assert!(validation.contains("all artifacts valid"), "{validation}");
     queue.tasks = vec![template];
     fs::write(&path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
@@ -400,8 +425,14 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
                 .success()
         );
     }
+    // A single ready task: the JSON row names it; Markdown renders
+    // the dispatch command.
     let ready = text(run(project.path(), &["status"]));
-    assert!(ready.contains("kvist task run . pending-work"), "{ready}");
+    let value: serde_json::Value = serde_json::from_str(&ready).unwrap();
+    assert_eq!(value["summary"]["components"][0]["next"], "pending-work");
+    let ready_md = text(run(project.path(), &["--format", "markdown", "status"]));
+    assert!(ready_md.contains("pending-work"), "{ready_md}");
+    assert!(ready_md.contains("kvist task run ."), "{ready_md}");
     assert!(
         Command::new("git")
             .args(["rm", "--cached", "VISION.md"])
@@ -411,22 +442,28 @@ fn compact_task_progress_counts_states_and_only_suggests_ready_current_work() {
             .status
             .success()
     );
+    // Untracked durable artifacts gate execution: the row shows an
+    // execution blocker and Markdown marks the ready cell `dep`
+    // instead of implying runnable work.
     let untracked = text(run(project.path(), &["status", "."]));
-    assert!(untracked.contains("VISION.md: untracked"), "{untracked}");
-    // The compact table marks a dependency-ready task as `dep` in the ready
-    // column when execution is gated. Check the ready cell (index 2) cell-wise
-    // so the table's column padding does not break a naive substring match.
-    assert!(
-        component_rows(&untracked)
-            .iter()
-            .any(|row| row.split('|').map(str::trim).nth(2) == Some("dep")),
-        "{untracked}"
+    let value: serde_json::Value = serde_json::from_str(&untracked).unwrap();
+    assert_eq!(
+        value["summary"]["components"][0]["execution_blocker"]["kind"],
+        "policy-tracking"
     );
-    assert!(!untracked.contains("kvist task run"), "{untracked}");
+    let untracked_md = text(run(project.path(), &["--format", "markdown", "status", "."]));
+    assert!(
+        component_rows(&untracked_md)
+            .iter()
+            .any(|row| row.split('|').map(str::trim).nth(4) == Some("dep")),
+        "{untracked_md}"
+    );
+    assert!(!untracked_md.contains("kvist task run"), "{untracked_md}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
     let unavailable = text(run(project.path(), &["status", "."]));
-    assert!(!unavailable.contains("kvist task run"), "{unavailable}");
-    assert!(unavailable.contains("VISION.md: invalid"), "{unavailable}");
+    let value: serde_json::Value = serde_json::from_str(&unavailable).unwrap();
+    assert_eq!(value["project_state"], "invalid");
+    assert!(value["summary"]["components"][0]["next"].is_null());
 }
 
 #[test]
@@ -434,33 +471,36 @@ fn explicit_project_and_positional_project_targets_remain_distinct_from_componen
     let project = project();
     let outside = tempfile::tempdir().unwrap();
     let target = project.path().to_str().unwrap();
-    let overview = text(run(outside.path(), &["status", target]));
+    let overview = text(run(outside.path(), &["--format", "markdown", "status", target]));
     assert!(!overview.contains("## Component:"), "{overview}");
     let scoped = text(run(
         outside.path(),
-        &["status", "--project", target, "alpha"],
+        &["--format", "markdown", "status", "--project", target, "alpha"],
     ));
     assert!(
-        has_component(&scoped, "alpha") && scoped.contains("No tasks"),
+        has_component(&scoped, "alpha") && scoped.contains("| alpha | current | 0/0 |"),
         "{scoped}"
     );
     assert!(!has_component(&scoped, "beta"), "{scoped}");
-    let root = text(run(project.path(), &["status", "."]));
+    let root = text(run(project.path(), &["--format", "markdown", "status", "."]));
     assert!(
-        has_component(&root, ".") && root.contains("No tasks"),
+        has_component(&root, ".") && root.contains("| . | current | 0/0 |"),
         "{root}"
     );
     assert!(!has_component(&root, "alpha"), "{root}");
     let explicit_project = text(run(
         project.path(),
-        &["status", "--project", ".", "--details"],
+        &["--format", "markdown", "status", "--project", ".", "--details"],
     ));
     assert_eq!(
         explicit_project.matches("## Component:").count(),
         7,
         "{explicit_project}"
     );
-    let nested = text(run(&project.path().join("src/alpha"), &["status"]));
+    let nested = text(run(
+        &project.path().join("src/alpha"),
+        &["--format", "markdown", "status"],
+    ));
     assert!(has_component(&nested, "beta"), "{nested}");
 }
 
@@ -490,61 +530,78 @@ fn compact_status_surfaces_queue_errors_global_diagnostics_and_empty_filters() {
     )
     .unwrap();
     let before = fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap();
-    let overview = text(run(project.path(), &["status"]));
-    // An unreadable queue leaves the task counts unavailable, so the compact
-    // ready/stuck/ask cells are empty (`-`); the component state still reads
-    // `invalid` and the attention section surfaces the queue error.
+    let overview = text(run(project.path(), &["--format", "markdown", "status"]));
+    // An unreadable queue reads `invalid` with zero counts and an
+    // execution blocker; the queue diagnostic itself is validate's.
     assert!(
         component_rows(&overview).iter().any(|row| {
             let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-            cells.first() == Some(&"beta")
-                && cells.get(1) == Some(&"invalid")
-                && cells.get(2) == Some(&"-")
-                && cells.get(3) == Some(&"-")
-                && cells.get(4) == Some(&"-")
+            cells.get(1) == Some(&"beta") && cells.get(2) == Some(&"invalid")
         }),
         "{overview}"
     );
-    assert!(
-        overview.contains("beta: TODOS.yaml is invalid; details: kvist validate --component beta"),
-        "{overview}"
-    );
+    assert!(overview.contains("task queue unavailable"), "{overview}");
     assert_eq!(
         fs::read(project.path().join("src/beta/TODOS.yaml")).unwrap(),
         before
     );
     let unfinished = text(run(project.path(), &["status", "--unfinished"]));
-    assert!(!has_component(&unfinished, "alpha"), "{unfinished}");
-    assert!(has_component(&unfinished, "beta"), "{unfinished}");
+    let value: serde_json::Value = serde_json::from_str(&unfinished).unwrap();
+    let paths: Vec<&str> = value["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert!(!paths.contains(&"alpha"), "{unfinished}");
+    assert!(paths.contains(&"beta"), "{unfinished}");
     fs::write(project.path().join("VISION.md"), "# Invalid vision\n").unwrap();
-    let selected = text(run(project.path(), &["status", "alpha"]));
-    assert!(selected.contains("(invalid)"), "{selected}");
-    assert!(selected.contains("VISION.md"), "{selected}");
-    assert!(selected.contains("line 1 must be"), "{selected}");
-    assert!(selected.contains("kvist repair"), "{selected}");
+    // A broken root artifact invalidates the project; the scoped
+    // verbose detail names the exact reason.
+    let selected = text(run(project.path(), &["status", "--verbose", "alpha"]));
+    let detail: serde_json::Value = serde_json::from_str(&selected).unwrap();
+    assert_eq!(detail["project_state"], "invalid");
+    assert!(detail["detail"]["root_artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|artifact| {
+            artifact["path"] == "VISION.md"
+                && artifact["status"]
+                    .as_str()
+                    .unwrap()
+                    .contains("line 1 must be")
+        }));
 }
 
 #[test]
 fn artifact_filters_imply_details_and_do_not_expand_component_scope() {
     let project = project();
     for (flag, included, excluded) in [
-        ("--only-documents", "DESIGN.md (valid)", "IMPL.md"),
-        ("--only-impls", "IMPL.md (valid)", "DESIGN.md"),
+        ("--only-documents", "DESIGN.md", "IMPL.md"),
+        ("--only-impls", "IMPL.md", "DESIGN.md"),
     ] {
-        let selected = text(run(project.path(), &["status", "alpha", flag]));
-        let component = selected.split("## Component:").nth(1).unwrap();
-        assert!(component.contains(included), "{selected}");
-        assert!(!component.contains(excluded), "{selected}");
-        assert_eq!(selected.matches("## Component:").count(), 1);
-        assert_eq!(
-            text(run(project.path(), &["status", flag]))
-                .matches("## Component:")
-                .count(),
-            7
-        );
+        let selected = text(run(project.path(), &["status", "--verbose", "alpha", flag]));
+        let detail: serde_json::Value = serde_json::from_str(&selected).unwrap();
+        assert_eq!(detail["summary"]["components"].as_array().unwrap().len(), 1);
+        let artifacts: Vec<&str> = detail["detail"]["components"][0]["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|artifact| artifact["path"].as_str().unwrap())
+            .collect();
+        assert!(artifacts.contains(&included), "{selected}");
+        assert!(!artifacts.contains(&excluded), "{selected}");
+        // The same filter at project scope covers every component.
+        let all = text(run(project.path(), &["status", "--verbose", flag]));
+        let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+        assert_eq!(all["detail"]["components"].as_array().unwrap().len(), 7);
     }
     let project = tempfile::tempdir().unwrap();
     maerg::init::initialize(project.path()).unwrap();
     let output = text(run(project.path(), &["status", "--unfinished"]));
-    assert!(output.contains("No components match"), "{output}");
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(value["summary"]["components"].as_array().unwrap().is_empty());
+    let markdown = text(run(project.path(), &["--format", "markdown", "status", "--unfinished"]));
+    assert!(markdown.contains("No components match"), "{markdown}");
 }

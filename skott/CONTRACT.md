@@ -24,6 +24,14 @@ separate from model output in either mode.
 - Interactive Tab Strip replacing top transcript border.
 - Non-blocking composer allowing command interleaving and steering during in-flight tool execution.
 - Thinking visibility modes: `auto-compact`, `collapsed`, `expanded`, and `hidden`.
+- **Markdown-only output:** every command and tool result is rendered
+  as Markdown through Blad — tables and Mermaid diagrams where the
+  data supports them. Krona never surfaces raw JSON or YAML: it
+  renders the structured value (JSON with Markdown prose fields, or a
+  command's rich Markdown rendering) and chooses the rendering that
+  best serves the data. The CLI formats are `json` (default), `yaml`
+  (lossless conversion of the same value), and `markdown` (alias
+  `md`); Krona always uses the Markdown side of that rule.
 
 ### 2. Bark CLI and Headless Execution (`skott.cli/v1`)
 - Deterministic non-conversational execution with NDJSON event streaming.

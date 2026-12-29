@@ -50,21 +50,31 @@ fn cli_renders_a_stable_ascii_tree_with_component_statuses() {
         &[ComponentArtifact::Requirements],
     );
 
+    // Default is JSON; Markdown renders the same components as a
+    // table, in discovery order.
     let output = run_tree(project.path());
-
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("tree output is UTF-8"),
-        concat!(
-            "# Component Tree\n\n",
-            "component root: src\n",
-            ". [complete]\n",
-            "  alpha [incomplete: missing CONTRACT.md; missing DESIGN.md; missing TODOS.yaml; missing IMPL.md]\n",
-            "  zebra [complete]\n",
-            "\n",
-        )
-    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(value["component_root"], "src");
+    let paths: Vec<&str> = value["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|component| component["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec![".", "alpha", "zebra"]);
+
+    let markdown = Command::new(env!("CARGO_BIN_EXE_kvist"))
+        .args(["--format", "markdown", "tree"])
+        .arg(project.path())
+        .output()
+        .expect("run Markdown kvist tree");
+    let text = String::from_utf8(markdown.stdout).expect("tree output is UTF-8");
+    assert!(text.starts_with("# Component Tree"), "{text}");
+    assert!(text.contains("| . | Complete |"), "{text}");
+    assert!(text.contains("| alpha |"), "{text}");
+    assert!(text.contains("| zebra | Complete |"), "{text}");
 }
 
 #[test]

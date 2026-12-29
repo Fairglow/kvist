@@ -123,6 +123,52 @@ their syntax, and stderr is presented as logs. Supported Mermaid blocks MUST
 reach Blad intact. Explicit machine formats, completion scripts and internal
 process responses MUST remain usable without interpreting a terminal view.
 
+### REQ-OUTPUT-FORMATS
+
+Every command MUST build one canonical structured value and render that
+value in exactly one of three formats, selected by the global `--format`
+flag (precedence: explicit flag, then the `KVIST_FORMAT` environment
+variable, then `[output].format` in `kvist.toml`, then the built-in
+default):
+
+1. **JSON** (the default): the canonical value as one compact,
+   single-line JSON object — never pretty-printed, never indented.
+   This is the machine format and the source of truth for the data.
+   Because every response occupies exactly one line, JSON output is
+   NDJSON-shaped: one object per line, suitable for appendable
+   streams, journals, and line-oriented consumers. The process
+   boundary adds exactly one trailing newline.
+2. **YAML** (`--format yaml`): a *lossless*, indented conversion of
+   the same JSON value — same fields, same values. YAML is the
+   readable form of the exact same structure: it stays
+   machine-parseable, unlike Markdown. YAML MUST never carry data
+   the JSON does not, nor drop data the JSON carries. Choose YAML
+   to inspect the structure by eye; choose JSON to parse it.
+3. **Markdown** (`--format markdown`, alias `md`): a human rendering
+   of the *same* value, built by a command-specific Markdown
+   renderer. Structure and presentation may differ — tables, Mermaid
+   diagrams, headings, and prose — but the information MUST NOT.
+   Markdown is for human digestion and real readability, at the
+   loss of parseability: it is a presentation, not an encoding, and
+   MUST NOT be parsed back into data. Markdown MAY summarize a
+   collection (counts) only when it points at the drill-down command
+   that exposes the full rows. Markdown MUST never add data the JSON
+   does not carry.
+
+There MUST be no `overview` or `text` format. Level of detail is a
+property of scope and flags (`--details`, `--verbose`, component and
+task positionals), never of the encoding. `--json` is a compatibility
+alias that forces `--format json`. An invalid format value at any
+level MUST be a hard error, never a silent fallback.
+
+Each command MUST carry only its own information, in every format:
+`status` reports project and component health and task progress;
+intent-document validity belongs to `validate`, and detailed
+diagnostics to `doctor`. Duplicated or unrelated data in one format
+that another format omits is a defect. Krona MUST always render
+Markdown (never JSON or YAML) from the structured value, using
+tables and Mermaid where they serve the data.
+
 ### REQ-TASK-RUN-NARRATION
 
 Every task run MUST be legible from its stderr diagnostics alone, without
@@ -352,9 +398,13 @@ strict structural templates:
    limits (`max_depth`, `max_directories`, `max_components`,
    `max_entries_per_directory`, `max_relative_path_bytes`).
 2. **Status Reporting**: `kvist status` MUST report project and component health
-   in `overview`, `text`, and `json` formats. Component states MUST evaluate in
-   precedence order: `unsupported-version` > `invalid` > `missing` > `stale` >
-   `blocked` > `current`.
+   in the three formats of REQ-OUTPUT-FORMATS (JSON by default, YAML as a
+   lossless conversion, Markdown as a rendering of the same value). The
+   default JSON value is a lean overview — one row per component with task
+   counts, the next task, and short blocker labels — never a validation
+   dump. Component states MUST evaluate in precedence order:
+   `unsupported-version` > `invalid` > `missing` > `stale` > `blocked` >
+   `current`.
 3. **Link Safety**: Discovery MUST reject symbolic links and link-like filesystem
    objects at component artifact paths.
 4. **Actionable Overview**: Default project and exact-component status MUST use

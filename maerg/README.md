@@ -81,7 +81,11 @@ subcommand directly like `kvist status`) drives Bark. It provides:
 - Scriptable, non-conversational command execution with zero model dependencies.
 - Reedline-based interactive shell with dynamic Tab completion for commands,
   components, task IDs, and Sovra decision numbers.
-- Structured output modes (`--format overview|text|json` and global `--json`).
+- Structured output modes: compact single-line JSON by default
+  (NDJSON-shaped), `--format yaml` (indented, lossless, still
+  machine-parseable), or `--format markdown`/`md` (tables and
+  Mermaid, for humans) — one canonical value per command, rendered
+  in exactly one format.
 - High-throughput headless automation for CI/CD pipelines.
 
 ### 3. Sovra (Decision Engine Subsystem)

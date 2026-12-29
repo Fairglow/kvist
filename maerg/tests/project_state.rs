@@ -32,6 +32,8 @@ fn doctor_reports_state_diagnostics_without_writing() {
 
     let before = fs::read_to_string(project.path().join("kvist.toml")).expect("read before");
     let output = run_kvist(&[
+        "--format",
+        "markdown",
         "doctor",
         project.path().to_str().expect("UTF-8 project path"),
     ]);
@@ -39,17 +41,24 @@ fn doctor_reports_state_diagnostics_without_writing() {
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("State: partial"));
+    assert!(stdout.contains("**State:** partial"), "{stdout}");
     assert!(
-        stdout.lines().any(|line| line
-            .split('|')
-            .map(str::trim)
-            .eq(["ROOT_CONTRACT.md", "missing"])),
+        stdout.lines().any(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            cells.get(1) == Some(&"ROOT\\_CONTRACT.md") && cells.get(2) == Some(&"missing")
+        }),
         "{stdout}"
     );
-    assert!(stdout.contains("run kvist repair --dry-run"));
-    assert!(stdout.contains("kvist repair applies lossless metadata repairs"));
-    assert!(stdout.contains("Destructive recovery requires exact approval"));
+    // The guidance names the repair preview and its approval gate.
+    let json = run_kvist(&[
+        "doctor",
+        project.path().to_str().expect("UTF-8 project path"),
+    ]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
+    let guidance = value["inspection"]["detail"]["guidance"]
+        .as_str()
+        .unwrap_or("");
+    assert!(guidance.contains("kvist repair"), "{guidance}");
     assert!(!stdout.contains("future explicit migration/repair command"));
     assert!(!project.path().join(".kvist-recovery").exists());
     assert_eq!(

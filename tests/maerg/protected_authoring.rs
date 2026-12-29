@@ -477,9 +477,12 @@ fn contract_rust_readiness_rejects_same_path_cargo_drift_before_dispatch() {
             let report: serde_json::Value = serde_json::from_slice(&output.stdout)
                 .unwrap_or_else(|error| panic!("kvist {args:?}: {error}: {output:?}"));
             // `status --verbose` nests the exhaustive report under
-            // `detail`; `doctor` nests it under `inspection`.
+            // `detail`; `doctor` nests the status value under
+            // `inspection`, whose `detail` holds the exhaustive
+            // report.
             let inspection = report
                 .get("inspection")
+                .and_then(|inspection| inspection.get("detail"))
                 .or_else(|| report.get("detail"))
                 .unwrap_or(&report);
             let toolchain = &inspection["toolchain"];

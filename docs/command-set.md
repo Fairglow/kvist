@@ -85,10 +85,10 @@ cross-cutting concern. No aliases, no overlapping subgroups:
 
 Removed from the previous surface (and why):
 
-- `kvist overview` — merged into `kvist status`. `status` renders the
-  human-friendly overview by default; `--format text` and `--format json`
-  keep the stable report forms for scripts. One command answers
-  "where do I stand?".
+- `kvist overview` — merged into `kvist status`. One command answers
+  "where do I stand?": JSON by default, with `--format yaml` (a
+  lossless conversion) or `--format markdown`/`md` (tables and a
+  Mermaid state diagram) rendering the same data.
 - `kvist agent profile add|list|remove` and the `kvist agent setup|list|remove`
   alias pair — collapsed to the single `kvist agent setup|list|remove`
   commands. Two names for the same action was noise.
@@ -178,10 +178,18 @@ or use acceptance merely to bypass recovery.
 ### P5 — Explicit stays deterministic
 
 Explicit arguments are always accepted and win over context resolution.
-`--json` remains global and stable. The stable text report
-(`status --format text`) keeps its `status-format-version`. JSON outputs
-keep their documented shapes. Nothing interactive is ever required of a
-script: no confirmation, no pager, no terminal.
+`--format` is global and stable. `json` (default) is compact,
+single-line JSON — never pretty-printed — so every response is
+NDJSON-shaped (one object per line). `yaml` is an indented, lossless
+conversion of the same value: readable structure that stays
+machine-parseable. `markdown` (alias `md`) is a human rendering of
+the same value — tables and Mermaid for digestion and real
+readability, at the loss of parseability. `--json` is a
+compatibility alias for `--format json`. `KVIST_FORMAT` and
+`[output].format` provide lower-precedence defaults. Level of
+detail is selected by scope and flags, never by `--format`.
+Nothing interactive is ever required of a script: no confirmation,
+no pager, no terminal.
 
 ## 4. The command surface
 
@@ -191,7 +199,7 @@ script: no confirmation, no pager, no terminal.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `kvist`                                                                                                                                                                                | _(no args)_                                                                                                                                                                                                       | Open the workspace; redirected output is a finite overview. |
 | `kvist shell [PROJECT_DIR]`                                                                                                                                                            | explicit project selection for the same workspace                                                                                                                                                                 |
-| `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--format overview\|text\|json] [--only-documents] [--only-impls] [--unfinished]`                                    | One summary row per component in project or exact-component scope, with single-line issues and drill-down commands. `--unfinished` retains components with known run blockers. Does not probe models or start work. Text/JSON remain available for scripts. `.` selects the root component. |
+| `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--verbose] [--only-documents] [--only-impls] [--unfinished]`                                    | One summary row per component in project or exact-component scope, with single-line issues and drill-down commands. `--unfinished` retains components with known run blockers. Does not probe models or start work. JSON by default; `--format yaml` and `--format markdown`/`md` render the same value. `.` selects the root component. |
 | `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files without disabling automatic checkpoints. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
 | `kvist recover --all [--approve SHA256]` | Preview or apply batch recovery across the project: reconcile each retained run and return every unfinished task to ready, reporting anything that needs separate recovery. |
 | `kvist recover COMPONENT task TASK_ID\|--all [--approve SHA256]` | Preview or return one or all unfinished tasks to pending without accepting results or rolling back files. |
@@ -296,15 +304,19 @@ layout, not a line-oriented REPL:
   tab-completion and keyboard-shortcut help rendered the same way `skott` does
   it.
 
-**Markdown is the canonical output.** Every command reports a well-formed
-Markdown document as its canonical result, and the TUI renders that document
-with the `blad` renderer so tables, diagrams, math, and code blocks display
-with full fidelity. The stable `status --format text` and `--format json`
-report forms are unchanged for non-interactive consumers, and the plain-text
-degradation contract still applies when the terminal cannot host the TUI.
-Global `--json`, generated completion scripts and internal effect protocols
-retain their native formats. Agent/tool JSON objects become readable metadata,
-tables and decoded Markdown report bodies in the transcript.
+**Markdown is the human rendering.** Every command builds one canonical
+structured value; the CLI renders it as compact single-line JSON by
+default (NDJSON-shaped), as indented YAML (lossless, still
+machine-parseable — the readable form of the same structure), or as
+Markdown (tables and Mermaid) with `--format markdown`/`md` — readable
+for people, not parseable as data. The TUI and Bark receive the
+structured value and render it as Markdown with the `blad` renderer, so
+tables, diagrams, math, and code blocks display with full fidelity.
+Krona always renders Markdown and never surfaces raw JSON or YAML.
+Global `--json`, generated completion scripts and internal effect
+protocols retain their native formats. Agent/tool JSON objects become
+readable metadata, tables and decoded Markdown report bodies in the
+transcript.
 
 The host owns terminal drawing; child commands use isolated pipes, never a
 nested terminal UI. Input while a command runs supplies its stdin; answers are
