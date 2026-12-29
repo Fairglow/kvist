@@ -121,7 +121,7 @@ pub(super) fn model_context(
     };
     let reserve = native
         .response_reserve
-        .unwrap_or_else(|| known_limit.map_or(8192, |limit| (limit / 4).clamp(1, 8192) as u32));
+        .unwrap_or_else(|| known_limit.map_or(32768, |limit| (limit / 4).clamp(1, 32768) as u32));
     let mut initial_request = initial_request.clone();
     initial_request.max_output_tokens = Some(reserve);
     let estimated_input = sav::runtime::context::estimate_request(&initial_request);

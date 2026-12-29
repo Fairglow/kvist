@@ -215,7 +215,7 @@ impl ContextManager {
 
     pub(super) fn response_reserve(&self, configured: u32) -> u32 {
         if self.automatic_reserve {
-            (self.limit_tokens / 4).clamp(1, 8192) as u32
+            (self.limit_tokens / 4).clamp(1, 32768) as u32
         } else {
             configured
         }
@@ -260,7 +260,7 @@ impl ContextManager {
         };
         if let Some((limit, source)) = discovered {
             let reserve = if self.automatic_reserve {
-                (limit / 4).clamp(1, 8192) as u32
+                (limit / 4).clamp(1, 32768) as u32
             } else {
                 reserve
             };

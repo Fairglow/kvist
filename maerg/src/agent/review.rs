@@ -600,7 +600,7 @@ impl<'a> ReviewSession<'a> {
         let native = native.as_ref();
         let capacity_model = self.choice.capacity_model()?;
         let endpoint = &capacity_model.base_url;
-        let min_input_reserve = capacity_model.response_reserve.unwrap_or(8192);
+        let min_input_reserve = capacity_model.response_reserve.unwrap_or(32768);
         let decision_support = phase.starts_with("decision-");
         let may_pause = matches!(
             phase,
