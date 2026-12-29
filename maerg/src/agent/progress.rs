@@ -14,7 +14,11 @@ const REFOCUS_INTERVAL: Duration = Duration::from_secs(8 * 60);
 const TURNS_PER_INTERVENTION: u8 = 64;
 const MAX_RECURRENCES: u8 = 16;
 const MAX_STALE_INSPECTIONS: u8 = 8;
-const MAX_REFOCUS_RESTARTS: u8 = 3;
+// Two context restarts, not three: a third restart rarely recovers a
+// read-only loop and mostly burns the remaining wall budget. After two
+// restarts with no confirmed change the stall is recorded and the task
+// goes to architect refinement instead of continuing to inspect.
+const MAX_REFOCUS_RESTARTS: u8 = 2;
 const MAX_RECENT_READS: usize = 6;
 
 #[derive(serde::Serialize)]
@@ -159,7 +163,7 @@ impl Focus {
         }
         self.warned = true;
         if self.restarts == MAX_REFOCUS_RESTARTS
-            || stale_reads && self.restarts > 0 && !saw_new_inspection
+            || stale_reads && self.restarts >= 1 && !saw_new_inspection
         {
             return Some(Refocus::Exhausted);
         }
