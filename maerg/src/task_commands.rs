@@ -6149,6 +6149,7 @@ fn execute_task_under_lock(
                 reason: format!("task `{task_id}` not found in the queue"),
             })?;
 
+        let mut task_override: Option<crate::task_queue::Task> = None;
         let task = &queue.tasks[task_index];
 
         let cancelled_before_authoring = || KvistError::TaskRunCancelled {
@@ -6691,16 +6692,35 @@ fn execute_task_under_lock(
         // seconds, before any attempt is prepared, rather than after a
         // developer attempt burns time rediscovering the gap.
         if !review && !reverification {
-            let suite_dir = crate::contract_tests::root(project_dir, source.component_dir)
-                .ok()
-                .flatten();
+            // Propagate lookup errors instead of swallowing them: a
+            // failed suite lookup must surface as a diagnostic, not as
+            // a false "no suite" deferral.
+            let suite_dir = crate::contract_tests::root(project_dir, source.component_dir)?;
             if let Some(reason) = readiness::contract_test_readiness(task, suite_dir.as_deref()) {
                 return Err(KvistError::TaskDeferred {
                     task_id: task.public_id().to_owned(),
                     reason,
                 });
             }
+            // A contract-test phase that declares no read paths is
+            // dispatched against the suite's default inputs (the
+            // registered entry, plus `public-inputs.md` when present)
+            // rather than deferred for want of a declaration. The
+            // defaults are advisory inputs for this attempt only; the
+            // queue itself is not rewritten.
+            if task.kind == crate::task_queue::TaskKind::ContractTest
+                && task.required_read_paths.is_empty()
+            {
+                // Advisory inputs for this attempt only; the queue
+                // itself is not rewritten. Shadow `task` with the
+                // effective copy for the rest of this dispatch.
+                let mut effective = task.clone();
+                effective.required_read_paths =
+                    readiness::default_contract_read_paths(suite_dir.as_deref());
+                task_override = Some(effective);
+            }
         }
+        let task = task_override.as_ref().unwrap_or(task);
         let handoff = (!review && !reverification)
             .then(|| {
                 refinement::prepare(
