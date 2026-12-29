@@ -82,8 +82,8 @@ surfaces below describe the same authority boundaries for operators and tools.
      logs. Rendered output is a terminal view, not an export. Run
      `kvist --json COMMAND` directly for compact JSON (NDJSON for `prompt`).
      Diagnostics and prompts are separate from result stdout. Direct invocations
-     render human reports through Blad (without ANSI when redirected). Explicit
-     JSON, stable text and completion exports keep their native representation.
+     always emit the canonical JSON value; rendering is the caller's job.
+     Completion scripts keep their native representation.
      Diagnostics remain on stderr and are displayed as logs. Task-run
      diagnostics bracket each run with a start line and an end line carrying
      the outcome (success, failed, cancelled, awaiting decision, or
@@ -102,11 +102,10 @@ surfaces below describe the same authority boundaries for operators and tools.
 - **`kvist init [PROJECT_DIR]`**: Creates root artifacts (`VISION.md`,
   `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`) without overwriting existing files.
 - **`kvist status [COMPONENT_DIR] [--project DIR] [--details] [--verbose] [--only-documents] [--only-impls] [--unfinished]`**:
-  Defaults to JSON: a lean overview (one row per component with task
-  counts, the next task, and short blocker labels). The global
-  `--format` flag selects `yaml` (lossless conversion of the same
-  value) or `markdown`/`md` (tables and a Mermaid state diagram of
-  the same data); there is no `overview` or `text` format. A second
+  Always emits one compact JSON line: a lean overview (one row per
+  component with task counts, the next task, and short blocker
+  labels). Bark renders the same value as YAML or Markdown; the CLI
+  itself never renders. There is no `overview` or `text` format. A second
   positional (`kvist status COMPONENT TASK`) inspects one task.
   `--verbose` adds the exhaustive artifact, hold, and checkpoint
   `detail` record. Issues include commands for further inspection.

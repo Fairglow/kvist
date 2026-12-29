@@ -86,9 +86,8 @@ cross-cutting concern. No aliases, no overlapping subgroups:
 Removed from the previous surface (and why):
 
 - `kvist overview` — merged into `kvist status`. One command answers
-  "where do I stand?": JSON by default, with `--format yaml` (a
-  lossless conversion) or `--format markdown`/`md` (tables and a
-  Mermaid state diagram) rendering the same data.
+  "where do I stand?": one compact JSON line, which Bark renders as
+  YAML or Markdown.
 - `kvist agent profile add|list|remove` and the `kvist agent setup|list|remove`
   alias pair — collapsed to the single `kvist agent setup|list|remove`
   commands. Two names for the same action was noise.
@@ -178,16 +177,16 @@ or use acceptance merely to bypass recovery.
 ### P5 — Explicit stays deterministic
 
 Explicit arguments are always accepted and win over context resolution.
-`--format` is global and stable. `json` (default) is compact,
+`--format` is global and stable, and is honoured only by Bark,
+which renders the canonical JSON value itself: `json` is compact,
 single-line JSON — never pretty-printed — so every response is
-NDJSON-shaped (one object per line). `yaml` is an indented, lossless
-conversion of the same value: readable structure that stays
-machine-parseable. `markdown` (alias `md`) is a human rendering of
-the same value — tables and Mermaid for digestion and real
-readability, at the loss of parseability. `--json` is a
-compatibility alias for `--format json`. `KVIST_FORMAT` and
-`[output].format` provide lower-precedence defaults. Level of
-detail is selected by scope and flags, never by `--format`.
+NDJSON-shaped (one object per line); `yaml` is an indented, lossless
+conversion of the same value; `markdown` (alias `md`) is a human
+rendering of the same value. The CLI itself always emits the JSON
+line and never renders. `--json` is a compatibility alias for the
+JSON form. `KVIST_FORMAT` and `[output].format` provide
+lower-precedence defaults for Bark. Level of detail is selected by
+scope and flags, never by `--format`.
 Nothing interactive is ever required of a script: no confirmation,
 no pager, no terminal.
 
@@ -305,14 +304,13 @@ layout, not a line-oriented REPL:
   it.
 
 **Markdown is the human rendering.** Every command builds one canonical
-structured value; the CLI renders it as compact single-line JSON by
-default (NDJSON-shaped), as indented YAML (lossless, still
-machine-parseable — the readable form of the same structure), or as
-Markdown (tables and Mermaid) with `--format markdown`/`md` — readable
-for people, not parseable as data. The TUI and Bark receive the
-structured value and render it as Markdown with the `blad` renderer, so
-tables, diagrams, math, and code blocks display with full fidelity.
-Krona always renders Markdown and never surfaces raw JSON or YAML.
+structured value and the CLI emits it as compact single-line JSON
+(NDJSON-shaped). Bark renders that value with the `blad` renderer in
+the operator's selected format — JSON, YAML (lossless, still
+machine-parseable), or Markdown (tables and lists, readable for
+people, not parseable as data) — so tables, diagrams, math, and code
+blocks display with full fidelity. Krona always renders Markdown and
+never surfaces raw JSON or YAML.
 Global `--json`, generated completion scripts and internal effect
 protocols retain their native formats. Agent/tool JSON objects become
 readable metadata, tables and decoded Markdown report bodies in the
