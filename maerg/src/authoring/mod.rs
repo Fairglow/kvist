@@ -2037,11 +2037,31 @@ fn resolve_safe_read_path(
         if allow_root && matches!(trimmed, "." | "tests" | "tests/") {
             return Ok((component_root.to_owned(), "tests".into()));
         }
-        let name = path
-            .strip_prefix("tests")
-            .ok()
-            .and_then(crate::contract_tests::only_name)
-            .ok_or("this flat suite exposes only `tests/<file>` paths")?;
+        // The flat view is a projection of the host suite at
+        // `tests/<component>/`. Agents naturally guess the host shape
+        // (`tests/maerg/contract.rs`), so accept that spelling and
+        // normalize it to the flat `tests/<file>` view instead of
+        // denying the read. Only a single file below `tests/` (after
+        // dropping one component directory) is accepted.
+        let rest = path.strip_prefix("tests").map_err(|_| {
+            "this flat suite exposes only `tests/<file>` paths (or \
+             `tests/<component>/<file>`; both are the same flat view)"
+                .to_owned()
+        })?;
+        let name = match crate::contract_tests::only_name(rest) {
+            Some(name) => name,
+            None => {
+                let mut parts = rest.components();
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some(Component::Normal(_)), Some(Component::Normal(name)), None) => name,
+                    _ => {
+                        return Err("this flat suite exposes only `tests/<file>` paths (or \
+                             `tests/<component>/<file>`; both are the same flat view)"
+                            .to_owned());
+                    }
+                }
+            }
+        };
         let name = name.to_str().ok_or("path must be valid UTF-8")?;
         if EXCLUDED_READ_DIRS.contains(&name) {
             return Err("path is excluded from authoring".into());
@@ -2698,17 +2718,17 @@ mod tests {
             ],
             &BrokerPolicy::contract_suite(),
         );
-        assert_eq!(plan.dropped.len(), 2);
+        // The host-shape read (`tests/child/contract.rs`) resolves to
+        // the flat suite entry, so it is not dropped; only the child
+        // *write* is denied. Exactly one effect (the parent edit)
+        // survives.
+        assert_eq!(plan.dropped.len(), 1);
         assert_eq!(plan.effects.len(), 1);
         assert_eq!(plan.effects[0].destination, "tests/contract.rs");
-        assert_eq!(plan.reads.len(), 2);
+        assert_eq!(plan.reads.len(), 3);
         assert!(plan.reads[0].content.contains("tests/contract.rs"));
         assert!(plan.reads[1].content.contains("parent assertion"));
-        assert!(
-            plan.reads
-                .iter()
-                .all(|read| !read.content.contains("child"))
-        );
+        assert!(plan.reads[2].content.contains("parent assertion"));
     }
 
     #[test]

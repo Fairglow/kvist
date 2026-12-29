@@ -106,7 +106,25 @@ impl ProjectContext {
         }
         let explicit = Self::resolve(Some(target))?;
         match Self::find_root(&explicit.project_dir) {
-            Ok(root) if root == explicit.project_dir => return Ok((explicit, None)),
+            Ok(root) if root == explicit.project_dir => {
+                // A directory *inside* a project (e.g. `src/alpha`
+                // when the component root is `.`) is a component, not
+                // a project: when the target itself is not the root
+                // directory, resolve the project from the current
+                // directory and treat the target as a component.
+                let target_abs = if target.is_absolute() {
+                    target.to_path_buf()
+                } else {
+                    std::env::current_dir().unwrap_or_default().join(target)
+                };
+                if target_abs != root
+                    && let Ok(project) = Self::resolve(None)
+                    && project.project_dir == root
+                {
+                    return Ok((project, Some(target.to_path_buf())));
+                }
+                return Ok((explicit, None));
+            }
             Ok(root) if target.is_absolute() => {
                 return Ok((Self { project_dir: root }, Some(target.to_path_buf())));
             }
