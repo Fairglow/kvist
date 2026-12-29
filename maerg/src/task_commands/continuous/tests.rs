@@ -302,21 +302,17 @@ fn project_status_shows_unmatched_attempts_as_an_execution_fence() {
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("removed.jsonl"), "retained evidence\n").unwrap();
     let inspection = crate::project_state::inspect(project.path()).unwrap();
-    for report in [
-        crate::status::render_summary_markdown(&inspection, false),
-        crate::status::render_overview(&inspection),
-        crate::status::render(
-            &inspection,
-            crate::status::StatusFormat::Json,
-            false,
-            false,
-            false,
-        ),
-    ] {
-        assert!(report.contains("removed.jsonl"), "{report}");
-        assert!(report.contains("recover . attempts"), "{report}");
-        assert!(!report.contains("kvist task run"), "{report}");
-    }
+    let markdown = crate::status_markdown::render_status_markdown(
+        &inspection, false, false, false, false, false,
+    );
+    assert!(markdown.contains("removed.jsonl"), "{markdown}");
+    assert!(markdown.contains("recover . attempts"), "{markdown}");
+    assert!(!markdown.contains("kvist task run"), "{markdown}");
+    let value = crate::status::render_status_value(&inspection, false, false, false, false, false);
+    let json = serde_json::to_string(&value).unwrap();
+    assert!(json.contains("removed.jsonl"), "{json}");
+    assert!(json.contains("recover . attempts"), "{json}");
+    assert!(!json.contains("kvist task run"), "{json}");
 }
 
 #[test]
