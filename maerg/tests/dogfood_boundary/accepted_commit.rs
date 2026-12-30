@@ -414,15 +414,12 @@ fn baseline_recovery_repairs_only_the_exact_legacy_queue_entry() {
     let status = run_kvist(root, &["--json", "status", "maerg"]);
     assert_success(&status, "recommend baseline inspection for a staged queue");
     let status = parse_json_stdout(&status, "dirty baseline status");
+    let guidance = status["summary"]["components"][0]["checkpoint"]["guidance"]
+        .as_str()
+        .unwrap_or_default();
     assert!(
-        status["components"][0]["checkpoint"]["guidance"]
-            .as_str()
-            .unwrap()
-            .contains("kvist recover maerg baseline")
-            || status["components"][0]["checkpoint"]["guidance"]
-                .as_str()
-                .unwrap()
-                .contains("kvist recover . baseline"),
+        guidance.contains("kvist recover maerg baseline")
+            || guidance.contains("kvist recover . baseline"),
         "{status}"
     );
 

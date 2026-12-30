@@ -115,7 +115,19 @@ fn source_mode_and_unsupported_diagrams_preserve_source_explicitly() {
         output.contains(source) && output.contains("source"),
         "{output}"
     );
-    let unsupported = "pie title Sales\n\"A\" : 20";
+    // Pie is admitted and renders as percentage bars; a family with
+    // no feature enabled (sankey-beta) is reported as unsupported.
+    let pie = render(
+        "pie title Sales\n\"A\" : 20\n\"B\" : 80",
+        DiagramCharset::Unicode,
+        MermaidMode::Text,
+        None,
+    );
+    assert!(
+        pie.contains("Sales") && pie.contains("A") && pie.contains("B"),
+        "{pie}"
+    );
+    let unsupported = "sankey-beta\nA,B,1";
     let output = render(
         unsupported,
         DiagramCharset::Unicode,

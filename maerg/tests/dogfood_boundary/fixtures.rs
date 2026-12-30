@@ -110,11 +110,11 @@ fn workflow_fixture_creation_does_not_read_repository_authority() {
             &run_kvist(project.path(), &["component", "validate", "."]),
             "validate fixture without repository authority",
         );
-        let status = run_kvist(project.path(), &["status", "--format", "json"]);
+        let status = run_kvist(project.path(), &["status", "--format", "json", "--verbose"]);
         assert_success(&status, "inspect isolated fixture");
         let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
         assert_eq!(status["project_state"], "current");
-        let components = status["components"].as_array().unwrap();
+        let components = status["detail"]["components"].as_array().unwrap();
         assert_eq!(components.len(), 3);
         for component in components {
             assert_eq!(component["state"], "current");
