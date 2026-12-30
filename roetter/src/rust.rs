@@ -83,7 +83,21 @@ impl ReadLease {
 pub fn read_lease(vendor: &Path, cancellation: &CancellationToken) -> Result<ReadLease> {
     control(cancellation)?;
     let directory = Dir::open(vendor)?;
-    directory.lock(true)?;
+    // A publisher holds the exclusive lock only for the duration of
+    // one publication, which is bounded. Wait briefly for it to
+    // finish instead of failing a read that would succeed a moment
+    // later; a genuinely stuck publisher still reports `InUse`.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match directory.lock(true) {
+            Ok(()) => break,
+            Err(Error::InUse { .. }) if std::time::Instant::now() < deadline => {
+                control(cancellation)?;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(error) => return Err(error),
+        }
+    }
     control(cancellation)?;
     Ok(ReadLease { directory })
 }

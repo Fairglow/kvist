@@ -153,9 +153,24 @@ mod tests {
 
         signal_handler(2);
 
-        // A broken signal forwarder must fail the assertion, not hang the test.
-        drop(stdin);
-        let status = child.wait().expect("wait for child");
+        // Wait for the signal to take effect before closing stdin:
+        // dropping stdin first lets `read` return EOF and the shell
+        // exit 0 before the pending SIGINT is handled. If the
+        // forwarder is broken, fall back to closing stdin so the
+        // test fails on the assertion instead of hanging.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            match child.try_wait().expect("poll child") {
+                Some(status) => break status,
+                None if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                None => {
+                    drop(stdin);
+                    break child.wait().expect("wait for child");
+                }
+            }
+        };
         clear_active_process_group();
         assert!(take_interrupted());
         assert_eq!(status.signal(), Some(2));
