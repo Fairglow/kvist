@@ -6734,9 +6734,18 @@ fn execute_task_under_lock(
                 )
             })
             .transpose()?;
+        // A fresh attempt may find the named work already present
+        // (for example a task whose implementation landed in an
+        // earlier item). The "already exists" guidance and the
+        // `evidence: []` report path must be available from the
+        // first attempt, not only on retries: gating it on named
+        // regression tests made tasks without them pause with a
+        // decision request instead of reporting the verified
+        // existing work. The digest is still required so a
+        // no-edit report is verified against the inspected
+        // snapshot, exactly as before.
         let existing_verification_scopes = (rust_verification
             && !reverification
-            && !task.regression_tests.is_empty()
             && matches!(task.kind, TaskKind::Implementation | TaskKind::Test))
         .then(|| verification_source_scopes(source))
         .transpose()?;
