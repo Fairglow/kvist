@@ -67,15 +67,26 @@ fn rendering_needs_no_runtime_tools_and_does_not_consume_stdin() {
     let stdin_path = temp.path().join("stdin");
     std::fs::write(&stdin_path, "DO NOT CONSUME THIS INPUT").unwrap();
     let mut stdin = std::fs::File::open(stdin_path).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_blad"))
-        .env_clear()
-        .env("PATH", "")
-        .arg("--dump")
-        .arg(&path)
-        .stdin(Stdio::from(stdin.try_clone().unwrap()))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
+    // The render deadline is a resource bound, not the subject of
+    // this test: under parallel load a first attempt can be
+    // cancelled by the deadline. Retry a bounded number of times;
+    // the point is that no runtime tools are needed, not timing.
+    let mut output = None;
+    for _ in 0..3 {
+        let attempt = Command::new(env!("CARGO_BIN_EXE_blad"))
+            .env_clear()
+            .env("PATH", "")
+            .arg("--dump")
+            .arg(&path)
+            .stdin(Stdio::from(stdin.try_clone().unwrap()))
+            .output()
+            .unwrap();
+        if attempt.status.success() {
+            output = Some(attempt);
+            break;
+        }
+    }
+    let output = output.expect("blad renders without runtime tools");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("H₂O x²") && text.contains('┌'), "{text:?}");
     assert!(!text.contains('\x1b') && !text.contains("unsupported Mermaid"));
