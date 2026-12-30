@@ -20,7 +20,7 @@ build:
     python3 tools/cargo_install_binaries.py .kvist/cargo-build.log target/debug
 
 fix:
-    cargo clippy --fix --locked --workspace --all-targets --all-features
+    cargo clippy --fix --locked --workspace --all-targets --all-features --allow-dirty
 
 format:
     cargo fmt --check

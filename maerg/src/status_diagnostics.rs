@@ -640,12 +640,28 @@ mod tests {
         fs::write(path, contents).unwrap();
     }
 
+    /// Run-file stamp for the fixture: one minute before the
+    /// current instant, in the dash-separated time format run
+    /// files use. `component_runs` only rolls up runs inside its
+    /// 12-hour window, so a fixed historical stamp ages out of
+    /// that window and the roll-up test fails with time.
+    fn fixture_stamp() -> String {
+        let epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs().saturating_sub(60))
+            .unwrap_or(0);
+        epoch_rfc3339(epoch)
+            .unwrap_or_default()
+            .replacen(':', "-", 2)
+    }
+
     fn fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let component = dir.path().join("maerg");
         let runs = component.join(".kvist").join("runs");
+        let stamp = fixture_stamp();
         write(
-            &runs.join("task-a-implement-code_2026-12-30T08-00-00Z.trajectory.jsonl"),
+            &runs.join(format!("task-a-implement-code_{stamp}.trajectory.jsonl")),
             concat!(
                 "{\"event\":\"session_start\",\"session_id\":\"s1\",\"task_id\":\"task-a-implement-code\",\"timestamp\":1798610000}\n",
                 "{\"event\":\"turn_start\",\"turn\":1,\"timestamp\":1798610001}\n",
@@ -654,7 +670,7 @@ mod tests {
             ),
         );
         write(
-            &runs.join("task-a-implement-code_2026-12-30T08-00-00Z.events.jsonl"),
+            &runs.join(format!("task-a-implement-code_{stamp}.events.jsonl")),
             concat!(
                 "{\"schema_version\":1,\"run_id\":\"r1\",\"sequence\":1,\"event\":{\"type\":\"model_result\",\"data\":{\"model\":\"m1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120},\"timings\":{\"prompt_seconds\":2.0,\"generation_seconds\":1.0}}}}\n",
                 "{\"schema_version\":1,\"run_id\":\"r1\",\"sequence\":2,\"event\":{\"type\":\"model_accounting\",\"data\":{\"known_usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120},\"cumulative_usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}}\n",
@@ -733,6 +749,25 @@ mod tests {
             value["latest_by_phase"][0]["phase"],
             "task-a-implement-code"
         );
+    }
+
+    #[test]
+    fn component_runs_excludes_attempts_outside_the_window() {
+        // A retained attempt stamped two days ago must stay
+        // reachable at level 3 but fall out of the level-2
+        // roll-up, whose window is 12 hours.
+        let dir = fixture();
+        let component = dir.path().join("maerg");
+        let runs = component.join(".kvist").join("runs");
+        write(
+            &runs.join("task-a-implement-code_2020-01-01T00-00-00Z.trajectory.jsonl"),
+            "{\"event\":\"session_finish\",\"session_id\":\"s0\",\"task_id\":\"task-a-implement-code\",\"total_turns\":1,\"total_tokens\":10,\"success\":true}\n",
+        );
+        let value = component_runs(&component, 5);
+        assert_eq!(value["attempts"], 1);
+        assert_eq!(value["totals"]["turns"], 2);
+        let level_three = task_runs(&component, "task-a-implement-code");
+        assert_eq!(level_three["attempts"], 2);
     }
 
     #[test]
