@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn install_handler_is_idempotent_and_flag_round_trips() {
-        let _guard = INTERRUPT_TEST.lock().expect("lock interrupt state");
+        let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         install_handler();
         install_handler();
         assert!(!take_interrupted());
@@ -127,7 +127,7 @@ mod tests {
             process::Stdio,
         };
 
-        let _guard = INTERRUPT_TEST.lock().expect("lock interrupt state");
+        let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         // Keep the child blocked on a pipe rather than on a shell utility from PATH.
         let mut command = Command::new("/bin/sh");
         command
@@ -138,6 +138,17 @@ mod tests {
         let mut child = command.spawn().expect("spawn sh read");
         let stdin = child.stdin.take().expect("child stdin");
         let pgid = i32::try_from(child.id()).expect("child id fits");
+        // `process_group(0)` is applied by the child before exec;
+        // wait until its group is established, or `killpg` can
+        // race the `setpgid` and miss under load.
+        for _ in 0..100 {
+            if nix::unistd::getpgid(Some(nix::unistd::Pid::from_raw(pgid)))
+                .is_ok_and(|group| group.as_raw() == pgid)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         set_active_process_group(pgid);
 
         signal_handler(2);
