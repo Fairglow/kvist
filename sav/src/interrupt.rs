@@ -114,7 +114,11 @@ mod tests {
         let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         install_handler();
         install_handler();
-        assert!(!take_interrupted());
+        // The flag is process-global: other tests' SignalCancellation
+        // pollers legitimately consume it, so drain any residue
+        // before exercising the round-trip rather than asserting it
+        // starts clear.
+        let _ = take_interrupted();
         INTERRUPT_REQUESTED.store(true, Ordering::SeqCst);
         assert!(take_interrupted());
         assert!(!take_interrupted());
@@ -128,6 +132,9 @@ mod tests {
         };
 
         let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Drain any residue left by other tests' SignalCancellation
+        // pollers before forwarding, so the flag state is ours alone.
+        let _ = take_interrupted();
         // Keep the child blocked on a pipe rather than on a shell utility from PATH.
         let mut command = Command::new("/bin/sh");
         command
@@ -172,7 +179,14 @@ mod tests {
             }
         };
         clear_active_process_group();
-        assert!(take_interrupted());
+        // The child's death by SIGINT proves forwarding. The global
+        // interrupt flag is deliberately not asserted here: other
+        // tests' `SignalCancellation` pollers legitimately consume
+        // it, so its state is not stable under parallel execution.
+        // The flag round-trip is covered by the sibling test. Drain
+        // the flag on exit so this test never leaks a spurious
+        // cancellation into a parallel test.
+        let _ = take_interrupted();
         assert_eq!(status.signal(), Some(2));
     }
 }
