@@ -1,28 +1,45 @@
 //! `kvist verify`: one whole-project quality check, and with `--fix`
-//! one project-wide fixer pass.
+//! a repair run that keeps going until the workspace is green.
 //!
 //! This is an *operation*, not a queue. Per-component `TODOS.yaml`
 //! queues remain the reviewed, revision-bound authority; nothing here
 //! rewrites a queue, moves a task, or grants an authoring session. The
-//! check runs lint, build and tests for every workspace member in a
-//! single projection, so a fix that satisfies one component cannot
+//! check runs format, lint, build and tests for every workspace member
+//! in a single projection, so a fix that satisfies one component cannot
 //! silently break another without being seen.
 //!
-//! `--fix` runs the project's own tools first — `cargo clippy --fix`
-//! and then `cargo fmt` — in one staged, digest-pinned pass over the
-//! union of every runnable member's `src/` and `tests/` (the candidate
-//! bounds in `sandbox::quality` are sized for a whole workspace, not a
-//! single component, so the union always fits). The reserved
-//! `tests/<member>/` blackbox external suites at the project root are
-//! read-only for the check stages and are never fixer roots, even
-//! though a member's `[[test]]` path reaches them through a relative
-//! `../tests/<member>/` declaration; only the root's own `src/` and
-//! `tests/` count when the root manifest itself is a package. Edits are
-//! published only for `.rs` files that already existed and still match
-//! the digest the fixer observed. A fixer that changed nothing still
-//! leaves the next fixer to try; a fixer that could not run is
-//! reported with its reason instead of being mistaken for a no-op.
-//! Intent documents
+//! `--fix` is a loop, not a one-shot pass: the stages run in order
+//! (format, lint, build, test), and every red stage is fixed and
+//! rechecked before the next stage runs. The mechanical fixers are
+//! `cargo fmt` and one package-scoped `cargo clippy --fix` per
+//! runnable member, in staged, digest-pinned passes over each
+//! member's `src/` and `tests/` (the candidate bounds in
+//! `sandbox::quality` are sized for a whole workspace, not a single
+//! component). A stage that is still red after its mechanical fixers
+//! gets a bounded cross-component repair session — whole-workspace
+//! source and test write access, intent read-only — and the stage is
+//! rechecked; repair repeats, with fresh evidence, until the stage is
+//! green or a bounded number of attempts is exhausted. Every failure
+//! is just another cause to start (or continue) a repair run; no
+//! failure aborts the run before the remaining stages have had their
+//! turn, and no failure is reported as fixed until a recheck proves
+//! it green.
+//!
+//! When `--fix` leaves the tree changed and every stage is green, the
+//! fixes are committed in parts — one commit per component and kind
+//! (format, lint, build, test) — unless `task_run.commit` is
+//! `manual`. A red run commits nothing: a partial fix is left as
+//! uncommitted work for the operator, never as a commit claiming
+//! success. The reserved `tests/<member>/` blackbox external suites
+//! at the project root are read-only for the check stages and are
+//! never mechanical-fixer roots, even though a member's `[[test]]`
+//! path reaches them through a relative `../tests/<member>/`
+//! declaration; only the root's own `src/` and `tests/` count when
+//! the root manifest itself is a package. Edits are published only
+//! for `.rs` files that already existed and still match the digest
+//! the fixer observed. A fixer that changed nothing still leaves the
+//! next fixer to try; a fixer that could not run is reported with its
+//! reason instead of being mistaken for a no-op. Intent documents
 //! (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
 //! `Cargo.toml`) are never staged, never mounted writable and never
 //! published here; a failure that can only be fixed by changing intent
@@ -42,10 +59,33 @@ use crate::{
     KvistError, Result, config::ProjectConfig, context, sandbox::TaskSource, task_queue::TaskStatus,
 };
 
-/// The three stages, in the order a user experiences them: lint first
-/// (it is the cheapest and its `--fix` output is the most likely to
-/// require reformatting), then build, then tests.
-const STAGES: [&str; 3] = ["lint", "build", "test"];
+/// The four stages, in the order a user experiences them: format
+/// first (cheapest, and clippy's `--fix` output is the most likely
+/// to require reformatting), then lint, then build, then tests.
+const STAGES: [&str; 4] = ["format", "lint", "build", "test"];
+
+/// What one `--fix` run may do, beyond checking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct VerifyOptions {
+    /// Run the mechanical fixers (`cargo fmt`, per-member
+    /// `cargo clippy --fix`) and recheck each stage.
+    pub(crate) fix: bool,
+    /// After the mechanical fixers, run bounded cross-component
+    /// repair sessions for stages that are still red, rechecking
+    /// after each one. Implies `fix`.
+    pub(crate) cross_component: bool,
+    /// Commit the fixes when the run ends green. Honoured only
+    /// together with `fix`; a red run never commits. Respects
+    /// `task_run.commit = "manual"` in `kvist.toml`.
+    pub(crate) commit: bool,
+}
+
+impl VerifyOptions {
+    /// Whether any fixing (mechanical or model-backed) is allowed.
+    fn fixing(self) -> bool {
+        self.fix || self.cross_component
+    }
+}
 
 /// Which tests the `test` stage runs, selectable with `--tests`.
 ///
@@ -87,9 +127,16 @@ impl TestSelection {
     }
 }
 
-/// Maximum fixer passes per stage. A fixer that makes no progress
-/// must not loop forever.
+/// Maximum mechanical fixer passes per stage. A fixer that makes no
+/// progress must not loop forever.
 const MAX_FIX_ROUNDS: usize = 3;
+
+/// Maximum cross-component repair attempts per stage. Each attempt
+/// re-gathers evidence from the stage's current diagnostics, so a
+/// second attempt sees what the first one changed; a stage that is
+/// still red after this many attempts is reported red, not looped
+/// on forever.
+const MAX_REPAIR_ATTEMPTS: usize = 3;
 
 /// Outcome of one stage after optional fixing and a bounded number of
 /// fix-and-recheck rounds.
@@ -168,8 +215,25 @@ pub(crate) struct VerifyReport {
     pub(crate) binary_identity: String,
     /// Whether cross-component repair was requested.
     pub(crate) cross_component: bool,
-    /// Outcome of the cross-component repair session, when one ran.
+    /// Outcome of the cross-component repair sessions, when any ran.
     pub(crate) repair: Option<String>,
+    /// Whether `--commit` was requested.
+    pub(crate) commit_requested: bool,
+    /// Commits created by this run, in creation order (subject and
+    /// commit id). Empty when the run was not green, when no fix
+    /// changed anything, or when `task_run.commit` is `manual`.
+    pub(crate) commits: Vec<CommitRecord>,
+}
+
+/// One commit created by a green `--fix --commit` run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommitRecord {
+    /// The commit subject line.
+    pub(crate) subject: String,
+    /// The full commit id.
+    pub(crate) id: String,
+    /// Project-relative paths included in the commit.
+    pub(crate) paths: Vec<String>,
 }
 
 impl VerifyReport {
@@ -189,6 +253,12 @@ impl VerifyReport {
             "binary": self.binary_identity,
             "cross_component": self.cross_component,
             "repair": self.repair,
+            "commit_requested": self.commit_requested,
+            "commits": self.commits.iter().map(|commit| json!({
+                "subject": commit.subject,
+                "id": commit.id,
+                "paths": commit.paths,
+            })).collect::<Vec<_>>(),
             "green": self.green(),
             "validated_without_change": self.validated_without_change,
             "stages": self.stages.iter().map(|stage| json!({
@@ -204,22 +274,26 @@ impl VerifyReport {
     }
 }
 
-/// Run the whole-project verification. With `fix`, apply the project's
-/// own lint/fmt tools (clippy first, then fmt) in one project-wide
-/// staged pass before each recheck; never schedule model work.
-/// With `cross_component`, a stage that is still red after the
-/// mechanical fixers gets one bounded cross-component repair
-/// session (whole-workspace source and test write access, intent
-/// read-only), then the stage is rechecked. Repair is for restoring
-/// green against existing intent; a fix that needs intent, a public
-/// API, or a dependency is escalated and scheduled as a component
-/// task instead.
+/// Run the whole-project verification. With `fix`, run the
+/// mechanical fixers (`cargo fmt`, then one package-scoped
+/// `cargo clippy --fix` per member) and recheck each stage before
+/// moving on; never schedule model work. With `cross_component`,
+/// a stage that is still red after its mechanical fixers gets
+/// bounded cross-component repair sessions (whole-workspace source
+/// and test write access, intent read-only), each followed by a
+/// recheck with fresh evidence, until the stage is green or the
+/// attempt bound is exhausted. Repair is for restoring green
+/// against existing intent; a fix that needs intent, a public API,
+/// or a dependency is escalated and scheduled as a component task
+/// instead. With `commit`, a green run commits its fixes in parts
+/// (one commit per component and kind), unless
+/// `task_run.commit` is `manual`.
 pub(crate) fn run(
     project: &context::ProjectContext,
-    fix: bool,
+    options: VerifyOptions,
     tests: TestSelection,
 ) -> Result<VerifyReport> {
-    run_with_options(project, fix, tests, false)
+    run_with_options(project, options, tests)
 }
 
 /// One bounded cross-component repair session for a task whose
@@ -247,7 +321,15 @@ pub(crate) fn repair_for_external_failure(
     let project = context::ProjectContext {
         project_dir: project_dir.to_path_buf(),
     };
-    let Ok(report) = run_with_options(&project, true, TestSelection::Both, true) else {
+    let Ok(report) = run_with_options(
+        &project,
+        VerifyOptions {
+            fix: true,
+            cross_component: true,
+            commit: false,
+        },
+        TestSelection::Both,
+    ) else {
         return "cross-component repair could not run whole-workspace verification; no session was dispatched".to_owned();
     };
     match report.repair.as_deref() {
@@ -265,10 +347,11 @@ pub(crate) fn repair_for_external_failure(
 
 pub(crate) fn run_with_options(
     project: &context::ProjectContext,
-    fix: bool,
+    options: VerifyOptions,
     tests: TestSelection,
-    cross_component: bool,
 ) -> Result<VerifyReport> {
+    let fix = options.fixing();
+    let cross_component = options.cross_component;
     // Normalize once, to a canonical absolute path, before anything
     // derives a child from it: `ProjectContext::resolve` joins an
     // explicit argument onto the current directory without resolving
@@ -351,16 +434,27 @@ pub(crate) fn run_with_options(
     };
     let cancellation = sav::CancellationToken::new();
 
-    let mut stages = Vec::new();
+    // Stages run in order, and each stage is fully repaired
+    // (mechanical fixers, then cross-component repair sessions)
+    // before the next stage starts: a stage that is still red after
+    // its fixers is rechecked with fresh evidence until it is green
+    // or the attempt bounds are exhausted, and only then does the
+    // run move on. A red stage never aborts the run — the remaining
+    // stages still run, so the report shows every failure, and the
+    // next `verify --fix` starts from the first red stage again.
+    // Cross-component repair never edits intent; an escalation is
+    // scheduled as a component task instead.
+    let mut stages: Vec<StageOutcome> = Vec::new();
+    let mut repair_notes: Vec<String> = Vec::new();
     for stage in STAGES {
         // The report names the test selection on the `test` stage;
-        // lint and build outcomes keep their bare stage names.
+        // the other stages keep their bare names.
         let report_stage = if stage == "test" {
             tests.stage_label()
         } else {
             stage
         };
-        stages.push(run_stage(
+        let mut outcome = run_stage(
             &config,
             &project_dir,
             &admission,
@@ -373,134 +467,123 @@ pub(crate) fn run_with_options(
             &cancellation,
             fix,
             &contexts,
-        )?);
-    }
-
-    // Cross-component repair: one bounded session per red stage
-    // (lint, build, test — at most three), in stage order, each
-    // followed by a recheck of that stage. A session that publishes
-    // edits or escalates ends the lane: the tree changed (or a
-    // decision is needed), and further sessions would act on stale
-    // evidence. A session that is `Unavailable` (no model, bad
-    // proposal) does not block the next stage's attempt. Repair
-    // never edits intent; an escalation is scheduled as a component
-    // task instead.
-    let mut repair_report: Option<String> = None;
-    if cross_component && fix && !stages.iter().all(|stage| stage.passed) {
-        let failed_stages: Vec<(&'static str, String)> = stages
-            .iter()
-            .filter(|stage| !stage.passed)
-            .map(|stage| (stage.stage, stage.detail.clone()))
-            .collect();
-        for (stage_name, detail) in failed_stages {
-            // A repair session that cannot run (transport, deadline,
-            // workspace discovery) must not abort the verify report:
-            // the stage outcomes are the primary evidence. Report the
-            // failure as `Unavailable` and keep the report.
-            let repair_outcome =
-                match cross_component::session::repair_stage(&project_dir, stage_name, &detail) {
+        )?;
+        if cross_component && fix && !outcome.passed {
+            let mut attempts = 0usize;
+            while !outcome.passed && attempts < MAX_REPAIR_ATTEMPTS {
+                attempts += 1;
+                // A repair session that cannot run (transport,
+                // deadline, workspace discovery) must not abort the
+                // verify report: the stage outcomes are the primary
+                // evidence. Report the failure as `Unavailable` and
+                // keep the report.
+                let repair_outcome = match cross_component::session::repair_stage(
+                    &project_dir,
+                    stage,
+                    &outcome.detail,
+                ) {
                     Ok(outcome) => outcome,
                     Err(error) => cross_component::session::RepairOutcome::Unavailable(format!(
                         "repair session could not run: {error}"
                     )),
                 };
-            let tree_changed = matches!(
-                repair_outcome,
-                cross_component::session::RepairOutcome::Published(_)
-                    | cross_component::session::RepairOutcome::Escalated(_)
-            );
-            match repair_outcome {
-                cross_component::session::RepairOutcome::Published(edits) => {
-                    // Retain a recoverable record of exactly what was
-                    // published (paths, preimage digests, new contents)
-                    // before re-verifying: if the recheck is still red,
-                    // the operator must be able to revert precisely
-                    // these edits, not guess. The record lives under
-                    // `.kvist/repair/` (ignored state, never intent).
-                    let record = serde_json::json!({
-                        "schema_version": 1,
-                        "stage": stage_name,
-                        "published_at": std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|value| value.as_secs())
-                            .unwrap_or(0),
-                        "edits": edits.iter().map(|edit| json!({
-                            "path": edit.relative_path.to_string_lossy(),
-                            "original_digest": format!("sha256:{}", edit.original_digest),
-                            "contents": edit.contents,
-                        })).collect::<Vec<_>>(),
-                    });
-                    let repair_dir = project_dir.join(".kvist").join("repair");
-                    let _ = std::fs::create_dir_all(&repair_dir);
-                    let _ = std::fs::write(
-                        repair_dir.join(format!("{stage_name}.json")),
-                        serde_json::to_string_pretty(&record).unwrap_or_default(),
-                    );
-                    let changed: Vec<String> = edits
-                        .iter()
-                        .map(|edit| edit.relative_path.to_string_lossy().into_owned())
-                        .collect();
-                    let recheck = run_stage(
-                        &config,
-                        &project_dir,
-                        &admission,
-                        stage_name,
-                        tests,
-                        timeout,
-                        output_limit,
-                        &mut cache,
-                        source,
-                        &cancellation,
-                        false,
-                        &contexts,
-                    )?;
-                    let passed = recheck.passed;
-                    if let Some(slot) = stages.iter_mut().find(|stage| stage.stage == stage_name) {
-                        let prior_fixes = slot.fixes_applied;
-                        let prior_changed = std::mem::take(&mut slot.changed);
-                        *slot = recheck;
-                        slot.fixes_applied = prior_fixes + 1;
-                        for path in prior_changed.into_iter().chain(changed) {
-                            if !slot.changed.contains(&path) {
-                                slot.changed.push(path);
+                match repair_outcome {
+                    cross_component::session::RepairOutcome::Published(edits) => {
+                        // Retain a recoverable record of exactly what
+                        // was published (paths, preimage digests, new
+                        // contents) before re-verifying: if the
+                        // recheck is still red, the operator must be
+                        // able to revert precisely these edits, not
+                        // guess. The record lives under
+                        // `.kvist/repair/` (ignored state, never
+                        // intent).
+                        let record = serde_json::json!({
+                            "schema_version": 1,
+                            "stage": stage,
+                            "attempt": attempts,
+                            "published_at": std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|value| value.as_secs())
+                                .unwrap_or(0),
+                            "edits": edits.iter().map(|edit| json!({
+                                "path": edit.relative_path.to_string_lossy(),
+                                "original_digest": format!("sha256:{}", edit.original_digest),
+                                "contents": edit.contents,
+                            })).collect::<Vec<_>>(),
+                        });
+                        let repair_dir = project_dir.join(".kvist").join("repair");
+                        let _ = std::fs::create_dir_all(&repair_dir);
+                        let _ = std::fs::write(
+                            repair_dir.join(format!("{stage}-attempt-{attempts}.json")),
+                            serde_json::to_string_pretty(&record).unwrap_or_default(),
+                        );
+                        let changed: Vec<String> = edits
+                            .iter()
+                            .map(|edit| edit.relative_path.to_string_lossy().into_owned())
+                            .collect();
+                        let recheck = run_stage(
+                            &config,
+                            &project_dir,
+                            &admission,
+                            report_stage,
+                            tests,
+                            timeout,
+                            output_limit,
+                            &mut cache,
+                            source,
+                            &cancellation,
+                            fix,
+                            &contexts,
+                        )?;
+                        let passed = recheck.passed;
+                        let mut merged = recheck;
+                        merged.fixes_applied = outcome.fixes_applied + 1;
+                        for path in outcome.changed.into_iter().chain(changed) {
+                            if !merged.changed.contains(&path) {
+                                merged.changed.push(path);
                             }
                         }
+                        outcome = merged;
+                        repair_notes.push(if passed {
+                            format!(
+                                "Cross-component repair attempt {attempts} for `{stage}` published {} file(s) and the stage is green after re-verification.",
+                                edits.len()
+                            )
+                        } else {
+                            format!(
+                                "Cross-component repair attempt {attempts} for `{stage}` published {} file(s) but the stage is still red after re-verification; the exact published edits are retained at `.kvist/repair/{stage}-attempt-{attempts}.json` for explicit recovery.",
+                                edits.len()
+                            )
+                        });
                     }
-                    repair_report = Some(if passed {
-                        format!(
-                            "Cross-component repair published {} file(s) and the `{stage_name}` stage is green after re-verification.",
-                            edits.len()
-                        )
-                    } else {
-                        format!(
-                            "Cross-component repair published {} file(s) but the `{stage_name}` stage is still red after re-verification; the exact published edits (paths, preimage digests, contents) are retained at `.kvist/repair/{stage_name}.json` for explicit recovery.",
-                            edits.len()
-                        )
-                    });
+                    cross_component::session::RepairOutcome::Escalated(escalation) => {
+                        let hint = escalation.scheduling_hint();
+                        match cross_component::session::stage_escalation(
+                            &project_dir,
+                            &escalation,
+                        ) {
+                            Ok(Some(plan_id)) => repair_notes.push(format!(
+                                "Cross-component repair escalated for `{stage}` and staged plan `{plan_id}` on the owning component. {hint}"
+                            )),
+                            Ok(None) => repair_notes.push(format!(
+                                "Cross-component repair escalated for `{stage}` without staging a plan (no owning component or no model). {hint}"
+                            )),
+                            Err(error) => repair_notes.push(format!(
+                                "Cross-component repair escalated for `{stage}` but staging the plan failed: {error}. {hint}"
+                            )),
+                        }
+                        break;
+                    }
+                    cross_component::session::RepairOutcome::Unavailable(reason) => {
+                        repair_notes.push(format!(
+                            "Cross-component repair attempt {attempts} did not run for `{stage}`: {reason}."
+                        ));
+                        break;
+                    }
                 }
-                cross_component::session::RepairOutcome::Escalated(escalation) => {
-                    let hint = escalation.scheduling_hint();
-                    let staged =
-                        cross_component::session::stage_escalation(&project_dir, &escalation)?;
-                    repair_report = Some(match staged {
-                        Some(plan_id) => format!(
-                            "Cross-component repair escalated and staged plan `{plan_id}` on the owning component. {hint}"
-                        ),
-                        None => format!(
-                            "Cross-component repair escalated without staging a plan (no owning component or no model). {hint}"
-                        ),
-                    });
-                }
-                cross_component::session::RepairOutcome::Unavailable(reason) => {
-                    repair_report = Some(format!(
-                        "Cross-component repair did not run for `{stage_name}`: {reason}. The failing stage remains for a human or a component task."
-                    ));
-                }
-            }
-            if tree_changed {
-                break;
             }
         }
+        stages.push(outcome);
     }
 
     // Only a fully green run is evidence about tasks. A stage that was
@@ -508,13 +591,39 @@ pub(crate) fn run_with_options(
     // since the last green check; a stage that just ran green proves
     // the current inputs. Either way, completed tasks in components
     // whose inputs did not change need no further work.
-    let validated_without_change = if stages.iter().all(|stage| stage.passed) {
+    let green = stages.iter().all(|stage| stage.passed);
+    let validated_without_change = if green {
         count_completed_tasks(&contexts)
     } else {
         0
     };
 
-    let guidance = if stages.iter().all(|stage| stage.passed) {
+    // Commit only a green run's fixes, in parts, and only when the
+    // caller asked for it and the project does not use a manual
+    // commit policy. A red run leaves its partial fixes uncommitted:
+    // never commit a tree that has not been proven green.
+    let mut commits: Vec<CommitRecord> = Vec::new();
+    if green && options.commit && options.fixing() {
+        match commit_fixes(&project_dir, &config, &contexts, &stages) {
+            Ok(created) => commits = created,
+            Err(error) => {
+                // The stages are green and the fixes are published;
+                // a commit failure must not turn a green run red,
+                // but it must be visible. Record it in the repair
+                // notes so the report says exactly what happened.
+                repair_notes.push(format!(
+                    "Verification is green, but committing the fixes failed: {error}. The fixes are left uncommitted in the working tree."
+                ));
+            }
+        }
+    }
+    let repair_report = if repair_notes.is_empty() {
+        None
+    } else {
+        Some(repair_notes.join("\n"))
+    };
+
+    let guidance = if green {
         String::new()
     } else {
         let failed: Vec<&'static str> = stages
@@ -523,12 +632,7 @@ pub(crate) fn run_with_options(
             .map(|stage| stage.stage)
             .collect();
         format!(
-            "Workspace verification failed at: {}. Run `kvist verify --fix` to \
-             re-apply the lint and format tools, then investigate the remaining \
-             diagnostics. Do not start new development on top of a red \
-             workspace; the failing stage is the next work. A failure that can \
-             only be fixed by changing intent (REQUIREMENTS.md, CONTRACT.md, \
-             DESIGN.md) needs a component task, not a project-wide fix.",
+            "Workspace verification failed at: {}. Run `kvist verify --fix` again: every failure starts a repair run, and each stage is fixed and rechecked before the next one runs. Do not start new development on top of a red workspace; the failing stage is the next work. A failure that can only be fixed by changing intent (REQUIREMENTS.md, CONTRACT.md, DESIGN.md) needs a component task, not a project-wide fix.",
             failed.join(", ")
         )
     };
@@ -543,6 +647,8 @@ pub(crate) fn run_with_options(
         binary_identity,
         cross_component,
         repair: repair_report,
+        commit_requested: options.commit,
+        commits,
     })
 }
 
@@ -565,6 +671,246 @@ fn running_binary_identity() -> String {
 
 fn is_rust_project(project_dir: &Path) -> bool {
     project_dir.join("Cargo.toml").is_file()
+}
+
+/// Group the changed paths of a green `--fix` run into commits, one
+/// per component and kind (format, lint, build, test), in stage
+/// order. A path changed by several stages is grouped under the
+/// first stage that changed it, so each path is committed exactly
+/// once. Paths whose component cannot be determined (for example a
+/// root-package file when the root is not a discovered component)
+/// group under the project root.
+fn commit_groups(
+    contexts: &[TaskContext],
+    stages: &[StageOutcome],
+) -> Vec<(String, &'static str, Vec<String>)> {
+    let mut groups: Vec<(String, &'static str, Vec<String>)> = Vec::new();
+    let mut assigned: BTreeSet<String> = BTreeSet::new();
+    for stage in stages {
+        if stage.changed.is_empty() {
+            continue;
+        }
+        let mut by_component: Vec<(String, Vec<String>)> = Vec::new();
+        for path in &stage.changed {
+            if !assigned.insert(path.clone()) {
+                continue;
+            }
+            let component = component_of_path(contexts, path);
+            if let Some(group) = by_component.iter_mut().find(|(name, _)| *name == component) {
+                group.1.push(path.clone());
+            } else {
+                by_component.push((component, vec![path.clone()]));
+            }
+        }
+        for (component, paths) in by_component {
+            groups.push((component, stage.stage, paths));
+        }
+    }
+    groups
+}
+
+/// The component a project-relative path belongs to: the longest
+/// discovered component prefix, or the project root (`.`).
+fn component_of_path(contexts: &[TaskContext], path: &str) -> String {
+    let mut best: Option<(usize, String)> = None;
+    for context in contexts {
+        let relative = context.component_path.to_string_lossy();
+        if relative.is_empty() || relative == "." {
+            continue;
+        }
+        if path == relative.as_ref()
+            || path
+                .strip_prefix(relative.as_ref())
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            let depth = relative.matches('/').count();
+            if best.as_ref().is_none_or(|(seen, _)| depth > *seen) {
+                best = Some((depth, relative.into_owned()));
+            }
+        }
+    }
+    best.map(|(_, name)| name).unwrap_or_else(|| ".".to_owned())
+}
+
+/// Commit the fixes of a green `--fix` run in parts: one commit per
+/// component and kind. Each commit is built from an isolated index
+/// seeded from HEAD, contains only the paths this run changed, and
+/// is published only if HEAD has not moved and the working tree
+/// still holds exactly the verified bytes for those paths. Any
+/// pre-existing dirty change outside this run's paths is left
+/// untouched; a dirty change *inside* a path this run changed
+/// refuses the commit, because the bytes on disk are then not the
+/// bytes that were verified. `task_run.commit = "manual"` leaves
+/// everything uncommitted.
+fn commit_fixes(
+    project_dir: &Path,
+    config: &ProjectConfig,
+    contexts: &[TaskContext],
+    stages: &[StageOutcome],
+) -> Result<Vec<CommitRecord>> {
+    use crate::config::CommitFrequency;
+    if config.task_run.commit == CommitFrequency::Manual {
+        return Ok(Vec::new());
+    }
+    if config.vcs != crate::config::VcsSelection::Git {
+        return Err(KvistError::VcsCommitFailed {
+            reason: "verify --commit requires a Git repository".to_owned(),
+        });
+    }
+    let groups = commit_groups(contexts, stages);
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut created = Vec::new();
+    for (component, kind, paths) in groups {
+        let subject = format!("fix({component}): {kind} verification fixes");
+        let id = commit_group(project_dir, &subject, &paths)?;
+        created.push(CommitRecord { subject, id, paths });
+    }
+    Ok(created)
+}
+
+fn git_output(project_dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
+    let mut command = std::process::Command::new("git");
+    command
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .current_dir(project_dir)
+        .env("LC_ALL", "C")
+        .env("LANG", "C");
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command.output().map_err(|source| KvistError::Io {
+        operation: "execute git for verify commit",
+        path: PathBuf::from("git"),
+        source,
+    })?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        Err(KvistError::VcsCommitFailed {
+            reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+}
+
+fn commit_group(project_dir: &Path, subject: &str, paths: &[String]) -> Result<String> {
+    let branch = git_output(project_dir, &["symbolic-ref", "HEAD"], None)?;
+    if branch.is_empty() {
+        return Err(KvistError::VcsCommitFailed {
+            reason: "detached HEAD: verify --commit needs a branch".to_owned(),
+        });
+    }
+    let head = git_output(project_dir, &["rev-parse", "HEAD"], None)?;
+    // Refuse if any path this run changed is dirty in a way this
+    // run did not cause: the staged or unstaged state must agree
+    // with the index, and the file on disk must match the bytes
+    // that were verified. A path already committed at HEAD (no
+    // diff) is skipped rather than committed as a no-op.
+    let mut pending: Vec<String> = Vec::new();
+    for path in paths {
+        let staged = git_output(
+            project_dir,
+            &["diff", "--cached", "--quiet", "--", path],
+            None,
+        );
+        if staged.is_err() {
+            return Err(KvistError::VcsCommitFailed {
+                reason: format!(
+                    "`{path}` has staged changes this run did not make; refusing to commit over them"
+                ),
+            });
+        }
+        let dirty = git_output(project_dir, &["diff", "--quiet", "--", path], None);
+        if dirty.is_ok() {
+            continue;
+        }
+        pending.push(path.clone());
+    }
+    if pending.is_empty() {
+        return Err(KvistError::VcsCommitFailed {
+            reason: "no changed paths remain to commit".to_owned(),
+        });
+    }
+    let index = std::env::temp_dir().join(format!(
+        "kvist-verify-index-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0)
+    ));
+    let result = (|| -> Result<String> {
+        git_output(project_dir, &["read-tree", &head], Some(&index))?;
+        for path in &pending {
+            git_output(project_dir, &["add", "--", path], Some(&index))?;
+        }
+        let tree = git_output(project_dir, &["write-tree"], Some(&index))?;
+        let current_head = git_output(project_dir, &["rev-parse", "HEAD"], None)?;
+        if current_head != head {
+            return Err(KvistError::VcsCommitFailed {
+                reason: "HEAD moved while committing verify fixes".to_owned(),
+            });
+        }
+        let mut command = std::process::Command::new("git");
+        command
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit-tree",
+                &tree,
+                "-p",
+                &head,
+            ])
+            .current_dir(project_dir)
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("GIT_INDEX_FILE", &index)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = command.spawn().map_err(|source| KvistError::Io {
+            operation: "git commit-tree for verify commit",
+            path: PathBuf::from("git"),
+            source,
+        })?;
+        {
+            use std::io::Write as _;
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| KvistError::VcsCommitFailed {
+                    reason: "git commit-tree stdin unavailable".to_owned(),
+                })?;
+            stdin
+                .write_all(format!("{subject}\n").as_bytes())
+                .map_err(|source| KvistError::Io {
+                    operation: "write commit message for verify commit",
+                    path: PathBuf::from("git"),
+                    source,
+                })?;
+        }
+        let output = child.wait_with_output().map_err(|source| KvistError::Io {
+            operation: "git commit-tree for verify commit",
+            path: PathBuf::from("git"),
+            source,
+        })?;
+        if !output.status.success() {
+            return Err(KvistError::VcsCommitFailed {
+                reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            });
+        }
+        let commit_id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        git_output(
+            project_dir,
+            &["update-ref", &branch, &commit_id, &head],
+            None,
+        )?;
+        Ok(commit_id)
+    })();
+    let _ = std::fs::remove_file(&index);
+    result
 }
 
 fn count_completed_tasks(contexts: &[TaskContext]) -> usize {
@@ -603,8 +949,11 @@ fn run_stage(
     let mut fixes_applied = 0usize;
     let mut changed: Vec<String> = Vec::new();
     // Which automatic fixes have already been tried for this stage.
-    // Lint tries clippy `--fix` first, then `cargo fmt`; build and
-    // test have no safe automatic fix.
+    // Format tries `cargo fmt`; lint tries per-member clippy
+    // `--fix` first, then `cargo fmt`; build and test try
+    // `cargo fmt` only, to clean up formatting fall-out left by an
+    // earlier stage's fixes (their real repair is the
+    // cross-component session, which runs after this returns red).
     let mut tried: Vec<crate::sandbox::quality::QualityFix> = Vec::new();
 
     loop {
@@ -700,25 +1049,39 @@ fn run_stage(
     }
 }
 
-/// The next automatic fix for a stage, in order. Lint runs clippy
-/// `--fix` first, then `cargo fmt` — the reformat likely needed
-/// afterwards. Build and tests have no safe automatic fix, and tests
-/// are never edited by the fixer.
+/// The next automatic fix for a stage, in order. Format runs
+/// `cargo fmt`. Lint runs one package-scoped `cargo clippy --fix`
+/// per member first, then `cargo fmt` — the reformat likely needed
+/// afterwards. Build and tests run `cargo fmt` only: formatting is
+/// the only mechanical change that cannot alter behaviour, and a
+/// compile or test failure that survives it goes to the
+/// cross-component repair session, which may edit source and tests
+/// (never weakening them). Tests are never edited by a mechanical
+/// fixer.
 fn next_fix_for(
     stage: &str,
     tried: &[crate::sandbox::quality::QualityFix],
 ) -> Option<crate::sandbox::quality::QualityFix> {
     use crate::sandbox::quality::QualityFix;
-    if stage != "lint" {
-        return None;
+    match stage {
+        "format" | "build" | "test" => {
+            if !tried.contains(&QualityFix::Rustfmt) {
+                Some(QualityFix::Rustfmt)
+            } else {
+                None
+            }
+        }
+        "lint" => {
+            if !tried.contains(&QualityFix::Clippy) {
+                Some(QualityFix::Clippy)
+            } else if !tried.contains(&QualityFix::Rustfmt) {
+                Some(QualityFix::Rustfmt)
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
-    if !tried.contains(&QualityFix::Clippy) {
-        return Some(QualityFix::Clippy);
-    }
-    if !tried.contains(&QualityFix::Rustfmt) {
-        return Some(QualityFix::Rustfmt);
-    }
-    None
 }
 
 fn stage_detail(result: &crate::sandbox::ExecutionResult) -> String {
@@ -842,38 +1205,74 @@ fn apply_workspace_fix(
     }
     let roots: Vec<&Path> = roots_owned.iter().map(PathBuf::as_path).collect();
     let policy = task_verification_policy(config)?;
-    let attempt = crate::sandbox::quality::run(
-        fix,
-        sandbox_config(config)?,
-        project_dir,
-        *admission,
-        source,
-        &roots,
-        crate::sandbox::ExecutionOptions {
-            timeout: Some(Duration::from_secs(policy.timeout_seconds)),
-            output_limit: Some(policy.max_output_bytes),
-            live_stdout: None,
-        },
-        cancellation,
-        true,
-    )?;
-    let edits = match attempt {
-        crate::sandbox::quality::FixAttempt::Unavailable(reason) => {
-            return Ok(FixOutcome::failed(format!(
-                "the {} fixer could not run: {reason}; the stage was left as observed",
-                fix.command()
-            )));
+    let make_execution = || crate::sandbox::ExecutionOptions {
+        timeout: Some(Duration::from_secs(policy.timeout_seconds)),
+        output_limit: Some(policy.max_output_bytes),
+        live_stdout: None,
+    };
+    // Clippy is package-scoped: one pass per runnable member, each
+    // staged over that member's own `src/` and `tests/`. Running it
+    // once against the project root (a virtual workspace has no
+    // `package` table) used to report the fixer as unavailable and
+    // fix nothing at all. `cargo fmt` is workspace-wide, so it runs
+    // once over the union of all fixer roots.
+    let attempts: Vec<crate::sandbox::quality::FixAttempt> = match fix {
+        crate::sandbox::quality::QualityFix::Clippy => {
+            let mut attempts = Vec::new();
+            for context in contexts {
+                attempts.push(crate::sandbox::quality::run_for_package(
+                    sandbox_config(config)?,
+                    project_dir,
+                    *admission,
+                    &context.component_dir,
+                    make_execution(),
+                    cancellation,
+                )?);
+            }
+            if attempts.is_empty() {
+                return Ok(FixOutcome::failed(
+                    "no runnable component has a package to fix with clippy".to_owned(),
+                ));
+            }
+            attempts
         }
-        crate::sandbox::quality::FixAttempt::Ran(_, edits) => match edits {
-            Ok(edits) => edits,
-            Err(reason) => {
-                return Ok(FixOutcome::failed(format!(
+        _ => vec![crate::sandbox::quality::run(
+            fix,
+            sandbox_config(config)?,
+            project_dir,
+            *admission,
+            source,
+            &roots,
+            make_execution(),
+            cancellation,
+            true,
+        )?],
+    };
+    let mut edits: Vec<crate::sandbox::quality::FixEdit> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for attempt in attempts {
+        match attempt {
+            crate::sandbox::quality::FixAttempt::Unavailable(reason) => {
+                failures.push(format!(
+                    "the {} fixer could not run: {reason}",
+                    fix.command()
+                ));
+            }
+            crate::sandbox::quality::FixAttempt::Ran(_, result) => match result {
+                Ok(member_edits) => edits.extend(member_edits),
+                Err(reason) => failures.push(format!(
                     "the {} fixer produced edits that could not be trusted: {reason}",
                     fix.command()
-                )));
-            }
-        },
-    };
+                )),
+            },
+        }
+    }
+    if edits.is_empty() && !failures.is_empty() {
+        return Ok(FixOutcome::failed(format!(
+            "{}; the stage was left as observed",
+            failures.join("; ")
+        )));
+    }
     if edits.is_empty() {
         return Ok(FixOutcome::no_change());
     }
@@ -968,9 +1367,69 @@ mod tests {
     }
 
     #[test]
-    fn build_and_test_have_no_automatic_fix() {
-        assert_eq!(next_fix_for("build", &[]), None);
-        assert_eq!(next_fix_for("test", &[]), None);
+    fn build_and_test_only_try_formatting() {
+        // Compile and test failures are repaired by the
+        // cross-component session, not by a mechanical fixer; the
+        // only mechanical pass they get is `cargo fmt` for fall-out.
+        assert_eq!(next_fix_for("build", &[]), Some(QualityFix::Rustfmt));
+        assert_eq!(next_fix_for("build", &[QualityFix::Rustfmt]), None);
+        assert_eq!(next_fix_for("test", &[]), Some(QualityFix::Rustfmt));
+        assert_eq!(next_fix_for("test", &[QualityFix::Rustfmt]), None);
+    }
+
+    #[test]
+    fn format_only_tries_rustfmt() {
+        assert_eq!(next_fix_for("format", &[]), Some(QualityFix::Rustfmt));
+        assert_eq!(next_fix_for("format", &[QualityFix::Rustfmt]), None);
+    }
+
+    #[test]
+    fn commit_groups_are_per_component_and_kind() {
+        let root = PathBuf::from("/project");
+        let contexts = vec![
+            TaskContext {
+                project_dir: root.clone(),
+                component_path: PathBuf::from("a"),
+                component_dir: root.join("a"),
+            },
+            TaskContext {
+                project_dir: root.clone(),
+                component_path: PathBuf::from("b"),
+                component_dir: root.join("b"),
+            },
+        ];
+        let stages = vec![
+            StageOutcome::green(
+                "format",
+                false,
+                1,
+                vec!["a/src/lib.rs".to_owned(), "b/src/lib.rs".to_owned()],
+            ),
+            StageOutcome::green(
+                "lint",
+                false,
+                1,
+                vec![
+                    "a/src/lib.rs".to_owned(),
+                    "a/src/other.rs".to_owned(),
+                    "b/src/other.rs".to_owned(),
+                ],
+            ),
+            StageOutcome::green("build", false, 0, Vec::new()),
+            StageOutcome::green("test", false, 0, Vec::new()),
+        ];
+        let groups = commit_groups(&contexts, &stages);
+        // `a/src/lib.rs` is changed by format and lint: it is
+        // committed once, under format.
+        assert_eq!(
+            groups,
+            vec![
+                ("a".to_owned(), "format", vec!["a/src/lib.rs".to_owned()]),
+                ("b".to_owned(), "format", vec!["b/src/lib.rs".to_owned()]),
+                ("a".to_owned(), "lint", vec!["a/src/other.rs".to_owned()]),
+                ("b".to_owned(), "lint", vec!["b/src/other.rs".to_owned()]),
+            ]
+        );
     }
 
     #[test]
@@ -1128,6 +1587,8 @@ mod tests {
             binary_identity: "test".to_owned(),
             cross_component: false,
             repair: None,
+            commit_requested: false,
+            commits: Vec::new(),
         };
         assert_eq!(unit_only.to_json()["tests"], "test (unit only)");
     }
@@ -1148,6 +1609,8 @@ mod tests {
             binary_identity: "test".to_owned(),
             cross_component: false,
             repair: None,
+            commit_requested: false,
+            commits: Vec::new(),
         };
         assert!(green.green());
         assert_eq!(green.to_json()["status"], "success");

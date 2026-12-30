@@ -303,6 +303,125 @@ pub(crate) fn run(
     Ok(candidate.finish(result, "go"))
 }
 
+/// Run one package-scoped `clippy --fix` pass for a single member of
+/// a projected workspace, staging only that member's `src/` and
+/// `tests/` (plus its own `build.rs`) as the candidate.
+///
+/// `run` pins the fixer to the *owning* component, which is the
+/// project root when the caller is `kvist verify` — a virtual
+/// workspace root has no `package` table, so the whole-workspace
+/// lane reported the clippy fixer as unavailable and never fixed
+/// anything. The workspace lane therefore runs this once per
+/// runnable member, each pass scoped to its own package so it can
+/// only edit that member's files, and merges the results. A member
+/// whose manifest has no `package` table contributes `Unavailable`
+/// for that pass only; the other members still get fixed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_for_package(
+    config: &SandboxConfig,
+    project: &Path,
+    admission: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    member_dir: &Path,
+    options: ExecutionOptions,
+    cancellation: &sav::CancellationToken,
+) -> Result<FixAttempt> {
+    let Some(package) = cargo_context::package_name(config, member_dir)? else {
+        return Ok(FixAttempt::Unavailable(format!(
+            "no package name in the manifest of {}",
+            member_dir.display()
+        )));
+    };
+    let source = TaskSource {
+        project_dir: project,
+        component_dir: member_dir,
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for sub in ["src", "tests"] {
+        let root = member_dir.join(sub);
+        if root.is_dir()
+            && let Ok(relative) = root.strip_prefix(project)
+        {
+            roots.push(relative.to_path_buf());
+        }
+    }
+    if member_dir.join("build.rs").is_file()
+        && let Ok(relative) = member_dir.strip_prefix(project)
+    {
+        roots.push(relative.join("build.rs"));
+    }
+    if roots.is_empty() {
+        return Ok(FixAttempt::Unavailable(format!(
+            "{} has no src/ or tests/ directory to fix",
+            member_dir.display()
+        )));
+    }
+    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let command = native_cargo::OfflineCommand::LintFix {
+        package: package.clone(),
+    };
+    with_offline_cargo_workspace(
+        config,
+        project,
+        admission,
+        source,
+        Some(cancellation),
+        true,
+        |request, projection| {
+            let Some(projection) = projection else {
+                return Ok(FixAttempt::Unavailable("no Cargo projection".into()));
+            };
+            let root = request.scratch_host_dir.join(CANDIDATE);
+            let mut candidate = Candidate::new(&root);
+            let mut projection = projection.clone();
+            let mut writable = false;
+            for grant in &mut projection.grants {
+                let relative = Path::new(&grant.destination)
+                    .strip_prefix("/rust/project")
+                    .map_err(|_| invalid_request_input(config, "unexpected Cargo projection"))?;
+                if !root_refs.iter().any(|root| relative.starts_with(root)) {
+                    continue;
+                }
+                let path = Path::new(&grant.source);
+                if let Err(error) = candidate.stage(path, relative, None) {
+                    return Ok(unavailable(path, error));
+                }
+                let copy = canonical_source_str(
+                    config,
+                    &root.join(relative),
+                    "resolve private quality candidate",
+                )?;
+                grant.identity = digest_label(copy.as_bytes());
+                grant.source = copy;
+                grant.access = "read-write";
+                grant.purpose = "authoring";
+                writable = true;
+            }
+            if !writable {
+                return Ok(FixAttempt::Unavailable(
+                    "no task-owned files in the Cargo projection".into(),
+                ));
+            }
+            let result = execute_offline_cargo_request(
+                config,
+                request,
+                options,
+                command,
+                Some(&projection),
+                CargoParallelism::Normal,
+                Some(cancellation),
+            )?;
+            if let Some(reason) = super::cargo_storage_exhaustion(&result) {
+                return Err(super::storage_blocker(
+                    config,
+                    request.scratch_host_dir,
+                    reason,
+                ));
+            }
+            Ok(candidate.finish(result, "rs"))
+        },
+    )
+}
+
 fn unavailable(path: &Path, error: io::Error) -> FixAttempt {
     FixAttempt::Unavailable(format!("cannot stage {}: {error}", path.display()))
 }

@@ -17,6 +17,29 @@ fn run_kvist(arguments: &[&str]) -> Output {
         .expect("run kvist command")
 }
 
+/// Parse the canonical JSON `repair` emits: on stdout when the
+/// report is complete, on stderr when it is not. The CLI never
+/// renders human text; the data the old text assertions checked
+/// lives in `state_before`/`state_after`, `queues[].outcome`, and
+/// `remaining`.
+fn repair_json(output: &Output) -> serde_json::Value {
+    let text = if output.status.success() {
+        String::from_utf8_lossy(&output.stdout)
+    } else {
+        String::from_utf8_lossy(&output.stderr)
+    };
+    serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("repair output is not one JSON value ({error}): {text}"))
+}
+
+fn queue_outcome(report: &serde_json::Value, path: &str) -> Option<String> {
+    report["queues"]
+        .as_array()?
+        .iter()
+        .find(|queue| queue["path"].as_str() == Some(path))
+        .and_then(|queue| queue["outcome"].as_str().map(str::to_owned))
+}
+
 fn valid_queue(requirements_revision: &str, tasks: &str) -> String {
     format!(
         "schema_version: 1\ncomponent:\n  requirements_revision: {requirements_revision}\n  contract_revision: sha256:5b1ca85f5cf281a47758174810ce1feb11d2a399a7aab2c965f99ba00abb27de\n  design_revision: sha256:6d6579ce1b018dce3b34e87afd72b494d27692ada8d54003b0a10ecd74abed17\n  parent_contract: null\n  revalidation:\n    state: current\n    checked_at: 2026-08-16T12:19:23Z\n    stale_since: null\n    causes: []\ntasks:{tasks}\n"
@@ -70,10 +93,14 @@ fn repair_canonicalizes_an_unsorted_queue_and_recovers_the_project() {
         "{:?}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 repair output");
-    assert!(stdout.contains("state: invalid -> current"));
-    assert!(stdout.contains("src/TODOS.yaml: repaired"));
-    assert!(stdout.contains("every root artifact is valid"));
+    let report = repair_json(&output);
+    assert_eq!(report["state_before"], "invalid");
+    assert_eq!(report["state_after"], "current");
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("repaired")
+    );
+    assert!(report["remaining"].as_array().is_some_and(Vec::is_empty));
     assert_ne!(
         fs::read_to_string(&queue_path).expect("re-read queue"),
         before
@@ -86,9 +113,13 @@ fn repair_canonicalizes_an_unsorted_queue_and_recovers_the_project() {
         project.path().to_str().expect("UTF-8 project path"),
     ]);
     assert!(second.status.success());
-    let stdout = String::from_utf8(second.stdout).expect("UTF-8 second repair output");
-    assert!(stdout.contains("state: current -> current"));
-    assert!(stdout.contains("src/TODOS.yaml: unchanged"));
+    let report = repair_json(&second);
+    assert_eq!(report["state_before"], "current");
+    assert_eq!(report["state_after"], "current");
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("unchanged")
+    );
     assert_eq!(
         fs::read_to_string(&queue_path).expect("re-read canonical queue"),
         canonical
@@ -111,11 +142,46 @@ fn repair_dry_run_reports_without_writing() {
         !output.status.success(),
         "dry run must fail while the defect remains"
     );
-    let stderr = String::from_utf8(output.stderr).expect("UTF-8 repair stderr");
-    assert!(stderr.contains("dry-run: true"));
-    assert!(stderr.contains("src/TODOS.yaml: would-repair"));
-    assert!(stderr.contains("must be lexically sorted and duplicate-free"));
-    assert!(stderr.contains("still need recovery"));
+    let report = repair_json(&output);
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("would-repair")
+    );
+    // The proposed repair is planned for the queue, and the
+    // defect itself is reported in `remaining` with its reason.
+    assert!(
+        report["plan"].as_array().is_some_and(|plan| plan
+            .iter()
+            .any(|operation| operation["path"].as_str() == Some("src/TODOS.yaml"))),
+        "plan covers the queue: {report}"
+    );
+    let remaining = report["remaining"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "{}: {}",
+                        entry["path"].as_str().unwrap_or_default(),
+                        entry["status"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    assert!(
+        remaining.contains("must be lexically sorted and duplicate-free"),
+        "remaining: {remaining}"
+    );
+    assert!(
+        report["remaining"]
+            .as_array()
+            .is_some_and(|remaining| !remaining.is_empty()),
+        "dry run leaves the defect in `remaining`: {report}"
+    );
     assert_eq!(fs::read(&queue_path).expect("re-read queue"), before);
 }
 
@@ -153,9 +219,13 @@ fn repair_leaves_a_valid_noncanonical_queue_untouched() {
         project.path().to_str().expect("UTF-8 project path"),
     ]);
     assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 repair output");
-    assert!(stdout.contains("state: current -> current"));
-    assert!(stdout.contains("src/TODOS.yaml: non-canonical"));
+    let report = repair_json(&output);
+    assert_eq!(report["state_before"], "current");
+    assert_eq!(report["state_after"], "current");
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("non-canonical")
+    );
     assert_eq!(fs::read(&queue_path).expect("re-read queue"), before);
 }
 
@@ -218,9 +288,24 @@ fn repair_refuses_a_fenced_queue() {
         !output.status.success(),
         "fenced defect remains; repair must fail"
     );
-    let stderr = String::from_utf8(output.stderr).expect("UTF-8 repair stderr");
-    assert!(stderr.contains("src/TODOS.yaml: fenced"));
-    assert!(stderr.contains("kvist task recover"));
+    let report = repair_json(&output);
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("fenced")
+    );
+    let detail = report["queues"]
+        .as_array()
+        .and_then(|queues| {
+            queues
+                .iter()
+                .find(|queue| queue["path"].as_str() == Some("src/TODOS.yaml"))
+                .and_then(|queue| queue["detail"].as_str())
+        })
+        .unwrap_or_default();
+    assert!(
+        detail.contains("kvist task recover"),
+        "fenced detail names the recovery command: {detail}"
+    );
     assert_eq!(fs::read(&queue_path).expect("re-read queue"), before);
 }
 
@@ -239,7 +324,10 @@ fn repair_reports_an_unparseable_queue_without_guessing() {
         !output.status.success(),
         "unparseable queue cannot be repaired"
     );
-    let stderr = String::from_utf8(output.stderr).expect("UTF-8 repair stderr");
-    assert!(stderr.contains("src/TODOS.yaml: unparseable"));
+    let report = repair_json(&output);
+    assert_eq!(
+        queue_outcome(&report, "src/TODOS.yaml").as_deref(),
+        Some("unparseable")
+    );
     assert_eq!(fs::read(&queue_path).expect("re-read queue"), before);
 }

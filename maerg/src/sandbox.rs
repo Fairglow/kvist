@@ -3482,6 +3482,7 @@ pub(crate) fn check_rust_workspace_stage(
     // only the projection knows, so it is built inside the closure
     // below; the other commands are fixed argv shapes.
     let stage = match stage_name {
+        "format" => Some(native_cargo::OfflineCommand::FormatCheck),
         "lint" => Some(native_cargo::OfflineCommand::Lint),
         "build" => Some(native_cargo::OfflineCommand::Build),
         "test" | "test (unit only)" | "test (unit and integration)" => match test_selection {

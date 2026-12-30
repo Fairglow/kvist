@@ -80,25 +80,44 @@ profile = "qwen-coder"
     let output = run_kvist(&project, &["agent", "role", "list"]);
     let text = combined(&output);
     assert!(output.status.success(), "{text}");
-
-    let lines: Vec<&str> = text.lines().collect();
-    let header = lines
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim()).expect("role list emits one JSON value");
+    let roles = value["inspection"]["roles"]
+        .as_array()
+        .expect("inspection.roles is an array");
+    // Only the predefined roles are presented (the canonical role
+    // names, in the order the inspection lists them).
+    let names: Vec<&str> = roles
         .iter()
-        .position(|line| line.contains("Assigned Model Profile"))
-        .expect("role table header");
-    // The line after the header is the table separator; the role rows follow it.
-    let role_rows = &lines[header + 2..header + 5];
-    for row in role_rows {
-        let name = row.trim_start_matches(['│', ' ']);
-        let role = name.get(..20).unwrap_or(name).trim_end();
-        assert!(
-            matches!(role, "architect" | "developer" | "security-reviewer"),
-            "role column presents `{role}`: {text}"
-        );
-    }
-    // The assigned profile and the available profiles remain visible.
-    assert!(role_rows[1].contains("qwen-coder"), "{text}");
-    assert!(text.contains("llama-local"), "{text}");
+        .map(|role| role["role"].as_str().expect("role name"))
+        .collect();
+    assert_eq!(names.len(), 3, "exactly the predefined roles: {value}");
+    assert!(
+        names
+            .iter()
+            .all(|name| matches!(*name, "Architect" | "Developer" | "SecurityReviewer")),
+        "only predefined roles: {value}"
+    );
+    // The assigned profile is visible on its role.
+    let developer = roles
+        .iter()
+        .find(|role| role["role"].as_str() == Some("Developer"))
+        .expect("developer role");
+    assert_eq!(
+        developer["effective_profile"].as_str(),
+        Some("qwen-coder"),
+        "{value}"
+    );
+    // The available profiles remain visible.
+    let profiles = value["inspection"]["profiles"]
+        .as_array()
+        .expect("inspection.profiles is an array");
+    assert!(
+        profiles
+            .iter()
+            .any(|profile| profile["name"].as_str() == Some("llama-local")),
+        "{value}"
+    );
 }
 
 #[test]

@@ -79,7 +79,7 @@ fn list_fixture() -> tempfile::TempDir {
     directory
 }
 
-fn agent_list(root: &std::path::Path) -> String {
+fn agent_list(root: &std::path::Path) -> serde_json::Value {
     let root = root.canonicalize().unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_kvist"))
         .args(["agent", "list"])
@@ -90,7 +90,28 @@ fn agent_list(root: &std::path::Path) -> String {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
+    serde_json::from_slice(&output.stdout).expect("agent list emits one JSON value")
+}
+
+fn listed_profiles(listing: &serde_json::Value) -> Vec<&serde_json::Value> {
+    listing["profiles"]
+        .as_array()
+        .unwrap_or_else(|| panic!("profiles is an array: {listing}"))
+        .iter()
+        .collect()
+}
+
+fn profile_named<'a>(listing: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    listed_profiles(listing)
+        .into_iter()
+        .find(|profile| profile["name"].as_str() == Some(name))
+}
+
+fn profile_names(listing: &serde_json::Value) -> Vec<String> {
+    listed_profiles(listing)
+        .iter()
+        .map(|profile| profile["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
 }
 
 #[test]
@@ -125,36 +146,77 @@ fn shared_agent_list_renders_one_authoritative_catalogue_and_scoped_role_binding
             .unwrap();
         }
         let listing = agent_list(&root);
+        // Exactly the shared registry's profiles, once each, sourced
+        // from the selected registry file. When a second registry is
+        // also configured its copies are listed as ineffective, so
+        // select by source path, not by name alone.
         for id in ["coder", "fallback", "external"] {
-            assert_eq!(listing.matches(&format!("• {id}:")).count(), 1, "{listing}");
+            let profile = listed_profiles(&listing)
+                .into_iter()
+                .find(|profile| {
+                    profile["name"].as_str() == Some(id)
+                        && profile["source"]["path"].as_str()
+                            == Some(registry_path.to_string_lossy().as_ref())
+                })
+                .unwrap_or_else(|| panic!("{id} is sourced from the selected registry: {listing}"));
+            assert_eq!(
+                profile["source"]["path"].as_str(),
+                Some(registry_path.to_string_lossy().as_ref()),
+                "{id} is sourced from the selected registry: {listing}"
+            );
+            assert_eq!(
+                profile["source"]["scope"].as_str(),
+                Some("shared"),
+                "{id} scope: {listing}"
+            );
+            assert_eq!(profile["effective"], true, "{id} is effective: {listing}");
+            assert_eq!(profile["registry_backed"], true, "{id}: {listing}");
         }
-        assert!(
-            listing.contains(&format!(
-                "Shared profiles referenced by {}",
-                config_path.display()
-            )),
-            "{listing}"
+        // The effective catalogue is the shared registry's profiles,
+        // name-sorted; legacy globals appear only as ineffective.
+        let effective: Vec<String> = listed_profiles(&listing)
+            .iter()
+            .filter(|profile| profile["effective"] == serde_json::Value::Bool(true))
+            .map(|profile| profile["name"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(
+            effective,
+            vec!["coder", "external", "fallback"],
+            "one authoritative catalogue: {listing}"
         );
+        // Role bindings are recorded as the profiles' references.
+        let referenced_by = |profile: &str, role: &str| {
+            profile_named(&listing, profile)
+                .and_then(|profile| profile["references"].as_array())
+                .is_some_and(|references| {
+                    references
+                        .iter()
+                        .any(|reference| reference["role"].as_str() == Some(role))
+                })
+        };
+        assert!(referenced_by("coder", "Architect"), "{listing}");
+        assert!(referenced_by("coder", "SecurityReviewer"), "{listing}");
+        assert!(referenced_by("fallback", "Developer"), "{listing}");
+        let external = listed_profiles(&listing)
+            .into_iter()
+            .find(|profile| {
+                profile["name"].as_str() == Some("external")
+                    && profile["source"]["path"].as_str()
+                        == Some(registry_path.to_string_lossy().as_ref())
+            })
+            .expect("external from the selected registry");
+        assert_eq!(external["backend"], "external-agent", "{listing}");
+        assert_eq!(external["provider"], "copilot", "{listing}");
+        assert_eq!(external["model"], "remote-model", "{listing}");
+        // Every profile from the unselected registry is ineffective.
         assert!(
-            listing.contains(&registry_path.display().to_string()),
-            "{listing}"
+            listed_profiles(&listing)
+                .iter()
+                .filter(|profile| profile["source"]["path"].as_str()
+                    != Some(registry_path.to_string_lossy().as_ref()))
+                .all(|profile| profile["effective"] == serde_json::Value::Bool(false)),
+            "unselected registry is ineffective: {listing}"
         );
-        assert!(listing.contains("architect -> coder"), "{listing}");
-        assert!(listing.contains("developer -> fallback"), "{listing}");
-        assert!(listing.contains("security-reviewer -> coder"), "{listing}");
-        assert!(
-            listing.contains("external-agent copilot /not/executed remote-model"),
-            "{listing}"
-        );
-        for absent in [
-            "no models configured",
-            "Configured Models in Project",
-            "Global User Profiles",
-            "global-unrelated",
-            "global-model",
-        ] {
-            assert!(!listing.contains(absent), "{absent}: {listing}");
-        }
         assert_eq!(fs::read_to_string(config_path).unwrap(), config);
         assert_eq!(fs::read_to_string(registry_path).unwrap(), SHARED_MODELS);
     }
@@ -168,16 +230,36 @@ fn agent_list_uses_the_selected_shared_user_source_without_legacy_empty_warning(
     let user_path = root.join("user.toml");
     fs::write(&user_path, shared_binding("user-providers.toml")).unwrap();
     let listing = agent_list(&root);
-    assert!(
-        listing.contains(&format!(
-            "Shared profiles referenced by {}",
-            user_path.display()
-        )),
+    // The selected shared source is the user configuration's registry.
+    let coder = profile_named(&listing, "coder").expect("coder listed");
+    assert_eq!(
+        coder["source"]["path"].as_str(),
+        Some(root.join("user-providers.toml").to_string_lossy().as_ref()),
         "{listing}"
     );
-    assert!(listing.contains("developer -> fallback"), "{listing}");
-    assert!(!listing.contains("no models configured"), "{listing}");
-    assert_eq!(listing.matches("• coder:").count(), 1, "{listing}");
+    assert_eq!(
+        coder["source"]["scope"].as_str(),
+        Some("shared"),
+        "{listing}"
+    );
+    assert_eq!(coder["effective"], true, "{listing}");
+    let fallback = profile_named(&listing, "fallback").expect("fallback listed");
+    assert!(
+        fallback["references"]
+            .as_array()
+            .is_some_and(|references| references
+                .iter()
+                .any(|reference| reference["role"].as_str() == Some("Developer"))),
+        "developer -> fallback: {listing}"
+    );
+    assert_eq!(
+        profile_names(&listing)
+            .iter()
+            .filter(|name| *name == "coder")
+            .count(),
+        1,
+        "{listing}"
+    );
 }
 
 #[test]
@@ -194,17 +276,35 @@ fn agent_list_uses_the_selected_project_local_shared_source_instead_of_global_mo
     )
     .unwrap();
     let listing = agent_list(&root);
-    assert!(
-        listing.contains(&format!(
-            "Shared profiles referenced by {}",
-            local_path.display()
-        )),
+    // The project-local `.kvist/config.toml` selection wins over the
+    // global legacy binding.
+    let coder = profile_named(&listing, "coder").expect("coder listed");
+    assert_eq!(
+        coder["source"]["path"].as_str(),
+        Some(root.join("providers.toml").to_string_lossy().as_ref()),
         "{listing}"
     );
-    assert!(listing.contains("developer -> fallback"), "{listing}");
-    assert!(!listing.contains("no models configured"), "{listing}");
-    assert!(!listing.contains("global-unrelated"), "{listing}");
-    assert_eq!(listing.matches("• coder:").count(), 1, "{listing}");
+    let fallback = profile_named(&listing, "fallback").expect("fallback listed");
+    assert!(
+        fallback["references"]
+            .as_array()
+            .is_some_and(|references| references
+                .iter()
+                .any(|reference| reference["role"].as_str() == Some("Developer"))),
+        "developer -> fallback: {listing}"
+    );
+    // The global legacy binding is not effective under the local selection.
+    if let Some(global) = profile_named(&listing, "global-unrelated") {
+        assert_eq!(global["effective"], false, "{listing}");
+    }
+    assert_eq!(
+        profile_names(&listing)
+            .iter()
+            .filter(|name| *name == "coder")
+            .count(),
+        1,
+        "{listing}"
+    );
 }
 
 #[test]
@@ -224,9 +324,17 @@ fn shared_agent_list_with_no_enabled_profiles_does_not_fall_through_to_legacy_mo
     )
     .unwrap();
     let listing = agent_list(root);
-    assert!(listing.contains("no enabled shared profiles"), "{listing}");
-    assert!(!listing.contains("no models configured"), "{listing}");
-    assert!(!listing.contains("global-unrelated"), "{listing}");
+    // An empty shared registry lists no effective profiles and does
+    // not fall through to the legacy global binding.
+    assert!(
+        listed_profiles(&listing)
+            .iter()
+            .all(|profile| profile["effective"] == serde_json::Value::Bool(false)),
+        "no effective profiles: {listing}"
+    );
+    if let Some(global) = profile_named(&listing, "global-unrelated") {
+        assert_eq!(global["effective"], false, "{listing}");
+    }
 }
 
 #[test]
@@ -246,21 +354,37 @@ fn legacy_agent_list_preserves_explicit_project_and_user_profile_scopes() {
     )
     .unwrap();
     let listing = agent_list(&root);
-    assert!(
-        listing.contains("### Configured Models in Project"),
+    // Legacy bindings keep their explicit scopes: the project-local
+    // profile is sourced from the project configuration and the
+    // global one from the user configuration, and no shared registry
+    // is involved.
+    let project_local = profile_named(&listing, "project-local").expect("project-local listed");
+    assert_eq!(
+        project_local["source"]["path"].as_str(),
+        Some(root.join("kvist.toml").to_string_lossy().as_ref()),
         "{listing}"
     );
-    assert!(listing.contains("• project-local"), "{listing}");
-    assert!(
-        listing.contains(&format!(
-            "### Global User Profiles ({})",
-            user_path.display()
-        )),
+    assert_eq!(
+        project_local["source"]["scope"].as_str(),
+        Some("project"),
         "{listing}"
     );
-    assert!(listing.contains("• global-unrelated"), "{listing}");
-    assert!(
-        !listing.contains("Shared profiles referenced by"),
+    assert_eq!(project_local["model"], "project-model", "{listing}");
+    let global = profile_named(&listing, "global-unrelated").expect("global-unrelated listed");
+    assert_eq!(
+        global["source"]["path"].as_str(),
+        Some(user_path.to_string_lossy().as_ref()),
         "{listing}"
+    );
+    assert_eq!(
+        global["source"]["scope"].as_str(),
+        Some("user"),
+        "{listing}"
+    );
+    assert!(
+        listed_profiles(&listing)
+            .iter()
+            .all(|profile| profile["registry_backed"] == serde_json::Value::Bool(false)),
+        "no shared registry involved: {listing}"
     );
 }

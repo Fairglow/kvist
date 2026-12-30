@@ -1,9 +1,10 @@
+
 # Optional convenience recipes.
 #
 # `just` itself is optional; the equivalent Cargo commands are documented in
 # README.md. Testing uses cargo-nextest; profiling additionally uses Python 3.11+.
 
-all: audit format lint build test
+all: audit reformat fix build test
 
 # `kvist vendor`: reconcile the vendored registry against Cargo.lock. When the
 # registry is stale and a sandbox is configured, a network-allow acquisition

@@ -8803,9 +8803,12 @@ fn run_deferred_workspace_verification(
     let repair = config.task_run.cross_component_repair;
     let report = match verify::run_with_options(
         project,
-        repair,
+        verify::VerifyOptions {
+            fix: repair,
+            cross_component: repair,
+            commit: false,
+        },
         verify::TestSelection::Both,
-        repair,
     ) {
         Ok(report) => report,
         // A verify that cannot run is not a green workspace: say so

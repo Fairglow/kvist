@@ -19,6 +19,10 @@ const METADATA_ARGS: [&str; 6] = [
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum OfflineCommand {
     FormatFix,
+    /// Read-only `cargo fmt --check`: the `format` stage of
+    /// `kvist verify`. It changes nothing; `--fix` runs `FormatFix`
+    /// (and rechecks) when this stage is red.
+    FormatCheck,
     /// Compile-only check over all targets, run before clippy for
     /// contract tasks so suite compile errors surface as compile
     /// errors (repairable as such) rather than lint failures.
@@ -148,6 +152,7 @@ impl OfflineCommand {
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),
+            Self::FormatCheck => vec!["fmt".to_owned(), "--check".to_owned()],
             Self::CheckAllTargets => galla::protocol::CARGO_CHECK_ALL_TARGETS_ARGS
                 .iter()
                 .map(|arg| (*arg).to_owned())

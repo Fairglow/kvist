@@ -814,6 +814,20 @@ fn render_detail_value(
         "root_diagnostic": inspection.root_diagnostic.clone(),
         "guidance": inspection.guidance.clone(),
         "discovery_error": inspection.discovery_error.clone(),
+        // The VCS tracking inspection is part of the doctor record:
+        // `kvist doctor` is where an operator reads whether durable
+        // artifacts are tracked, and dropping it here made the
+        // inspection invisible to every JSON consumer.
+        "vcs": serde_json::json!({
+            "vcs": inspection.vcs.vcs,
+            "repository_root": inspection.vcs.repository_root.as_ref().map(|root| root.to_string_lossy().into_owned()),
+            "summary": inspection.vcs.summary,
+            "diagnostic": inspection.vcs.diagnostic,
+            "artifacts": inspection.vcs.artifacts.iter().map(|artifact| serde_json::json!({
+                "path": artifact.path.to_string_lossy(),
+                "state": artifact.state.description(),
+            })).collect::<Vec<_>>(),
+        }),
         "conversion": inspection.conversion.as_ref().map(|conversion| {
             let mut record = serde_json::json!({ "state": conversion.state.name() });
             if let Some(diagnostic) = &conversion.diagnostic {

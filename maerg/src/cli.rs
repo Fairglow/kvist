@@ -448,37 +448,53 @@ pub enum Command {
         #[arg(long, value_name = "COMPONENT_DIR")]
         component: Option<PathBuf>,
     },
-    /// Run lint, build, and tests for the whole project in one pass.
+    /// Run format, lint, build, and tests for the whole project, and
+    /// with `--fix` repair until it is green.
     ///
     /// This is a project-wide *operation*, not a queue: per-component
     /// `TODOS.yaml` queues stay the reviewed authority, and no task is
-    /// created, moved, or completed here. With `--fix`, the project's
-    /// own tools run first — `cargo clippy --fix`, then `cargo fmt` —
-    /// in one staged pass over every component's `src/` and `tests/`.
-    /// Intent documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`,
-    /// `TODOS.yaml`) are never touched; a failure that can only be fixed
-    /// by changing intent needs a component task. A green run records
+    /// created, moved, or completed here. With `--fix`, each stage is
+    /// fixed and rechecked before the next one runs — `cargo fmt`,
+    /// one package-scoped `cargo clippy --fix` per component, then
+    /// cross-component repair for stages still red — and no failure
+    /// aborts the run. With `--commit`, a green run commits its fixes
+    /// in parts (one commit per component and kind). Intent documents
+    /// (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`)
+    /// are never touched; a failure that can only be fixed by
+    /// changing intent needs a component task. A green run records
     /// the result against unchanged inputs, so completed tasks in
-    /// components that have not changed need no further work and can be
-    /// expedited first.
+    /// components that have not changed need no further work and can
+    /// be expedited first.
     Verify {
         /// Project directory; defaults to the nearest Kvist project at or
         /// above the current directory.
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
-        /// Apply the project's own lint and format fixes (clippy first,
-        /// then fmt) before rechecking. Never schedules model work and
-        /// never edits tests to make them pass.
+        /// Repair until the workspace is green: run the project's own
+        /// lint and format fixes (per-member clippy `--fix`, then
+        /// `cargo fmt`) and recheck each stage before moving on.
+        /// Stages that are still red are repaired and rechecked with
+        /// fresh evidence; no failure aborts the run. Never edits
+        /// intent, and never edits tests to make them pass.
         #[arg(long)]
         fix: bool,
-        /// After the mechanical fixers, run one bounded
-        /// cross-component repair session for a stage that is still
-        /// red: whole-workspace source and test write access (including
-        /// the external blackbox suites), intent read-only. A fix that
-        /// needs intent, a public API, or a dependency is escalated and
-        /// staged as a component task instead. Implies `--fix`.
+        /// After the mechanical fixers, run bounded cross-component
+        /// repair sessions for stages that are still red: whole-
+        /// workspace source and test write access (including the
+        /// external blackbox suites), intent read-only, rechecking
+        /// after each session until the stage is green or the attempt
+        /// bound is exhausted. A fix that needs intent, a public API,
+        /// or a dependency is escalated and staged as a component
+        /// task instead. Implies `--fix`.
         #[arg(long)]
         cross_component: bool,
+        /// Commit the fixes when the run ends green, in parts: one
+        /// commit per component and kind (format, lint, build, test).
+        /// A red run commits nothing. Respects
+        /// `task_run.commit = "manual"` in `kvist.toml`, which
+        /// leaves the fixes uncommitted. Implies `--fix`.
+        #[arg(long)]
+        commit: bool,
         /// Which tests the test stage runs. `unit` runs only the
         /// `#[cfg(test)]` modules inside `src/` (whitebox, in-crate);
         /// `integration` runs only integration-target files (`tests/`
@@ -2087,13 +2103,17 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             fix,
             tests,
             cross_component,
+            commit,
         } => {
             let project = context::ProjectContext::resolve(path.as_deref())?;
             let report = task_commands::verify::run_with_options(
                 &project,
-                fix || cross_component,
+                task_commands::verify::VerifyOptions {
+                    fix: fix || cross_component || commit,
+                    cross_component,
+                    commit,
+                },
                 tests.into(),
-                cross_component,
             )
             .map_err(|error| KvistError::JsonCommandFailure {
                 output: serde_json::json!({

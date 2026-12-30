@@ -26,6 +26,24 @@ fn run(program: &str, arguments: &[&str], directory: &Path) -> Output {
         .expect("run VCS command")
 }
 
+/// Parse the canonical JSON `kvist doctor` emits and return its
+/// `detail.vcs` record. The CLI never renders human text; the
+/// tracking summary, diagnostic, and per-artifact states live in
+/// this value.
+fn doctor_vcs(output: &Output) -> serde_json::Value {
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("doctor emits one JSON value");
+    value["inspection"]["detail"]["vcs"].clone()
+}
+
+fn artifact_state(vcs: &serde_json::Value, path: &str) -> Option<String> {
+    vcs["artifacts"]
+        .as_array()?
+        .iter()
+        .find(|artifact| artifact["path"].as_str() == Some(path))
+        .and_then(|artifact| artifact["state"].as_str().map(str::to_owned))
+}
+
 #[cfg(target_os = "linux")]
 fn command_exists(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
@@ -70,21 +88,31 @@ fn doctor_reports_git_tracked_and_ignored_durable_artifacts_without_mutation() {
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("VCS: required durable artifacts need attention"));
+    let vcs = doctor_vcs(&output);
+    assert_eq!(
+        vcs["summary"], "required durable artifacts need attention",
+        "{vcs}"
+    );
     // The machine-local configuration is not a durable VCS-tracked artifact.
-    assert!(!stdout.contains("vcs kvist.toml"));
+    assert_eq!(artifact_state(&vcs, "kvist.toml"), None, "{vcs}");
     let root_documentation = Path::new("src").join("IMPL.md");
-    assert!(stdout.contains(&format!(
-        "VCS artifact: {}: ignored",
-        root_documentation.display()
-    )));
+    assert_eq!(
+        artifact_state(&vcs, &root_documentation.to_string_lossy()),
+        Some("ignored".to_owned()),
+        "{vcs}"
+    );
     let nested_contract = Path::new("src").join("child").join("CONTRACT.md");
     let inspection = inspect(project.path()).unwrap();
     assert!(inspection.vcs.artifacts.iter().any(|artifact| {
         artifact.path == nested_contract && artifact.state == VcsArtifactState::Tracked
     }));
-    assert!(!stdout.contains(&format!("VCS artifact: {}", nested_contract.display())));
+    // A tracked artifact is not reported as needing attention: it
+    // appears in `artifacts` with state `tracked`, not as a defect.
+    assert_eq!(
+        artifact_state(&vcs, &nested_contract.to_string_lossy()),
+        Some("tracked".to_owned()),
+        "{vcs}"
+    );
     assert_eq!(
         run("git", &["status", "--porcelain=v1"], project.path()).stdout,
         before
@@ -102,8 +130,10 @@ fn doctor_reports_when_no_supported_vcs_repository_contains_the_project() {
     ]);
 
     assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("VCS: no supported VCS repository found"));
+    let vcs = doctor_vcs(&output);
+    assert_eq!(vcs["summary"], "no supported VCS repository found", "{vcs}");
+    assert_eq!(vcs["vcs"], serde_json::Value::Null);
+    assert_eq!(vcs["repository_root"], serde_json::Value::Null);
 }
 
 #[test]
@@ -119,9 +149,14 @@ fn doctor_reports_a_malformed_git_repository_as_an_inspection_failure() {
     ]);
 
     assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("VCS: inspection failed"));
-    assert!(stdout.contains("VCS diagnostic: cannot inspect Git"));
+    let vcs = doctor_vcs(&output);
+    assert_eq!(vcs["summary"], "inspection failed", "{vcs}");
+    assert!(
+        vcs["diagnostic"]
+            .as_str()
+            .is_some_and(|diagnostic| diagnostic.contains("cannot inspect Git")),
+        "{vcs}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -215,15 +250,28 @@ fn doctor_reports_jj_snapshot_tracking_when_jj_is_available() {
     ]);
 
     assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(!stdout.contains("VCS artifact:"), "{stdout}");
-    assert!(!stdout.contains("vcs src/REQUIREMENTS.md:"));
+    let vcs = doctor_vcs(&output);
+    // The `--components` path is reported as a tracked artifact in
+    // the JSON record; the human-text spellings are gone.
+    assert_eq!(vcs["vcs"], "jj", "{vcs}");
+    assert_eq!(
+        artifact_state(&vcs, "--components/REQUIREMENTS.md"),
+        Some("tracked".to_owned()),
+        "{vcs}"
+    );
+    assert_eq!(artifact_state(&vcs, "src/REQUIREMENTS.md"), None, "{vcs}");
     let inspection = inspect(project.path()).unwrap();
     assert!(inspection.vcs.artifacts.iter().any(|artifact| {
         artifact.path == Path::new("--components/REQUIREMENTS.md")
             && artifact.state == VcsArtifactState::Tracked
     }));
-    assert!(stdout.contains("VCS diagnostic: jj inspection uses its saved working-copy snapshot"));
+    assert!(
+        vcs["diagnostic"]
+            .as_str()
+            .is_some_and(|diagnostic| diagnostic
+                .contains("jj inspection uses its saved working-copy snapshot")),
+        "{vcs}"
+    );
     assert_eq!(
         run(
             "jj",
