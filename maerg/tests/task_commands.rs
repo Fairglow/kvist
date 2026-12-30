@@ -2345,13 +2345,13 @@ fn workspace_finalization_fences_staged_overlap_without_replaying_completed_task
 
     let run = run_kvist(&project, &["task", "run"]);
     assert!(run.status.success(), "{run:?}");
-    let summary = String::from_utf8(run.stdout).unwrap();
+    let summary = message_of(&run);
     assert!(
-        summary.contains("Skipped component src") && summary.contains("staged changes overlap"),
+        summary.contains("Skipped component `src`") && summary.contains("staged changes overlap"),
         "{summary}"
     );
     assert!(
-        summary.contains("Component z-peer execution is complete"),
+        summary.contains("Component `z-peer` execution is complete"),
         "{summary}"
     );
     let status = run_kvist(&project, &["--json", "status", "src", "--unfinished"]);
@@ -2427,10 +2427,12 @@ fn workspace_task_run_completes_both_components_then_reports_no_ready_work() {
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let first = stdout.find("Component src execution is complete").unwrap();
+    let stdout = message_of(&output);
+    let first = stdout
+        .find("Component `src` execution is complete")
+        .unwrap();
     let second = stdout
-        .find("Component z-peer execution is complete")
+        .find("Component `z-peer` execution is complete")
         .unwrap();
     assert!(first < second, "{stdout}");
     for component in ["src", "z-peer"] {
@@ -2559,12 +2561,12 @@ fn workspace_authoring_uses_explicit_blockers_without_stranding_independent_work
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = message_of(&output);
     assert!(
-        text.contains("Component z-peer execution is complete"),
+        text.contains("Component `z-peer` execution is complete"),
         "{text}"
     );
-    assert!(text.contains("Awaiting decisions | 0 "), "{text}");
+    assert!(text.contains("Tasks awaiting decisions: 0"), "{text}");
     let queue = read();
     assert_eq!(queue.tasks[1].status, TaskStatus::Blocked);
     assert!(
@@ -2754,9 +2756,9 @@ fn workspace_authoring_corrects_or_isolates_malformed_read_batches() {
 
         let output = run_kvist(&project, &["task", "run"]);
         assert!(output.status.success(), "{output:?}");
-        let text = String::from_utf8_lossy(&output.stdout);
+        let text = message_of(&output);
         assert!(
-            text.contains("Component z-peer execution is complete"),
+            text.contains("Component `z-peer` execution is complete"),
             "{text}"
         );
         assert!(!project.path().join("src/tests/unexpected.rs").exists());
@@ -3113,7 +3115,7 @@ fn workspace_authoring_rejects_oversized_proposals_and_verifies_a_report() {
     fs::write(&evidence, "original\n").unwrap();
     let output = run_kvist(&project, &["task", "run", "src", "one-implement-code"]);
     assert!(output.status.success(), "{output:?}");
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = message_of(&output);
     assert!(text.contains("Updated fixture"), "{text}");
     assert!(text.contains("Fixture content changed"), "{text}");
     assert_eq!(fs::read_to_string(evidence).unwrap(), "new contents\n");
@@ -3206,7 +3208,7 @@ fn workspace_authoring_defers_exhausted_context_and_runs_ready_work() {
     {
         let output = run_kvist(&project, selection);
         assert!(output.status.success(), "{output:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = message_of(&output);
         assert!(
             stdout.contains("Deferred until a later run (see task logs): one-write-tests"),
             "{output:?}"
@@ -3522,12 +3524,12 @@ fn workspace_task_run_recovers_or_isolates_truncated_repairs() {
 
         let output = run_kvist(&project, &["task", "run"]);
         assert!(output.status.success(), "{output:?}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stdout = message_of(&output);
         assert!(
-            stdout.contains("Component z-peer execution is complete"),
+            stdout.contains("Component `z-peer` execution is complete"),
             "{stdout}"
         );
-        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+        assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
         assert!(corrections.load(Ordering::SeqCst) > 0);
         assert!(!project.path().join("agent-sandbox-request.json").exists());
         let attempt = fs::read_to_string(
@@ -3640,12 +3642,12 @@ fn workspace_task_run_recovers_or_isolates_provider_grammar_failure() {
 
         let output = run_kvist(&project, &["task", "run", "--stream"]);
         assert!(output.status.success(), "{output:?}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stdout = message_of(&output);
         assert!(
-            stdout.contains("Component z-peer execution is complete"),
+            stdout.contains("Component `z-peer` execution is complete"),
             "{stdout}"
         );
-        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+        assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         let corrected = requests[1].to_string();
@@ -3812,12 +3814,12 @@ fn workspace_review_length_target_is_advisory_but_the_byte_cap_is_task_local() {
         let schema = schema.as_ref().expect("comparison schema");
         assert_eq!(schema["type"], "string");
         assert!(schema.get("maxLength").is_none(), "{schema}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stdout = message_of(&output);
         assert!(
-            stdout.contains("Component z-peer execution is complete"),
+            stdout.contains("Component `z-peer` execution is complete"),
             "{stdout}"
         );
-        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+        assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
         let queue = read();
         assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
         assert_eq!(queue.tasks[5].status, TaskStatus::Completed);
@@ -4047,13 +4049,13 @@ fn assert_workspace_run_skips_attempt_fence(history: &[u8], diagnostic: &str) {
     );
     let project_run = run_kvist(&project, &["task", "run"]);
     assert!(project_run.status.success(), "{project_run:?}");
-    let stdout = String::from_utf8(project_run.stdout).unwrap();
+    let stdout = message_of(&project_run);
     assert!(
-        stdout.contains("Skipped component src") && stdout.contains(diagnostic),
+        stdout.contains("Skipped component `src`") && stdout.contains(diagnostic),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component z-peer execution is complete"),
+        stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
     assert_eq!(fs::read(queue).unwrap(), before);
@@ -4187,55 +4189,112 @@ fn workspace_task_run_keeps_a_dirty_checkpoint_scope_fenced_and_runs_its_peer() 
 
     let status = run_kvist(&project, &["status", "--unfinished"]);
     assert!(status.status.success(), "{status:?}");
-    let overview = String::from_utf8(status.stdout).unwrap();
-    assert!(
-        overview.contains("Checkpoint blocked: local edits"),
+    let overview: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status emits one JSON value");
+    let src_row = overview["summary"]["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src row");
+    assert_eq!(
+        src_row["checkpoint"]["blocker"], "Checkpoint blocked: local edits",
         "{overview}"
     );
-    assert!(
-        overview.contains("kvist doctor --component src"),
-        "{overview}"
-    );
-    assert!(overview.contains("kvist task run z-peer"), "{overview}");
+    let peer_row = overview["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["path"].as_str() == Some("z-peer"))
+        .expect("z-peer row");
+    assert_eq!(peer_row["next"], "one-write-tests", "{overview}");
 
     let status = run_kvist(&project, &["doctor", "--component", "src"]);
     assert!(status.status.success(), "{status:?}");
-    let details = String::from_utf8(status.stdout).unwrap();
-    for (path, state) in [("src/IMPL.md", "staged"), ("src/src/lib.rs", "worktree")] {
-        assert!(
-            details.lines().any(|line| line
-                .split_once('|')
-                .is_some_and(|(left, right)| left.trim() == path && right.trim() == state)),
-            "{details}"
-        );
-    }
-    assert!(details.contains("diff --cached --"), "{details}");
+    let details: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("doctor emits one JSON value");
+    let doctor_row = details["inspection"]["detail"]["components"]
+        .as_array()
+        .expect("detail.components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src detail row");
+    let paths = doctor_row["checkpoint"]["blocker"]["paths"]
+        .as_array()
+        .expect("dirty paths");
     assert!(
-        !details.contains("kvist task run src one-write-tests"),
+        paths
+            .iter()
+            .any(|p| p["path"] == "src/IMPL.md" && p["staged"] == true),
+        "{details}"
+    );
+    assert!(
+        paths
+            .iter()
+            .any(|p| p["path"] == "src/src/lib.rs" && p["worktree"] == true),
+        "{details}"
+    );
+    assert!(
+        doctor_row["checkpoint"]["guidance"]
+            .as_str()
+            .is_some_and(|g| g.contains("git diff --cached")),
+        "{details}"
+    );
+    assert_eq!(
+        details["inspection"]["summary"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"].as_str() == Some("src"))
+            .map(|c| &c["next"]),
+        Some(&serde_json::Value::Null),
         "{details}"
     );
 
     let status = run_kvist(&project, &["--json", "status", "--unfinished"]);
     assert!(status.status.success(), "{status:?}");
     let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    let components = report["components"].as_array().unwrap();
-    let component = components.iter().find(|row| row["path"] == "src").unwrap();
-    assert_eq!(component["checkpoint"]["blocker"]["kind"], "dirty_baseline");
+    // Unscoped rows carry the checkpoint as a short label; the
+    // scoped row carries the structured blocker.
+    let component = report["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src")
+        .unwrap();
+    assert_eq!(
+        component["checkpoint"]["blocker"],
+        "Checkpoint blocked: local edits"
+    );
+    let scoped = run_kvist(&project, &["status", "src", "--unfinished"]);
+    assert!(scoped.status.success(), "{scoped:?}");
+    let scoped: serde_json::Value =
+        serde_json::from_slice(&scoped.stdout).expect("status emits one JSON value");
+    let scoped_row = scoped["summary"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src")
+        .unwrap();
+    assert_eq!(
+        scoped_row["checkpoint"]["blocker"]["kind"],
+        "dirty_baseline"
+    );
     assert_eq!(fs::read(&index).unwrap(), before);
     assert_eq!(fs::read_to_string(&record).unwrap(), record_text);
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = message_of(&output);
     assert!(
-        stdout.contains("Skipped component src") && stdout.contains("dirty overlapping"),
+        stdout.contains("Skipped component `src`") && stdout.contains("dirty overlapping"),
         "{stdout}"
     );
     assert!(stdout.contains("src/IMPL.md (staged)"), "{stdout}");
     assert!(stdout.contains("src/src/lib.rs (worktree)"), "{stdout}");
     assert!(
-        stdout.contains("Component z-peer execution is complete"),
+        stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
     assert!(!project.path().join("src/.kvist/continuous.json").exists());
@@ -4318,25 +4377,25 @@ fn assert_workspace_run_isolates_verification_failure(
     assert_eq!(queue.tasks[2].status, TaskStatus::Pending);
     assert_eq!(queue.tasks[3].status, TaskStatus::Pending);
     assert_eq!(queue.tasks[4].status, TaskStatus::Completed);
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stdout = message_of(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         stderr.contains(
             "Task `one-implement-code` in `src` (implementation): blocked. Continuing with independent ready work."
         ),
         "{stderr}"
     );
-    let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         stdout.contains("one-implement-code") && stdout.contains("blocked"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component z-peer execution is complete"),
+        stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
     if let Some((diagnostic, rounds)) = repair_stop {
         assert!(stdout.contains(diagnostic), "{stdout}");
-        assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+        assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
         let evidence = fs::read_to_string(
             project
                 .path()
@@ -4371,9 +4430,16 @@ fn assert_workspace_run_isolates_verification_failure(
     );
     let status = run_kvist(&project, &["status", "src"]);
     assert!(status.status.success(), "{status:?}");
-    let details = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        details.contains("Checkpoint deferred until component completion"),
+    let details: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status emits one JSON value");
+    let src_row = details["summary"]["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src row");
+    assert_eq!(
+        src_row["checkpoint"]["blocker"]["kind"], "deferred",
         "{details}"
     );
 
@@ -4387,9 +4453,9 @@ fn assert_workspace_run_isolates_verification_failure(
     assert!(transition.status.success(), "{transition:?}");
     let resumed = run_kvist(&project, &["task", "run", "src"]);
     assert!(resumed.status.success(), "{resumed:?}");
-    let stdout = String::from_utf8(resumed.stdout).unwrap();
+    let stdout = message_of(&resumed);
     assert!(
-        stdout.contains("Component src execution is complete"),
+        stdout.contains("Component `src` execution is complete"),
         "{stdout}"
     );
     let log = Command::new("git")
@@ -4458,34 +4524,71 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
 
     let status = run_kvist(&project, &["status", "src", "--unfinished"]);
     assert!(status.status.success(), "{status:?}");
-    let details = String::from_utf8(status.stdout).unwrap();
-    assert!(
-        details.contains("Checkpoint blocked: task definitions changed"),
+    let details: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status emits one JSON value");
+    let src_row = details["summary"]["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src row");
+    assert_eq!(
+        src_row["checkpoint"]["blocker"]["kind"], "definition_mismatch",
         "{details}"
     );
-    assert!(
-        details.contains("kvist doctor --component src"),
-        "{details}"
-    );
-    assert!(!details.contains("src/.kvist/continuous.json"), "{details}");
+    // The scoped status names the ledger as the blocker's identity
+    // but offers no runnable next task for the fenced component.
+    assert_eq!(src_row["next"], serde_json::Value::Null, "{details}");
     let details = run_kvist(&project, &["doctor", "--component", "src"]);
     assert!(details.status.success(), "{details:?}");
-    let details = String::from_utf8(details.stdout).unwrap();
-    assert!(details.contains("src/.kvist/continuous.json"), "{details}");
-    assert!(details.contains("Active item: one"), "{details}");
-    assert!(
-        details.contains("A Git commit alone does not clear this blocker"),
-        "{details}"
+    let doctor: serde_json::Value =
+        serde_json::from_slice(&details.stdout).expect("doctor emits one JSON value");
+    let doctor_row = doctor["inspection"]["detail"]["components"]
+        .as_array()
+        .expect("detail.components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src detail row");
+    assert_eq!(
+        doctor_row["checkpoint"]["blocker"]["kind"], "definition_mismatch",
+        "{doctor}"
     );
-    assert!(details.contains("kvist recover src run"), "{details}");
+    assert_eq!(
+        doctor_row["checkpoint"]["blocker"]["active_item"], "one",
+        "{doctor}"
+    );
+    let guidance = doctor_row["checkpoint"]["guidance"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        guidance.contains("A Git commit alone does not clear this blocker"),
+        "{doctor}"
+    );
+    assert!(guidance.contains("kvist recover src run"), "{doctor}");
+    // The doctor detail names the ledger; the scoped status does not.
+    assert!(
+        doctor_row["checkpoint"]["blocker"]["ledger"]
+            .as_str()
+            .is_some_and(|ledger| ledger.contains("continuous.json")),
+        "{doctor}"
+    );
     let json = run_kvist(&project, &["--json", "status", "src"]);
     assert!(json.status.success(), "{json:?}");
-    let json = String::from_utf8(json.stdout).unwrap();
-    assert!(json.contains("kvist recover src run"), "{json}");
+    let json: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("status emits one JSON value");
+    let json_row = json["summary"]["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .find(|c| c["path"].as_str() == Some("src"))
+        .expect("src row");
     assert!(
-        !details.contains("kvist task run src two-write-tests"),
-        "{details}"
+        json_row["checkpoint"]["guidance"]
+            .as_str()
+            .is_some_and(|g| g.contains("kvist recover src run")),
+        "{json}"
     );
+    assert_eq!(json_row["next"], serde_json::Value::Null);
     assert_eq!(fs::read(&ledger).unwrap(), before);
     assert_eq!(fs::read(&path).unwrap(), queue_before);
 
@@ -4498,13 +4601,13 @@ fn workspace_task_run_reports_a_stale_ledger_and_runs_its_peer() {
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = message_of(&output);
     assert!(
-        stdout.contains("Skipped component src") && stdout.contains("definitions changed"),
+        stdout.contains("Skipped component `src`") && stdout.contains("definitions changed"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component z-peer execution is complete"),
+        stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
     let skipped_only = run_kvist(&project, &["--json", "task", "run"]);
@@ -4562,16 +4665,16 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = message_of(&output);
     assert!(
         stdout.contains("one-compliance-review") && stdout.contains("awaiting-decision"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Component z-peer execution is complete"),
+        stdout.contains("Component `z-peer` execution is complete"),
         "{stdout}"
     );
-    assert!(stdout.contains("Awaiting decisions | 1 "), "{stdout}");
+    assert!(stdout.contains("Tasks awaiting decisions: 1"), "{stdout}");
     assert!(stdout.contains("kvist decision src"), "{stdout}");
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
@@ -4613,12 +4716,12 @@ fn workspace_task_run_continues_past_decisions_without_running_dependent_tasks()
     assert!(reopened.status.success(), "{reopened:?}");
     let resumed = run_kvist(&project, &["task", "run"]);
     assert!(resumed.status.success(), "{resumed:?}");
-    let stdout = String::from_utf8(resumed.stdout).unwrap();
+    let stdout = message_of(&resumed);
     assert!(
-        stdout.contains("Component src execution is complete"),
+        stdout.contains("Component `src` execution is complete"),
         "{stdout}"
     );
-    assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+    assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
     let git = Command::new("git")
         .args(["show", "--format=%s", "--name-only", "HEAD"])
         .current_dir(project.path())
@@ -4873,13 +4976,26 @@ fn workspace_task_run_drains_ready_work_and_pools_preexisting_decisions() {
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("Awaiting decisions | 2 "), "{stdout}");
-    assert!(stdout.contains("kvist decision src"), "{stdout}");
-    assert!(stdout.contains("kvist decision z-peer"), "{stdout}");
+    let stdout = message_of(&output);
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("task run emits one JSON value");
+    // The src section reports its own awaiting-decision count and
+    // decision command; z-peer's pre-existing decision is pooled in
+    // `remaining.decisions` rather than rendered as a section.
+    assert!(stdout.contains("Tasks awaiting decisions: 1"), "{stdout}");
+    assert!(stdout.contains("Use `kvist decision src`"), "{stdout}");
     assert!(
         stdout.contains("one-extra-implement-code: in-progress"),
         "{stdout}"
+    );
+    assert_eq!(value["remaining"]["awaiting_decision"], 2, "{value}");
+    assert!(
+        value["remaining"]["decisions"]
+            .as_array()
+            .is_some_and(|decisions| decisions
+                .iter()
+                .any(|d| d["component"].as_str() == Some("z-peer"))),
+        "z-peer decision is pooled: {value}"
     );
     let queue = maerg::task_queue::parse(&fs::read_to_string(first_queue).unwrap()).unwrap();
     assert_eq!(queue.tasks[3].status, TaskStatus::AwaitingDecision);
@@ -4958,13 +5074,15 @@ fn workspace_task_run_revisits_components_unblocked_during_the_run() {
 
     let output = run_kvist(&project, &["task", "run"]);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = message_of(&output);
     let peer = stdout
-        .find("Component z-peer execution is complete")
+        .find("Component `z-peer` execution is complete")
         .unwrap();
-    let reopened = stdout.find("Component src execution is complete").unwrap();
+    let reopened = stdout
+        .find("Component `src` execution is complete")
+        .unwrap();
     assert!(peer < reopened, "{stdout}");
-    assert!(stdout.contains("Awaiting decisions | 0 "), "{stdout}");
+    assert!(stdout.contains("Tasks awaiting decisions: 0"), "{stdout}");
 }
 
 #[test]
@@ -5804,7 +5922,7 @@ fn continuous_run_completes_two_items_with_separate_unaccepted_checkpoints() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = message_of(&output);
     assert!(
         stdout.contains("awaiting") && stdout.contains("approval"),
         "{stdout}"
@@ -7137,7 +7255,8 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
     // quality fixer. The pre-test verification stages are now strict clippy and
     // build, in order, before test, so the recovery journal records only those
     // stages (clippy retries then build and test), never an fmt --check record.
-    let clippy = "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings";
+    let clippy =
+        "cargo clippy --offline --locked --lib --bins --package quality-fixture -- -D warnings";
     let mut expected = vec![(clippy, 3)];
     if serial_failures > 0 {
         expected.extend([(clippy, 3)]);
@@ -7146,7 +7265,10 @@ fn check_rust_verification_process_recovery(serial_failures: u8) {
         expected.extend([
             (clippy, 0),
             ("cargo build --offline --locked", 0),
-            ("cargo test --offline --locked --lib --bins --workspace", 0),
+            (
+                "cargo test --offline --locked --lib --bins --package quality-fixture",
+                0,
+            ),
         ]);
     } else {
         expected.push((clippy, 3));
@@ -8402,27 +8524,26 @@ fn assert_retry_and_keep_work(outcome: KeepWorkOutcome) {
 
     let status = run_kvist(&project, &["status", "."]);
     assert!(status.status.success(), "{status:?}");
-    let details = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        details.contains("kvist task run . one-write-tests"),
-        "{details}"
-    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status emits one JSON value");
+    let component = &report["summary"]["components"][0];
+    assert_eq!(component["next"], "one-write-tests", "{report}");
+    let checkpoint = component.get("checkpoint");
     if mixed {
+        assert_eq!(
+            checkpoint
+                .and_then(|c| c["blocker"].get("kind"))
+                .and_then(|k| k.as_str()),
+            Some("deferred"),
+            "{report}"
+        );
+    } else {
         assert!(
-            details.contains("Checkpoint deferred until component completion"),
-            "{details}"
+            checkpoint.is_none_or(|c| c.is_null()),
+            "no checkpoint blocker: {report}"
         );
     }
-    let status = run_kvist(&project, &["--json", "status", "."]);
-    assert!(status.status.success(), "{status:?}");
-    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    let blocker = &report["components"][0]["checkpoint"]["blocker"];
-    if mixed {
-        assert_eq!(blocker["kind"], "deferred", "{report}");
-    } else {
-        assert!(blocker.is_null(), "{report}");
-    }
-    assert!(report["components"][0]["execution_blocker"].is_null());
+    assert!(component["execution_blocker"].is_null());
 
     let baseline = match outcome {
         KeepWorkOutcome::CloseThroughRecovery => {
@@ -9226,7 +9347,7 @@ fn task_run_skips_unavailable_capacity_and_retries_inference_without_replaying_t
         .unwrap();
     let journal = fs::read_to_string(path).unwrap();
     assert_eq!(journal.matches("\"type\":\"model_retry\"").count(), 4);
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = message_of(&output);
     assert!(stdout.contains("not completed yet"));
     assert!(stdout.contains("kvist task finalize . implement-code attempt-0001 accept"));
 }
@@ -9602,7 +9723,7 @@ fn explicit_task_stops_for_finalization_without_running_followups() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = message_of(&output);
     assert!(
         stdout.contains("it is not completed yet. Awaiting human finalization"),
         "{stdout}"
