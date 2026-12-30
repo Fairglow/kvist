@@ -122,10 +122,13 @@ fn wizard_qualifies_external_argv_with_fixed_prompt_and_discloses_authority() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("current host permissions"));
-    assert!(stdout.contains("billing"));
-    assert!(stdout.contains("Qualification succeeded"));
+    // The wizard is interactive: its prompts and qualification
+    // report go to stderr, while stdout stays the canonical JSON
+    // record.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("current host permissions"));
+    assert!(stderr.contains("billing"));
+    assert!(stderr.contains("Qualification succeeded"));
     assert_eq!(fs::read_to_string(marker).unwrap(), sav::SETUP_TEST_PROMPT);
     assert!(
         Registry::load(&registry_path(project.path()))
@@ -159,7 +162,7 @@ fn failed_qualification_refuses_persistence_unless_forced() {
         .resolve("failing")
         .unwrap();
     assert!(profile.profile.tested.is_empty());
-    assert!(String::from_utf8_lossy(&forced.stdout).contains("--force saves this unqualified"));
+    assert!(String::from_utf8_lossy(&forced.stderr).contains("--force saves this unqualified"));
 }
 
 #[test]

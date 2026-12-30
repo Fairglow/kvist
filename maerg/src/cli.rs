@@ -1766,13 +1766,16 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 allow_host_execution,
                 multi_turn,
             )? {
+                // An explicit `--json` is part of the delegation
+                // contract: skott must emit its NDJSON stream, so
+                // the flag is forwarded rather than dropped.
                 run_headless_prompt(
                     &resolved_prompt,
                     &role,
                     model.as_deref(),
                     reasoning_effort.map(Into::into),
                     allow_host_execution,
-                    false,
+                    json,
                 )?;
             }
             Ok(CommandOutput::json(json!({

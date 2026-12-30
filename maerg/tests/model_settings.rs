@@ -211,11 +211,16 @@ fn cli_details_and_registry_lifecycle_preserve_structured_output() {
     assert!(output.status.success(), "{:?}", output);
     assert!(Registry::load(&path).unwrap().resolve("selected").is_err());
     let output = command(project.path(), &["agent", "show", "selected"]);
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.starts_with("# "));
-    assert!(text.contains("selected-model"));
-    assert!(text.contains("external consumers"));
-    assert!(text.contains("disabled"));
+    let shown: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("agent show emits one JSON value");
+    assert_eq!(shown["profile"]["name"], "selected");
+    assert_eq!(shown["profile"]["model"], "selected-model");
+    assert_eq!(shown["profile"]["enabled"], false);
+    // A native backend is a candidate for protected tasks, not
+    // approval; the JSON carries that as `native_backend` plus the
+    // profile's role references.
+    assert_eq!(shown["profile"]["native_backend"], true);
+    assert!(shown["profile"]["references"].as_array().is_some());
     let output = command(
         project.path(),
         &[
@@ -262,13 +267,20 @@ fn role_effort_inherit_is_distinct_from_explicit_none_and_preserves_policy() {
         );
         let output = command(project.path(), &["agent", "role", "list"]);
         assert!(output.status.success(), "{output:?}");
-        let text = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            text.contains(&format!(
-                "• Effective effort: {}",
-                expected.unwrap_or("xhigh")
-            )),
-            "{text}"
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("role list emits one JSON value");
+        let developer = value["inspection"]["roles"]
+            .as_array()
+            .expect("inspection.roles")
+            .iter()
+            .find(|role| role["role"].as_str() == Some("Developer"))
+            .expect("developer role");
+        // Inherit resolves to the profile default (xhigh here);
+        // an explicit `none` stays distinct from inherit.
+        assert_eq!(
+            developer["effective_effort"].as_str(),
+            Some(expected.unwrap_or("xhigh")),
+            "{value}"
         );
     }
     let output = command(
@@ -478,10 +490,16 @@ fn invalid_shadowed_user_config_fails_and_detail_excludes_external_arguments() {
     fs::write(&path, "schema_version = 1\n[profiles.selected.backend]\nkind = \"external-agent\"\nprovider = \"custom-script\"\nexecutable = \"/never/probed\"\narguments = [\"--opaque-metadata\", \"argument-that-must-not-be-shown\", \"{prompt}\"]\n").unwrap();
     let output = command(&project, &["agent", "show", "selected"]);
     assert!(output.status.success(), "{output:?}");
+    let shown: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("agent show emits one JSON value");
+    // External command arguments and the executable path are never
+    // disclosed in the canonical value; eligibility is the
+    // `native_backend` flag instead of a prose disclaimer.
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(!text.contains("argument-that-must-not-be-shown"));
     assert!(!text.contains("/never/probed"));
-    assert!(text.contains("not eligible"));
+    assert_eq!(shown["profile"]["native_backend"], false);
+    assert_eq!(shown["profile"]["backend"], "external-agent");
     fs::write(project.join("user.toml"), "not valid toml").unwrap();
     let output = command(&project, &["--json", "agent", "show", "selected"]);
     assert!(!output.status.success());

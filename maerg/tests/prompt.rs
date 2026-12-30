@@ -198,7 +198,15 @@ fn prompt_explicit_json_retains_the_ndjson_delegation_contract() {
             .lines()
             .any(|line| line == "--json")
     );
-    let event: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    // Headless delegation streams skott's NDJSON through; the
+    // first line is the run-summary event.
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let first_line = stdout
+        .lines()
+        .next()
+        .expect("skott emitted an NDJSON line")
+        .to_owned();
+    let event: serde_json::Value = serde_json::from_str(&first_line).unwrap();
     assert_eq!(event["event"], "run-summary");
 }
 

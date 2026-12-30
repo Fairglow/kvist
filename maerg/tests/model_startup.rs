@@ -263,11 +263,14 @@ fn quiet_capacity_probe_cannot_consume_the_whole_task_budget() {
 
 #[test]
 fn unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history() {
-    for (hint, loaded_capacity, expected_limit, expected_reserve, source) in [
-        (None, None, 65_536, 8192, "provisional"),
-        (None, Some(65_536), 65_536, 8192, "provider"),
-        (Some(163_840), Some(262_144), 262_144, 8192, "provider"),
-        (Some(163_840), None, 163_840, 8192, "configuration"),
+    for (hint, loaded_capacity, expected_limit, _reserve, source) in [
+        // The reserve is a quarter of the effective window,
+        // clamped to at most 32768 (32768 when the window is
+        // unknown and no hint is configured).
+        (None, None, 65_536, 16_384, "provisional"),
+        (None, Some(65_536), 65_536, 16_384, "provider"),
+        (Some(163_840), Some(262_144), 262_144, 32_768, "provider"),
+        (Some(163_840), None, 163_840, 32_768, "configuration"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -282,7 +285,13 @@ fn unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history(
             let (mut stream, header, body) = request(&listener);
             assert!(header.starts_with("POST "));
             let first: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(first["max_tokens"], 8192);
+            // The first request uses the startup reserve, before the
+            // reprobe: 32768 when no hint is configured, else a
+            // quarter of the hint.
+            assert_eq!(
+                first["max_tokens"],
+                hint.map_or(32_768, |hint| (hint / 4).clamp(1, 32_768))
+            );
             tool(&mut stream, "first-list", "list_files", json!({}));
 
             let (mut stream, header, _) = request(&listener);
@@ -297,6 +306,14 @@ fn unconfirmed_capacity_is_reprobed_once_after_inference_without_losing_history(
                 reply(&mut stream, 503, "{}");
             }
 
+            // The reprobe runs after the first tool call. When it
+            // discovers a window the reserve becomes a quarter of
+            // that window; when it discovers nothing the startup
+            // reserve is kept (32768 with no hint, hint/4 with one).
+            let startup_reserve = hint.map_or(32_768, |hint| (hint / 4).clamp(1, 32_768));
+            let expected_reserve = loaded_capacity
+                .map(|limit| (limit / 4).clamp(1, 32_768))
+                .unwrap_or(startup_reserve);
             for id in ["first-list", "second-list"] {
                 let (mut stream, header, body) = request(&listener);
                 assert!(header.starts_with("POST "));
@@ -370,7 +387,7 @@ fn provider_capacity_wins_over_the_configured_hint() {
             let (mut stream, header, body) = request(&listener);
             assert!(header.starts_with("POST "));
             let body: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(body["max_tokens"], 8192);
+            assert_eq!(body["max_tokens"], 16_384);
             answer(&mut stream);
         });
         assert!(execute(directory.path(), &selected, &[]).unwrap().success);
@@ -550,7 +567,8 @@ fn protected_context_rollover(refresh: CapacityReply, expected_limit: usize) {
         let (mut stream, header, body) = request(&listener);
         assert!(header.starts_with("POST "));
         let request: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(request["max_tokens"], 8192);
+        // The rollover reserve is a quarter of the refreshed limit.
+        assert_eq!(request["max_tokens"], (expected_limit / 4).clamp(1, 32_768));
         let messages = request["messages"].to_string();
         assert!(messages.contains("Continue the same task from a fresh context"));
         assert!(messages.contains("Original task:"));

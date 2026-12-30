@@ -25,6 +25,25 @@ fn run_kvist(project: &TempDir, arguments: &[&str]) -> Output {
         .expect("run kvist command")
 }
 
+/// The human-readable `message` of a command's canonical JSON
+/// output (stdout on success, stderr on failure), falling back to
+/// the raw text when the output is not JSON. The CLI never renders
+/// human reports; assertions about what a command *said* belong on
+/// this value, not on raw stdout.
+fn message_of(output: &Output) -> String {
+    let text = if output.status.success() {
+        String::from_utf8_lossy(&output.stdout)
+    } else {
+        String::from_utf8_lossy(&output.stderr)
+    };
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim()) {
+        if let Some(message) = value.get("message").and_then(|m| m.as_str()) {
+            return message.to_owned();
+        }
+    }
+    text.into_owned()
+}
+
 #[cfg(target_os = "linux")]
 fn track_project(project: &TempDir) {
     configure_fake_sandbox(project);
@@ -2012,8 +2031,16 @@ command = "/usr/bin/bash -c : 'mocking verify'"
         "run failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout_str.contains("task implement-code executed and verified successfully"));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("task run emits one JSON value");
+    assert_eq!(value["command"], "task-run");
+    assert!(
+        value["message"]
+            .as_str()
+            .is_some_and(|message| message
+                .contains("task `implement-code` executed and verified successfully")),
+        "{value}"
+    );
 }
 
 #[test]
@@ -5263,7 +5290,7 @@ fn manual_decision_plan_and_inspection_need_no_model_and_bind_exact_approval() {
     let project = continuous_project("http://127.0.0.1:1", "manual");
     let queue_path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
-    queue.tasks[0].status = maerg::task_queue::TaskStatus::Blocked;
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::AwaitingDecision;
     queue.tasks[0].blocked_reason = Some("Environment repaired; authorize retry.".into());
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let inspected = run_kvist(&project, &["decision", "."]);
@@ -5272,7 +5299,11 @@ fn manual_decision_plan_and_inspection_need_no_model_and_bind_exact_approval() {
         "{}",
         String::from_utf8_lossy(&inspected.stderr)
     );
-    assert!(String::from_utf8_lossy(&inspected.stdout).contains("Manual/offline"));
+    assert!(
+        message_of(&inspected).contains("Manual/offline"),
+        "inspection names the manual/offline path: {}",
+        message_of(&inspected)
+    );
     let draft = project.path().join("draft.json");
     fs::write(&draft, r#"{"schema_version":1,"rationale":"The human repaired the environment; retry with guarantees unchanged.","documents":{},"tasks":[],"disposition":"resolve"}"#).unwrap();
     let output = run_kvist(
@@ -5329,7 +5360,7 @@ fn numbered_decision_responses_keep_exact_plans_without_hash_copying() {
     let project = continuous_project("http://127.0.0.1:1", "manual");
     let queue_path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
-    queue.tasks[0].status = maerg::task_queue::TaskStatus::Blocked;
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::AwaitingDecision;
     queue.tasks[0].blocked_reason = Some("Authorize an unchanged retry.".into());
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let before = fs::read(&queue_path).unwrap();
@@ -5402,7 +5433,14 @@ fn numbered_decision_responses_keep_exact_plans_without_hash_copying() {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    assert!(String::from_utf8_lossy(&listed.stdout).contains("do 1"));
+    let listed_value: serde_json::Value =
+        serde_json::from_slice(&listed.stdout).expect("actions emits one JSON value");
+    assert!(
+        listed_value["result"]["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|action| action["number"] == 1)),
+        "action 1 is listed: {listed_value}"
+    );
     let unknown = run_kvist(&project, &["decision", ".", "do", "99"]);
     assert!(!unknown.status.success());
     assert_eq!(fs::read(&queue_path).unwrap(), before);
@@ -5566,7 +5604,7 @@ fn actions_discovers_preexisting_authenticated_plans_without_inference() {
     let project = continuous_project("http://127.0.0.1:1", "manual");
     let queue_path = project.path().join("src/TODOS.yaml");
     let mut queue = maerg::task_queue::parse(&fs::read_to_string(&queue_path).unwrap()).unwrap();
-    queue.tasks[0].status = maerg::task_queue::TaskStatus::Blocked;
+    queue.tasks[0].status = maerg::task_queue::TaskStatus::AwaitingDecision;
     queue.tasks[0].blocked_reason = Some("Authorize a retry.".into());
     fs::write(&queue_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
     let draft = project.path().join("draft.json");
@@ -6524,9 +6562,9 @@ fn rust_test_task_requires_every_quality_stage_before_checkpointing() {
     // failing pre-test stage, so every failed verification record is the first
     // pre-test stage (clippy) rather than an old [fmt --check, clippy] pair.
     let checks = [
-        "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings",
+        "cargo clippy --offline --locked --lib --bins --package quality-fixture -- -D warnings",
         "cargo build --offline --locked",
-        "cargo test --offline --locked --lib --bins --workspace",
+        "cargo test --offline --locked --lib --bins --package quality-fixture",
     ];
     let failed_checks = journal();
     assert!(!failed_checks.is_empty());
@@ -6609,18 +6647,20 @@ fn standalone_rust_verification_does_not_publish_task_checkpoint() {
     // The read-only `cargo fmt --check` pre-test verification stage was
     // removed; Rust formatting is enforced upfront via the mutating `cargo fmt`
     // quality fixer. The ordered pre-test verification stages are now strict
-    // clippy and build, in order, before test.
+    // clippy and build, in order, before test, each pinned to the owning
+    // package so a sibling member's failure cannot gate this component.
     assert_eq!(
         stages,
         vec![
             (
-                "cargo clippy --offline --locked --lib --bins --workspace -- -D warnings"
+                "cargo clippy --offline --locked --lib --bins --package quality-fixture -- -D warnings"
                     .to_owned(),
                 0
             ),
             ("cargo build --offline --locked".to_owned(), 0),
             (
-                "cargo test --offline --locked --lib --bins --workspace".to_owned(),
+                "cargo test --offline --locked --lib --bins --package quality-fixture"
+                    .to_owned(),
                 0,
             ),
         ]
@@ -7699,7 +7739,13 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
                         }
                     }
                     if phase == "source-only-quality" {
-                        if !body.contains("No evidence lookups remain") {
+                        // The exhausted-budget prompt reads
+                        // "Evidence lookup budget exhausted" when the
+                        // phase has source inspection, and "No evidence
+                        // lookups remain" otherwise.
+                        let exhausted = body.contains("No evidence lookups remain")
+                            || body.contains("Evidence lookup budget exhausted");
+                        if !exhausted {
                             if body.contains("requested_excerpts") {
                                 assert!(
                                     body.contains("outside_initial_source_tree")
@@ -7776,10 +7822,9 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
     assert!(!denied.status.success(), "{denied:?}");
     assert!(observed.lock().unwrap().is_empty());
     let next = run_kvist(&project, &["task", "next", "."]);
-    assert_eq!(
-        String::from_utf8_lossy(&next.stdout).lines().last(),
-        Some("one")
-    );
+    let next_value: serde_json::Value =
+        serde_json::from_slice(&next.stdout).expect("task next emits one JSON value");
+    assert_eq!(next_value["ready_task_id"], "one");
 
     let run = run_kvist(&project, &["task", "run", ".", "one"]);
     assert!(run.status.success(), "{run:?}");
@@ -7789,8 +7834,8 @@ fn delivery_selection_runs_remaining_phases_without_starting_another_task() {
         "{run:?}"
     );
     assert!(
-        String::from_utf8_lossy(&run.stdout).contains(
-            "Selected tasks in component . are complete; no work was accepted automatically."
+        message_of(&run).contains(
+            "Selected tasks in component `.` are complete; no work was accepted automatically."
         ),
         "{run:?}"
     );
@@ -7949,13 +7994,13 @@ fn delivery_source_findings_pause_the_public_task_before_specialist_review() {
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("REQUIREMENTS.md#Task-selection-and-state-updates"));
     assert!(requests[1].contains("REVIEW_TASK.json is not itself a locator"));
-    let output = String::from_utf8_lossy(&run.stdout);
-    assert!(output.contains("in source review"), "{output}");
+    let message = message_of(&run);
+    assert!(message.contains("in source review"), "{message}");
     // A numeric selection drains through the generic guidance, which
     // points at the decision queue; the paused task is named above.
     assert!(
-        output.contains("Use kvist decision . to review queued decisions"),
-        "{output}"
+        message.contains("Use `kvist decision .` to review queued decisions"),
+        "{message}"
     );
     let queue = parse(&fs::read_to_string(project.path().join("src/TODOS.yaml")).unwrap()).unwrap();
     assert_eq!(queue.tasks[2].status, TaskStatus::AwaitingDecision);
@@ -8083,15 +8128,26 @@ fn continuous_run_rejects_malformed_reviews_and_forged_ledger_state() {
     let before = fs::read(&path).unwrap();
     let status = run_kvist(&project, &["status", "."]);
     assert!(status.status.success(), "{status:?}");
-    let details = String::from_utf8(status.stdout).unwrap();
+    let value: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status emits one JSON value");
+    let checkpoint = value["summary"]["components"]
+        .as_array()
+        .expect("summary.components")
+        .iter()
+        .find(|component| component["path"].as_str() == Some("."))
+        .and_then(|component| component.get("checkpoint"))
+        .expect("checkpoint blocker is reported");
+    assert_eq!(checkpoint["blocker"]["kind"], "unavailable");
     assert!(
-        details.contains("Checkpoint inspection unavailable"),
-        "{details}"
+        checkpoint["blocker"]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("authentication failed")),
+        "forged ledger fails authentication: {checkpoint}"
     );
-    assert!(details.contains("authentication failed"), "{details}");
-    assert!(
-        !details.contains("kvist task run . one-security-audit"),
-        "{details}"
+    // The forged ledger must not make the task look runnable.
+    assert_eq!(
+        value["summary"]["components"][0]["next"],
+        serde_json::Value::Null
     );
     assert_eq!(fs::read(&ledger_path).unwrap(), forged_ledger);
     let forged = run_kvist(&project, &["task", "run", "."]);
@@ -10993,13 +11049,31 @@ fn task_replay_replays_session_trajectory() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Replaying session sess-99 for task implement-code"));
-    assert!(stdout.contains("Turn 1"));
-    assert!(stdout.contains("Analyzing the task requirements"));
-    assert!(stdout.contains("read_file"));
-    assert!(stdout.contains("path: src/lib.rs"), "{stdout}");
-    assert!(!stdout.contains("pub fn run() {}"));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("replay emits one JSON value");
+    assert_eq!(value["command"], "task-replay");
+    let replay = &value["replay"];
+    assert_eq!(replay["session_id"], "sess-99");
+    assert_eq!(replay["task_id"], "implement-code");
+    assert_eq!(replay["replayed_turns"], 1);
+    assert_eq!(replay["tool_calls_count"], 1);
+    assert_eq!(replay["final_success"], true);
+    let events = replay["events"].as_array().expect("replay.events");
+    assert!(
+        events.iter().any(|event| event["event"] == "tool_dispatch"
+            && event["tool"] == "read_file"
+            && event["args"]["path"] == "src/lib.rs"),
+        "tool dispatch is replayed with its arguments: {replay}"
+    );
+    // The tool result is part of the replayed record, with its
+    // exit code and byte count.
+    assert!(
+        events.iter().any(|event| event["event"] == "tool_result"
+            && event["tool"] == "read_file"
+            && event["exit_code"] == 0
+            && event["bytes"] == 17),
+        "tool result is replayed: {replay}"
+    );
 }
 
 #[test]
