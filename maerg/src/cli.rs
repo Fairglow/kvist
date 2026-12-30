@@ -631,6 +631,15 @@ pub enum Command {
         /// Show non-current components and current components with incomplete tasks.
         #[arg(long)]
         unfinished: bool,
+        /// Include retained run diagnostics: attempt timings, turns,
+        /// tool-call counts by category, token totals and speeds,
+        /// compactions, dispositions, and where the evidence lives.
+        /// At level 3 this adds the full per-attempt detail; at
+        /// levels 1 and 2 it adds a per-component run roll-up.
+        /// Read-only evidence only: it never starts, stops, or
+        /// changes a run.
+        #[arg(long)]
+        debug: bool,
         // Level of detail is selected by scope and the flags above;
         // the binary always emits the canonical JSON value and
         // rendering is the caller's job.
@@ -2177,6 +2186,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             only_documents,
             only_impls,
             unfinished,
+            debug,
         } => {
             let _ = json; // The binary always emits the canonical JSON value.
             // Level 3: one task. One canonical task value.
@@ -2189,7 +2199,8 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 })?;
                 let project = context::ProjectContext::resolve(project.as_deref())?;
                 let component = project.resolve_component(Some(&component))?;
-                let task = status::render_task_value(&project.project_dir, &component, &task_id)?;
+                let task =
+                    status::render_task_value(&project.project_dir, &component, &task_id, debug)?;
                 return Ok(CommandOutput::json(json!({
                     "status": "success",
                     "command": "status",
@@ -2200,7 +2211,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             // the requested scope. `--verbose`/`--details` widen the
             // same value with artifact detail.
             let (inspection, scoped) = inspect_status(path.as_deref(), project.as_deref())?;
-            let value = status::render_status_value(
+            let mut value = status::render_status_value(
                 &inspection,
                 only_documents,
                 only_impls,
@@ -2208,6 +2219,19 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 verbose || details,
                 scoped,
             );
+            if debug {
+                // Per-component run roll-up from retained evidence
+                // only; the per-phase detail stays at level 3.
+                let mut runs = serde_json::Map::new();
+                for component in &inspection.components {
+                    let directory = status::component_directory(&inspection, &component.path);
+                    runs.insert(
+                        component.path.to_string_lossy().into_owned(),
+                        crate::status_diagnostics::component_runs(&directory, 5),
+                    );
+                }
+                value["runs"] = serde_json::Value::Object(runs);
+            }
             Ok(CommandOutput::json(value))
         }
         Command::Task {

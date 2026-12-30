@@ -20,10 +20,21 @@ use crate::{
 /// (`first_diagnostic`, `reason`, `brief`, `rationale`) are the
 /// Markdown Bark renders, and `next` and `retry` are the commands
 /// to run.
+///
+/// With `debug`, the value also carries the task's retained run
+/// evidence under `runs` (attempt timings, turns, tool-call counts
+/// by category, token totals and speeds, compactions, and the
+/// disposition of every attempt), a `blocker` classification of
+/// what stopped it, and an `artifacts` map naming where its logs,
+/// journals, attention brief, and shelf live. Without `debug` the
+/// value stays as lean as before, plus only the compact `runs`
+/// totals and the artifact paths, so a human can always see where
+/// to look.
 pub fn render_task_value(
     project_dir: &Path,
     component: &Path,
     task_id: &str,
+    debug: bool,
 ) -> crate::Result<serde_json::Value> {
     let component_dir = project_dir.join(component);
     let queue = task_commands::read_queue(&component_dir)?;
@@ -64,7 +75,7 @@ pub fn render_task_value(
     };
     let retry = (task.recovery_state.is_none() && matches!(task.status, TaskStatus::Blocked))
         .then(|| task_commands::task_retry_command(component, task.public_id()));
-    Ok(serde_json::json!({
+    let mut value = serde_json::json!({
         "component": component.to_string_lossy(),
         "task": task.public_id(),
         "title": task.title,
@@ -82,7 +93,97 @@ pub fn render_task_value(
         "rationale": first_diagnostic.as_deref().unwrap_or_else(|| {
             reason.as_deref().unwrap_or("No reason recorded.")
         }),
-    }))
+    });
+    // Retained run evidence: always the compact totals, and the
+    // full per-attempt detail under `--debug`. This is pure
+    // evidence reading; nothing here can start or block a run.
+    let runs = crate::status_diagnostics::task_runs(&component_dir, &task.id);
+    if debug {
+        value["runs"] = runs.clone();
+    } else if let Some(totals) = runs.get("totals").filter(|totals| !totals.is_null()) {
+        value["runs"] = serde_json::json!({
+            "attempts": runs.get("attempts").cloned().unwrap_or(serde_json::json!(0)),
+            "totals": totals,
+        });
+    }
+    // What stopped this task, classified from the durable state
+    // alone. A blocked task is a failure with a diagnostic; an
+    // awaiting-decision task names the decision surface; a pending
+    // task is only waiting on dependencies.
+    value["blocker"] = serde_json::json!(blocker_summary(task));
+    // Where the evidence lives, so a human never has to guess.
+    let mut artifacts = serde_json::json!({
+        "attempt_journal": crate::status_diagnostics::attempt_journal(&component_dir, &task.id),
+        "attention_brief": crate::status_diagnostics::attention_brief(&component_dir, &task.id),
+        "verification_logs": crate::status_diagnostics::verification_logs(&component_dir, &task.id),
+    });
+    if let Some(latest) = runs.get("latest").filter(|latest| !latest.is_null()) {
+        artifacts["trajectory"] = latest.get("trajectory").cloned().unwrap_or(serde_json::Value::Null);
+        artifacts["events"] = latest.get("events").cloned().unwrap_or(serde_json::Value::Null);
+        artifacts["log"] = latest.get("log").cloned().unwrap_or(serde_json::Value::Null);
+    }
+    // The shelf, when this phase belongs to a delivery item. The
+    // shelf command is the authenticated inspection surface; this
+    // only names it, it does not read the receipt.
+    if let Some(item) = &task.item {
+        artifacts["shelf"] = serde_json::json!({
+            "item": item,
+            "inspect": format!("kvist shelf {component_arg} show {item}"),
+            "diff": format!("kvist shelf {component_arg} diff {item}"),
+        });
+    }
+    value["artifacts"] = artifacts;
+    Ok(value)
+}
+
+/// Classifies why a task is not advancing, from its durable
+/// state and blocked reason alone. The classification is a
+/// description of the evidence, not a diagnosis of its cause:
+/// `verification` means the reason names a failing check,
+/// `decision` means a human decision is pending, and `waiting`
+/// means the task is simply not ready yet.
+fn blocker_summary(task: &Task) -> serde_json::Value {
+    match task.status {
+        TaskStatus::Blocked => {
+            let reason = task.blocked_reason.as_deref().unwrap_or("");
+            let kind = if reason.contains("verification") || reason.contains("clippy")
+                || reason.contains("cargo test") || reason.contains("cargo clippy")
+            {
+                "verification"
+            } else if reason.contains("verification hold") {
+                "verification-hold"
+            } else if reason.contains("decision") {
+                "decision"
+            } else {
+                "failure"
+            };
+            serde_json::json!({
+                "kind": kind,
+                "state": "blocked",
+                "detail": reason.lines().next().unwrap_or("").trim(),
+            })
+        }
+        TaskStatus::AwaitingDecision => serde_json::json!({
+            "kind": "decision",
+            "state": "awaiting-decision",
+            "detail": "one or more impactful, uncovered decisions must be resolved before this task can continue",
+        }),
+        TaskStatus::InProgress => serde_json::json!({
+            "kind": "in-progress",
+            "state": "in-progress",
+            "detail": "an attempt is in progress or fenced",
+        }),
+        TaskStatus::Pending => serde_json::json!({
+            "kind": "waiting",
+            "state": "pending",
+            "detail": "dependencies not yet complete",
+        }),
+        TaskStatus::Completed => serde_json::json!({
+            "kind": "none",
+            "state": "completed",
+            "detail": "completed",
+        }),
+    }
 }
 
 /// The first diagnostic worth a human's attention: the first
@@ -308,7 +409,7 @@ pub fn render_status_value(
 }
 
 /// Resolves a component-root-relative component path against the project.
-fn component_directory(inspection: &ProjectInspection, component_path: &Path) -> PathBuf {
+pub(crate) fn component_directory(inspection: &ProjectInspection, component_path: &Path) -> PathBuf {
     match &inspection.component_root {
         Some(root) => {
             if root == Path::new(".") {

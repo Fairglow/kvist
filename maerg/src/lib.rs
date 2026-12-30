@@ -49,6 +49,7 @@ mod rust_readiness;
 pub mod sandbox;
 pub mod skott_embedded;
 pub mod status;
+pub mod status_diagnostics;
 pub mod task_commands;
 pub mod task_queue;
 pub mod toolchain;
