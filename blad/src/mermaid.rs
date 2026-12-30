@@ -51,8 +51,8 @@
 //! work before execution (2,000,000 units), admits grids/documents before
 //! allocation (262,144 cells), and admits encoded output before materialization
 //! (2 MiB). Individual graphemes are limited to 256 UTF-8 bytes.
-//! Cancellation and a 500 ms monotonic deadline are cooperative checkpoints,
-//! not thread preemption or a promise that a callback returns within 500 ms.
+//! Cancellation and a 2 s monotonic deadline are cooperative checkpoints,
+//! not thread preemption or a promise that a callback returns within 2 s.
 //! There are no subprocesses, files, network requests or graphical intermediates.
 
 use std::time::Duration;
@@ -101,7 +101,11 @@ const MAX_WORK: usize = 4_000_000;
 const MAX_GRAPHEME: usize = 256;
 const MAX_TREE_NODES: usize = 8192;
 const MAX_TREE_DEPTH: usize = 128;
-const DEADLINE: Duration = Duration::from_millis(500);
+// Generous enough for a trivial diagram on a loaded host (the
+// first render after a cold build), while still bounding a
+// pathological parse. Work/grid/output ceilings are the primary
+// resource bounds; this is the wall-clock backstop.
+const DEADLINE: Duration = Duration::from_millis(2000);
 
 /// Failure categories remain distinct so the host never turns cancellation
 /// into a successful source fallback.
