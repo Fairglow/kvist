@@ -635,3 +635,34 @@ fn test_code_block_blank_line_keeps_background() {
         "the blank line must carry the panel background"
     );
 }
+
+#[test]
+fn render_output_keeps_unified_diff_sections_on_separate_lines() {
+    // A raw unified diff arriving as tool output must not fall
+    // through to Markdown parsing, which joins its lines into one
+    // prose paragraph and garbles the removed/added sections —
+    // especially when the removed section's last line has no
+    // trailing newline in the underlying file.
+    let diff = "--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,2 @@\n line1\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n";
+    let mut buf = Vec::new();
+    super::MarkdownRenderer::new()
+        .render_output(diff, &mut buf)
+        .unwrap();
+    let plain = strip_ansi(&String::from_utf8(buf).unwrap());
+    assert!(
+        plain.lines().any(|line| line == "-old line"),
+        "removed line must be on its own line: {plain:?}"
+    );
+    assert!(
+        plain.lines().any(|line| line == "+new line"),
+        "added line must be on its own line: {plain:?}"
+    );
+    assert!(
+        plain.lines().any(|line| line == "\\ No newline at end of file"),
+        "no-newline marker must be on its own line: {plain:?}"
+    );
+    assert!(
+        !plain.contains("-old line\\ No newline") && !plain.contains("+new line\\ No newline"),
+        "sections must not merge: {plain:?}"
+    );
+}

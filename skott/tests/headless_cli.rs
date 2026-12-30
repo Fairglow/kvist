@@ -563,7 +563,9 @@ fn startup_uses_selected_serving_capacity_without_a_cli_override() {
         String::from_utf8_lossy(&output.stderr)
     );
     let request: Value = serde_json::from_slice(&server.join().unwrap()).unwrap();
-    assert_eq!(request["max_tokens"], 8192);
+    // Response reserve is a quarter of the serving window,
+    // clamped to 32768.
+    assert_eq!(request["max_tokens"], 32768);
     let events: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
         .lines()

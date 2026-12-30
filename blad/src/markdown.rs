@@ -134,7 +134,21 @@ impl MarkdownRenderer {
     pub fn render_output(&self, source: &str, w: &mut impl Write) -> std::io::Result<()> {
         match crate::presentation::json_value(source) {
             Some(value) => self.render_json(&value, w),
-            None => self.render_markdown_mode(source, w, None, true).map(|_| ()),
+            None => {
+                // Structured streams (unified diffs, structured logs)
+                // must not fall through to Markdown parsing, which
+                // would join their lines into prose and garble the
+                // removed/added sections. Detect them from content
+                // and render them line by line.
+                let (syntaxes, _) = syntax_assets();
+                if let crate::syntax::DocumentSyntax::Structured(language) =
+                    crate::syntax::DocumentSyntax::detect(&syntaxes, None, None, source)
+                {
+                    self.render_document(source, crate::syntax::DocumentSyntax::Structured(language), w)?;
+                    return Ok(());
+                }
+                self.render_markdown_mode(source, w, None, true).map(|_| ())
+            }
         }
     }
 
@@ -286,9 +300,11 @@ impl MarkdownRenderer {
             } else {
                 output.write_all(text.as_bytes())?;
             }
-            if line.ends_with('\n') {
-                writeln!(output)?;
-            }
+            // Always terminate the line, including a final line whose
+            // source had no trailing newline: an unterminated last
+            // line would let the next section's label (or the next
+            // document) join it, garbling both.
+            writeln!(output)?;
         }
         output.flush()?;
         Ok(Default::default())

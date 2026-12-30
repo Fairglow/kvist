@@ -1403,6 +1403,39 @@ mod tests {
     }
 
     #[test]
+    fn unterminated_patch_last_line_does_not_join_the_next_section() {
+        // A patch whose final line has no trailing newline must still
+        // be terminated when rendered: the next section's label must
+        // start on its own line, not appended to the last patch line.
+        let record = ToolCallRecord {
+            name: "kvist.task_get",
+            arguments: r#"{"component":"sav"}"#,
+            patch: Some(
+                "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-fn main() {}\n+fn main() { run(); }",
+            ),
+            stdout: Some("task acp-auth resolved\n"),
+            stderr: None,
+        };
+        let mut rendered = Vec::new();
+        render_tool_record(&record, &RenderOptions::default(), &mut rendered).unwrap();
+        let plain = strip_ansi(&String::from_utf8(rendered).unwrap());
+        assert!(
+            plain.lines().any(|line| line == "+fn main() { run(); }")
+                && plain.lines().any(|line| line == "stdout:"),
+            "last patch line and the stdout label must each be on their own line: {plain:?}"
+        );
+        assert!(
+            !plain.contains("+fn main() { run(); }stdout:"),
+            "stdout label must not join the last patch line: {plain:?}"
+        );
+        // The removed line and the added line stay on separate lines.
+        assert!(
+            plain.contains("-fn main() {}\n+fn main() { run(); }"),
+            "deletion and addition must be separate lines: {plain:?}"
+        );
+    }
+
+    #[test]
     fn footer_displays_top_middle_and_bottom_locations() {
         // A multi-page document: 50 lines, viewport shows 10 at a time.
         let total_lines = 50usize;
