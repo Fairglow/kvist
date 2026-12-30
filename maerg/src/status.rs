@@ -118,9 +118,18 @@ pub fn render_task_value(
         "verification_logs": crate::status_diagnostics::verification_logs(&component_dir, &task.id),
     });
     if let Some(latest) = runs.get("latest").filter(|latest| !latest.is_null()) {
-        artifacts["trajectory"] = latest.get("trajectory").cloned().unwrap_or(serde_json::Value::Null);
-        artifacts["events"] = latest.get("events").cloned().unwrap_or(serde_json::Value::Null);
-        artifacts["log"] = latest.get("log").cloned().unwrap_or(serde_json::Value::Null);
+        artifacts["trajectory"] = latest
+            .get("trajectory")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        artifacts["events"] = latest
+            .get("events")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        artifacts["log"] = latest
+            .get("log")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
     }
     // The shelf, when this phase belongs to a delivery item. The
     // shelf command is the authenticated inspection surface; this
@@ -146,8 +155,10 @@ fn blocker_summary(task: &Task) -> serde_json::Value {
     match task.status {
         TaskStatus::Blocked => {
             let reason = task.blocked_reason.as_deref().unwrap_or("");
-            let kind = if reason.contains("verification") || reason.contains("clippy")
-                || reason.contains("cargo test") || reason.contains("cargo clippy")
+            let kind = if reason.contains("verification")
+                || reason.contains("clippy")
+                || reason.contains("cargo test")
+                || reason.contains("cargo clippy")
             {
                 "verification"
             } else if reason.contains("verification hold") {
@@ -409,7 +420,10 @@ pub fn render_status_value(
 }
 
 /// Resolves a component-root-relative component path against the project.
-pub(crate) fn component_directory(inspection: &ProjectInspection, component_path: &Path) -> PathBuf {
+pub(crate) fn component_directory(
+    inspection: &ProjectInspection,
+    component_path: &Path,
+) -> PathBuf {
     match &inspection.component_root {
         Some(root) => {
             if root == Path::new(".") {

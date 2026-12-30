@@ -7313,8 +7313,7 @@ fn execute_task_under_lock(
                                     // same component scope once
                                     // before reverifying.
                                     if tried_fixes.insert(QualityFix::Rustfmt)
-                                        && let Ok(scopes_after) =
-                                            verification_source_scopes(source)
+                                        && let Ok(scopes_after) = verification_source_scopes(source)
                                     {
                                         let _ = mechanical_fixer.run(
                                             QualityFix::Rustfmt,

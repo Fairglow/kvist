@@ -201,7 +201,9 @@ fn discover_runs(component_dir: &Path) -> Vec<RunFiles> {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            let Some(stem) = name.strip_prefix("verify-").and_then(|n| n.strip_suffix(".log"))
+            let Some(stem) = name
+                .strip_prefix("verify-")
+                .and_then(|n| n.strip_suffix(".log"))
             else {
                 continue;
             };
@@ -322,7 +324,10 @@ fn aggregate_attempt(files: &RunFiles) -> AttemptStats {
                 }
                 "tool_result" => {
                     let call_id = data.get("call_id").and_then(Value::as_str).unwrap_or("");
-                    let failed = data.get("not_executed").and_then(Value::as_bool).unwrap_or(false)
+                    let failed = data
+                        .get("not_executed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
                         || data.get("applied").and_then(Value::as_bool) == Some(false);
                     let applied = data.get("applied").and_then(Value::as_bool) == Some(true);
                     if failed && failed_calls.insert(call_id.to_owned()) {
@@ -364,11 +369,7 @@ fn parse_rfc3339_epoch(timestamp: &str) -> Option<u64> {
     let (date, time) = timestamp.split_once('T')?;
     let time = time.strip_suffix('Z').unwrap_or(time);
     let mut parts = time.split('-');
-    let (hours, minutes, seconds) = (
-        parts.next()?,
-        parts.next()?,
-        parts.next()?,
-    );
+    let (hours, minutes, seconds) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() {
         return None;
     }
@@ -399,7 +400,12 @@ fn attempt_value(stats: &AttemptStats, files: &RunFiles) -> Value {
         .events
         .as_ref()
         .and_then(|path| modified_rfc3339(path))
-        .or_else(|| files.trajectory.as_ref().and_then(|path| modified_rfc3339(path)));
+        .or_else(|| {
+            files
+                .trajectory
+                .as_ref()
+                .and_then(|path| modified_rfc3339(path))
+        });
     json!({
         "started_at": stats.started_epoch.and_then(epoch_rfc3339),
         "stopped_at": stopped,
@@ -698,7 +704,10 @@ mod tests {
 
     #[test]
     fn run_file_timestamps_parse_dash_time_parts() {
-        assert_eq!(parse_rfc3339_epoch("2026-12-30T08-12-23Z"), Some(1798618343));
+        assert_eq!(
+            parse_rfc3339_epoch("2026-12-30T08-12-23Z"),
+            Some(1798618343)
+        );
         assert_eq!(parse_rfc3339_epoch("2026-12-30T08:12:23Z"), None);
         assert_eq!(parse_rfc3339_epoch("not-a-timestamp"), None);
     }
@@ -720,7 +729,10 @@ mod tests {
         assert_eq!(value["attempts"], 1);
         assert_eq!(value["phases_attempted"], 1);
         assert_eq!(value["successful_attempts"], 1);
-        assert_eq!(value["latest_by_phase"][0]["phase"], "task-a-implement-code");
+        assert_eq!(
+            value["latest_by_phase"][0]["phase"],
+            "task-a-implement-code"
+        );
     }
 
     #[test]
