@@ -547,6 +547,7 @@ pub fn capture_vcs_diff(diff: &str) -> Result<Option<String>, String> {
 ///     workspace: "/workspace".into(),
 ///     credentials_excluded: true,
 ///     network_excluded: true,
+///     capabilities: None,
 ///     artifacts: vec!["/workspace/note.txt".into()],
 ///     vcs_diff: None,
 /// };
