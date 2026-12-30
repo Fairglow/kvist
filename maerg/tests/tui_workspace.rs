@@ -238,7 +238,11 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     // The prompt child is waiting on Kvist stdin. Switch views through the
     // live menu without answering it, then use F4 to return to the command.
     let before_skott = output.len();
-    write(&pty.master, b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r").unwrap();
+    // Root menu: Components, Role assignments, Models, Appearance,
+    // Output format, View (F3 cycle), History, Help — five downs
+    // reach View, then one down in the View submenu reaches
+    // "Skott only".
+    write(&pty.master, b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         pump(&pty.master, &mut output);
@@ -312,7 +316,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 6
     });
-    assert!(transcript(&component).contains("# Project Status"));
+    assert!(transcript(&component).contains("command: status"));
     assert!(
         std::fs::read_to_string(component.join(".kvist/transcript/commands.json"))
             .unwrap()
@@ -324,7 +328,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     write(&pty.master, b"status\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        transcript(dir.path()).contains("# Project Status")
+        transcript(dir.path()).contains("command: status")
     });
     wait_for(&pty.master, &mut output, || {
         transcript(dir.path()).contains("Command finished")
