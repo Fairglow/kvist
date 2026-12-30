@@ -242,7 +242,11 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     // Output format, View (F3 cycle), History, Help — five downs
     // reach View, then one down in the View submenu reaches
     // "Skott only".
-    write(&pty.master, b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r").unwrap();
+    write(
+        &pty.master,
+        b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r",
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         pump(&pty.master, &mut output);

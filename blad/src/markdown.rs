@@ -142,9 +142,13 @@ impl MarkdownRenderer {
                 // and render them line by line.
                 let (syntaxes, _) = syntax_assets();
                 if let crate::syntax::DocumentSyntax::Structured(language) =
-                    crate::syntax::DocumentSyntax::detect(&syntaxes, None, None, source)
+                    crate::syntax::DocumentSyntax::detect(syntaxes, None, None, source)
                 {
-                    self.render_document(source, crate::syntax::DocumentSyntax::Structured(language), w)?;
+                    self.render_document(
+                        source,
+                        crate::syntax::DocumentSyntax::Structured(language),
+                        w,
+                    )?;
                     return Ok(());
                 }
                 self.render_markdown_mode(source, w, None, true).map(|_| ())

@@ -111,7 +111,9 @@ mod tests {
 
     #[test]
     fn install_handler_is_idempotent_and_flag_round_trips() {
-        let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = INTERRUPT_TEST
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         install_handler();
         install_handler();
         // The flag is process-global: other tests' SignalCancellation
@@ -131,7 +133,9 @@ mod tests {
             process::Stdio,
         };
 
-        let _guard = INTERRUPT_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = INTERRUPT_TEST
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Drain any residue left by other tests' SignalCancellation
         // pollers before forwarding, so the flag state is ours alone.
         let _ = take_interrupted();

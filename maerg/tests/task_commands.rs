@@ -36,10 +36,10 @@ fn message_of(output: &Output) -> String {
     } else {
         String::from_utf8_lossy(&output.stderr)
     };
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim()) {
-        if let Some(message) = value.get("message").and_then(|m| m.as_str()) {
-            return message.to_owned();
-        }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim())
+        && let Some(message) = value.get("message").and_then(|m| m.as_str())
+    {
+        return message.to_owned();
     }
     text.into_owned()
 }

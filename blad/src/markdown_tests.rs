@@ -658,7 +658,9 @@ fn render_output_keeps_unified_diff_sections_on_separate_lines() {
         "added line must be on its own line: {plain:?}"
     );
     assert!(
-        plain.lines().any(|line| line == "\\ No newline at end of file"),
+        plain
+            .lines()
+            .any(|line| line == "\\ No newline at end of file"),
         "no-newline marker must be on its own line: {plain:?}"
     );
     assert!(
