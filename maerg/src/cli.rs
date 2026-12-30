@@ -1954,10 +1954,31 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 Err(source) => Err(source),
             }
         }
-        Command::Shell { .. } => Err(KvistError::SandboxUnavailable {
-            runner: "shell".to_owned(),
-            reason: "interactive shell is not supported in JSON mode".to_owned(),
-        }),
+        Command::Shell { path } => {
+            if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+                let directory = match &path {
+                    Some(path) => path.clone(),
+                    None => context::ProjectContext::resolve(None)
+                        .map(|project| project.project_dir)
+                        .or_else(|error| {
+                            if matches!(error, KvistError::NotInProject { .. }) {
+                                std::env::current_dir().map_err(|source| KvistError::Io {
+                                    operation: "resolve workspace directory",
+                                    path: PathBuf::from("."),
+                                    source,
+                                })
+                            } else {
+                                Err(error)
+                            }
+                        })?,
+                };
+                crate::bark::run_shell_at(&directory, &context::current_dir()?)?;
+                return Ok(CommandOutput::none());
+            }
+            Err(KvistError::ShellNotInteractive {
+                reason: "run `kvist shell` from an interactive terminal".to_owned(),
+            })
+        }
         Command::Init { path } => {
             let dir = path.unwrap_or_else(|| PathBuf::from("."));
             let (project_path, outcome, guidance) = match init::initialize(&dir)? {

@@ -395,7 +395,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
     let state_home = state_home.canonicalize().unwrap();
     let config_home = config_home.canonicalize().unwrap();
     let mut paused = maerg::task_queue::parse(&queues.child_before).unwrap();
-    paused.tasks[0].status = maerg::task_queue::TaskStatus::Blocked;
+    paused.tasks[0].status = maerg::task_queue::TaskStatus::AwaitingDecision;
     paused.tasks[0].blocked_reason = Some("Review this fixture retry.".into());
     std::fs::write(
         &queues.child_path,
@@ -677,7 +677,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                     Some(b"decision ")
                 }
                 26 if fresh.contains("decision . ") => Some(b"\r"),
-                27 if commands.contains(&"decision .") && fresh.contains("paused_tasks: []") => {
+                27 if commands.contains(&"decision .") && fresh.contains("decisions: []") => {
                     assert!(!fresh.contains("Select component"), "{fresh}");
                     Some(b"cd ./-component\r")
                 }
@@ -691,7 +691,7 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                 }
                 29 if fresh.contains("decision ./-component ") => Some(b"\r"),
                 30 if commands.contains(&"decision ./-component")
-                    && fresh.contains("paused_tasks: []") =>
+                    && fresh.contains("decisions: []") =>
                 {
                     Some(b"decision ")
                 }
@@ -725,8 +725,8 @@ fn shell_on_a_pty_shows_the_banner_and_exits_cleanly() {
                     Some(b"status\r")
                 }
                 39 if commands.contains(&"status")
-                    && fresh.contains("# Project Status")
-                    && fresh.contains("Component") =>
+                    && fresh.contains("command: status")
+                    && fresh.contains("summary:") =>
                 {
                     Some(b"cd ./-component\r")
                 }
