@@ -12,6 +12,15 @@ pub(super) struct FixContext<'a> {
     pub probe: &'a crate::sandbox::SandboxProbe,
     pub policy_identity: &'a str,
     pub write_scope: &'a [AttemptWriteScope],
+    /// Mechanical mode: the fixer stages the owning component's
+    /// `src/` and `tests/` (not only this attempt's write scope)
+    /// and may apply machine edits anywhere in them. Only
+    /// mechanical fixers (`clippy --fix`, `cargo fmt`) may run
+    /// in this mode, and only for lint-only failures, so the
+    /// edits can never change behaviour. This is what stops a
+    /// pre-existing lint defect in a file this phase may not
+    /// edit from blocking every task in the component.
+    pub mechanical: bool,
 }
 
 pub(super) enum Outcome {
@@ -52,11 +61,29 @@ impl FixContext<'_> {
         }
         require_current_verification_scopes(source, scopes)?;
         blad::diagnostic!("Trying automatic quality repair: {command}");
-        let roots = self
-            .write_scope
-            .iter()
-            .map(|scope| Path::new(&scope.path))
-            .collect::<Vec<_>>();
+        // Mechanical fixes stage the owning component's `src/`
+        // and `tests/` so a lint defect in a file outside this
+        // attempt's write scope can still be repaired; ordinary
+        // fixes stay pinned to the attempt's approved scope.
+        let roots: Vec<PathBuf> = if self.mechanical {
+            ["src", "tests"]
+                .iter()
+                .filter_map(|sub| {
+                    let root = source.component_dir.join(sub);
+                    root.is_dir().then(|| {
+                        root.strip_prefix(source.project_dir)
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|_| PathBuf::from(sub))
+                    })
+                })
+                .collect()
+        } else {
+            self.write_scope
+                .iter()
+                .map(|scope| PathBuf::from(&scope.path))
+                .collect()
+        };
+        let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
         let output = crate::sandbox::quality::run(
             fix,
             self.sandbox,
@@ -68,7 +95,7 @@ impl FixContext<'_> {
                 policy_identity: self.policy_identity,
             },
             source,
-            &roots,
+            &root_refs,
             crate::sandbox::ExecutionOptions {
                 timeout: Some(timeout),
                 output_limit: Some(policy.max_output_bytes),
@@ -152,7 +179,11 @@ impl FixContext<'_> {
             });
             let Some(path) = path else {
                 return Err(KvistError::AgentEvidenceFailed {
-                    reason: "automatic repair candidate is outside the approved write scope".into(),
+                    reason: if self.mechanical {
+                        "automatic mechanical repair candidate is outside the owning component's src/ and tests/".into()
+                    } else {
+                        "automatic repair candidate is outside the approved write scope".into()
+                    },
                 });
             };
             if projected

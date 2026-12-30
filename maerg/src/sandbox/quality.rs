@@ -40,6 +40,59 @@ impl QualityFix {
         }
     }
 
+    /// Whether this fixer can only ever produce mechanical edits
+    /// (formatting and machine-applied lint suggestions). A
+    /// mechanical fixer never changes behaviour, so its edits
+    /// may be applied to any file of the owning component,
+    /// including files outside the attempt's own write scope.
+    pub(crate) fn is_mechanical(self) -> bool {
+        matches!(self, Self::Rustfmt | Self::Clippy)
+    }
+
+    /// Whether every located diagnostic of a failed clippy stage
+    /// is a machine-fixable lint: each `error:` diagnostic is
+    /// followed by a `help:` suggestion before the next
+    /// diagnostic, and no `error[E…]` compile diagnostic or
+    /// `could not compile` appears anywhere in the output. Clippy
+    /// prints the diagnostic as an `error:` header line, a
+    /// `--> path:line:col` location line, and then the `help:`
+    /// suggestion, so a diagnostic is counted by its location
+    /// line. This is the gate that lets a pre-existing lint
+    /// failure be repaired mechanically instead of blocking the
+    /// attempt: clippy itself decides what is fixable, and the
+    /// caller verifies the result by re-running the stage. A
+    /// diagnostic without a following help is a lint clippy
+    /// cannot auto-apply, so the failure is not mechanical.
+    pub(crate) fn is_machine_fixable(command: &str, stdout: &str, stderr: &str) -> bool {
+        if !command.starts_with("cargo clippy ") {
+            return false;
+        }
+        let text = format!("{stdout}\n{stderr}");
+        if text.lines().any(|line| {
+            line.starts_with("error[E")
+                || line.trim_start().starts_with("error[E")
+                || line.contains("could not compile")
+        }) {
+            return false;
+        }
+        let mut saw_diagnostic = false;
+        let mut awaiting_help = false;
+        for line in text.lines() {
+            if line.trim_start().starts_with("--> ") {
+                if awaiting_help {
+                    return false;
+                }
+                saw_diagnostic = true;
+                awaiting_help = true;
+            } else if line.trim_start().starts_with("help:")
+                || line.trim_start().starts_with("= help:")
+            {
+                awaiting_help = false;
+            }
+        }
+        saw_diagnostic && !awaiting_help
+    }
+
     fn cargo(self, package: Option<&str>) -> Option<native_cargo::OfflineCommand> {
         match self {
             Self::Rustfmt => Some(native_cargo::OfflineCommand::FormatFix),
@@ -513,5 +566,35 @@ mod tests {
         assert_eq!(edits[0].relative_path, Path::new("src/lib0.rs"));
         assert_eq!(edits[0].original_digest, raw_digest(original[0].as_bytes()));
         assert_eq!(edits[0].contents, format!("{}// fixed\n", original[0]));
+    }
+
+    #[test]
+    fn machine_fixable_requires_help_on_every_diagnostic() {
+        let command = "cargo clippy --offline --locked --all-targets -- -D warnings";
+        // The overnight failure: two `let mut` lints, each with a
+        // `help: remove this mut` suggestion.
+        let lint = "error: variable does not need to be mutable\n   --> maerg/src/agent/review/evidence/inspection.rs:168:17\n    |\n168 |         let mut read = |evidence: &mut ReviewEvidence, path: String| {\n    |             ----^^^^\n    |\n    = help: remove this `mut`\n";
+        assert!(QualityFix::is_machine_fixable(command, "", lint));
+        // A compile error is never machine-fixable.
+        let compile = "error[E0425]: cannot find value `roots` in this scope\n   --> maerg/src/logging.rs:347:33\nerror: could not compile `kvist-maerg` (lib) due to 1 previous error\n";
+        assert!(!QualityFix::is_machine_fixable(command, "", compile));
+        // A diagnostic without a following help is not fixable.
+        let bare = "error: this function has too many arguments\n   --> maerg/src/lib.rs:10:1\n";
+        assert!(!QualityFix::is_machine_fixable(command, "", bare));
+        // Non-clippy stages are never machine-fixable.
+        assert!(!QualityFix::is_machine_fixable(
+            "cargo test --offline --locked",
+            "",
+            lint
+        ));
+        // No diagnostics at all is not a machine-fixable failure.
+        assert!(!QualityFix::is_machine_fixable(command, "", ""));
+    }
+
+    #[test]
+    fn mechanical_fixers_are_only_fmt_and_clippy() {
+        assert!(QualityFix::Clippy.is_mechanical());
+        assert!(QualityFix::Rustfmt.is_mechanical());
+        assert!(!QualityFix::Gofmt.is_mechanical());
     }
 }

@@ -7060,6 +7060,21 @@ fn execute_task_under_lock(
                     probe: &sandbox_probe,
                     policy_identity: &policy_identity,
                     write_scope: &write_scope,
+                    mechanical: false,
+                };
+                // Mechanical mode is a second fixer over the
+                // owning component's `src/` and `tests/`, used
+                // only for machine-fixable lint failures. It is
+                // constructed on demand because it must not be
+                // confused with the attempt's own write scope.
+                let mechanical_fixer = quality_fix::FixContext {
+                    attempt: &attempt,
+                    config: &config,
+                    sandbox: sandbox_config,
+                    probe: &sandbox_probe,
+                    policy_identity: &policy_identity,
+                    write_scope: &write_scope,
+                    mechanical: true,
                 };
                 let observe_changes = || match (suite.as_deref(), suite_before.as_deref()) {
                     (Some(suite), Some(before)) => {
@@ -7260,6 +7275,66 @@ fn execute_task_under_lock(
                         && !class.repairable()
                         && !verify_res.process_limit_exceeded
                     {
+                        // A machine-fixable lint failure is not a
+                        // reason to block: clippy's own `--fix`
+                        // repairs it without any model, and the
+                        // re-run below proves the result. This
+                        // runs before the class short-circuit so a
+                        // pre-existing or out-of-scope lint defect
+                        // (the classic `let mut` on a closure)
+                        // cannot hold every task in the component
+                        // hostage. Only lint-only failures with a
+                        // help suggestion on every diagnostic
+                        // qualify; compile errors, test failures,
+                        // and environment problems keep their
+                        // classification.
+                        if rust_verification
+                            && !tried_fixes.contains(&QualityFix::Clippy)
+                            && QualityFix::is_machine_fixable(
+                                &verify_res.command,
+                                &verify_res.stdout,
+                                &verify_res.stderr,
+                            )
+                        {
+                            tried_fixes.insert(QualityFix::Clippy);
+                            match mechanical_fixer.run(QualityFix::Clippy, &scopes, sequence) {
+                                Ok(quality_fix::Outcome::Applied) => {
+                                    // A clippy fix may shift
+                                    // formatting; reformat the
+                                    // same component scope once
+                                    // before reverifying.
+                                    if tried_fixes.insert(QualityFix::Rustfmt)
+                                        && let Ok(scopes_after) =
+                                            verification_source_scopes(source)
+                                    {
+                                        let _ = mechanical_fixer.run(
+                                            QualityFix::Rustfmt,
+                                            &scopes_after,
+                                            sequence,
+                                        );
+                                    }
+                                    continue;
+                                }
+                                Ok(quality_fix::Outcome::Observed(_))
+                                | Ok(quality_fix::Outcome::Unavailable(_)) => {
+                                    // The mechanical fix made no
+                                    // applicable edits (or was
+                                    // unavailable): fall through
+                                    // to the classification block
+                                    // below, which records the
+                                    // failure honestly.
+                                }
+                                Err(error) => {
+                                    if sequence.cancellation().is_cancelled() {
+                                        return Err(attempt.interrupted(
+                                            "Automatic mechanical quality repair was interrupted.",
+                                            Some(&run_result.log_path),
+                                        )?);
+                                    }
+                                    break Err(error);
+                                }
+                            }
+                        }
                         let reason = attempt.cause(
                             Some(&history.cause()),
                             &format!(
@@ -7306,7 +7381,15 @@ fn execute_task_under_lock(
                         .then(|| QualityFix::for_failed_check(&verify_res.command))
                         .flatten()
                         .filter(|fix| {
-                            task.kind != TaskKind::ContractTest || *fix == QualityFix::Rustfmt
+                            // Mechanical fixers are allowed for
+                            // contract-test phases too: they only
+                            // apply machine suggestions and the
+                            // stage is re-run to prove them, so a
+                            // lint defect in the suite cannot
+                            // hold a contract task hostage either.
+                            // Non-mechanical fixers stay out of
+                            // contract phases.
+                            task.kind != TaskKind::ContractTest || fix.is_mechanical()
                         })
                         .filter(|fix| {
                             matches!(
