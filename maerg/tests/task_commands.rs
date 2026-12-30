@@ -4075,7 +4075,7 @@ fn workspace_status_reports_unassigned_checkpoint_item_before_dispatch() {
         // The checkpoint blocks dispatch, and `next` is suppressed
         // while it holds: level 1 carries the short label, level 2
         // the structured blocker.
-        if args == &["status", "--unfinished"] {
+        if args == ["status", "--unfinished"] {
             assert_eq!(
                 src["checkpoint"]["blocker"],
                 "Checkpoint blocked: unassigned task"

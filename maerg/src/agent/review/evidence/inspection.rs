@@ -165,7 +165,7 @@ mod tests {
         sources.add_public_api(stage).unwrap();
         let mut comparator = ReviewEvidence::new(BTreeMap::new()).with_public_api(&sources);
         let mut observer = ReviewEvidence::new(BTreeMap::new()).with_source_inspection();
-        let mut read = |evidence: &mut ReviewEvidence, path: String| {
+        let read = |evidence: &mut ReviewEvidence, path: String| {
             evidence.excerpt(
                 &serde_json::from_value(json!({"operation":"read_file","path":path})).unwrap(),
                 &[],
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn source_inspection_finds_unindexed_files_and_reads_to_end_without_granting_intent() {
-        let mut inspect = |evidence: &mut ReviewEvidence, value| {
+        let inspect = |evidence: &mut ReviewEvidence, value| {
             evidence.excerpt(
                 &serde_json::from_value(value).unwrap(),
                 &["do-not-disclose".into()],
