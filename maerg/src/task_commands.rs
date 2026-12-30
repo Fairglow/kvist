@@ -6695,7 +6695,10 @@ fn execute_task_under_lock(
             // Propagate lookup errors instead of swallowing them: a
             // failed suite lookup must surface as a diagnostic, not as
             // a false "no suite" deferral.
-            let suite_dir = crate::contract_tests::root(project_dir, source.component_dir)?;
+            // The contract suite is host-side: resolve it against the
+            // real component, not the detached shelf projection (whose
+            // path is inside the shelf store, not the project tree).
+            let suite_dir = crate::contract_tests::root(project_dir, &context.component_dir)?;
             if let Some(reason) = readiness::contract_test_readiness(task, suite_dir.as_deref()) {
                 return Err(KvistError::TaskDeferred {
                     task_id: task.public_id().to_owned(),
