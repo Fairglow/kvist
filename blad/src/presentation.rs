@@ -114,7 +114,14 @@ fn render_markdown_value(
         Value::Object(object) => {
             if let Some(key) = key {
                 if !document.is_empty() {
-                    document.push_str("\n\n");
+                    // One blank line before the heading: scalar items
+                    // already end in a newline, so add one more; a
+                    // document ending in two newlines needs none.
+                    if document.ends_with('\n') && !document.ends_with("\n\n") {
+                        document.push('\n');
+                    } else if !document.ends_with('\n') {
+                        document.push_str("\n\n");
+                    }
                 }
                 document.push_str(&format!("{} {}\n", "#".repeat(depth.min(6)), key));
             }
@@ -133,11 +140,29 @@ fn render_markdown_value(
                     ));
                 }
             }
+            // Scalar fields render as one tight list block, not one
+            // block per field: consecutive scalar fields join with a
+            // single newline, and a structured field (object or
+            // array) breaks the run. Only the first item of a run
+            // is separated from what precedes it.
+            let mut first_scalar = true;
             for (field, field_value) in object {
                 if fields.contains(&field.as_str()) && field_value.is_string() {
                     continue;
                 }
-                render_markdown_field(field, field_value, depth, fields, document)?;
+                if field_value.is_object() || field_value.is_array() {
+                    first_scalar = true;
+                    render_markdown_field(field, field_value, depth, fields, document)?;
+                } else {
+                    if first_scalar && !document.is_empty() {
+                        document.push_str("\n\n");
+                    }
+                    document.push_str(&format!(
+                        "- **{field}:** {}\n",
+                        scalar_markdown(field_value)
+                    ));
+                    first_scalar = false;
+                }
             }
         }
         Value::Array(items) => {
@@ -154,12 +179,12 @@ fn render_markdown_value(
                 if !document.is_empty() {
                     document.push_str("\n\n");
                 }
-                document.push_str(&format!("- **{key}:** {}", scalar_markdown(value)));
+                document.push_str(&format!("- **{key}:** {}\n", scalar_markdown(value)));
             } else {
                 if !document.is_empty() {
                     document.push_str("\n\n");
                 }
-                document.push_str(&scalar_markdown(value));
+                document.push_str(&format!("{}\n", scalar_markdown(value)));
             }
         }
     }
@@ -499,7 +524,7 @@ fn render_markdown_field(
             if !document.is_empty() {
                 document.push_str("\n\n");
             }
-            document.push_str(&format!("- **{field}:** {}", scalar_markdown(value)));
+            document.push_str(&format!("- **{field}:** {}\n", scalar_markdown(value)));
             Ok(())
         }
     }
@@ -907,6 +932,43 @@ mod tests {
         );
         assert!(
             markdown.contains("First line of the diagnostic.\nSecond line"),
+            "{markdown}"
+        );
+    }
+
+    #[test]
+    fn scalar_fields_group_into_one_tight_list_block() {
+        let value = serde_json::json!({
+            "status": "success",
+            "command": "tasks",
+            "result": {
+                "component": ".",
+                "total": 0,
+                "ready_only": true,
+                "next_ready": null
+            }
+        });
+        let markdown = markdown_document(&value, &[]).unwrap();
+        // Consecutive scalar fields are adjacent list items, not
+        // blocks separated by blank lines.
+        // serde_json maps iterate alphabetically: component,
+        // next_ready, ready_only, total.
+        assert!(
+            markdown.contains(
+                "- **component:** .\n- **next_ready:** -\n- **ready_only:** true\n- **total:** 0"
+            ),
+            "{markdown}"
+        );
+        assert!(markdown.contains("- **command:** tasks"), "{markdown}");
+        // The heading still separates the group from what precedes it,
+        // and the top-level scalar run is broken by the structured
+        // `result` field: command and status are separate items.
+        assert!(
+            markdown.contains("## result\n\n\n- **component:** ."),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("- **total:** 0\n\n\n- **status:** success"),
             "{markdown}"
         );
     }

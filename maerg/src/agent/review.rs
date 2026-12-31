@@ -324,25 +324,9 @@ impl<'a> ReviewSession<'a> {
             "human_acceptance":false,
             "timeout_seconds":session.budget.total.map(|limit| limit.as_secs()), "max_output_bytes":profile.max_output_bytes,
         }))?;
-        blad::diagnostic!(
-            "{}",
-            redact_bounded(
-                &format!(
-                    "{}: role `{}`, selected model `{}`; {} task budget, {}-byte combined output limit.",
-                    if decision_support {
-                        "Advisory decision support"
-                    } else {
-                        "Independent review"
-                    },
-                    role.as_str(),
-                    session.choice.model,
-                    session.budget.label(),
-                    profile.max_output_bytes,
-                ),
-                &session.redactions,
-                1024
-            )
-        );
+        // No session-start announcement: the same facts are already in
+        // the session log written above, and a printed line here only
+        // pushes the important output further down the transcript.
         Ok(session)
     }
 
@@ -1055,21 +1039,11 @@ impl<'a> ReviewSession<'a> {
                 },
             });
             self.live.record(&limits, true)?;
-            blad::diagnostic!(
-                "{}: {phase}; fresh context, {}; approximately {} input tokens, {current_reserve} output tokens reserved; {:.1}s remains.",
-                if decision_support {
-                    "Advisory decision support"
-                } else {
-                    "Independent review"
-                },
-                if decision_support && source_locations.is_some() {
-                    "read-only project-wide inspection, no token budget"
-                } else {
-                    "no authoring tools"
-                },
-                estimated_input,
-                self.budget.remaining().as_secs_f64(),
-            );
+            // No per-attempt budget announcement: the estimates are
+            // bookkeeping, already recorded in the live stream and the
+            // session log. Printing one per attempt (and per retry)
+            // buries the output that matters, so the attempt stays
+            // silent here; only a genuine retry or failure is reported.
             let result = complete_turn_counted(
                 || {
                     let deadline = self.budget.model_deadline(&self.cancellation)?;
