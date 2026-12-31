@@ -239,6 +239,34 @@ paused tasks, options deliberation, and deterministic scheduling.
    brief without inference. Validate a proposed draft before advisory review.
    Model-backed commands MUST make their current stage and elapsed activity
    visible in the workspace, separately from the result and diagnostics.
+8. **Immediate option preparation**: When a task becomes
+   `awaiting-decision`, the host MUST generate its option catalog
+   immediately, without requiring a separate `options` command,
+   and persist it bound to the capture revision. Generation MUST
+   run after the operation lock drops and MUST be best-effort: a
+   failure leaves the pause intact with options still generatable
+   on demand. The generated catalog MUST be byte-identical to the
+   one `options` produces for the same revision.
+9. **Worthiness assessment**: The architect MUST assess each
+   auto-prepared pause once per capture revision as `human`,
+   `remediable`, or `not-a-decision`, persisted as a signed record.
+   `human` keeps the pause; `remediable` records bounded guidance,
+   returns the task to `pending`, and delivers the guidance as a
+   one-time architect handoff on the next dispatch; `not-a-decision`
+   converts the pause to `blocked` with a recorded reason. Review
+   phases MUST never be auto-remediated. Re-assessment on unchanged
+   evidence MUST NOT re-issue guidance, and no verdict may
+   auto-apply a plan or edit intent.
+10. **Decision overview**: `decision show` MUST list, for every
+    awaiting task, a short overview: what it is about, why it
+    paused, whether it is worth the user's attention (from the
+    stored assessment when present, else from the facts on
+    record), and the next command. Full detail MUST remain one
+    command away.
+11. **Dismissal**: `decision dismiss` MUST preview returning a
+    pause to `pending` through the recovery path and apply only
+    with the exact approval from the preview, without inference
+    or file rollback.
 
 ### REQ-FORMA-PROPOSAL-LIFECYCLE
 
@@ -486,6 +514,10 @@ strict structural templates:
    quality checks; keep independent review and acceptance unchanged. Provide
    the actual failing check to focused repair and any clean architect handoff.
    End repeated inspection sooner if renewed context yields no new evidence.
+   A pause remediated by the architect's decision assessment MUST
+   deliver its recorded guidance once, as an architect handoff,
+   on the next dispatch; the same guidance MUST NOT be re-issued
+   on unchanged evidence.
 9. **Workable authoring budgets and paths**: Bound execution and evidence
    without rejecting ordinary repair prompts or complete named test evidence.
    Accept absolute component paths as alternate spellings in the authoring

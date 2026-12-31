@@ -648,8 +648,19 @@ If inference fails, Kvist writes an explicitly labelled diagnostic rather than
 calling the failing model again. No summary chooses an approach or accepts work.
 Use the required visible component argument (the shell prefills it):
 
+Options are generated automatically when a task pauses, and the
+architect assesses whether the pause is a genuine human decision:
+remediable pauses return to `pending` with guidance, spurious
+pauses become `blocked`, and only human-worthy pauses wait for
+you. See [docs/decision-auto-preparation.md](docs/decision-auto-preparation.md).
+`kvist decision galla show` lists short overviews (what it is
+about, why it paused, whether it is worth your attention, and the
+next command); `options` remains available to regenerate after
+inputs change.
+
 ```bash
 kvist decision galla
+kvist decision galla show TASK_ID
 kvist decision galla discuss "What is established, and what needs investigation?"
 kvist decision galla options
 # Choose the displayed option response number (example only):

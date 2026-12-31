@@ -498,9 +498,19 @@ component's `.kvist/attention/`. It retains agent explanations when available
 and host instructions for choosing, clarifying, rejecting and safely resuming.
 Review JSON has a same-stem `.md` companion; `component.md` indexes final reports.
 Open the printed file manually until transcript rendering is complete.
-`kvist decision COMPONENT_DIR` inspects open pauses. `options [--task TASK_ID]`
-creates stable advisory choices; `discuss MESSAGE [--task TASK_ID]` retains
-follow-up questions without controlled edits. `plan --option OPTION_ID` or
+`kvist decision COMPONENT_DIR` inspects open pauses. Options are
+generated automatically when a task pauses, and the architect
+assesses whether the pause is a genuine human decision:
+remediable pauses return to `pending` with guidance, spurious
+pauses become `blocked`, and only human-worthy pauses wait for
+the operator (see
+[decision-auto-preparation.md](decision-auto-preparation.md)).
+`options [--task TASK_ID]` regenerates stable advisory choices
+after inputs change, and `options --all` prepares every awaiting
+task; `discuss MESSAGE [--task TASK_ID]` retains follow-up
+questions without controlled edits. `dismiss TASK_ID` previews
+returning a pause to `pending` and applies with the exact
+approval from the preview. `plan --option OPTION_ID` or
 `plan --guidance TEXT` stages the entire typed intent/task change-set.
 `plan --import PATH --review-exception REASON` provides the same manual/local
 route. A separate intent review or explicit exception accompanies each plan.

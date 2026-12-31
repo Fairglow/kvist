@@ -535,6 +535,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn remediation_guidance_is_consumed_once_and_only_for_its_task() {
+        let temporary = tempfile::tempdir().unwrap();
+        let context = TaskContext {
+            project_dir: temporary.path().to_path_buf(),
+            component_path: PathBuf::from("."),
+            component_dir: temporary.path().join("src"),
+        };
+        let directory = context.component_dir.join(".kvist/decisions");
+        fs::create_dir_all(&directory).unwrap();
+        let record = serde_json::json!({
+            "schema_version": 1,
+            "capture": "decision-x",
+            "task_id": "t1",
+            "guidance": "Proceed with the registered path.",
+            "reason": "Intent settles the direction.",
+        });
+        fs::write(
+            directory.join("decision-x.guidance.json"),
+            serde_json::to_string(&record).unwrap(),
+        )
+        .unwrap();
+        let mut task: Task = serde_yaml::from_str(
+            "id: t1\ntitle: t\ndescription: d\ncontext: c\npurpose: p\nexpected_outcome: o\nkind: implementation\nstatus: pending\ndepends_on: []\nrequirements: []\ntimestamps:\n  created_at: '2026-01-01T00:00:00Z'\n  updated_at: '2026-01-01T00:00:00Z'\n  completed_at: null\nblocked_reason: null\n",
+        )
+        .unwrap();
+        assert_eq!(
+            take_remediation_guidance(&context, &task).as_deref(),
+            Some("Proceed with the registered path.")
+        );
+        // Consumed: a second dispatch gets nothing, and another
+        // task never sees this guidance.
+        assert!(take_remediation_guidance(&context, &task).is_none());
+        task.id = "t2".into();
+        assert!(take_remediation_guidance(&context, &task).is_none());
+    }
+
+    #[test]
     fn referral_requires_the_committed_deferral_and_authentic_attempt_evidence() {
         let handoff = Handoff {
             key: "current definition and policy key".into(),
