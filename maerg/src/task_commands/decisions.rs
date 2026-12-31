@@ -932,8 +932,24 @@ fn assess_pause(
     }
     let input = engine::capture(project, component, Some(task.public_id()))?;
     let (mut brief, files) = intent_evidence(&context, &input)?;
+    // The assessment must be decidable from the brief alone:
+    // include the retained pause reason explicitly, and require
+    // one strict one-shot verdict. Asking the architect to
+    // locate evidence by guessed filenames (`PAUSED_TASK.json`,
+    // `TASK_GRAPH.json`) burned dozens of evidence-lookup
+    // rounds on missing paths; the evidence is supplied here,
+    // in the brief, instead. The generated options are part of
+    // the intent-evidence files, under `EVIDENCE_INDEX`.
+    let paused = input.paused()?;
+    brief["pause_reason"] = serde_json::json!(paused.blocked_reason.as_deref().unwrap_or(""));
+    brief["evidence_index"] = serde_json::json!(
+        files
+            .get("EVIDENCE_INDEX")
+            .map(String::as_str)
+            .unwrap_or("")
+    );
     brief["human_request"] = serde_json::json!(
-        "Assess whether this pause is a genuine human decision, using the generated options as context; do not apply anything."
+        "Assess whether this pause is a genuine human decision, using the pause_reason and the evidence files in this brief as context; do not apply anything. Answer with exactly one JSON object and no further evidence requests: {\"verdict\": \"human\" | \"remediable\" | \"not-a-decision\", \"reason\": \"...\", \"guidance\": \"...\"}. Include guidance only for remediable."
     );
     let report = ask(&context, &task.id, "decision-assessment", brief, files)?;
     let parsed: serde_json::Value = strict_parse(&report)?;
@@ -1884,6 +1900,7 @@ pub(super) fn ask(
         "decision-plan" | "decision-queue-plan" => "Drafting the proposed changes",
         "decision-intent-review" => "Reviewing the validated candidate",
         "decision-task-refinement" => "Preparing recovery guidance",
+        "blocked-triage" => "Triaging blocked tasks",
         _ => "Preparing decision support",
     });
     let configuration = crate::config::load(&context.project_dir)?;

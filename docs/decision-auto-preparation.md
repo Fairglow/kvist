@@ -84,3 +84,32 @@ Any error in generation or assessment leaves the task
 `awaiting-decision` with its retained evidence intact. The user
 can generate options manually, discuss, or dismiss. Nothing is
 auto-applied and no decision is inferred from a failed assessment.
+
+## Blocked tasks: batched triage, not assessment
+
+A blocked task is a failure, not a decision, and gets no
+options and no per-task assessment. After the operation lock
+drops, a triage sweep handles blocked tasks in batches:
+
+1. **Fail fast.** Each blocked task gets a deterministic
+   signature from its retained `blocked_reason` — the failing
+   command, the sorted failing case names, or a diagnostic
+   class. Self-describing classes (environment, missing named
+   case, missing input, intent) are recorded once under
+   `.kvist/triage/` and left blocked, without a model call.
+2. **Cluster assessment.** Only signatures shared by at least
+   two blocked tasks — or remaining when a component pass
+   drains with no ready work — are assessed, once per
+   signature, with one architect call per cluster. Verdicts:
+   `actionable-guidance` reopens the cluster's non-review
+   tasks to `pending` with consume-once guidance (delivered
+   as an architect handoff on the next dispatch); every other
+   verdict (`environment`, `missing-named-case`,
+   `missing-input`, `intent`, `human`, `no-action`) leaves the
+   tasks blocked with a signed record, so unchanged evidence
+   is never re-assessed.
+
+Triage never generates options, never applies a plan, never
+edits intent, and never re-dispatches a task. Review phases
+are triage-only and never auto-reopened. A sweep failure
+leaves blocked tasks untouched.

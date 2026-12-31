@@ -67,6 +67,7 @@ mod repair;
 pub mod review;
 mod run_reporting;
 pub(crate) mod task_brief;
+mod triage;
 mod verification_log;
 mod verification_pause;
 #[path = "task_commands/verify.rs"]
@@ -8309,6 +8310,19 @@ fn execute_task_under_lock(
     // only standalone runs prepare here.
     if inherited_lock.is_none()
         && let Ok(notes) = decisions::auto_prepare(project_dir, component_path)
+        && !notes.is_empty()
+    {
+        for note in notes {
+            blad::diagnostic!("{note}");
+        }
+    }
+    // Blocked tasks triage in batches, after the lock drops:
+    // shared failure signatures are assessed once per cluster,
+    // self-describing failures fail fast. Best-effort; a
+    // failure leaves blocked tasks untouched. Inherited
+    // (continuous) locks are triaged by the pass owner instead.
+    if inherited_lock.is_none()
+        && let Ok(notes) = triage::auto_triage(project_dir, component_path)
         && !notes.is_empty()
     {
         for note in notes {

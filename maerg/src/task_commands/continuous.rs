@@ -389,6 +389,17 @@ fn run_inner_with_selection(
             blad::diagnostic!("{note}");
         }
     }
+    // Blocked tasks triage in batches, after the lock drops:
+    // shared failure signatures are assessed once per cluster,
+    // self-describing failures fail fast. Best-effort; a
+    // failure leaves blocked tasks untouched.
+    if let Ok(notes) = triage::auto_triage(project_dir, component_path)
+        && !notes.is_empty()
+    {
+        for note in notes {
+            blad::diagnostic!("{note}");
+        }
+    }
     result
 }
 

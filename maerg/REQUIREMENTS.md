@@ -267,6 +267,24 @@ paused tasks, options deliberation, and deterministic scheduling.
     pause to `pending` through the recovery path and apply only
     with the exact approval from the preview, without inference
     or file rollback.
+12. **Blocked-task triage**: Blocked tasks MUST NOT receive
+    per-task decision assessment or option generation; a blocked
+    task is a failure, not a decision. After the operation lock
+    drops, the host MUST triage blocked tasks in batches:
+    deterministic failure signatures derived from the retained
+    `blocked_reason` (failing command, sorted failing cases, or
+    diagnostic class) MUST fail fast without inference for
+    self-describing classes (environment, missing named case,
+    missing input, intent), and only clusters sharing a
+    signature (or remaining when a component pass drains) MAY
+    be assessed, once per signature, with a single architect
+    verdict per cluster. An `actionable-guidance` verdict MUST
+    reopen the cluster's non-review tasks to `pending` with
+    one-time consume-once guidance; all other verdicts MUST
+    leave the tasks blocked with a signed record so unchanged
+    evidence is never re-assessed. Review phases MUST never be
+    auto-reopened, and triage MUST never auto-apply a plan or
+    edit intent.
 
 ### REQ-FORMA-PROPOSAL-LIFECYCLE
 
