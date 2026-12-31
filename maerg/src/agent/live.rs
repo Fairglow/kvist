@@ -74,9 +74,22 @@ impl LiveRun {
     }
 
     pub(super) fn propose_tools(&self, intents: &[ToolIntent], redactions: &[String]) {
-        if self.presenting() {
-            for intent in intents {
-                self.present(&tool_preview(intent, redactions));
+        for intent in intents {
+            let preview = tool_preview(intent, redactions);
+            // Operator narration is regular tool output: name the tool
+            // and its bounded, redacted target so the user can follow
+            // what the agent is doing (including an overly broad
+            // search) without waiting for the turn to end. Content is
+            // never echoed here; results are reported by the broker.
+            if let Some(label) = preview
+                .get("data")
+                .and_then(|data| data.get("description"))
+                .and_then(serde_json::Value::as_str)
+            {
+                blad::diagnostic!("tool: {label}");
+            }
+            if self.presenting() {
+                self.present(&preview);
             }
         }
     }
