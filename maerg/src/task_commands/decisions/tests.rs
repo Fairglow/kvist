@@ -114,6 +114,56 @@ fn bounded_decision_input_rejects_links_and_invalid_utf8() {
     }
 }
 
+fn paused_task(reason: Option<&str>) -> Task {
+    let mut task: Task = serde_yaml::from_str(
+        "id: t\ntitle: Choose a direction\ndescription: Pick the revised scope. More detail follows here.\ncontext: c\npurpose: p\nexpected_outcome: o\nkind: implementation\nstatus: awaiting-decision\ndepends_on: []\nrequirements: []\ntimestamps:\n  created_at: '2026-01-01T00:00:00Z'\n  updated_at: '2026-01-01T00:00:00Z'\n  completed_at: null\nblocked_reason: null\n",
+    )
+    .unwrap();
+    task.blocked_reason = reason.map(str::to_owned);
+    task
+}
+
+#[test]
+fn decision_overview_is_short_and_assesses_worthiness() {
+    let task = paused_task(Some(
+        "The agent proposed a manifest change that conflicts with the host registration. Human-readable summary: needs a ruling.",
+    ));
+    let overview = decision_overview(&task, true);
+    assert_eq!(overview["about"], "Pick the revised scope");
+    assert_eq!(
+        overview["why_paused"],
+        "The agent proposed a manifest change that conflicts with the host registration"
+    );
+    assert_eq!(overview["worth_user_attention"], true);
+    // No options yet: not worth deciding until options exist.
+    let overview = decision_overview(&task, false);
+    assert_eq!(overview["worth_user_attention"], false);
+    // No reason recorded: dismiss rather than decide blind.
+    let overview = decision_overview(&paused_task(None), true);
+    assert_eq!(overview["worth_user_attention"], false);
+    assert_eq!(overview["options_generated"], true);
+    let summary = decision_summary(Path::new("maerg"), &task, &decision_overview(&task, true));
+    assert!(summary.contains("Worth attention: yes"), "{summary}");
+    assert!(summary.contains("decide:"), "{summary}");
+    let summary = decision_summary(
+        Path::new("maerg"),
+        &paused_task(None),
+        &decision_overview(&paused_task(None), true),
+    );
+    assert!(summary.contains("dismiss:"), "{summary}");
+}
+
+#[test]
+fn first_sentence_caps_long_reasons() {
+    let long = format!("{} tail.", "word ".repeat(80));
+    let sentence = first_sentence(&long);
+    assert!(sentence.chars().count() <= 200, "{sentence}");
+    assert!(sentence.ends_with('…'), "{sentence}");
+    assert_eq!(first_sentence(""), "");
+    assert_eq!(first_sentence("One sentence."), "One sentence.");
+    assert_eq!(first_sentence("First. Second."), "First");
+}
+
 #[test]
 fn shell_token_emits_whitespace_free_names_unquoted_and_quotes_unsafe_values() {
     // Whitespace-free names are emitted unquoted, so quoting is unnecessary.

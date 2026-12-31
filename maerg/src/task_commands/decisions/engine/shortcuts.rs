@@ -30,6 +30,13 @@ pub(in crate::task_commands::decisions) enum Command {
         plan_id: String,
         approval: String,
     },
+    /// Preview dismissing a decision (returning the task to
+    /// `pending`). `do` only previews: applying needs the exact
+    /// approval hash from the preview, so a number never dismisses
+    /// silently.
+    Dismiss {
+        task: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +115,10 @@ fn expansion(component_path: &Path, command: &Command) -> String {
             shell_token(plan_id),
             shell_token(approval),
         ),
+        Command::Dismiss { task } => format!(
+            "kvist decision {component} dismiss {}",
+            crate::task_commands::decisions::shell_token(task),
+        ),
     }
 }
 
@@ -134,6 +145,9 @@ fn response(context: &TaskContext, number: u32, command: &Command) -> ResponseAc
             "Approve schedule {}; do not run tasks",
             plan_id.chars().take(12).collect::<String>(),
         ),
+        Command::Dismiss { task } => {
+            format!("Preview dismissing {task} (return to pending; approve to apply)")
+        }
     };
     ResponseAction {
         number,
@@ -244,8 +258,31 @@ impl<'a> Active<'a> {
                     && plan_commands(&plan).contains(command)
                     && self.plan_is_current(&plan)?)
             }
+            Command::Dismiss { task } => Ok(self.phases.contains(task)),
         }
     }
+}
+
+/// Registers a dismiss-preview response for every awaiting-decision
+/// task, so `show` offers a numbered dismissal alongside the
+/// option plans. Preview only: applying needs the exact approval
+/// from the preview.
+pub(in crate::task_commands::decisions) fn dismiss_previews(
+    context: &TaskContext,
+    tasks: &[Task],
+) -> Result<Vec<ResponseAction>> {
+    if tasks.is_empty() {
+        return Ok(Vec::new());
+    }
+    register_current(
+        context,
+        tasks
+            .iter()
+            .map(|task| Command::Dismiss {
+                task: task.public_id().to_string(),
+            })
+            .collect(),
+    )
 }
 
 pub(in crate::task_commands::decisions) fn list(
@@ -272,7 +309,9 @@ fn current_responses(context: &TaskContext, task_id: Option<&str>) -> Result<Vec
     for (number, command) in registry.actions {
         if task_id.is_some_and(|id| {
             !matches!(&command,
-            Command::OptionPlan { task, .. } | Command::ApplyPlan { task, .. } if task == id)
+            Command::OptionPlan { task, .. }
+                | Command::ApplyPlan { task, .. }
+                | Command::Dismiss { task } if task == id)
         }) {
             continue;
         }
@@ -494,7 +533,7 @@ pub(in crate::task_commands::decisions) fn resolve(
                 | Command::Schedule { plan_id, approval } => {
                     transaction::permits_retry(context, plan_id, approval)?
                 }
-                Command::OptionPlan { .. } => false,
+                Command::OptionPlan { .. } | Command::Dismiss { .. } => false,
             }
         } else {
             false

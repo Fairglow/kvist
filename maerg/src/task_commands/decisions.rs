@@ -161,6 +161,9 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
                 engine::shortcuts::Command::Schedule { plan_id, approval } => {
                     return planning::apply(project_dir, component, &plan_id, &approval);
                 }
+                engine::shortcuts::Command::Dismiss { task } => {
+                    return dismiss(project_dir, component, Some(&task), None);
+                }
             }
         }
         action => action,
@@ -179,7 +182,16 @@ pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> 
             Ok(output)
         }
         Action::Show { task_id } => show(project_dir, component, task_id.as_deref()),
-        Action::Options { task } => options(project_dir, component, task.as_deref()),
+        Action::Options { task, all } => {
+            if all {
+                options_all(project_dir, component)
+            } else {
+                options(project_dir, component, task.as_deref())
+            }
+        }
+        Action::Dismiss { task, approve } => {
+            dismiss(project_dir, component, task.as_deref(), approve.as_deref())
+        }
         Action::Discuss { message, task } => {
             discuss(project_dir, component, task.as_deref(), &message)
         }
@@ -279,6 +291,120 @@ pub fn response_actions(project: &Path, component: &Path) -> Result<Vec<Response
 /// verification failures. Read-only inspection uses only the
 /// queue: no capture guards, so an unrelated fenced task in the
 /// component cannot hide a decision that is ready to be made.
+/// The first sentence of a reason, capped at 200 characters: the
+/// short, brief form a table or a list entry can carry. The full
+/// reason stays available on the single-task view.
+fn first_sentence(text: &str) -> String {
+    let first_line = text.lines().next().unwrap_or_default().trim();
+    let sentence = first_line
+        .split_once(". ")
+        .map(|(head, _)| head.trim_end_matches('.').to_owned())
+        .unwrap_or_else(|| first_line.to_owned());
+    if sentence.chars().count() <= 200 {
+        return sentence;
+    }
+    let short: String = sentence.chars().take(199).collect();
+    format!("{}…", short.trim_end())
+}
+
+/// Whether a decision is worth the user's attention, assessed from
+/// the facts already on record (no model call). A decision with
+/// generated options and a human-readable pause reason needs a
+/// ruling; a pause with no reason, or one whose options have not
+/// been generated, is flagged so the user can dismiss it instead of
+/// reading it. Returns `(worthy, reason)`.
+fn decision_worthiness(task: &Task, has_options: bool) -> (bool, &'static str) {
+    let reason = task.blocked_reason.as_deref().unwrap_or("").trim();
+    if reason.is_empty() {
+        return (
+            false,
+            "no pause reason recorded; dismiss and retry instead of deciding blind",
+        );
+    }
+    if !has_options {
+        return (
+            false,
+            "no options generated yet; generate options first, or dismiss and retry",
+        );
+    }
+    (
+        true,
+        "pause reason recorded and options generated; a ruling is needed",
+    )
+}
+
+/// One decision's short overview: what it is about, why it paused,
+/// whether it is worth attention, and how to proceed. Shared by
+/// the list view and the single-task view so both stay brief.
+fn decision_overview(task: &Task, has_options: bool) -> serde_json::Value {
+    let reason = task
+        .blocked_reason
+        .as_deref()
+        .unwrap_or("No reason recorded.");
+    let reason = reason
+        .split_once(". Human-readable summary: ")
+        .map_or(reason, |(text, _)| text);
+    let (worthy, worthiness) = decision_worthiness(task, has_options);
+    serde_json::json!({
+        "task_id": task.public_id(),
+        "title": task.title,
+        "phase": task.phase_label(),
+        "status": task.status,
+        "about": first_sentence(&task.description),
+        "why_paused": first_sentence(reason),
+        "options_generated": has_options,
+        "worth_user_attention": worthy,
+        "worthiness": worthiness,
+    })
+}
+
+fn decision_summary(component: &Path, task: &Task, overview: &serde_json::Value) -> String {
+    let component = component_argument(component);
+    let task_id = shell_token(task.public_id());
+    let worthy = overview["worth_user_attention"].as_bool().unwrap_or(false);
+    let next = if worthy {
+        format!(
+            "decide: `kvist decision {component} show {task_id}` (options: `kvist decision {component} options --task {task_id}`)"
+        )
+    } else {
+        format!("dismiss: `kvist decision {component} dismiss {task_id}` (preview, then approve)")
+    };
+    format!(
+        "- `{}` — {}\n  About: {}\n  Why paused: {}\n  Worth attention: {} — {}\n  Next: {next}",
+        task.public_id(),
+        task.title,
+        overview["about"].as_str().unwrap_or(""),
+        overview["why_paused"].as_str().unwrap_or(""),
+        if worthy { "yes" } else { "no" },
+        overview["worthiness"].as_str().unwrap_or(""),
+    )
+}
+
+/// Whether options for this task have already been generated and
+/// remembered for the current revision. Read-only: a capture
+/// failure (a fenced task, a lock) simply reports "not
+/// remembered", so the overview never hides a decision.
+fn decision_options_remembered(context: &TaskContext, task: &Task) -> bool {
+    let Ok(input) = engine::capture(
+        &context.project_dir,
+        &context.component_path,
+        Some(task.public_id()),
+    ) else {
+        return false;
+    };
+    let Ok(identity) = capture_id(&input) else {
+        return false;
+    };
+    let path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{identity}.options.json"));
+    let Ok(Some(text)) = read_optional_file(&path) else {
+        return false;
+    };
+    matches!(current_catalog(&input, &text), Ok(Some(_)))
+}
+
 fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<Output> {
     let context = engine::context_for(project_dir, component)?;
     let queue = read_queue(&context.component_dir)?;
@@ -295,29 +421,30 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         return Ok(output);
     }
     if task_id.is_none() && decisions.len() != 1 {
-        let list = decisions
+        // Each decision gets a short, brief but informative overview:
+        // what it is about, why it paused, whether it is worth the
+        // user's attention, and how to proceed. The full detail
+        // stays one command away.
+        let summaries: Vec<String> = decisions
             .iter()
             .map(|task| {
-                format!(
-                    "- `{}` — {} ({})",
-                    task.public_id(),
-                    task.title,
-                    crate::task_queue::visible_status(task, status_name(task.status)),
-                )
+                let has_options = decision_options_remembered(&context, task);
+                decision_summary(component, task, &decision_overview(task, has_options))
             })
-            .collect::<Vec<_>>()
-            .join("\n");
+            .collect();
         let mut output = response(
             format!(
-                "# Decisions\n\n**Awaiting a decision:** {}\n\n{list}\n\nInspect one: `kvist decision {} show TASK_ID`.",
+                "# Decisions\n\n**Awaiting a decision:** {}\n\n{}\n\nFull detail: `kvist decision {} show TASK_ID`. Generate options for all: `kvist decision {} options --all`.",
                 decisions.len(),
+                summaries.join("\n"),
+                component_argument(component),
                 component_argument(component),
             ),
             None,
         );
         output.details = Some(serde_json::json!({
             "decisions": decisions.iter().map(|task| {
-                serde_json::json!({"task_id": task.public_id(), "title": task.title, "status": task.status})
+                decision_overview(task, decision_options_remembered(&context, task))
             }).collect::<Vec<_>>(),
             "guidance": "Use `decision show TASK_ID` to inspect one decision. Blocked tasks are failures, not decisions: inspect them with `kvist status COMPONENT TASK`.",
         }));
@@ -344,11 +471,13 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     let reason = reason
         .split_once(". Human-readable summary: ")
         .map_or(reason, |(text, _)| text);
+    let overview = decision_overview(task, decision_options_remembered(&context, task));
     let mut message = format!(
-        "# {}\n\n**Task:** `{}`  \n**Phase:** {}  \n**State:** `{status}`\n\n## Why execution paused\n\n{reason}\n\n{}",
+        "# {}\n\n**Task:** `{}`  \n**Phase:** {}  \n**State:** `{status}`  \n**About:** {}\n\n## Why execution paused\n\n{reason}\n\n{}",
         task.title,
         task.public_id(),
         task.phase_label(),
+        overview["about"].as_str().unwrap_or(""),
         task.description
     );
     let brief = saved_brief(task, reason);
@@ -356,7 +485,20 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     // capture, which an unrelated fenced task may refuse. The
     // decision itself must stay inspectable, so a capture failure
     // yields no responses rather than hiding the decision.
-    let actions = engine::shortcuts::list_for_task(&context, task.public_id()).unwrap_or_default();
+    let mut actions =
+        engine::shortcuts::list_for_task(&context, task.public_id()).unwrap_or_default();
+    // A numbered dismiss preview next to the option plans: the
+    // common case is that a pause is not a real decision, and
+    // dismissing should be one numbered response away. Only when
+    // the registry has no dismiss entry for this task yet.
+    if !actions
+        .iter()
+        .any(|action| action.description.contains("Preview dismissing"))
+        && let Ok(mut previews) =
+            engine::shortcuts::dismiss_previews(&context, std::slice::from_ref(task))
+    {
+        actions.append(&mut previews);
+    }
     // Inline the retained proposal patch when one exists, so the
     // human can decide from `show` alone instead of hunting a
     // hash-named file under `.kvist/authoring/proposals`.
@@ -366,6 +508,15 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             proposal.summary, proposal.patch
         ));
     }
+    message.push_str(&format!(
+        "\n\n**Worth attention:** {} — {}\n",
+        if overview["worth_user_attention"].as_bool().unwrap_or(false) {
+            "yes"
+        } else {
+            "no"
+        },
+        overview["worthiness"].as_str().unwrap_or("")
+    ));
     message.push_str("\n\n## Saved brief\n\n");
     message.push_str(brief["text"].as_str().unwrap_or_default());
     message.push_str("\n\n");
@@ -375,6 +526,7 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     output.details = Some(serde_json::json!({
         "task_id": task.public_id(), "phase": task.phase_label(), "status": task.status,
         "title": task.title, "reason": reason, "description": task.description,
+        "overview": overview,
         "brief": brief,
         "guidance": instructions(component, task.public_id()),
     }));
@@ -432,7 +584,7 @@ fn instructions(component: &Path, task: &str) -> String {
          - Get stable options: `kvist decision {component} options --task {task}`.\n\
          - Stage a choice: `kvist decision {component} plan --task {task} --option OPTION_ID [--guidance 'Additional direction']`.\n\
          - Reject/redirect: `kvist decision {component} plan --task {task} --guidance 'Reject the suggestions; instead ...'`.\n\
-         - Dismiss and retry: preview `kvist recover {component} task {task}` and use its exact approval. \
+         - Dismiss and retry: preview `kvist decision {component} dismiss {task}` and use its exact approval. \
          This returns the task to pending without inference or file rollback; unchanged evidence may cause the same pause.\n\
          - Withdraw: request an explicit withdrawal plan with reasons and the entire dependent closure; this never marks work completed.\n\
          - Manual/offline: `kvist decision {component} plan --task {task} --import draft.json --review-exception 'My explicit intent-review exception'`.\n\n\
@@ -441,6 +593,132 @@ fn instructions(component: &Path, task: &str) -> String {
          Approval acknowledges advisory findings or the recorded exception, not compliance. \
          Failed/unknown attempts must be recovered before planning. Do not edit TODOS.yaml or delete execution evidence."
     )
+}
+
+/// Generate options for every task awaiting a decision in the
+/// component. Each task is handled through the same path as a
+/// single `options` call, so a task whose options are already
+/// remembered for the current revision is reported as such and not
+/// regenerated. A failure on one task is reported and does not stop
+/// the others; the result names what happened per task.
+fn options_all(project: &Path, component: &Path) -> Result<Output> {
+    let context = engine::context_for(project, component)?;
+    let queue = read_queue(&context.component_dir)?;
+    let decisions = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
+        .collect::<Vec<_>>();
+    if decisions.is_empty() {
+        let mut output = response(
+            "# Decision alternatives\n\nNo task is awaiting a human decision.".into(),
+            None,
+        );
+        output.details = Some(serde_json::json!({"decisions": []}));
+        return Ok(output);
+    }
+    let mut lines = Vec::new();
+    let mut results = Vec::new();
+    for task in &decisions {
+        let remembered = decision_options_remembered(&context, task);
+        match options(project, component, Some(task.public_id())) {
+            Ok(output) => {
+                let outcome = if remembered {
+                    "remembered"
+                } else {
+                    "generated"
+                };
+                lines.push(format!(
+                    "- `{}`: {outcome} ({} options)",
+                    task.public_id(),
+                    output
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.get("alternatives"))
+                        .and_then(|alternatives| alternatives.get("options"))
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(0, Vec::len)
+                ));
+                results.push(serde_json::json!({
+                    "task_id": task.public_id(),
+                    "outcome": outcome,
+                    "markdown_path": output.markdown_path,
+                }));
+            }
+            Err(error) => {
+                lines.push(format!("- `{}`: failed: {error}", task.public_id()));
+                results.push(serde_json::json!({
+                    "task_id": task.public_id(),
+                    "outcome": "failed",
+                    "error": error.to_string(),
+                }));
+            }
+        }
+    }
+    let mut output = response(
+        format!(
+            "# Decision alternatives\n\nGenerated or remembered options for {} awaiting decision(s):\n\n{}",
+            decisions.len(),
+            lines.join("\n")
+        ),
+        None,
+    );
+    output.details = Some(serde_json::json!({"decisions": results}));
+    Ok(output)
+}
+
+/// Dismiss a decision: preview returning the task to `pending`
+/// through the recovery path, then apply with the exact approval
+/// from the preview. No model is invoked and no file is rolled
+/// back; the task simply runs again.
+fn dismiss(
+    project: &Path,
+    component: &Path,
+    task: Option<&str>,
+    approve: Option<&str>,
+) -> Result<Output> {
+    let context = engine::context_for(project, component)?;
+    let queue = read_queue(&context.component_dir)?;
+    let decisions = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
+        .collect::<Vec<_>>();
+    let task = match task {
+        Some(id) => decisions
+            .iter()
+            .find(|task| task.public_id() == id)
+            .copied()
+            .ok_or_else(|| {
+                decision_error(&format!(
+                    "task `{id}` is not awaiting a decision; dismiss only applies to awaiting-decision tasks"
+                ))
+            })?,
+        None if decisions.len() == 1 => decisions[0],
+        None => {
+            return Err(decision_error(
+                "expected exactly one task awaiting a decision; specify the task ID to dismiss",
+            ))
+        }
+    };
+    let report = super::recover_task_retry(project, component, task.public_id(), approve)?;
+    let mut message = format!(
+        "# Dismiss decision: `{}`\n\n{}\n",
+        task.public_id(),
+        report.message
+    );
+    if let Some(token) = report.approval_token() {
+        message.push_str(&format!(
+            "\nApply this dismissal with:\n\n`kvist decision {} dismiss {} --approve {token}`\n",
+            component_argument(component),
+            shell_token(task.public_id())
+        ));
+    }
+    let mut output = response(message, None);
+    output.details = Some(serde_json::json!({
+        "task_id": task.public_id(),
+        "approval": report.approval_token(),
+        "dismissed": report.approval_token().is_none(),
+    }));
+    Ok(output)
 }
 
 fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Output> {

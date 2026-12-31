@@ -18,9 +18,25 @@ pub enum Action {
         task_id: Option<String>,
     },
     /// Show current alternatives or generate them for a decision.
+    /// With `--all`, generate options for every task awaiting a
+    /// decision in the component; a task whose options already
+    /// exist for the current revision is reported as remembered.
     Options {
         #[arg(long, value_name = "TASK_ID")]
         task: Option<String>,
+        #[arg(long, conflicts_with = "task")]
+        all: bool,
+    },
+    /// Dismiss a decision: preview returning the task to `pending`
+    /// without inference or file rollback, then apply with the
+    /// exact `--approve SHA256` from the preview. A dismissed
+    /// decision is not accepted or withdrawn; the task simply runs
+    /// again, and unchanged evidence may pause it again.
+    Dismiss {
+        #[arg(value_name = "TASK_ID")]
+        task: Option<String>,
+        #[arg(long, value_name = "SHA256")]
+        approve: Option<String>,
     },
     /// Discuss a decision without changing controlled artifacts.
     Discuss {
