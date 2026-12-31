@@ -3844,15 +3844,15 @@ tasks:
     purpose: "Check documentation quality beyond the lint."
     expected_outcome: "Concrete gaps or discrepancies are recorded with item and test references."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-contract-test"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-24T11:45:16Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:49:27Z"
+      completed_at: "2026-12-31T18:49:27Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3864,15 +3864,15 @@ tasks:
     purpose: "Keep provider and host authority clearly separated."
     expected_outcome: "Any unsupported authority or credential-handling claim is cited for remediation."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-source-review"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:53:28Z"
+      completed_at: "2026-12-31T18:53:28Z"
     blocked_reason: null
     recovery_state: null
   - id: "public-api-reference-compliance-review"
@@ -3883,14 +3883,14 @@ tasks:
     purpose: "Recheck compliance after documentation and contract reconciliation."
     expected_outcome: "The comparison traces guarantees to current observations and tests and identifies any mismatch."
     kind: compliance-review
-    status: pending
+    status: completed
     depends_on:
       - "public-api-reference-security-audit"
     requirements:
       - "CONTRACT.md#provided-interfaces"
     timestamps:
       created_at: "2026-12-12T10:15:40Z"
-      updated_at: "2026-12-12T10:15:40Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:59:43Z"
+      completed_at: "2026-12-31T18:59:43Z"
     blocked_reason: null
     recovery_state: null
