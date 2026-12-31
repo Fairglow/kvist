@@ -6395,6 +6395,7 @@ fn execute_task_under_lock(
                     Some((sandbox_config, cargo_admission)),
                 )?;
                 sources.add_local(sandbox_config, source)?;
+                sources.add_benchmarks(source);
                 Ok(sources)
             })()
             .map_err(|error| {

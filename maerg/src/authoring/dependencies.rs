@@ -23,6 +23,7 @@ use super::{
 pub(crate) const ROOT: &str = "/workspace/dependencies";
 pub(crate) const PUBLIC_API: &str = "public-api";
 pub(crate) const PUBLIC_API_ROOT: &str = "/workspace/dependencies/public-api";
+pub(crate) const BENCHMARKS: &str = "benchmarks";
 const LOCAL: &str = "cargo-local";
 pub(super) const MAX_SOURCE_PAGE_BYTES: u64 = 4096;
 
@@ -83,6 +84,31 @@ impl DependencySources {
             self.insert(LOCAL, source.project_dir, Some(paths), None)?;
         }
         Ok(())
+    }
+
+    /// Expose the top-level `benchmarks/<component>/` area read-only.
+    ///
+    /// Benchmarks live outside the component directory, at the project
+    /// root, so they are not reachable through the component-rooted read
+    /// paths. Developers, reviewers, and repair workers get the same
+    /// read-only broker view as dependency sources; the area is
+    /// optional, so a project without one is unaffected. Writes are not
+    /// granted here: benchmark authoring remains a component task over
+    /// the component's own `benches/` until a project-level writable
+    /// grant exists.
+    pub(crate) fn add_benchmarks(&mut self, source: crate::sandbox::TaskSource<'_>) {
+        let Some(name) = source
+            .component_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+        else {
+            return;
+        };
+        let directory = source.project_dir.join("benchmarks").join(name);
+        if !directory.is_dir() {
+            return;
+        }
+        let _ = self.insert(BENCHMARKS, &directory, None, None);
     }
 
     pub(crate) fn add_public_api(&mut self, staging: tempfile::TempDir) -> crate::Result<()> {
@@ -776,6 +802,63 @@ mod tests {
             ReadOutcome::Inspection,
             "black-box scopes must not read dependency source"
         );
+    }
+
+    /// Top-level `benchmarks/<component>/` is readable read-only through
+    /// the broker for the owning component, and absent areas grant nothing.
+    #[test]
+    fn benchmarks_alias_exposes_owning_component_area_read_only() {
+        let project = tempfile::tempdir().unwrap();
+        let component = project.path().join("maerg");
+        fs::create_dir_all(&component).unwrap();
+        let mut sources = DependencySources::default();
+        sources.add_benchmarks(crate::sandbox::TaskSource {
+            project_dir: project.path(),
+            component_dir: &component,
+        });
+        assert!(
+            !sources.aliases().any(|alias| alias == BENCHMARKS),
+            "no benchmarks area yet: no alias"
+        );
+        let bench = project.path().join("benchmarks/maerg");
+        fs::create_dir_all(&bench).unwrap();
+        fs::write(bench.join("bench.rs"), "pub fn bench() {}\n").unwrap();
+        fs::create_dir_all(project.path().join("benchmarks/other")).unwrap();
+        fs::write(
+            project.path().join("benchmarks/other/secret.rs"),
+            "pub fn secret() {}\n",
+        )
+        .unwrap();
+        sources.add_benchmarks(crate::sandbox::TaskSource {
+            project_dir: project.path(),
+            component_dir: &component,
+        });
+        assert!(sources.aliases().any(|alias| alias == BENCHMARKS));
+        let page = format!("{ROOT}/{BENCHMARKS}/bench.rs");
+        let read = sources
+            .inspect(
+                &tool("read_file", json!({"start_byte": 0})),
+                &Map::new(),
+                &page,
+                &mut search::Budget::default(),
+            )
+            .unwrap();
+        assert_eq!(read.outcome, ReadOutcome::Inspection);
+        assert!(read.content.contains("pub fn bench()"));
+        let sibling = sources
+            .inspect(
+                &tool("read_file", json!({})),
+                &Map::new(),
+                &format!("{ROOT}/{BENCHMARKS}/secret.rs"),
+                &mut search::Budget::default(),
+            )
+            .unwrap();
+        assert_ne!(
+            sibling.outcome,
+            ReadOutcome::Inspection,
+            "a sibling component's benchmarks must not be readable: {sibling:?}"
+        );
+        assert!(!sibling.content.contains("pub fn secret()"));
     }
 
     #[test]

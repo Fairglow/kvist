@@ -76,6 +76,9 @@ impl TaskContext {
                 "cargo-local" => {
                     "declared Cargo path dependencies, relative to the selected workspace"
                 }
+                "benchmarks" => {
+                    "top-level benchmarks for this component (`benchmarks/<component>/`), read-only"
+                }
                 "go-modules" => "Go: <module>@<version>/",
                 "python" => "Python: python<version>/site-packages/",
                 "node_modules" => {

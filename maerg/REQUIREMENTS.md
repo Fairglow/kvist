@@ -759,6 +759,11 @@ retain authored work for reverification without another model edit.
    Report missing material with a host provisioning action instead of fetching
    it during a task. Do not rely on task brief text or copy a third-party API
    into the consumer's contract. Source-blind phases MUST NOT receive the view.
+   The owning component's top-level `benchmarks/<component>/` area MUST be
+   readable read-only by developers, reviewers, and repair workers (broker
+   alias `/workspace/dependencies/benchmarks/` and sandbox mount
+   `/workspace/benchmarks`), and sibling components' areas MUST NOT be
+   granted. Writable benchmark authoring is not granted through this view.
    Source-aware review MUST also be able to discover and page through the
    complete in-scope implementation and tests, without write or execution authority.
    Protected Rust implementation and white-box test authors MUST also see

@@ -998,6 +998,7 @@ fn append_authoring_grants(
     config: &SandboxConfig,
     intent_dir: &Path,
     source_dir: &Path,
+    project_root: &Path,
     grants: &mut Vec<SandboxGrant>,
 ) -> Result<()> {
     for document in COMPONENT_INTENT_DOCUMENTS {
@@ -1088,6 +1089,31 @@ fn append_authoring_grants(
             runner: config.runner.clone(),
             reason: "no safe authoring root (an implementation or test directory) exists; refusing to grant the component root read-write".to_owned(),
         });
+    }
+    // Top-level benchmarks for this component are read-only context:
+    // developers, reviewers, and repair workers can consult them, but
+    // benchmark authoring stays with the component's own `benches/`
+    // until a project-level writable grant exists. Only a real
+    // directory named after the component is granted; anything else
+    // (missing, a file, a link) is simply absent.
+    if let Some(name) = source_dir.file_name().and_then(|name| name.to_str()) {
+        let benchmarks = project_root.join("benchmarks").join(name);
+        if let Ok(metadata) = fs::symlink_metadata(&benchmarks)
+            && metadata.file_type().is_dir()
+        {
+            let source_str = canonical_source_str(
+                config,
+                &benchmarks,
+                "canonicalize benchmarks area for sandbox context",
+            )?;
+            grants.push(SandboxGrant {
+                source: source_str.clone(),
+                destination: "/workspace/benchmarks".to_owned(),
+                access: "read-only",
+                purpose: "context",
+                identity: digest_label(format!("kvist-benchmarks:{source_str}").as_bytes()),
+            });
+        }
     }
     Ok(())
 }
@@ -1554,6 +1580,7 @@ fn build_execution_request(
                     config,
                     request.component_dir,
                     source.component_dir,
+                    request.project_root,
                     &mut grants,
                 )?;
             }
@@ -1571,6 +1598,32 @@ fn build_execution_request(
                 purpose: "verification",
                 identity: digest_label(component_source.as_bytes()),
             });
+            // The component's top-level benchmarks area is read-only
+            // context for verification as well (same rule as authoring:
+            // a real directory named after the component only).
+            if let Some(name) = request
+                .component_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+            {
+                let benchmarks = request.project_root.join("benchmarks").join(name);
+                if let Ok(metadata) = fs::symlink_metadata(&benchmarks)
+                    && metadata.file_type().is_dir()
+                {
+                    let source_str = canonical_source_str(
+                        config,
+                        &benchmarks,
+                        "canonicalize benchmarks area for sandbox context",
+                    )?;
+                    grants.push(SandboxGrant {
+                        source: source_str.clone(),
+                        destination: "/workspace/benchmarks".to_owned(),
+                        access: "read-only",
+                        purpose: "verification",
+                        identity: digest_label(format!("kvist-benchmarks:{source_str}").as_bytes()),
+                    });
+                }
+            }
         }
         // Dependency acquisition is provisioned on the host; the sandbox denies
         // all cross-boundary networking, so the generic path must fail closed if
@@ -5628,7 +5681,14 @@ mod tests {
             acquisition: crate::config::AcquisitionConfig::default(),
         };
         let mut grants = Vec::new();
-        append_authoring_grants(&config, &component, &projected_component, &mut grants).unwrap();
+        append_authoring_grants(
+            &config,
+            &component,
+            &projected_component,
+            project.path(),
+            &mut grants,
+        )
+        .unwrap();
         for grant in &grants {
             let source = Path::new(&grant.source);
             if grant.access == "read-write" {
@@ -6226,4 +6286,63 @@ mod tests {
             "expected a dependency readiness failure: {result}"
         );
     }
+}
+
+#[test]
+fn authoring_grants_mount_component_benchmarks_read_only_only() {
+    let project = tempfile::tempdir().unwrap();
+    let component = project.path().join("component");
+    fs::create_dir_all(component.join("src")).unwrap();
+    for document in COMPONENT_INTENT_DOCUMENTS {
+        fs::write(component.join(document), "canonical").unwrap();
+    }
+    let config = SandboxConfig {
+        runner: "/runner-not-invoked".into(),
+        backend: "/backend-not-invoked".into(),
+        environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
+        acquisition: crate::config::AcquisitionConfig::default(),
+    };
+    // No benchmarks area yet: no benchmarks grant.
+    let mut grants = Vec::new();
+    append_authoring_grants(&config, &component, &component, project.path(), &mut grants).unwrap();
+    assert!(
+        !grants
+            .iter()
+            .any(|grant| grant.destination == "/workspace/benchmarks"),
+        "absent benchmarks area must not be granted: {grants:?}"
+    );
+    // A real directory named after the component is granted read-only.
+    fs::create_dir_all(project.path().join("benchmarks/component")).unwrap();
+    fs::write(
+        project.path().join("benchmarks/component/bench.rs"),
+        "fn bench() {}",
+    )
+    .unwrap();
+    let mut grants = Vec::new();
+    append_authoring_grants(&config, &component, &component, project.path(), &mut grants).unwrap();
+    let benchmarks: Vec<_> = grants
+        .iter()
+        .filter(|grant| grant.destination == "/workspace/benchmarks")
+        .collect();
+    assert_eq!(
+        benchmarks.len(),
+        1,
+        "exactly one benchmarks grant: {grants:?}"
+    );
+    assert_eq!(benchmarks[0].access, "read-only");
+    assert_eq!(
+        Path::new(&benchmarks[0].source),
+        project.path().join("benchmarks/component")
+    );
+    // A sibling component's benchmarks are never granted.
+    fs::create_dir_all(project.path().join("benchmarks/other")).unwrap();
+    let mut grants = Vec::new();
+    append_authoring_grants(&config, &component, &component, project.path(), &mut grants).unwrap();
+    assert!(
+        !grants
+            .iter()
+            .any(|grant| grant.source.contains("benchmarks/other")),
+        "sibling benchmarks must not be granted"
+    );
 }

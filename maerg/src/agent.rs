@@ -1825,6 +1825,7 @@ fn execute_agent_inner(
             admission,
         )?;
         sources.add_local(sandbox_config, workspace.source)?;
+        sources.add_benchmarks(workspace.source);
         sequence.dependency_sources = Some(sources);
     }
     let execution_prompt = repair
