@@ -130,6 +130,22 @@ pub(super) fn run(
             }
             return error;
         }
+        // An offline fetch that cannot download names the locked package it
+        // wanted: report it as missing material, not as a generic failure,
+        // so the operator sees exactly which locked versions the host cache
+        // lacks. No download is attempted; `--offline` already forbade it.
+        if operation == "acquisition"
+            && options.offline
+            && failure == ProcessFailure::Exit
+            && status.and_then(|s| s.code()) == Some(101)
+            && let Some(missing) = missing_downloads(graph, &stderr)
+        {
+            return Error::VendoringIncomplete {
+                path: project.display.to_string_lossy().into_owned(),
+                count: missing.len(),
+                missing: missing.into_iter().collect::<Vec<_>>().join(", "),
+            };
+        }
         Error::NativeCargo {
             operation,
             failure,
@@ -147,6 +163,64 @@ pub(super) fn run(
     graph.unchanged(project, token)?;
     home.still_at_path()?;
     Ok(output.stdout)
+}
+
+/// Locked packages an offline `cargo fetch` could not download.
+///
+/// Recognises only bounded anchored chains tied to packages in the exact
+/// locked graph: either an `error: failed to download \`name version\``
+/// line followed by the offline-mode HTTP refusal, or an
+/// `error: no matching package named \`name\` found` line with an offline
+/// note (the cold-index shape). Anything else returns `None` and keeps
+/// the generic native-Cargo failure.
+fn missing_downloads(graph: &crate::integrity::LockedGraph, stderr: &[u8]) -> Option<Vec<String>> {
+    if stderr.len() > 64 * 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(stderr).ok()?;
+    let mut missing = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some(label) = line
+            .strip_prefix("error: failed to download `")
+            .and_then(|rest| rest.strip_suffix('`'))
+            && let Some((name, version)) = label.rsplit_once(' ')
+        {
+            for package in &graph.packages {
+                if package.name == name
+                    && package.version == version
+                    && matches!(package.origin, crate::integrity::Origin::Registry { .. })
+                {
+                    missing.insert(format!("{}-{}", package.name, package.version));
+                }
+            }
+        }
+        if let Some(name) = line
+            .strip_prefix("error: no matching package named `")
+            .and_then(|rest| rest.strip_suffix("` found"))
+        {
+            for package in &graph.packages {
+                if package.name == name
+                    && matches!(package.origin, crate::integrity::Origin::Registry { .. })
+                {
+                    missing.insert(format!("{}-{}", package.name, package.version));
+                }
+            }
+        }
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    let offline_evidence = text.lines().any(|line| {
+        line.trim() == "attempting to make an HTTP request, but --offline was specified"
+            || line.trim_start()
+                .starts_with("As a reminder, you're using offline mode (--offline)")
+            || line.trim()
+                == "note: offline mode (via `--offline`) can sometimes cause surprising resolution failures"
+    });
+    if !offline_evidence {
+        return None;
+    }
+    Some(missing.into_iter().collect())
 }
 
 #[derive(Deserialize)]

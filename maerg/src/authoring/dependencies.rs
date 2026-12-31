@@ -94,6 +94,15 @@ impl DependencySources {
         )
     }
 
+    /// Expose a retained, lock-bound public-API Rustdoc view (produced by
+    /// `kvist vendor`) read-only, without copying it. The view contains
+    /// generated HTML only; generated source pages were removed at
+    /// generation time, so documentation stays available in scopes that
+    /// must not see dependency source.
+    pub(crate) fn add_retained_public_api(&mut self, view: &Path) -> crate::Result<()> {
+        self.insert(PUBLIC_API, view, None, None)
+    }
+
     fn insert(
         &mut self,
         alias: &'static str,
@@ -690,6 +699,82 @@ mod tests {
             search.content.contains("0 matching line(s)"),
             "{}",
             search.content
+        );
+    }
+
+    /// A retained vendor-generated view is readable without copying, and
+    /// black-box (flat) scopes see documentation only — never source.
+    #[test]
+    fn retained_public_api_is_readable_without_copying_and_docs_only_in_flat_scope() {
+        let view = tempfile::tempdir().unwrap();
+        fs::create_dir_all(view.path().join("dep_name")).unwrap();
+        fs::write(
+            view.path().join("dep_name/index.html"),
+            "<pre>pub fn retained_example()</pre>\n",
+        )
+        .unwrap();
+        fs::create_dir_all(view.path().join("src/dep_name")).unwrap();
+        fs::write(
+            view.path().join("src/dep_name/lib.rs.html"),
+            "retained_source_marker",
+        )
+        .unwrap();
+        let registry = tempfile::tempdir().unwrap();
+        fs::write(registry.path().join("lib.rs"), "retained_source_marker").unwrap();
+        let mut sources = DependencySources::default();
+        sources
+            .insert("cargo-registry", registry.path(), None, None)
+            .unwrap();
+        sources.add_retained_public_api(view.path()).unwrap();
+        let base = format!("{ROOT}/{PUBLIC_API}");
+        let inspect = |name, args: Value, path: &str| {
+            sources.inspect(
+                &tool(name, args.clone()),
+                args.as_object().unwrap(),
+                path,
+                &mut search::Budget::default(),
+            )
+        };
+        let page = format!("{base}/dep_name/index.html");
+        assert!(
+            inspect("read_file", json!({"start_byte":0}), &page)
+                .unwrap()
+                .content
+                .contains("pub fn retained_example()")
+        );
+        assert!(
+            inspect(
+                "read_file",
+                json!({}),
+                &format!("{base}/src/dep_name/lib.rs.html")
+            )
+            .is_err()
+        );
+        let flat = sources.for_scope(true);
+        assert_eq!(flat.aliases().collect::<Vec<_>>(), [PUBLIC_API]);
+        assert!(
+            flat.inspect(
+                &tool("read_file", json!({"start_byte":0})),
+                &Map::new(),
+                &page,
+                &mut search::Budget::default(),
+            )
+            .unwrap()
+            .content
+            .contains("pub fn retained_example()"),
+            "black-box scopes must still read generated documentation"
+        );
+        assert_ne!(
+            flat.inspect(
+                &tool("read_file", json!({})),
+                &Map::new(),
+                &format!("{ROOT}/cargo-registry/lib.rs"),
+                &mut search::Budget::default(),
+            )
+            .unwrap()
+            .outcome,
+            ReadOutcome::Inspection,
+            "black-box scopes must not read dependency source"
         );
     }
 

@@ -1680,10 +1680,11 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
             force,
         } => {
             let project = context::ProjectContext::resolve(project_dir.as_deref())?;
-            // When the project has a sandbox configured, `kvist vendor`
-            // provisions a stale registry via the in-sandbox acquisition
-            // phase (network-allow `cargo fetch`) before the effect sandbox
-            // runs; otherwise the classic host `cargo vendor` pass is used.
+            // A configured sandbox is used only for read-only offline
+            // metadata validation; reconciliation itself is an offline-only
+            // host `cargo fetch --locked --offline` against the existing
+            // cache, never a download. No sandbox means the same offline
+            // host reconciliation without the validation pass.
             let sandbox = vendor_command::configured_sandbox(&project.project_dir)?;
             vendor_command::vendor_project(
                 &project.project_dir,

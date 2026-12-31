@@ -10822,6 +10822,17 @@ fn add_task_public_api(
     source: TaskSource<'_>,
     dependencies: &mut crate::authoring::dependencies::DependencySources,
 ) -> Result<()> {
+    // Prefer the lock-bound view `kvist vendor` retained on the host: it is
+    // already generated for this exact lock, so reuse costs no Cargo run and
+    // no copying. Only when no matching view is retained do we generate
+    // documentation for this attempt (offline, in the sandbox).
+    if matches!(
+        roetter::rust::public_api_current(&context.project_dir),
+        Ok(Some(true))
+    ) {
+        let view = roetter::rust::public_api_dir(Some(&context.project_dir))?;
+        return dependencies.add_retained_public_api(&view);
+    }
     let policy = task_verification_policy(config)?;
     let command = format!("cargo {}", galla::protocol::CARGO_PUBLIC_DOC_ARGS.join(" "));
     crate::sandbox::public_rustdoc(

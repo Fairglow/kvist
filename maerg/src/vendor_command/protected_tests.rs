@@ -374,7 +374,7 @@ fn protected_native_readiness_leaves_legacy_export_fences_untouched() {
 
 #[test]
 #[ignore = "resolves the host Rust toolchain in the mandatory outer Linux host lane (tools/test-maerg-host.sh)"]
-fn configured_acquisition_leaves_locked_workspace_and_cache_untouched() {
+fn configured_offline_reconciliation_leaves_locked_workspace_and_cache_untouched() {
     let mut fixture = Fixture::new();
     fixture.sandbox.backend = "/usr/bin/bwrap".into();
     fs::create_dir_all(fixture.project.join("app/src")).unwrap();
@@ -416,8 +416,20 @@ fn configured_acquisition_leaves_locked_workspace_and_cache_untouched() {
     fs::create_dir(&stage).unwrap();
     let vendor = stage.join("vendor");
     fs::create_dir(&vendor).unwrap();
-    let error = provision_rust_via_acquisition_sandbox(&fixture.sandbox).unwrap_err();
-    assert!(error.to_string().contains("sandbox egress is forbidden"));
+    // The local-only workspace is already complete in the operator cache:
+    // vendor must reconcile offline (no fetch, no build) and leave the lock
+    // and the staging area untouched.
+    let report = vendor_project(
+        &fixture.project,
+        VendorOptions {
+            force: false,
+            vendored_dir: None,
+            populate: true,
+            sandbox: Some(fixture.sandbox.clone()),
+        },
+    )
+    .expect("local-only offline reconciliation must succeed without a fetch");
+    assert!(report.ready());
     assert_eq!(fs::read(fixture.project.join("Cargo.lock")).unwrap(), lock);
     assert!(!fixture.project.join("target").exists());
     assert_eq!(fs::read_dir(&vendor).unwrap().count(), 0);
@@ -599,7 +611,7 @@ fn native_configured_metadata_admits_cached_git_without_building_or_host_fallbac
 }
 
 #[test]
-fn configured_acquisition_leaves_a_cold_registry_cache_untouched() {
+fn configured_offline_reconciliation_leaves_a_cold_registry_cache_untouched() {
     let fixture = Fixture::new();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let lock: toml::Value =
@@ -632,8 +644,28 @@ fn configured_acquisition_leaves_a_cold_registry_cache_untouched() {
             .report
             .ready()
     );
-    let error = provision_rust_via_acquisition_sandbox(&fixture.sandbox).unwrap_err();
-    assert!(error.to_string().contains("sandbox egress is forbidden"));
+    // Offline reconciliation against an isolated cold cache must fail
+    // closed naming the missing package: it never fetches, so the cold
+    // cache stays cold and the report stays not-ready. Runs in a child
+    // process with `CARGO_HOME` pinned to the cold home.
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "vendor_command::protected_tests::configured_offline_reconciliation_cold_child",
+            "--nocapture",
+        ])
+        .env("KVIST_COLD_RECON_PROJECT", &fixture.project)
+        .env("KVIST_COLD_RECON_HOME", &home)
+        .env("KVIST_COLD_RECON_VERSION", version)
+        .env("CARGO_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(
         !roetter::rust::cache::view(&fixture.project, &home, &cancellation)
             .unwrap()
@@ -641,6 +673,42 @@ fn configured_acquisition_leaves_a_cold_registry_cache_untouched() {
             .ready()
     );
     assert!(!fixture.project.join(".kvist/vendored").exists());
+    assert!(!home.join("registry/cache").exists());
+}
+
+#[test]
+fn configured_offline_reconciliation_cold_child() {
+    let Some(project) = std::env::var_os("KVIST_COLD_RECON_PROJECT") else {
+        return;
+    };
+    let project = PathBuf::from(project);
+    let version = std::env::var("KVIST_COLD_RECON_VERSION").unwrap();
+    let sandbox = SandboxConfig {
+        runner: "/nonexistent/runner".to_owned(),
+        backend: "/nonexistent/bwrap".to_owned(),
+        environment_allowlist: Vec::new(),
+        max_stack_bytes: None,
+        acquisition: crate::config::AcquisitionConfig::default(),
+    };
+    let error = vendor_project(
+        &project,
+        VendorOptions {
+            force: false,
+            vendored_dir: None,
+            populate: true,
+            sandbox: Some(sandbox),
+        },
+    )
+    .expect_err("cold cache must fail offline, never fetch");
+    let message = error.to_string();
+    assert!(
+        message.contains(&format!("cfg-if-{version}")),
+        "missing package must be named: {message}"
+    );
+    assert!(
+        !message.contains("sandbox egress is forbidden"),
+        "no fetch was attempted: {message}"
+    );
 }
 
 #[test]

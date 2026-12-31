@@ -4,9 +4,13 @@
 //! the sandbox network denied. It detects the project's language strategy and
 //! dispatches the host-authorized provisioning pass for it:
 //!
-//! - **Rust** — reuses selected native registry/Git data, acquiring only missing
-//!   material. Configured fetch/admission uses the closed sandbox topology;
-//!   explicit portable exports remain separate.
+//! - **Rust** — reuses selected native registry/Git data without copying it.
+//!   Any reconciliation is an offline-only host `cargo fetch --locked
+//!   --offline` against the operator's existing cache (extracting already
+//!   downloaded material); the sandbox is used only for read-only offline
+//!   metadata validation. A lock-bound generated public-API Rustdoc view is
+//!   retained alongside the cache so documentation is readable without
+//!   source; explicit portable exports remain separate.
 //! - **Go** — `go mod download` populates the selected native module cache.
 //! - **JavaScript** — frozen native installs populate `node_modules` and a
 //!   persistent project package store.
@@ -79,10 +83,14 @@ pub struct VendorOptions {
     /// Explicit portable Cargo directory export. `None` selects native cache reuse.
     pub vendored_dir: Option<PathBuf>,
     /// Authorize Rust acquisition of missing native material or an explicit export.
-    /// Canonical complete native cache reuse does not invoke Cargo.
+    /// Acquisition is offline-only: it extracts material already present in
+    /// the operator's cache and never downloads. Canonical complete native
+    /// cache reuse does not invoke Cargo.
     pub populate: bool,
-    /// Optional sandbox for bounded native fetch/admission, never a host fallback.
-    /// Only explicit portable exports repack acquired material with offline Cargo.
+    /// Optional sandbox for bounded offline native admission validation only.
+    /// The sandbox never fetches; reconciliation always runs offline on the
+    /// host against the existing cache. Only explicit portable exports repack
+    /// acquired material with offline Cargo.
     pub sandbox: Option<crate::config::SandboxConfig>,
 }
 
@@ -310,37 +318,33 @@ fn vendor_rust_project(
                     reason: "locked native dependencies are missing; acquisition was not authorized; run explicit `kvist vendor`".into(),
                 });
             }
-            if let Some(sandbox) = &options.sandbox {
-                provision_rust_via_acquisition_sandbox(sandbox).map_err(
-                    |error| roetter::Error::VendoringUnavailable {
-                        path: project_dir.to_string_lossy().into_owned(),
-                        reason: format!("{error}; configured acquisition stopped; cached downloads retained; no host fallback"),
-                    },
-                )
-            } else {
-                tracing::info!(project = %project_dir.display(), "acquiring missing locked Cargo dependencies; completed downloads will be retained");
-                let cargo = crate::toolchain::resolve_pinned_toolchain(
-                    project_dir,
-                    "explicit native Cargo acquisition",
-                )
-                .map_err(|error| roetter::Error::VendoringUnavailable {
-                    path: project_dir.to_string_lossy().into_owned(),
-                    reason: error.to_string(),
-                })?
-                .cargo;
-                roetter::rust::cache::populate(
-                    project_dir,
-                    home,
-                    &roetter::rust::ProvisionOptions {
-                        cargo,
-                        offline: false,
-                        vendored_dir: None,
-                        timeout: std::time::Duration::from_secs(limits.timeout_secs),
-                        force: options.force,
-                    },
-                    &cancellation,
-                )
-            }
+            // Offline-only reconciliation against the operator's existing
+            // cache, whether or not a sandbox is configured: the sandbox is
+            // used only for read-only offline metadata validation below.
+            // `offline: true` makes a missing download fail instead of
+            // fetching, so this pass never touches the network.
+            tracing::info!(project = %project_dir.display(), "reconciling missing locked Cargo dependencies offline from the existing cache; no downloads");
+            let cargo = crate::toolchain::resolve_pinned_toolchain(
+                project_dir,
+                "explicit offline native Cargo reconciliation",
+            )
+            .map_err(|error| roetter::Error::VendoringUnavailable {
+                path: project_dir.to_string_lossy().into_owned(),
+                reason: error.to_string(),
+            })?
+            .cargo;
+            roetter::rust::cache::populate(
+                project_dir,
+                home,
+                &roetter::rust::ProvisionOptions {
+                    cargo,
+                    offline: true,
+                    vendored_dir: None,
+                    timeout: std::time::Duration::from_secs(limits.timeout_secs),
+                    force: options.force,
+                },
+                &cancellation,
+            )
         };
         let view = if let Some(sandbox) = &options.sandbox {
             roetter::rust::cache::provision_with_validation(
@@ -361,6 +365,15 @@ fn vendor_rust_project(
             )?
         };
         tracing::info!(project = %project_dir.display(), "native locked Cargo cache ready; no source copying or per-file inventory");
+        // Documentation is generated once per lock from the same offline
+        // cache; a matching receipt reuses it without running Cargo. This is
+        // the only step that may fail the pass after cache readiness, and it
+        // still never downloads: `--offline --locked` throughout. A
+        // read-only check (`populate: false`) and manifest-less fixtures
+        // have nothing to document, so they keep the cache-only outcome.
+        if options.populate && has_workspace_manifest(project_dir) {
+            ensure_rust_public_api(project_dir, &home, &limits, &cancellation)?;
+        }
         return Ok(view.report);
     }
     if !options.populate {
@@ -388,15 +401,31 @@ fn vendor_rust_project(
                     &home,
                     &cancellation,
                     false,
-                    |_| {
-                        provision_rust_via_acquisition_sandbox(sandbox).map_err(|error| {
-                            roetter::Error::VendoringUnavailable {
-                                path: project_dir.to_string_lossy().into_owned(),
-                                reason: format!(
-                                    "{error}; configured acquisition stopped; no host fallback"
-                                ),
-                            }
-                        })
+                    |home| {
+                        // Same offline-only host reconciliation as the native
+                        // path: extract already-downloaded material, never
+                        // fetch. The sandbox validates offline only.
+                        let cargo = crate::toolchain::resolve_pinned_toolchain(
+                            project_dir,
+                            "explicit offline native Cargo reconciliation",
+                        )
+                        .map_err(|error| roetter::Error::VendoringUnavailable {
+                            path: project_dir.to_string_lossy().into_owned(),
+                            reason: error.to_string(),
+                        })?
+                        .cargo;
+                        roetter::rust::cache::populate(
+                            project_dir,
+                            home,
+                            &roetter::rust::ProvisionOptions {
+                                cargo,
+                                offline: true,
+                                vendored_dir: None,
+                                timeout: std::time::Duration::from_secs(limits.timeout_secs),
+                                force: false,
+                            },
+                            &cancellation,
+                        )
                     },
                     |home| native_metadata(project_dir, home, sandbox, &cancellation, None),
                 )?;
@@ -442,12 +471,51 @@ fn vendor_rust_project(
     .map_err(Into::into)
 }
 
-fn provision_rust_via_acquisition_sandbox(
-    sandbox_config: &crate::config::SandboxConfig,
+/// Whether the project has a Cargo manifest `cargo doc` can document.
+/// Manifest-less lock-only fixtures (used for cache/catalogue checks) have
+/// no workspace to document and must not invoke Cargo for documentation.
+fn has_workspace_manifest(project_dir: &Path) -> bool {
+    project_dir.join("Cargo.toml").is_file()
+}
+
+/// Generate (or reuse) the lock-bound public-API Rustdoc view for a ready
+/// native cache. Offline-only: the pinned toolchain documents the locked
+/// graph from the existing cache, and a matching receipt skips Cargo.
+/// `force` is deliberately not forwarded: a receipt refresh is not a
+/// documentation rebuild.
+fn ensure_rust_public_api(
+    project_dir: &Path,
+    home: &Path,
+    limits: &roetter::VendorLimits,
+    cancellation: &sav::CancellationToken,
 ) -> Result<()> {
-    Err(KvistError::SandboxUnavailable {
-        runner: sandbox_config.runner.clone(),
-        reason: "Galla cannot fetch dependencies: sandbox egress is forbidden. Provision the approved dependency data separately on the host; no host fallback was attempted.".into(),
+    let cargo = crate::toolchain::resolve_pinned_toolchain(
+        project_dir,
+        "explicit offline public-API documentation",
+    )
+    .map_err(|error| KvistError::VendoringUnavailable {
+        path: project_dir.to_string_lossy().into_owned(),
+        reason: error.to_string(),
+    })?
+    .cargo;
+    roetter::rust::public_api(
+        project_dir,
+        &roetter::rust::ProvisionOptions {
+            cargo,
+            offline: true,
+            vendored_dir: None,
+            timeout: std::time::Duration::from_secs(limits.timeout_secs),
+            force: false,
+        },
+        home,
+        cancellation,
+    )
+    .map(|_| ())
+    .map_err(|error| KvistError::VendoringUnavailable {
+        path: project_dir.to_string_lossy().into_owned(),
+        reason: format!(
+            "public-API documentation unavailable; the native cache is ready but its generated documentation could not be ensured offline: {error}; provision the approved dependency data separately on the host and retry `kvist vendor`"
+        ),
     })
 }
 
@@ -1298,9 +1366,18 @@ mod tests {
     fn locked_rust_project(tmp: &Path) {
         std::fs::write(
             tmp.join("Cargo.lock"),
-            "version = 4\n\n[[package]]\nname = \"serde_json\"\nversion = \"1.0.151\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+            "version = 4\n\n[[package]]\nname = \"serde_json\"\nversion = \"1.0.151\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n",
         )
         .expect("write lock");
+        // A manifest is needed for `cargo fetch` to reach package resolution
+        // at all; the lock's pinned version is what the fetch must fail on.
+        std::fs::write(
+            tmp.join("Cargo.toml"),
+            "[package]\nname = \"offline-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nserde_json = \"=1.0.151\"\n",
+        )
+        .expect("write manifest");
+        std::fs::create_dir_all(tmp.join("src")).expect("write src dir");
+        std::fs::write(tmp.join("src/lib.rs"), "pub fn value() -> u8 { 42 }\n").expect("write lib");
     }
 
     fn write_vendored_package(vendored: &Path, name: &str, version: &str) {
@@ -1323,14 +1400,47 @@ mod tests {
         std::fs::write(pkg_dir.join("Cargo.toml"), cargo_toml).expect("write Cargo.toml");
     }
 
+    /// A configured sandbox never fetches: with a lock whose only package is
+    /// absent from the operator cache, the offline reconciliation must fail
+    /// closed with the missing package named, must not attempt any network
+    /// acquisition, and must leave the lock untouched. Runs in a child
+    /// process with an isolated empty `CARGO_HOME` so the host cache cannot
+    /// mask absence and parallel tests are unaffected.
     #[test]
-    fn configured_acquisition_failure_never_authorizes_host_fallback() {
+    fn configured_sandbox_reconciliation_is_offline_only_and_fails_closed() {
         let tmp = tempfile::tempdir().expect("project");
-        let project = tmp.path();
-        locked_rust_project(project);
-        let vendored = project.join(".kvist").join("vendored");
-        std::fs::create_dir_all(&vendored).expect("vendored dir");
+        let project = tmp.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        locked_rust_project(&project);
+        let home = tmp.path().join("cold-cargo-home");
+        std::fs::create_dir_all(home.join("registry")).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "vendor_command::tests::configured_sandbox_reconciliation_child",
+                "--nocapture",
+            ])
+            .env("KVIST_OFFLINE_RECON_PROJECT", &project)
+            .env("KVIST_OFFLINE_RECON_HOME", &home)
+            .env("CARGO_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
+    #[test]
+    fn configured_sandbox_reconciliation_child() {
+        let Some(project) = std::env::var_os("KVIST_OFFLINE_RECON_PROJECT") else {
+            return;
+        };
+        let project = PathBuf::from(project);
+        let home = PathBuf::from(std::env::var_os("KVIST_OFFLINE_RECON_HOME").unwrap());
+        let lock_before = std::fs::read(project.join("Cargo.lock")).unwrap();
         let sandbox = crate::config::SandboxConfig {
             runner: "/nonexistent/runner".to_owned(),
             backend: "/nonexistent/bwrap".to_owned(),
@@ -1338,14 +1448,36 @@ mod tests {
             max_stack_bytes: None,
             acquisition: crate::config::AcquisitionConfig::default(),
         };
-        let error = provision_rust_via_acquisition_sandbox(&sandbox)
-            .expect_err("configured acquisition failure must stop, never return host fallback");
+        // The parent exported CARGO_HOME pointing at the isolated cold
+        // home for this child process only.
+        let error = vendor_rust_project(
+            &project,
+            VendorOptions {
+                force: false,
+                vendored_dir: None,
+                populate: true,
+                sandbox: Some(sandbox),
+            },
+        )
+        .expect_err("absent locked material must fail offline, never fetch");
+        let message = error.to_string();
         assert!(
-            matches!(error, KvistError::SandboxUnavailable { reason, .. }
-            if reason.contains("sandbox egress is forbidden") && reason.contains("no host fallback"))
+            message.contains("serde_json-1.0.151"),
+            "missing package must be named: {message}"
         );
-        assert_eq!(std::fs::read_dir(&vendored).unwrap().count(), 0);
-        assert!(!project.join(".kvist/vendor.json").exists());
+        assert!(
+            !message.contains("sandbox egress is forbidden"),
+            "no fetch was attempted: {message}"
+        );
+        assert_eq!(
+            std::fs::read(project.join("Cargo.lock")).unwrap(),
+            lock_before,
+            "offline reconciliation must not rewrite the lock"
+        );
+        assert!(
+            !home.join("registry/cache").exists(),
+            "offline reconciliation must not populate a cold cache"
+        );
     }
 
     /// Stale packages (present in vendored dir but not in Cargo.lock) should

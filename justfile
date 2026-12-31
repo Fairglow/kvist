@@ -6,11 +6,11 @@
 
 all: audit reformat fix build test
 
-# `kvist vendor`: reconcile the vendored registry against Cargo.lock. When the
-# registry is stale and a sandbox is configured, a network-allow acquisition
-# sandbox (cargo fetch) provisions it before the effect sandbox executes; the
-# fetched material is repacked into .kvist/vendored offline. A no-op when the
-# registry already satisfies the lock.
+# `kvist vendor`: reconcile the native Cargo cache against Cargo.lock
+# offline only (cargo fetch --locked --offline against the existing host
+# cache; a configured sandbox validates read-only, never fetches) and
+# regenerate the lock-bound public-API Rustdoc view. A no-op when the
+# cache and documentation already satisfy the lock.
 vendor:
     cargo run --locked -p kvist-maerg -- vendor .
 

@@ -54,6 +54,24 @@ the consuming component's `CONTRACT.md`. The required behavior and regression
 gate are defined in
 [Maerg's offline language requirements](../maerg/REQUIREMENTS.md#req-offline-language-support).
 
+### Rust: documentation without source, and no downloads
+
+`kvist vendor` never downloads. For Rust it reuses the operator's existing
+native Cargo cache in place (no copying), reconciles only by extracting
+already-downloaded material with `cargo fetch --locked --offline`, and uses
+a configured sandbox only for read-only offline metadata validation. If the
+host cache lacks a locked package, the pass fails closed and names the
+missing `name-version` pairs; provision them on the host separately and
+retry. The same pass generates, once per lock, a retained public-API
+Rustdoc view at `.kvist/public-api` from the existing cache (generated
+`src/` source pages are removed before publication), bound to the lockfile
+digest by `.kvist/public-api.json`. Tasks then expose that view read-only
+at `/workspace/dependencies/public-api` for every protected Rust task.
+Black-box (flat contract-suite) scopes receive the documentation view
+without any source alias; white-box implementation and test scopes receive
+both. A matching receipt reuses the retained view without regenerating; a
+changed lock, a missing view, or a view replaced by a link regenerates it.
+
 ### Python: a wheelhouse is not the uv cache
 
 Current provisioning exports `uv.lock` with `uv export --locked`, when selected,

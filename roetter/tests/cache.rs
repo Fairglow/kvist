@@ -1063,3 +1063,147 @@ fn actual_native_cargo_fetch_consumes_host_cache_offline_without_export() -> Res
     assert!(!dir.path().join(".kvist/vendored").exists());
     Ok(())
 }
+
+#[test]
+fn public_api_doc_invocation_is_literal_offline_locked_and_reports_no_library() -> Result<()> {
+    let dir = project();
+    let executable = tempfile::Builder::new()
+        .prefix(".public-api-cargo-executable-")
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let cargo = executable.path().join("cargo");
+    fs::write(
+        &cargo,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CARGO_HOME/argv\"\nprintf '%s\\n' 'error: no library targets found in package `demo`' >&2\nexit 101\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).unwrap();
+    // The invocation pins rustc/rustdoc beside the selected cargo, so the
+    // fake toolchain needs executable siblings too.
+    for sibling in ["rustc", "rustdoc"] {
+        let path = executable.path().join(sibling);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let home = dir.path().join("cargo-home");
+    let options = ProvisionOptions {
+        cargo,
+        offline: true,
+        vendored_dir: None,
+        timeout: Duration::from_secs(30),
+        force: false,
+    };
+    let view = roetter::rust::public_api(dir.path(), &options, &home, &token())?;
+    assert!(
+        view.is_none(),
+        "no library target means no documentation view"
+    );
+    let argv = fs::read_to_string(home.join("argv")).unwrap();
+    let lines: Vec<&str> = argv.lines().collect();
+    assert_eq!(
+        &lines[..6],
+        [
+            "doc",
+            "--offline",
+            "--locked",
+            "--workspace",
+            "--all-features",
+            "--lib",
+        ],
+        "documentation generation must be one literal offline locked invocation: {argv}"
+    );
+    assert_eq!(lines[6], "--target-dir");
+    assert!(
+        lines[7].contains(".public-api-stage-"),
+        "documentation must be staged privately, not written in place: {argv}"
+    );
+    assert_eq!(
+        roetter::rust::public_api_current(dir.path())?,
+        Some(false),
+        "a recorded no-library outcome must be reusable without rerunning Cargo"
+    );
+    Ok(())
+}
+
+#[test]
+fn public_api_generates_dependency_docs_offline_without_source_pages() -> Result<()> {
+    let dir = project();
+    let home = cache::home()?;
+    let locked = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("Cargo.lock"),
+    )
+    .unwrap();
+    let parsed: toml::Value = toml::from_str(&locked).unwrap();
+    let itoa = parsed["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"].as_str() == Some("itoa"))
+        .unwrap();
+    let version = itoa["version"].as_str().unwrap();
+    let sum = itoa["checksum"].as_str().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        format!(
+            "[workspace]\n[package]\nname='fixture'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nitoa='={version}'\n"
+        ),
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub fn value() -> String { itoa::Buffer::new().format(1).to_owned() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Cargo.lock"),
+        format!(
+            "version=4\n[[package]]\nname='fixture'\nversion='1.0.0'\ndependencies=['itoa']\n[[package]]\nname='itoa'\nversion='{version}'\nsource='{SOURCE}'\nchecksum='{sum}'\n"
+        ),
+    )
+    .unwrap();
+    let options = ProvisionOptions {
+        cargo: support::cargo_path().into(),
+        offline: true,
+        vendored_dir: None,
+        timeout: Duration::from_secs(300),
+        force: false,
+    };
+    let view = roetter::rust::public_api(dir.path(), &options, &home, &token())?
+        .expect("a documented dependency graph must produce a retained view");
+    assert_eq!(
+        view,
+        roetter::rust::public_api_dir(Some(dir.path()))?,
+        "the retained view must live under the project state root"
+    );
+    assert!(
+        view.join("itoa/index.html").is_file(),
+        "dependency documentation must be generated for locked dependencies"
+    );
+    assert!(
+        view.join("fixture/index.html").is_file(),
+        "workspace documentation must be generated alongside dependencies"
+    );
+    assert!(
+        !view.join("src").exists(),
+        "generated source pages must be removed before publication"
+    );
+    assert_eq!(
+        roetter::rust::public_api_current(dir.path())?,
+        Some(true),
+        "the retained view must bind the current lock"
+    );
+    // Reuse: a second call must not regenerate (receipt matches).
+    let receipt = fs::read(dir.path().join(".kvist/public-api.json")).unwrap();
+    let again = roetter::rust::public_api(dir.path(), &options, &home, &token())?
+        .expect("matching receipt must reuse the retained view");
+    assert_eq!(again, view);
+    assert_eq!(
+        fs::read(dir.path().join(".kvist/public-api.json")).unwrap(),
+        receipt
+    );
+    Ok(())
+}
