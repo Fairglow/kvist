@@ -668,3 +668,79 @@ fn render_output_keeps_unified_diff_sections_on_separate_lines() {
         "sections must not merge: {plain:?}"
     );
 }
+
+#[test]
+fn render_output_keeps_diff_after_header_on_separate_lines_with_correct_colours() {
+    // A diff embedded in tool output after a short header line must not
+    // fall through to Markdown parsing, which joins every line into one
+    // prose paragraph and paints added lines with the removed colour.
+    let diff = "Edited src/main.rs:\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,2 +1,2 @@\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n";
+    let mut buf = Vec::new();
+    super::MarkdownRenderer::new()
+        .render_output(diff, &mut buf)
+        .unwrap();
+    let raw = String::from_utf8(buf).unwrap();
+    let plain = strip_ansi(&raw);
+    assert!(
+        plain.lines().any(|line| line == "-old line"),
+        "removed line must be on its own line: {plain:?}"
+    );
+    assert!(
+        plain.lines().any(|line| line == "+new line"),
+        "added line must be on its own line: {plain:?}"
+    );
+    assert!(
+        !plain.contains("-old line\\ No newline") && !plain.contains("+new line\\ No newline"),
+        "sections must not merge: {plain:?}"
+    );
+    // The added line must carry the addition (green) style, not the
+    // deletion (red) style of the preceding removed line.
+    let added = raw
+        .lines()
+        .find(|line| strip_ansi(line).contains("+new line"))
+        .expect("added line present");
+    assert!(
+        added.contains("\x1b[32m") && !added.contains("\x1b[31m"),
+        "added line must be styled green, not red: {added:?}"
+    );
+    let removed = raw
+        .lines()
+        .find(|line| strip_ansi(line).contains("-old line"))
+        .expect("removed line present");
+    assert!(
+        removed.contains("\x1b[31m") && !removed.contains("\x1b[32m"),
+        "removed line must be styled red, not green: {removed:?}"
+    );
+    // The addition must not be appended to the last removed line.
+    assert!(
+        !raw.contains("-old line\x1b[0m+new line") && !raw.contains("-old line+new line"),
+        "added line must not join the removed line: {raw:?}"
+    );
+}
+
+#[test]
+fn render_output_diff_with_no_newline_marker_keeps_sections_separated() {
+    // The `\\ No newline at end of file` marker belongs to the line it
+    // follows; it must not merge the removed and added sections.
+    let diff = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,2 @@\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n";
+    let mut buf = Vec::new();
+    super::MarkdownRenderer::new()
+        .render_output(diff, &mut buf)
+        .unwrap();
+    let raw = String::from_utf8(buf).unwrap();
+    let plain = strip_ansi(&raw);
+    assert_eq!(
+        plain.lines().collect::<Vec<_>>(),
+        vec![
+            "diff --git a/x.rs b/x.rs",
+            "--- a/x.rs",
+            "+++ b/x.rs",
+            "@@ -1,2 +1,2 @@",
+            "-old line",
+            "\\ No newline at end of file",
+            "+new line",
+            "\\ No newline at end of file",
+        ],
+        "every diff line, including no-newline markers, must be on its own line: {plain:?}"
+    );
+}

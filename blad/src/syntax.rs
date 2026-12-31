@@ -152,6 +152,21 @@ impl<'a> DocumentSyntax<'a> {
             {
                 return Self::Structured(DIFF);
             }
+            // A diff embedded in tool output often follows a short header
+            // (for example "Edited src/main.rs:"). Scan a bounded prefix
+            // for a diff header so the whole stream renders line by line
+            // with correct removed/added colouring instead of falling
+            // through to Markdown, which joins the lines into one prose
+            // paragraph and paints added lines with the removed colour.
+            let mut previous = first;
+            for line in lines.by_ref().take(8) {
+                if line.starts_with("diff --git ")
+                    || (previous.starts_with("--- ") && line.starts_with("+++ "))
+                {
+                    return Self::Structured(DIFF);
+                }
+                previous = line;
+            }
             let mut words = first.split_whitespace();
             if words.next().is_some_and(is_timestamp)
                 && words.next().and_then(LogSeverity::classify).is_some()
@@ -916,6 +931,19 @@ kept as-is
                 None,
                 None,
                 "diff --git a/f b/f\nindex 123..456 100644\n",
+            ),
+            DocumentSyntax::Structured(lang) if lang == DIFF
+        ));
+
+        // A diff following a short tool-output header still classifies as
+        // a diff, so its sections render line by line with correct
+        // removed/added colouring instead of joining into prose.
+        assert!(matches!(
+            DocumentSyntax::detect(
+                ss,
+                None,
+                None,
+                "Edited src/main.rs:\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n",
             ),
             DocumentSyntax::Structured(lang) if lang == DIFF
         ));
