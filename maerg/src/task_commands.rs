@@ -7287,6 +7287,38 @@ fn execute_task_under_lock(
                         && !class.repairable()
                         && !verify_res.process_limit_exceeded
                     {
+                        // A formatting failure is never a reason to
+                        // block: `cargo fmt` repairs it without any
+                        // model, and the re-run below proves the
+                        // result. Pre-verification must fix formatting
+                        // rather than merely report it, so a red
+                        // `cargo fmt --check` stage is auto-fixed here
+                        // before any classification short-circuit.
+                        if rust_verification
+                            && verify_res.command == "cargo fmt --check"
+                            && !tried_fixes.contains(&QualityFix::Rustfmt)
+                        {
+                            tried_fixes.insert(QualityFix::Rustfmt);
+                            match mechanical_fixer.run(QualityFix::Rustfmt, &scopes, sequence) {
+                                Ok(quality_fix::Outcome::Applied) => continue,
+                                Ok(quality_fix::Outcome::Observed(_))
+                                | Ok(quality_fix::Outcome::Unavailable(_)) => {
+                                    // The fixer made no applicable edits
+                                    // (or was unavailable): fall through
+                                    // to the classification block below,
+                                    // which records the failure honestly.
+                                }
+                                Err(error) => {
+                                    if sequence.cancellation().is_cancelled() {
+                                        return Err(attempt.interrupted(
+                                            "Automatic mechanical quality repair was interrupted.",
+                                            Some(&run_result.log_path),
+                                        )?);
+                                    }
+                                    break Err(error);
+                                }
+                            }
+                        }
                         // A machine-fixable lint failure is not a
                         // reason to block: clippy's own `--fix`
                         // repairs it without any model, and the

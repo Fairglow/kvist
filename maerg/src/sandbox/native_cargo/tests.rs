@@ -161,8 +161,10 @@ fn native_offline_requests_grant_only_data_and_match_locked_alias_protocol() {
 
 #[test]
 fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_fmt() {
-    // Rust formatting is enforced upfront via `cargo fmt` (FormatFix) rather
-    // than checked with `--check`; the read-only pre-test verification stages
+    // Formatting runs first as a check (`cargo fmt --check`); a red
+    // format stage is auto-fixed by the caller and re-run before lint
+    // reads the same files, so pre-verification fixes formatting
+    // rather than merely reporting it. The read-only pre-test stages
     // then run strict clippy and build before test in order.
     // Contract-test tasks lint every target (their suite is an
     // integration target); non-contract tasks lint only unit
@@ -170,6 +172,7 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     assert_eq!(
         OfflineCommand::pre_test_checks(true),
         vec![
+            OfflineCommand::FormatCheck,
             OfflineCommand::CheckAllTargets,
             OfflineCommand::Lint,
             OfflineCommand::Build
@@ -177,7 +180,15 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     );
     assert_eq!(
         OfflineCommand::pre_test_checks(false),
-        vec![OfflineCommand::LintUnit, OfflineCommand::Build]
+        vec![
+            OfflineCommand::FormatCheck,
+            OfflineCommand::LintUnit,
+            OfflineCommand::Build
+        ]
+    );
+    assert_eq!(
+        OfflineCommand::FormatCheck.arguments(),
+        vec!["fmt", "--check"]
     );
     assert_eq!(
         OfflineCommand::CheckAllTargets.arguments(),
@@ -295,6 +306,7 @@ fn mandatory_ordered_rust_verification_runs_lint_build_before_test_and_enforces_
     assert_eq!(
         OfflineCommand::pre_test_checks_for_package("kvist-skott"),
         vec![
+            OfflineCommand::FormatCheck,
             OfflineCommand::LintUnitPackage {
                 package: "kvist-skott".to_owned()
             },

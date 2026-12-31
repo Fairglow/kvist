@@ -93,15 +93,24 @@ impl OfflineCommand {
     /// `--all-targets`, because the suite they own is an integration
     /// target and must compile under the same gate.
     pub(super) fn pre_test_checks(contract_tests: bool) -> Vec<Self> {
+        // Format first: it is the cheapest stage, and a formatting
+        // failure must be fixed (not merely reported) before the
+        // lint stage reads the same files. The caller auto-fixes a
+        // red format stage and re-runs it before proceeding.
         if contract_tests {
             // Compile the suite first: a compile error in newly
             // authored test code is the most common contract-task
             // failure, and `cargo check --all-targets` reports it
             // directly instead of letting clippy fail first and
             // forcing a repair round against lint diagnostics.
-            vec![Self::CheckAllTargets, Self::Lint, Self::Build]
+            vec![
+                Self::FormatCheck,
+                Self::CheckAllTargets,
+                Self::Lint,
+                Self::Build,
+            ]
         } else {
-            vec![Self::LintUnit, Self::Build]
+            vec![Self::FormatCheck, Self::LintUnit, Self::Build]
         }
     }
 
@@ -113,7 +122,10 @@ impl OfflineCommand {
     /// stages: their suite is an integration target and must compile
     /// and lint under the whole-workspace gate.
     pub(super) fn pre_test_checks_for_package(package: &str) -> Vec<Self> {
+        // Format first, as in `pre_test_checks`: a red format stage
+        // is auto-fixed and re-run before lint reads the same files.
         vec![
+            Self::FormatCheck,
             Self::LintUnitPackage {
                 package: package.to_owned(),
             },
