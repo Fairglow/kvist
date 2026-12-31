@@ -106,6 +106,37 @@ struct Catalog {
     alternatives: Alternatives,
 }
 
+/// The architect's verdict on whether a pause is a genuine human
+/// decision. `human` keeps the pause; `remediable` pushes the
+/// pause back to the developer with bounded guidance; `not-a-decision`
+/// converts the pause to `blocked` because no choice exists.
+/// Persisted once per capture revision so the verdict is never
+/// re-issued on unchanged evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AssessmentVerdict {
+    Human,
+    Remediable,
+    NotADecision,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assessment {
+    schema_version: u32,
+    capture: String,
+    task_id: String,
+    verdict: AssessmentVerdict,
+    reason: String,
+    guidance: String,
+    /// Set when the host consumed the verdict (returned the task to
+    /// `pending` or `blocked`), so a re-pause on the same revision
+    /// never re-issues the same remediation.
+    #[serde(default)]
+    applied: bool,
+    authentication_tag: String,
+}
+
 /// Executes decision support without granting task execution or implementation approval.
 pub fn execute(project_dir: &Path, component: &Path, action: Option<Action>) -> Result<Output> {
     let context = engine::context_for(project_dir, component)?;
@@ -307,36 +338,102 @@ fn first_sentence(text: &str) -> String {
     format!("{}…", short.trim_end())
 }
 
-/// Whether a decision is worth the user's attention, assessed from
-/// the facts already on record (no model call). A decision with
-/// generated options and a human-readable pause reason needs a
-/// ruling; a pause with no reason, or one whose options have not
-/// been generated, is flagged so the user can dismiss it instead of
-/// reading it. Returns `(worthy, reason)`.
-fn decision_worthiness(task: &Task, has_options: bool) -> (bool, &'static str) {
+/// Whether a decision is worth the user's attention. A stored
+/// architect assessment (from auto-preparation) is authoritative:
+/// `human` needs a ruling, `remediable`/`not-a-decision` pauses
+/// should already have been pushed back, so a still-paused task
+/// with such an assessment is flagged for dismissal. Without an
+/// assessment, fall back to the facts on record: a pause with
+/// generated options and a reason needs a ruling; a pause with no
+/// reason, or one whose options have not been generated, is
+/// flagged so the user can dismiss it instead of reading it.
+/// Returns `(worthy, reason)`.
+fn decision_worthiness(
+    task: &Task,
+    has_options: bool,
+    assessment: Option<&Assessment>,
+) -> (bool, String) {
+    if let Some(assessment) = assessment {
+        return match assessment.verdict {
+            AssessmentVerdict::Human => (
+                true,
+                format!(
+                    "assessed as a human decision: {}",
+                    first_sentence(&assessment.reason)
+                ),
+            ),
+            AssessmentVerdict::Remediable => (
+                false,
+                format!(
+                    "assessed remediable but still paused: {}",
+                    first_sentence(&assessment.reason)
+                ),
+            ),
+            AssessmentVerdict::NotADecision => (
+                false,
+                format!(
+                    "assessed as not a decision: {}",
+                    first_sentence(&assessment.reason)
+                ),
+            ),
+        };
+    }
     let reason = task.blocked_reason.as_deref().unwrap_or("").trim();
     if reason.is_empty() {
         return (
             false,
-            "no pause reason recorded; dismiss and retry instead of deciding blind",
+            "no pause reason recorded; dismiss and retry instead of deciding blind".to_owned(),
         );
     }
     if !has_options {
         return (
             false,
-            "no options generated yet; generate options first, or dismiss and retry",
+            "no options generated yet; generate options first, or dismiss and retry".to_owned(),
         );
     }
     (
         true,
-        "pause reason recorded and options generated; a ruling is needed",
+        "pause reason recorded and options generated; a ruling is needed".to_owned(),
     )
+}
+
+/// The stored, authenticated assessment for the task's current
+/// capture revision, if one exists. Read-only and best-effort:
+/// any failure reports no assessment, so the overview never hides
+/// a decision.
+fn decision_assessment_remembered(context: &TaskContext, task: &Task) -> Option<Assessment> {
+    let input = engine::capture(
+        &context.project_dir,
+        &context.component_path,
+        Some(task.public_id()),
+    )
+    .ok()?;
+    let identity = capture_id(&input).ok()?;
+    let path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{identity}.assessment.json"));
+    let text = read_optional_file(&path).ok()??;
+    let assessment: Assessment = strict_parse(&text).ok()?;
+    if assessment.capture != identity || assessment.task_id != task.id {
+        return None;
+    }
+    if assessment.authentication_tag
+        != assessment_tag(&assessment, &engine::review_storage::secret(context).ok()?)
+    {
+        return None;
+    }
+    Some(assessment)
 }
 
 /// One decision's short overview: what it is about, why it paused,
 /// whether it is worth attention, and how to proceed. Shared by
 /// the list view and the single-task view so both stay brief.
-fn decision_overview(task: &Task, has_options: bool) -> serde_json::Value {
+fn decision_overview(
+    task: &Task,
+    has_options: bool,
+    assessment: Option<&Assessment>,
+) -> serde_json::Value {
     let reason = task
         .blocked_reason
         .as_deref()
@@ -344,7 +441,7 @@ fn decision_overview(task: &Task, has_options: bool) -> serde_json::Value {
     let reason = reason
         .split_once(". Human-readable summary: ")
         .map_or(reason, |(text, _)| text);
-    let (worthy, worthiness) = decision_worthiness(task, has_options);
+    let (worthy, worthiness) = decision_worthiness(task, has_options, assessment);
     serde_json::json!({
         "task_id": task.public_id(),
         "title": task.title,
@@ -355,6 +452,11 @@ fn decision_overview(task: &Task, has_options: bool) -> serde_json::Value {
         "options_generated": has_options,
         "worth_user_attention": worthy,
         "worthiness": worthiness,
+        "assessment": assessment.map(|assessment| serde_json::json!({
+            "verdict": assessment.verdict,
+            "reason": assessment.reason,
+            "applied": assessment.applied,
+        })),
     })
 }
 
@@ -429,7 +531,12 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
             .iter()
             .map(|task| {
                 let has_options = decision_options_remembered(&context, task);
-                decision_summary(component, task, &decision_overview(task, has_options))
+                let assessment = decision_assessment_remembered(&context, task);
+                decision_summary(
+                    component,
+                    task,
+                    &decision_overview(task, has_options, assessment.as_ref()),
+                )
             })
             .collect();
         let mut output = response(
@@ -444,7 +551,11 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
         );
         output.details = Some(serde_json::json!({
             "decisions": decisions.iter().map(|task| {
-                decision_overview(task, decision_options_remembered(&context, task))
+                decision_overview(
+                    task,
+                    decision_options_remembered(&context, task),
+                    decision_assessment_remembered(&context, task).as_ref(),
+                )
             }).collect::<Vec<_>>(),
             "guidance": "Use `decision show TASK_ID` to inspect one decision. Blocked tasks are failures, not decisions: inspect them with `kvist status COMPONENT TASK`.",
         }));
@@ -471,7 +582,11 @@ fn show(project_dir: &Path, component: &Path, task_id: Option<&str>) -> Result<O
     let reason = reason
         .split_once(". Human-readable summary: ")
         .map_or(reason, |(text, _)| text);
-    let overview = decision_overview(task, decision_options_remembered(&context, task));
+    let overview = decision_overview(
+        task,
+        decision_options_remembered(&context, task),
+        decision_assessment_remembered(&context, task).as_ref(),
+    );
     let mut message = format!(
         "# {}\n\n**Task:** `{}`  \n**Phase:** {}  \n**State:** `{status}`  \n**About:** {}\n\n## Why execution paused\n\n{reason}\n\n{}",
         task.title,
@@ -721,8 +836,338 @@ fn dismiss(
     Ok(output)
 }
 
-fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Output> {
-    let input = engine::capture(project, component, task)?;
+/// Auto-prepares every awaiting-decision task in a component after
+/// a run pauses: generates options when none are remembered for the
+/// current revision, then assesses whether the pause is a genuine
+/// human decision. Called after the operation lock drops (capture
+/// refuses under a lock), so this is a sweep, not part of the pause
+/// itself. A failure for one task is reported and never fails the
+/// run that produced the pause; the task stays awaiting-decision
+/// with options still generatable on demand.
+pub(super) fn auto_prepare(project_dir: &Path, component: &Path) -> Result<Vec<String>> {
+    let context = engine::context_for(project_dir, component)?;
+    let queue = read_queue(&context.component_dir)?;
+    let decisions = crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .filter(|task| task.status == TaskStatus::AwaitingDecision)
+        .collect::<Vec<_>>();
+    let mut notes = Vec::new();
+    for task in &decisions {
+        match auto_prepare_task(project_dir, component, task) {
+            Ok(Some(note)) => notes.push(note),
+            Ok(None) => {}
+            Err(error) => notes.push(format!(
+                "auto-preparation for `{}` failed ({error}); options remain generatable with `kvist decision {} options --task {}`",
+                task.public_id(),
+                component_argument(component),
+                shell_token(task.public_id()),
+            )),
+        }
+    }
+    Ok(notes)
+}
+
+fn auto_prepare_task(project: &Path, component: &Path, task: &Task) -> Result<Option<String>> {
+    let (catalog, _text, _markdown, _path) =
+        generate_options(project, component, task.public_id())?;
+    let identity = catalog.capture.clone();
+    // Review phases arbitrate by human authority by design: options
+    // are prepared, but the pause is never auto-remediated.
+    if task.kind.is_review() {
+        return Ok(Some(format!(
+            "options prepared for `{}` (review pause; human ruling required)",
+            task.public_id()
+        )));
+    }
+    let assessment = assess_pause(project, component, task, &identity)?;
+    let note = match assessment.verdict {
+        AssessmentVerdict::Human => format!(
+            "options prepared for `{}` (human decision required: {})",
+            task.public_id(),
+            assessment.reason
+        ),
+        AssessmentVerdict::Remediable => {
+            apply_remediation(project, component, task, &assessment)?;
+            format!(
+                "pause for `{}` remediated by architect guidance; task returned to pending",
+                task.public_id()
+            )
+        }
+        AssessmentVerdict::NotADecision => {
+            apply_not_a_decision(project, component, task, &assessment)?;
+            format!(
+                "`{}` assessed as not a decision; converted to blocked",
+                task.public_id()
+            )
+        }
+    };
+    Ok(Some(note))
+}
+
+/// Assesses one pause with the architect, once per capture
+/// revision. A stored, authenticated assessment is reused; an
+/// assessment whose remediation was already applied is returned
+/// without re-issuing it.
+fn assess_pause(
+    project: &Path,
+    component: &Path,
+    task: &Task,
+    identity: &str,
+) -> Result<Assessment> {
+    let context = engine::context_for(project, component)?;
+    let path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{identity}.assessment.json"));
+    if let Some(text) = read_optional_file(&path)? {
+        let stored: Assessment = strict_parse(&text)?;
+        if stored.capture == identity
+            && stored.task_id == task.id
+            && stored.authentication_tag
+                == assessment_tag(&stored, &engine::review_storage::secret(&context)?)
+        {
+            return Ok(stored);
+        }
+        return Err(decision_error("stored assessment does not authenticate"));
+    }
+    let input = engine::capture(project, component, Some(task.public_id()))?;
+    let (mut brief, files) = intent_evidence(&context, &input)?;
+    brief["human_request"] = serde_json::json!(
+        "Assess whether this pause is a genuine human decision, using the generated options as context; do not apply anything."
+    );
+    let report = ask(&context, &task.id, "decision-assessment", brief, files)?;
+    let parsed: serde_json::Value = strict_parse(&report)?;
+    let verdict = match parsed.get("verdict").and_then(serde_json::Value::as_str) {
+        Some("human") => AssessmentVerdict::Human,
+        Some("remediable") => AssessmentVerdict::Remediable,
+        Some("not-a-decision") => AssessmentVerdict::NotADecision,
+        _ => {
+            return Err(decision_error(
+                "assessment verdict is not human, remediable, or not-a-decision",
+            ));
+        }
+    };
+    let reason = parsed
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let guidance = parsed
+        .get("guidance")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if reason.trim().is_empty() || reason.len() > 8192 {
+        return Err(decision_error(
+            "assessment reason must be meaningful and bounded",
+        ));
+    }
+    if verdict == AssessmentVerdict::Remediable
+        && (guidance.trim().is_empty() || guidance.len() > 8192)
+    {
+        return Err(decision_error(
+            "remediable assessment requires bounded guidance",
+        ));
+    }
+    if verdict != AssessmentVerdict::Remediable && !guidance.is_empty() {
+        return Err(decision_error(
+            "only a remediable assessment may carry guidance",
+        ));
+    }
+    let mut assessment = Assessment {
+        schema_version: 1,
+        capture: identity.to_owned(),
+        task_id: task.id.clone(),
+        verdict,
+        reason,
+        guidance,
+        applied: false,
+        authentication_tag: String::new(),
+    };
+    assessment.authentication_tag =
+        assessment_tag(&assessment, &engine::review_storage::secret(&context)?);
+    let text = encode(&assessment)?;
+    // Write through the same immutable-history path as options:
+    // the first write wins; a second write for the same identity
+    // must be byte-identical.
+    let lock = TaskLock::for_context(
+        &context,
+        "decision-assessment",
+        &Timestamp::now().map_err(|source| KvistError::TaskClock { source })?,
+    )?;
+    let result = (|| {
+        lock.revalidate()?;
+        engine::verify_input(&context, &input)?;
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                if bounded_read(&path)? != text {
+                    return Err(decision_error(
+                        "assessment for this revision changed; refusing to overwrite",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                write_new_file_atomically(&path, &text)?;
+            }
+            Err(source) => {
+                return Err(KvistError::Io {
+                    operation: "inspect decision assessment",
+                    path: path.clone(),
+                    source,
+                });
+            }
+        }
+        Ok(())
+    })();
+    let released = lock.release();
+    result?;
+    released?;
+    Ok(assessment)
+}
+
+fn assessment_tag(assessment: &Assessment, secret: &[u8]) -> String {
+    hmac_sha256(
+        secret,
+        format!(
+            "decision-assessment-v1\n{}\n{}\n{:?}\n{}\n{}\n{}",
+            assessment.capture,
+            assessment.task_id,
+            assessment.verdict,
+            assessment.reason,
+            assessment.guidance,
+            assessment.applied
+        )
+        .as_bytes(),
+    )
+}
+
+/// Records remediation guidance durably, then returns the task to
+/// `pending` so the next dispatch carries the guidance. The
+/// assessment is marked applied so a re-pause on the same revision
+/// never re-issues it.
+fn apply_remediation(
+    project: &Path,
+    component: &Path,
+    task: &Task,
+    assessment: &Assessment,
+) -> Result<()> {
+    if assessment.applied {
+        return Ok(());
+    }
+    let context = engine::context_for(project, component)?;
+    let guidance_path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{}.guidance.json", assessment.capture));
+    let record = serde_json::json!({
+        "schema_version": 1,
+        "capture": assessment.capture,
+        "task_id": assessment.task_id,
+        "guidance": assessment.guidance,
+        "reason": assessment.reason,
+    });
+    let text = encode(&record)?;
+    match fs::symlink_metadata(&guidance_path) {
+        Ok(_) => {
+            if bounded_read(&guidance_path)? != text {
+                return Err(decision_error(
+                    "remediation guidance for this revision changed",
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            write_new_file_atomically(&guidance_path, &text)?;
+        }
+        Err(source) => {
+            return Err(KvistError::Io {
+                operation: "inspect remediation guidance",
+                path: guidance_path.clone(),
+                source,
+            });
+        }
+    }
+    transition_task_status(project, component, task, TaskStatus::Pending, None)?;
+    mark_assessment_applied(project, component, assessment)
+}
+
+/// Converts a spurious pause to `blocked` with a recorded reason.
+fn apply_not_a_decision(
+    project: &Path,
+    component: &Path,
+    task: &Task,
+    assessment: &Assessment,
+) -> Result<()> {
+    if assessment.applied {
+        return Ok(());
+    }
+    let reason = format!(
+        "assessed as not a decision: {}. No human ruling is required; inspect as a failure and recover or rerun.",
+        assessment.reason
+    );
+    transition_task_status(project, component, task, TaskStatus::Blocked, Some(&reason))?;
+    mark_assessment_applied(project, component, assessment)
+}
+
+fn mark_assessment_applied(
+    project: &Path,
+    component: &Path,
+    assessment: &Assessment,
+) -> Result<()> {
+    let context = engine::context_for(project, component)?;
+    let path = context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{}.assessment.json", assessment.capture));
+    let mut applied = assessment.clone();
+    applied.applied = true;
+    applied.authentication_tag =
+        assessment_tag(&applied, &engine::review_storage::secret(&context)?);
+    let text = encode(&applied)?;
+    let lock = TaskLock::for_context(
+        &context,
+        "decision-assessment",
+        &Timestamp::now().map_err(|source| KvistError::TaskClock { source })?,
+    )?;
+    let result: Result<()> = (|| {
+        lock.revalidate()?;
+        replace_file_atomically(&path, &text)?;
+        Ok(())
+    })();
+    let released = lock.release();
+    result?;
+    released
+}
+
+/// Transitions one task under a fresh lock, used only by the
+/// auto-preparation sweep (never while a run holds the lock).
+fn transition_task_status(
+    project: &Path,
+    component: &Path,
+    task: &Task,
+    target: TaskStatus,
+    reason: Option<&str>,
+) -> Result<()> {
+    let context = engine::context_for(project, component)?;
+    let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+    let lock = TaskLock::for_context(&context, task.id.as_str(), &at)?;
+    let result = transition_locked(&context, &lock, &task.id, target, reason, &at, None);
+    let released = lock.release();
+    result?;
+    released
+}
+
+/// Generates (or reuses) the option catalog for one paused task
+/// and persists it under the capture identity. Shared by the
+/// `options` command and the auto-preparation sweep that runs
+/// when a task pauses, so both produce byte-identical catalogs.
+/// Returns the catalog, its encoded form, the rendered Markdown,
+/// and the Markdown path.
+fn generate_options(
+    project: &Path,
+    component: &Path,
+    task: &str,
+) -> Result<(Catalog, String, String, PathBuf)> {
+    let input = engine::capture(project, component, Some(task))?;
     let context = engine::context_for(project, component)?;
     let identity = capture_id(&input)?;
     let name = format!("{identity}.options");
@@ -792,6 +1237,14 @@ fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Outpu
         .component_dir
         .join(DIRECTORY)
         .join(format!("{name}.md"));
+    Ok((catalog, text, markdown, path))
+}
+
+fn options(project: &Path, component: &Path, task: Option<&str>) -> Result<Output> {
+    let input = engine::capture(project, component, task)?;
+    let context = engine::context_for(project, component)?;
+    let task = input.paused()?;
+    let (catalog, text, markdown, path) = generate_options(project, component, task.public_id())?;
     let actions = engine::shortcuts::options(&context, &catalog, &text, task)?;
     let mut output = response(markdown, Some(path));
     output.actions = actions;
@@ -1426,6 +1879,7 @@ pub(super) fn ask(
 ) -> Result<String> {
     progress(match phase {
         "decision-options" => "Preparing current alternatives",
+        "decision-assessment" => "Assessing whether this pause needs a human",
         "decision-discussion" => "Preparing an advisory answer",
         "decision-plan" | "decision-queue-plan" => "Drafting the proposed changes",
         "decision-intent-review" => "Reviewing the validated candidate",

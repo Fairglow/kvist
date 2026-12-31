@@ -8298,11 +8298,24 @@ fn execute_task_under_lock(
         Some(lock) => lock.release(),
         None => Ok(()),
     };
-    match (result, release) {
+    let result = match (result, release) {
         (Ok(output), Ok(())) => Ok(output),
         (Ok(_), Err(error)) => Err(error),
         (Err(error), _) => Err(error),
+    };
+    // A pause produced under the lock is prepared only now, after
+    // the lock drops: capture refuses under a lock. Inherited
+    // (continuous) locks are swept by the pass owner instead, so
+    // only standalone runs prepare here.
+    if inherited_lock.is_none()
+        && let Ok(notes) = decisions::auto_prepare(project_dir, component_path)
+        && !notes.is_empty()
+    {
+        for note in notes {
+            blad::diagnostic!("{note}");
+        }
     }
+    result
 }
 
 fn unresolved_run_error(

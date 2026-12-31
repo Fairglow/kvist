@@ -194,6 +194,16 @@ pub(super) fn prepare(
     if task.status != TaskStatus::Pending {
         return Ok(handoff);
     }
+    // A pause remediated by the architect's assessment carries
+    // durable guidance: return it as the handoff so the next
+    // dispatch proceeds with it instead of re-pausing. The
+    // guidance is consumed once (deleted on read), so a later
+    // pause on the same evidence is assessed afresh rather than
+    // re-issuing the same direction.
+    if let Some(guidance) = take_remediation_guidance(context, task) {
+        handoff.guidance = Some(guidance);
+        return Ok(handoff);
+    }
     let path = existing_attempt_path(&context.component_dir, &task.id);
     let journal = read_attempt_journal(&path)?;
     let Some(referral) = referral(&handoff, &journal.events) else {
@@ -398,6 +408,57 @@ pub(super) fn prepare(
     store::directory(&directory)?;
     store::write_new(&retained, &record)?;
     Err(deferred(&reason))
+}
+
+/// Reads and consumes the most recent architect remediation
+/// guidance for `task`, if its capture is still the current one.
+/// Guidance is written by `decisions::apply_remediation` under
+/// `.kvist/decisions/<identity>.guidance.json`; consuming deletes
+/// the file so the same direction is never issued twice.
+fn take_remediation_guidance(context: &TaskContext, task: &Task) -> Option<String> {
+    let directory = context.component_dir.join(".kvist/decisions");
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(&directory).ok()?.take(256) {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json")
+            || !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".guidance.json"))
+        {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        candidates.push((metadata.modified().ok()?, path));
+    }
+    candidates.sort_by_key(|(modified, _)| *modified);
+    for (_, path) in candidates.into_iter().rev() {
+        let Ok(text) = decisions::bounded_read(&path) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if record.get("task_id").and_then(serde_json::Value::as_str) != Some(task.id.as_str()) {
+            continue;
+        }
+        let Some(guidance) = record
+            .get("guidance")
+            .and_then(serde_json::Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        // Consume before returning: a failed dispatch must not
+        // re-issue the same guidance on the next attempt.
+        let _ = std::fs::remove_file(&path);
+        return Some(guidance);
+    }
+    None
 }
 
 fn public_inputs(task: &Task, suite: Option<&Path>) -> Result<BTreeMap<String, String>> {

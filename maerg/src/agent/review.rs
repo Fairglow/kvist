@@ -695,6 +695,9 @@ impl<'a> ReviewSession<'a> {
             "decision-options" => {
                 "The report field MUST itself be a strict JSON object string with exact keys \"summary\" (nonempty string) and \"options\" (array of 1 to 32 objects). Each option object has exact string keys \"id\" (stable ASCII identifier using letters, digits, `-`, or `_`), \"title\", \"consequences\", and \"recommendation\". Put the explanation inside \"summary\" and the option fields. Offer substantive alternatives, such as a separate remediation delivery or changes to local intent. Explain which inputs would change the outcome of an independent rerun."
             }
+            "decision-assessment" => {
+                "Assess whether this pause is a genuine human decision. The report field MUST itself be a strict JSON object string with exact keys \"verdict\", \"reason\", and \"guidance\". \"verdict\" is one of: \"human\" (a real tradeoff that only the human can settle; keep the pause), \"remediable\" (the architect can direct the developer to proceed without a human ruling; include bounded guidance), or \"not-a-decision\" (the pause was spurious or factual; no choice exists). \"reason\" is a nonempty explanation. \"guidance\" is a nonempty bounded string when verdict is \"remediable\", else an empty string. Use \"remediable\" only when approved intent or project facts settle the direction and the developer can proceed with concrete guidance; never use it to waive a mandate, weaken a check, or choose a direction intent leaves open. When in doubt, return \"human\"."
+            }
             "decision-plan" => {
                 "Translate the authorized human selection into a strict JSON draft object string inside report using the supplied draft_schema. For code or test findings, add a separate delivery with the same new `item` on each phase, chained in order: implementation, contract-test, source-review, security-audit, then compliance-review. Use earlier phase IDs for real prerequisites. The host links new work to the paused phase and keeps failed public tests pinned until reverified. For intent changes use small, exact `document_edits` or a full `documents` replacement for a given path. Use the schema's typed task edits and preserve obligations and completed work. A withdrawal must explicitly retire its whole affected dependency closure and explain why. An empty plan reruns the stateless review on the same evidence."
             }
@@ -782,6 +785,7 @@ impl<'a> ReviewSession<'a> {
         let structured_decision_json = matches!(
             phase,
             "decision-options"
+                | "decision-assessment"
                 | "decision-plan"
                 | "decision-queue-plan"
                 | "decision-task-refinement"
@@ -1443,7 +1447,11 @@ fn parse_review_report(
     }
     if matches!(
         phase,
-        "decision-options" | "decision-plan" | "decision-queue-plan" | "decision-task-refinement"
+        "decision-options"
+            | "decision-assessment"
+            | "decision-plan"
+            | "decision-queue-plan"
+            | "decision-task-refinement"
     ) {
         if let Some(stripped) = strip_markdown_json_fence(&report.report) {
             report.report = stripped.to_owned();

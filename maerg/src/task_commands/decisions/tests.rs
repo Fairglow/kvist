@@ -128,7 +128,7 @@ fn decision_overview_is_short_and_assesses_worthiness() {
     let task = paused_task(Some(
         "The agent proposed a manifest change that conflicts with the host registration. Human-readable summary: needs a ruling.",
     ));
-    let overview = decision_overview(&task, true);
+    let overview = decision_overview(&task, true, None);
     assert_eq!(overview["about"], "Pick the revised scope");
     assert_eq!(
         overview["why_paused"],
@@ -136,21 +136,65 @@ fn decision_overview_is_short_and_assesses_worthiness() {
     );
     assert_eq!(overview["worth_user_attention"], true);
     // No options yet: not worth deciding until options exist.
-    let overview = decision_overview(&task, false);
+    let overview = decision_overview(&task, false, None);
     assert_eq!(overview["worth_user_attention"], false);
     // No reason recorded: dismiss rather than decide blind.
-    let overview = decision_overview(&paused_task(None), true);
+    let overview = decision_overview(&paused_task(None), true, None);
     assert_eq!(overview["worth_user_attention"], false);
     assert_eq!(overview["options_generated"], true);
-    let summary = decision_summary(Path::new("maerg"), &task, &decision_overview(&task, true));
+    let summary = decision_summary(
+        Path::new("maerg"),
+        &task,
+        &decision_overview(&task, true, None),
+    );
     assert!(summary.contains("Worth attention: yes"), "{summary}");
     assert!(summary.contains("decide:"), "{summary}");
     let summary = decision_summary(
         Path::new("maerg"),
         &paused_task(None),
-        &decision_overview(&paused_task(None), true),
+        &decision_overview(&paused_task(None), true, None),
     );
     assert!(summary.contains("dismiss:"), "{summary}");
+    // A stored architect assessment is authoritative over the
+    // provisional facts: a `human` verdict needs a ruling even
+    // with no options yet, and a `remediable` verdict flags a
+    // still-paused task for dismissal.
+    let human = Assessment {
+        schema_version: 1,
+        capture: "decision-x".into(),
+        task_id: "t".into(),
+        verdict: AssessmentVerdict::Human,
+        reason: "A real tradeoff only the human can settle.".into(),
+        guidance: String::new(),
+        applied: false,
+        authentication_tag: String::new(),
+    };
+    let overview = decision_overview(&task, false, Some(&human));
+    assert_eq!(overview["worth_user_attention"], true);
+    assert_eq!(overview["assessment"]["verdict"], "human");
+    let mut remediable = human.clone();
+    remediable.verdict = AssessmentVerdict::Remediable;
+    remediable.guidance = "Proceed with the registered path.".into();
+    let overview = decision_overview(&task, true, Some(&remediable));
+    assert_eq!(overview["worth_user_attention"], false);
+}
+
+#[test]
+fn assessment_tag_binds_the_verdict_and_applied_flag() {
+    let mut assessment = Assessment {
+        schema_version: 1,
+        capture: "decision-x".into(),
+        task_id: "t".into(),
+        verdict: AssessmentVerdict::Remediable,
+        reason: "Intent settles the direction.".into(),
+        guidance: "Proceed.".into(),
+        applied: false,
+        authentication_tag: String::new(),
+    };
+    let tag = assessment_tag(&assessment, b"secret");
+    assessment.applied = true;
+    assert_ne!(tag, assessment_tag(&assessment, b"secret"));
+    assert_ne!(tag, assessment_tag(&assessment, b"other"));
 }
 
 #[test]

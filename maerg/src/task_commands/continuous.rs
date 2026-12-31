@@ -374,11 +374,22 @@ fn run_inner_with_selection(
         stop_after_one,
     };
     let result = run_locked(&context, &config, &approval, &secret, &lock, pass);
-    match (result, lock.release()) {
+    let result = match (result, lock.release()) {
         (result, Ok(())) => result,
         (Err(original), Err(error)) if is_component_fence(&original) => Err(error),
         (Ok(_), Err(error)) | (Err(error), _) => Err(error),
+    };
+    // Pauses produced under the pass lock are prepared only now,
+    // after the lock drops: capture refuses under a lock. The
+    // sweep is best-effort; a failure leaves pauses intact.
+    if let Ok(notes) = decisions::auto_prepare(project_dir, component_path)
+        && !notes.is_empty()
+    {
+        for note in notes {
+            blad::diagnostic!("{note}");
+        }
     }
+    result
 }
 
 pub(super) fn run_workspace_component(

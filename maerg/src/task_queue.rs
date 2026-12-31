@@ -247,7 +247,10 @@ impl TaskStatus {
                     Self::Pending | Self::Blocked | Self::Completed | Self::AwaitingDecision
                 )
                 | (Self::Blocked, Self::Pending | Self::InProgress)
-                | (Self::AwaitingDecision, Self::Pending | Self::InProgress)
+                // An assessed spurious pause (no genuine decision)
+                // converts to Blocked, so it is inspected as a
+                // failure rather than decided.
+                | (Self::AwaitingDecision, Self::Pending | Self::InProgress | Self::Blocked)
         )
     }
 }
@@ -2037,6 +2040,8 @@ mod tests {
         status = TaskStatus::AwaitingDecision;
         assert!(status.can_transition_to(TaskStatus::InProgress));
         assert!(status.can_transition_to(TaskStatus::Pending));
+        // An assessed spurious pause converts to Blocked.
+        assert!(status.can_transition_to(TaskStatus::Blocked));
         // No decision state may jump straight to completion.
         assert!(!status.can_transition_to(TaskStatus::Completed));
         // The pause is only reachable from active work, not a clean pending.
