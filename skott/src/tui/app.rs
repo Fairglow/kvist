@@ -3869,6 +3869,42 @@ mod tests {
     }
 
     #[test]
+    fn tool_detail_preview_keeps_removed_and_added_lines_separate() {
+        // Regression: an edit preview whose last removed line had no
+        // trailing newline rendered the first added line appended to
+        // it (`-            },+            timestamps: ...`), conflating
+        // the removed and added sections. The preview must present
+        // every removed and added line on its own row.
+        let mut app = clean_app();
+        app.visibility = VisibilityMode::Expanded;
+        app.push_event(Event::ToolCall {
+            description: "edit_file maerg/src/task_commands/triage.rs".to_owned(),
+            name: "edit_file".to_owned(),
+            detail: Some(
+                "-            timestamps: TaskTimestamps {\n-                completed_at: None,\n-            },\n+            timestamps: TaskTimestamps {\n+                completed_at: None,\n+                recovered: false,\n+            },\n"
+                    .to_owned(),
+            ),
+        });
+        let presented = presented_text(&app);
+        assert!(
+            presented
+                .iter()
+                .any(|row| row.trim_end() == "-            },"),
+            "last removed line on its own row: {presented:?}"
+        );
+        assert!(
+            presented
+                .iter()
+                .any(|row| row.trim_end() == "+            timestamps: TaskTimestamps {"),
+            "first added line on its own row: {presented:?}"
+        );
+        assert!(
+            !presented.iter().any(|row| row.contains("},+")),
+            "removed and added lines must never share a row: {presented:?}"
+        );
+    }
+
+    #[test]
     fn tool_detail_preview_keeps_its_tool_kind_across_resize() {
         // Regression: `resize` re-renders Markdown blocks; it must
         // preserve the block's own kind. A tool-detail preview demoted

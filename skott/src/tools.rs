@@ -640,14 +640,26 @@ pub fn tool_detail(intent: &ToolIntent) -> Option<String> {
         "edit_file" => {
             let old = string_arg(intent, "old_text").ok()?;
             let new = string_arg(intent, "new_text").ok()?;
+            // Every line is terminated, even when the source text
+            // has no trailing newline: a final unterminated line
+            // would let the first `+` be appended to the last `-`,
+            // conflating a removed line with an added one.
+            // `split_inclusive` keeps each line's own newline; the
+            // last segment gets one added only when it lacks it.
             let mut diff = String::new();
             for line in old.split_inclusive('\n') {
                 diff.push('-');
                 diff.push_str(line);
+                if !line.ends_with('\n') {
+                    diff.push('\n');
+                }
             }
             for line in new.split_inclusive('\n') {
                 diff.push('+');
                 diff.push_str(line);
+                if !line.ends_with('\n') {
+                    diff.push('\n');
+                }
             }
             diff
         }
@@ -726,6 +738,54 @@ mod tests {
         ))
         .expect("an edit with both texts has a preview");
         assert_eq!(detail, "-old line\n-keep\n+new line\n+keep\n");
+    }
+
+    #[test]
+    fn tool_detail_keeps_removed_and_added_lines_separate_without_trailing_newline() {
+        // The reported corruption: `old_text` with no trailing
+        // newline left the last removed line unterminated, so
+        // the first added line was appended to it and the two
+        // were conflated into one line.
+        let detail = tool_detail(&intent(
+            "edit_file",
+            json!({
+                "path": "maerg/src/task_commands/triage.rs",
+                "old_text": "            timestamps: TaskTimestamps {\n                created_at: Timestamp::now().unwrap(),\n                updated_at: Timestamp::now().unwrap(),\n                completed_at: None,\n            },",
+                "new_text": "            timestamps: TaskTimestamps {\n                created_at: Timestamp::now().unwrap(),\n                updated_at: Timestamp::now().unwrap(),\n                completed_at: None,\n                recovered: false,\n            },",
+            }),
+        ))
+        .expect("an edit with both texts has a preview");
+        assert_eq!(
+            detail,
+            "-            timestamps: TaskTimestamps {\n-                created_at: Timestamp::now().unwrap(),\n-                updated_at: Timestamp::now().unwrap(),\n-                completed_at: None,\n-            },\n+            timestamps: TaskTimestamps {\n+                created_at: Timestamp::now().unwrap(),\n+                updated_at: Timestamp::now().unwrap(),\n+                completed_at: None,\n+                recovered: false,\n+            },\n"
+        );
+        // No removed line may share a line with an added line.
+        for line in detail.lines() {
+            assert!(
+                !(line.starts_with('-') && line.contains("+            ")),
+                "removed and added lines conflated: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_detail_terminates_the_last_added_line_without_trailing_newline() {
+        let detail = tool_detail(&intent(
+            "edit_file",
+            json!({"path": "a.rs", "old_text": "old", "new_text": "new"}),
+        ))
+        .expect("an edit with both texts has a preview");
+        assert_eq!(detail, "-old\n+new\n");
+    }
+
+    #[test]
+    fn tool_detail_preserves_blank_lines_on_both_sides() {
+        let detail = tool_detail(&intent(
+            "edit_file",
+            json!({"path": "a.rs", "old_text": "a\n\nb\n", "new_text": "a\n\nc"}),
+        ))
+        .expect("an edit with both texts has a preview");
+        assert_eq!(detail, "-a\n-\n-b\n+a\n+\n+c\n");
     }
 
     #[test]
