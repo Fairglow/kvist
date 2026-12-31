@@ -237,12 +237,17 @@ fn column_rank(key: &str) -> (usize, String) {
 /// Renders a homogeneous array of objects as one table. Columns use
 /// the short headings from [`column_heading`]; a column whose
 /// values are all empty or null is omitted entirely (it carries no
-/// information). Object-valued cells never land in the table: the
+/// information). Every cell value is short: a cell never holds more
+/// than [`CELL_MAX_CHARS`] characters, so a table stays an overview.
+/// A long string value is truncated in its cell and its full text is
+/// rendered as prose below the table (see [`table_cell`]); a
+/// multi-line value is flattened to one line in the cell and kept
+/// whole below. Object-valued cells never land in the table: the
 /// cell shows a short summary and the full object is rendered as a
 /// readable list right after the table, keyed by the row's identity
 /// (its `path`, `task`, or `component` value, else its position).
-/// `null` cells render as `-`, numbers and strings verbatim, and
-/// arrays as a comma-joined list of their scalars.
+/// `null` cells render as `-`, numbers and short strings verbatim,
+/// and arrays as a comma-joined list of their scalars.
 fn render_object_table(items: &[Value], _depth: usize, fields: &[&str], document: &mut String) {
     let objects: Vec<&serde_json::Map<String, Value>> = items
         .iter()
@@ -285,6 +290,9 @@ fn render_object_table(items: &[Value], _depth: usize, fields: &[&str], document
         columns.iter().map(|_| "---").collect::<Vec<_>>().join("|")
     ));
     let mut details: Vec<(String, &serde_json::Map<String, Value>)> = Vec::new();
+    // Long string values truncated out of their cells, kept whole
+    // below the table: (column heading, row label, full text).
+    let mut overflows: Vec<(String, String, String)> = Vec::new();
     for (index, object) in objects.iter().enumerate() {
         let cells: Vec<String> = columns
             .iter()
@@ -297,13 +305,27 @@ fn render_object_table(items: &[Value], _depth: usize, fields: &[&str], document
                             if summary.is_empty() {
                                 "-".to_owned()
                             } else {
-                                summary
+                                short_cell(&summary)
                             }
                         }
                         Value::Array(items)
                             if !items.is_empty() && items.iter().all(Value::is_object) =>
                         {
                             format!("{} items", items.len())
+                        }
+                        Value::String(text) => {
+                            let (cell, overflow) = table_cell(text);
+                            if let Some(full) = overflow {
+                                let label = object
+                                    .get("path")
+                                    .or_else(|| object.get("task"))
+                                    .or_else(|| object.get("component"))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| format!("row {}", index + 1));
+                                overflows.push((column_heading(key), label, full));
+                            }
+                            cell
                         }
                         other => scalar_markdown(other),
                     },
@@ -325,6 +347,15 @@ fn render_object_table(items: &[Value], _depth: usize, fields: &[&str], document
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("row {}", index + 1));
             details.push((label, object));
+        }
+    }
+    // The full text of every truncated cell, as prose outside the
+    // table: the table stays a short overview, the text stays
+    // readable where it belongs.
+    if !overflows.is_empty() {
+        document.push_str("\n\n**Details**\n");
+        for (heading, label, full) in &overflows {
+            document.push_str(&format!("\n\n**{heading} — {label}**\n\n{full}"));
         }
     }
     for (label, object) in details {
@@ -354,6 +385,43 @@ fn first_component<'a>(objects: &[&'a serde_json::Map<String, Value>]) -> &'a st
         .and_then(|object| object.get("component"))
         .and_then(Value::as_str)
         .unwrap_or("")
+}
+
+/// Maximum characters shown for one table cell. A table is an
+/// overview: every field value in it is short and brief, and long
+/// or structured text lives outside the table instead.
+const CELL_MAX_CHARS: usize = 60;
+
+/// Flattens a value to one line and caps it at [`CELL_MAX_CHARS`]
+/// characters, marking a cut with `…`. Used for object summaries,
+/// whose full object is already rendered below the table, so the
+/// cut text is dropped rather than repeated.
+fn short_cell(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= CELL_MAX_CHARS {
+        return flat.replace('|', "\\|");
+    }
+    let short: String = flat.chars().take(CELL_MAX_CHARS - 1).collect();
+    format!("{}…", short.replace('|', "\\|"))
+}
+
+/// A string cell: short values render verbatim (flattened to one
+/// line, `|` escaped); a value longer than [`CELL_MAX_CHARS`] is
+/// truncated in the cell and returned whole as the second element,
+/// so the caller can render it as prose below the table.
+fn table_cell(text: &str) -> (String, Option<String>) {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return ("-".to_owned(), None);
+    }
+    if flat.chars().count() <= CELL_MAX_CHARS {
+        return (flat.replace('|', "\\|"), None);
+    }
+    let short: String = flat.chars().take(CELL_MAX_CHARS - 1).collect();
+    (
+        format!("{}…", short.replace('|', "\\|")),
+        Some(text.to_owned()),
+    )
 }
 
 /// One-line summary of an object-valued cell: its `label`, `state`,
@@ -785,6 +853,62 @@ mod tests {
         assert!(markdown.contains("| task | state | reason |"), "{markdown}");
         assert!(markdown.contains("| a | pending | - |"), "{markdown}");
         assert!(markdown.contains("| b | blocked | nope |"), "{markdown}");
+    }
+
+    #[test]
+    fn table_cells_are_short_and_long_text_lives_below_the_table() {
+        let long = "The verification failed because the fixture expects a different \
+            registration path than the host suite uses, and the agent rewrote the manifest \
+            instead of resuming through the flat tests projection.";
+        let value = serde_json::json!({
+            "summary": {
+                "attention": [{
+                    "task": "t1",
+                    "state": "blocked",
+                    "reason": long,
+                    "next": "kvist status maerg t1"
+                }]
+            }
+        });
+        let markdown = markdown_document(&value, &[]).unwrap();
+        // The cell is truncated, never the whole block of text.
+        let table_row = markdown
+            .lines()
+            .find(|line| line.starts_with("| t1 |"))
+            .expect("table row");
+        assert!(table_row.ends_with("… |"), "{table_row}");
+        assert!(table_row.chars().count() < 130, "{table_row}");
+        assert!(!table_row.contains("flat tests projection"), "{table_row}");
+        // The full text appears exactly once, as prose below the table.
+        assert_eq!(markdown.matches(long).count(), 1, "{markdown}");
+        assert!(markdown.contains("**reason — t1**"), "{markdown}");
+        assert!(markdown.contains("**Details**"), "{markdown}");
+        assert!(markdown.find("**Details**").unwrap() > markdown.find(table_row).unwrap());
+    }
+
+    #[test]
+    fn multi_line_cell_flattens_and_keeps_its_full_text_below() {
+        let value = serde_json::json!({
+            "rows": [{
+                "task": "t2",
+                "state": "blocked",
+                "reason": "First line of the diagnostic.\nSecond line with the actual cause."
+            }]
+        });
+        let markdown = markdown_document(&value, &[]).unwrap();
+        let table_row = markdown
+            .lines()
+            .find(|line| line.starts_with("| t2 |"))
+            .expect("table row");
+        assert!(!table_row.contains('\n'), "{table_row}");
+        assert!(
+            table_row.contains("First line of the diagnostic. Second line"),
+            "{table_row}"
+        );
+        assert!(
+            markdown.contains("First line of the diagnostic.\nSecond line"),
+            "{markdown}"
+        );
     }
 
     #[test]
