@@ -765,7 +765,11 @@ pub fn list_proposals(project_dir: &Path, filter: &ListFilter) -> Result<Vec<Pro
     let root = proposals_root(project_dir);
     reject_symlink(&project_dir.join(".kvist"))?;
     reject_symlink(&root)?;
-    if !root.exists() {
+    if !root.try_exists().map_err(|source| KvistError::Io {
+        operation: "inspect Forma proposal directory",
+        path: root.clone(),
+        source,
+    })? {
         return Ok(Vec::new());
     }
     let mut ids: Vec<(u32, String)> = Vec::new();

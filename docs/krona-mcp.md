@@ -20,7 +20,7 @@ describe protocol faults; tool errors return `isError` with a stable code.
 | `kvist.task_get` | `component`, `task_id` | current task phase, state, requirements and dependencies |
 | `kvist.run_get` | `component` | retained component checkpoint and in-progress task count; does not assert a live worker |
 | `kvist.document_resolve` | `locator` | local document path and content digest; not the body |
-| `sovra.list` | `component`, optional `limit`, `cursor` | paused task summaries |
+| `sovra.list` | optional `component`, `limit`, `cursor` | paused task summaries, with incomplete queues reported explicitly |
 | `sovra.get` | `component`, `task_id` | current paused task, without preparing a response |
 | `forma.list` | optional `component`, `limit`, `cursor` | open proposal summaries |
 | `forma.get` | `id` | proposal status, revision, digest and drift, without the body |
@@ -28,7 +28,11 @@ describe protocol faults; tool errors return `isError` with a stable code.
 Pages default to 12 rows and can contain at most 24. Use the exact
 component path shown by status, or `.` for the root component. Document
 locators include canonical root and component workflow Markdown, numeric ADR
-IDs (`docs/decisions/0016`), and Forma RFC IDs (`RFC-0001`). The local
+IDs (`docs/decisions/0016`), and Forma RFC IDs (`RFC-0001`), optionally with
+a unique Markdown heading anchor. The local
 `:open` command reads only the same validated document set; the body is
 never advertised as a model tool. No tool stages, applies, launches, or
-confirms an operation. Bark and the CLI remain the deterministic path.
+confirms an operation. The terminal can request a frozen Sovra plan through
+a distinct in-process Maerg interface; that interface and its exact apply
+capability are not MCP methods or model tools. Krona does not adopt pending
+decision transactions. Recovery and preparation remain in Bark and the CLI.

@@ -60,16 +60,17 @@ integration, authority limits, and qualification records.
 
 ### Krona (`kvist`)
 
-Krona is Kvist's primary interactive conversational workspace TUI. Launched
-by invoking bare `kvist` in a terminal, Krona provides a multi-tab interface:
+Run bare `kvist` in a terminal to open Krona. Use `:help` for its keys and
+commands. No model is required to browse status, decisions, proposals, or
+project documents. Blad renders answers and details as Markdown, including
+tables and Mermaid dependency diagrams where useful.
 
-- **Conversation & Guidance**: Natural language project navigation guided by
-  the `navigator` role.
-- **Blad Tabs**: Embedded polyglot artifact viewing for Markdown, syntax-highlighted
-  source code, diffs, and logs.
-- **Task Supervision**: Live inspection and controls for background sandboxed runs.
-- **Human Approvals**: Explicit, reviewable action cards for decisions and proposals;
-  models never self-approve.
+To ask questions, use `:setup [PROFILE]` to inspect a local native model and
+`:enable` to allow inference for this window. The navigator can inspect
+project state but cannot act. An existing exact Sovra plan can be reviewed
+and applied in a separate operator panel. Use `:bark` or `kvist shell` to
+start work, stage plans, or recover an interrupted operation. The
+[quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
 
 ### Bark (`kvist shell`)
 

@@ -308,6 +308,28 @@ fn response(message: String, path: Option<PathBuf>) -> Output {
     }
 }
 
+pub(crate) fn krona_preview(
+    project: &Path,
+    component: &Path,
+    id: &str,
+) -> Result<(String, String)> {
+    engine::operator_preview(project, component, id)
+}
+
+pub(crate) fn krona_apply(
+    project: &Path,
+    component: &Path,
+    id: &str,
+    approval: &str,
+) -> Result<PathBuf> {
+    let context = engine::context_for(project, component)?;
+    engine::operator_apply(project, component, id, approval)?;
+    Ok(context
+        .component_dir
+        .join(DIRECTORY)
+        .join(format!("{id}.applied.json")))
+}
+
 /// Loads authenticated response numbers for completion without writes or inference.
 pub fn response_actions(project: &Path, component: &Path) -> Result<Vec<ResponseAction>> {
     engine::shortcuts::list(&engine::context_for(project, component)?)

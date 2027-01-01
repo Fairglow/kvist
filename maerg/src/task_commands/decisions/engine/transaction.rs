@@ -230,6 +230,41 @@ pub(super) fn load_plan(project_dir: &Path, component: &Path, id: &str) -> Resul
     load(&context, id, &secret)
 }
 
+pub(super) fn operator_preview(
+    project_dir: &Path,
+    component: &Path,
+    id: &str,
+) -> Result<(String, String)> {
+    let context = context_for(project_dir, component)?;
+    let secret = existing_secret()?;
+    let plan = load(&context, id, &secret)?;
+    if plan.input.task.is_none() {
+        return Err(fail(
+            &context.component_dir,
+            "Krona reviews paused-task resolutions only",
+        ));
+    }
+    if journal(&context, &secret)?.is_some() {
+        return Err(fail(
+            &context.component_dir,
+            "recover the pending decision in Bark or the CLI",
+        ));
+    }
+    if exists(
+        &context
+            .component_dir
+            .join(DIRECTORY)
+            .join(format!("{id}.applied.json")),
+    )? {
+        return Err(fail(
+            &context.component_dir,
+            "the decision already has an applied receipt",
+        ));
+    }
+    capture::verify(&context, &plan.input, &plan.outputs, false)?;
+    Ok((preview(&plan)?, plan.approval))
+}
+
 pub(super) fn load(context: &TaskContext, id: &str, secret: &[u8]) -> Result<Plan> {
     if !valid_id(id) {
         return Err(fail(
@@ -315,8 +350,32 @@ pub(super) fn apply(
     approval: &str,
     fail_after: Option<usize>,
 ) -> Result<Plan> {
+    apply_with_policy(project_dir, component, id, approval, fail_after, true)
+}
+
+pub(super) fn operator_apply(
+    project_dir: &Path,
+    component: &Path,
+    id: &str,
+    approval: &str,
+) -> Result<Plan> {
+    apply_with_policy(project_dir, component, id, approval, None, false)
+}
+
+fn apply_with_policy(
+    project_dir: &Path,
+    component: &Path,
+    id: &str,
+    approval: &str,
+    fail_after: Option<usize>,
+    allow_recovery: bool,
+) -> Result<Plan> {
     let context = context_for(project_dir, component)?;
-    let secret = secret(&context)?;
+    let secret = if allow_recovery {
+        secret(&context)?
+    } else {
+        existing_secret()?
+    };
     let plan = load(&context, id, &secret)?;
     if !equal(approval, &plan.approval) {
         return Err(fail(
@@ -325,6 +384,12 @@ pub(super) fn apply(
         ));
     }
     let pending = journal(&context, &secret)?;
+    if !allow_recovery && (pending.is_some() || plan.input.task.is_none()) {
+        return Err(fail(
+            &context.component_dir,
+            "use Bark or the CLI for decision recovery and other plan kinds",
+        ));
+    }
     if pending
         .as_ref()
         .is_some_and(|journal| encode(&journal.plan).ok() != encode(&plan).ok())

@@ -45,16 +45,37 @@ kvist --version
 kvist --help
 ```
 
-### 1.2 The Markdown Workspace
+### 1.2 Krona: the default workspace
 
-For the best developer experience, launch Kvist's workspace inside a project:
+Run `kvist` in a terminal. Krona opens the nearest project without starting
+a model. Outside a project it shows how to open or initialize one without
+writing files. Use `:help` to see the current workspace commands:
 
-```bash
-kvist
-```
+- `:status`, `:task COMPONENT TASK`, `:decisions COMPONENT`, and `:proposals`
+  inspect the current state. `:watch COMPONENT` polls retained run state
+  without taking ownership of a run. `:open COMPONENT/DESIGN.md` opens a
+  document in Blad.
+- `F1` is the workspace conversation. `F2`–`F11` select detail and document
+  tabs; `F12` or `:tabs` searches all open tabs. PageUp and PageDown scroll;
+  Home and End navigate to the top and latest output.
+- `:setup` displays the profile referenced by Sav's `[roles.navigator]`
+  binding. `:setup PROFILE` picks a named native profile instead. Krona
+  uses the shared Sav registry (including the project's declared
+  `[agent.registry].path`, if present). `:enable` allows questions and
+  bounded query results to reach the displayed loopback endpoint for
+  this window. `:disable` revokes that permission. Model failure does not
+  disable offline inspection.
+- Prepare a paused-task resolution in Bark or the CLI. Then enter
+  `:review COMPONENT PLAN-ID` in Krona. The trusted panel shows the full
+  preview; Ctrl+Y applies it without a run or commit. Esc or switching
+  tabs disarms it. Reopen the preview for a fresh confirmation. Chat text
+  cannot approve it.
 
-The shell is a full-screen terminal UI in the shape of the `skott` layout, not a
-line-oriented REPL:
+### 1.3 Bark: the deterministic shell
+
+Run `kvist shell [PROJECT_DIR]`, or use `:bark` from Krona. Bark is a
+full-screen command-line interface with completion, history and direct
+workflow controls:
 
 Use Esc or F2 for the workspace menu and F1 for Markdown shortcut help.
 Esc dismisses completion first, otherwise returns one menu level; only the

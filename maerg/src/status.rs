@@ -258,6 +258,30 @@ pub fn render_status_value(
     verbose: bool,
     scoped: bool,
 ) -> serde_json::Value {
+    status_value(
+        inspection,
+        only_documents,
+        only_impls,
+        unfinished,
+        verbose,
+        scoped,
+        false,
+    )
+}
+
+pub(crate) fn krona_status_value(inspection: &ProjectInspection) -> serde_json::Value {
+    status_value(inspection, false, false, false, false, false, true)
+}
+
+fn status_value(
+    inspection: &ProjectInspection,
+    only_documents: bool,
+    only_impls: bool,
+    unfinished: bool,
+    verbose: bool,
+    scoped: bool,
+    explicit_queue_state: bool,
+) -> serde_json::Value {
     // The overview value is deliberately lean: project identity and
     // state, one row per component, and (level 2) attention items.
     // Root diagnostics, discovery errors, and guidance belong to the
@@ -355,6 +379,22 @@ pub fn render_status_value(
                 "blocker": checkpoint_label(blocker),
             })),
         });
+        if explicit_queue_state {
+            row["queue_available"] = serde_json::json!(queue.is_ok());
+            if queue.is_err() {
+                for name in [
+                    "total",
+                    "completed",
+                    "ready_count",
+                    "in_progress",
+                    "stuck_count",
+                    "ask_count",
+                    "next",
+                ] {
+                    row[name] = serde_json::Value::Null;
+                }
+            }
+        }
         if scoped {
             // Level 2: list the component's unfinished tasks with a
             // one-line reason each. Full reasons stay at level 3.

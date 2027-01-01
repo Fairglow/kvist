@@ -52,6 +52,23 @@ pub(super) fn load_plan(project_dir: &Path, component: &Path, id: &str) -> Resul
     transaction::load_plan(project_dir, component, id)
 }
 
+pub(super) fn operator_preview(
+    project_dir: &Path,
+    component: &Path,
+    id: &str,
+) -> Result<(String, String)> {
+    transaction::operator_preview(project_dir, component, id)
+}
+
+pub(super) fn operator_apply(
+    project_dir: &Path,
+    component: &Path,
+    id: &str,
+    approval: &str,
+) -> Result<()> {
+    transaction::operator_apply(project_dir, component, id, approval).map(|_| ())
+}
+
 pub(super) fn apply(
     project_dir: &Path,
     component: &Path,

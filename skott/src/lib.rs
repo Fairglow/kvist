@@ -32,6 +32,7 @@ pub mod file_tools;
 pub mod headless;
 pub mod history;
 pub mod inspection;
+pub mod krona;
 pub mod project_review;
 pub mod retry;
 pub mod review_config;

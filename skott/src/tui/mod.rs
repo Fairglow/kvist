@@ -631,10 +631,10 @@ impl SessionBuilder {
     }
 }
 
-struct TerminalRestore(bool);
+pub(crate) struct TerminalRestore(pub(crate) bool);
 
 impl TerminalRestore {
-    fn restore(&mut self) -> std::io::Result<()> {
+    pub(crate) fn restore(&mut self) -> std::io::Result<()> {
         self.0 = false;
         let raw = disable_raw_mode();
         let screen = execute!(

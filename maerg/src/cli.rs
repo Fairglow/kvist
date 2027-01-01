@@ -361,12 +361,21 @@ fn confirm_recovery_preview(
 /// Commands that form Kvist's public CLI contract.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Open a workspace for an explicit project (bare `kvist` uses this project).
+    /// Open Bark, the deterministic Kvist shell with command completion.
     Shell {
         /// Project directory; defaults to the nearest Kvist project at or
         /// above the current directory.
         #[arg(value_name = "PROJECT_DIR")]
         path: Option<PathBuf>,
+    },
+    /// Private stdio server used by Krona; not an interactive command.
+    #[command(hide = true)]
+    KronaMcp {
+        /// Absolute managed project root.
+        project: PathBuf,
+        /// Expected directory device and inode, pinned by the host.
+        #[arg(long)]
+        identity: Option<String>,
     },
     /// Initialize a project with Kvist's root artifacts.
     Init {
@@ -1648,7 +1657,7 @@ fn validation_output(path: Option<&Path>, component: Option<&Path>) -> Result<Co
 
 fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
     let Some(command) = command else {
-        return bare_invocation(true);
+        return bare_invocation();
     };
     // The in-sandbox effect applier is internal plumbing, not a user-facing
     // command: dispatch it before any presentation handling so it always
@@ -2737,6 +2746,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
         )),
         // Dispatched above before presentation handling; retained so the
         // match stays total and the JSON branch never sees it.
+        Command::KronaMcp { project, identity } => {
+            crate::krona::serve(&project, identity.as_deref())
+        }
         Command::AuthoringApply {
             component,
             intent_file,
@@ -3188,26 +3200,9 @@ pub(crate) fn normalize_task_positionals(command: Command) -> Result<Command> {
 /// Handles `kvist` with no command: inside a project it answers "where do I
 /// stand and what is next?" with the same overview as `kvist status` plus a
 /// help pointer; outside a project it prints the guided help.
-fn bare_invocation(_json: bool) -> Result<CommandOutput> {
+fn bare_invocation() -> Result<CommandOutput> {
     use clap::CommandFactory;
 
-    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        let directory = context::ProjectContext::resolve(None)
-            .map(|project| project.project_dir)
-            .or_else(|error| {
-                if matches!(error, KvistError::NotInProject { .. }) {
-                    std::env::current_dir().map_err(|source| KvistError::Io {
-                        operation: "resolve workspace directory",
-                        path: PathBuf::from("."),
-                        source,
-                    })
-                } else {
-                    Err(error)
-                }
-            })?;
-        crate::bark::run_shell_at(&directory, &context::current_dir()?)?;
-        return Ok(CommandOutput::none());
-    }
     match context::ProjectContext::resolve(None) {
         Ok(project) => {
             let inspection = project_state::inspect(&project.project_dir)?;

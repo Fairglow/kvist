@@ -55,8 +55,11 @@ surfaces below describe the same authority boundaries for operators and tools.
 1. **`kvist` (Krona Workspace TUI)**:
    - When invoked interactively (`isatty(0) && isatty(1)`), launches the
      multi-tab Krona TUI.
-   - Tabs provide simultaneous views for project status, task logs, Blad file
-     viewing, Sovra decision resolution, and `navigator` conversational interactions.
+   - Tabs provide project and task status, retained run observation, Blad
+     workflow-document views, Sovra and Forma inspection, and `navigator`
+     conversation. The trusted panel can apply an existing exact paused-task
+     plan without starting a run or committing. Plan preparation, execution
+     controls and recovery remain available in Bark or the CLI.
    - Non-interactive invocation (`!isatty(1)`) outputs finite project status overview.
    - Terminal input and output are both required. Explicit `--json` or
      `--format` without a command also produces the finite overview (help

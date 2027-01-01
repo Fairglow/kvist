@@ -31,6 +31,7 @@ pub mod help;
 pub mod import;
 pub mod init;
 pub(crate) mod interruptible_stdin;
+mod krona;
 pub mod language_vendoring;
 pub mod language_verification;
 pub mod live_verification;
@@ -63,6 +64,7 @@ pub mod wizard;
 mod workspace_feed;
 
 use clap::Parser;
+use std::io::{self, IsTerminal};
 
 pub use error::{KvistError, RefinementReferral, Result};
 pub use logging::{init_logging, init_test_logging};
@@ -82,6 +84,15 @@ pub fn run() -> Result<cli::CommandOutput> {
         // Every result — success or failure — is one compact JSON
         // line; the binary never renders Markdown or YAML.
         Ok(cli) if shell => cli::execute_for_shell(cli).map_err(response_error),
+        Ok(cli)
+            if cli.command.is_none()
+                && !cli.json
+                && cli.format.is_none()
+                && io::stdin().is_terminal()
+                && io::stdout().is_terminal() =>
+        {
+            krona::launch().map_err(response_error)
+        }
         Ok(cli) => {
             // `--format` is accepted for Bark to parse and honour at
             // its own boundary; the CLI itself always emits JSON.

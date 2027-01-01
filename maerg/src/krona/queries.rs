@@ -1,0 +1,586 @@
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+use nix::{
+    fcntl::{OFlag, openat},
+    sys::stat::Mode,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{forma, project_state, status, task_commands, task_queue};
+
+const DOC_BYTES: usize = 64 * 1024;
+const PAGE_DEFAULT: usize = 12;
+const PAGE_MAX: usize = 24;
+
+pub(super) struct QueryError {
+    pub(super) code: &'static str,
+    pub(super) message: String,
+}
+
+type Result<T> = std::result::Result<T, QueryError>;
+
+impl QueryError {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+fn unavailable() -> QueryError {
+    QueryError::new(
+        "EvidenceUnavailable",
+        "Cannot read complete Maerg evidence; inspect `kvist doctor`",
+    )
+}
+
+fn invalid(message: &str) -> QueryError {
+    QueryError::new("InvalidArguments", message)
+}
+
+fn missing(message: &str) -> QueryError {
+    QueryError::new("NotFound", message)
+}
+
+const SELECTOR: ValueKind = ValueKind::Text;
+
+#[derive(Clone, Copy)]
+enum ValueKind {
+    Text,
+    Limit,
+}
+
+fn tool(name: &str, description: &str, fields: &[(&str, ValueKind)], required: &[&str]) -> Value {
+    let properties: serde_json::Map<_, _> = fields
+        .iter()
+        .map(|(name, kind)| {
+            (
+                (*name).to_owned(),
+                match kind {
+                    ValueKind::Text => json!({"type":"string","minLength":1,"maxLength":512}),
+                    ValueKind::Limit => json!({"type":"integer","minimum":1,"maximum":PAGE_MAX}),
+                },
+            )
+        })
+        .collect();
+    json!({
+        "name":name, "description":description,
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},
+        "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
+        "outputSchema":{"type":"object","properties":{
+            "schema_version":{"const":1},"data":{"type":"object"},"next_cursor":{"type":"string"}
+        },"required":["schema_version","data"],"additionalProperties":false}
+    })
+}
+
+pub(super) fn definitions() -> Vec<Value> {
+    let component = ("component", SELECTOR);
+    let task = ("task_id", SELECTOR);
+    let page = [component, ("limit", ValueKind::Limit), ("cursor", SELECTOR)];
+    vec![
+        tool(
+            "kvist.status",
+            "Inspect project status and component counts.",
+            &page,
+            &[],
+        ),
+        tool(
+            "kvist.task_get",
+            "Inspect a current task phase and its dependencies.",
+            &[component, task],
+            &["component", "task_id"],
+        ),
+        tool(
+            "kvist.run_get",
+            "Inspect a component's retained checkpoint and task activity; this does not establish worker liveness.",
+            &[component],
+            &["component"],
+        ),
+        tool(
+            "kvist.document_resolve",
+            "Validate a local workflow document locator without returning its contents.",
+            &[("locator", SELECTOR)],
+            &["locator"],
+        ),
+        tool(
+            "sovra.list",
+            "List tasks awaiting a human decision, optionally scoped to a component.",
+            &page,
+            &[],
+        ),
+        tool(
+            "sovra.get",
+            "Inspect a paused task without preparing or resolving it.",
+            &[component, task],
+            &["component", "task_id"],
+        ),
+        tool(
+            "forma.list",
+            "List open architectural proposals.",
+            &page,
+            &[],
+        ),
+        tool(
+            "forma.get",
+            "Inspect proposal governance state by RFC ID, without opening the body.",
+            &[("id", SELECTOR)],
+            &["id"],
+        ),
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageArgs {
+    component: Option<String>,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentArgs {
+    component: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskArgs {
+    component: String,
+    task_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocatorArgs {
+    locator: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposalArgs {
+    id: String,
+}
+
+fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
+    if value
+        .as_object()
+        .is_some_and(|args| args.values().any(Value::is_null))
+    {
+        return Err(invalid("Omit optional arguments instead of passing null"));
+    }
+    serde_json::from_value(value).map_err(|_| invalid("Arguments do not match this tool's schema"))
+}
+
+fn valid_selector(text: &str) -> Result<()> {
+    if text.is_empty() || text.len() > 512 || text.chars().any(char::is_control) {
+        return Err(invalid("Expected a nonempty, bounded selector"));
+    }
+    Ok(())
+}
+
+fn safe_relative(text: &str) -> Result<&Path> {
+    valid_selector(text)?;
+    if text != "."
+        && text
+            .split('/')
+            .any(|part| part.is_empty() || part == ".." || part == ".")
+    {
+        return Err(invalid("Use a canonical project-relative selector"));
+    }
+    Ok(Path::new(text))
+}
+
+pub(super) fn call(root: &Path, name: &str, value: Value) -> Result<Value> {
+    match name {
+        "kvist.status" | "sovra.list" | "forma.list" => {
+            let parsed: PageArgs = args(value)?;
+            list(root, name, parsed)
+        }
+        "kvist.task_get" | "sovra.get" => {
+            let TaskArgs { component, task_id } = args(value)?;
+            valid_selector(&task_id)?;
+            let (inspection, component) = inspect_component(root, &component, false)?;
+            let queue = queue(&inspection, &component)?;
+            let task = task_queue::current_phase(&queue.tasks, &task_id)
+                .ok_or_else(|| missing("Task is not in the current queue"))?;
+            if name == "sovra.get" && task.status != task_queue::TaskStatus::AwaitingDecision {
+                return Err(missing("The task is not awaiting a decision"));
+            }
+            Ok(data(task_record(&component, task)))
+        }
+        "kvist.run_get" => {
+            let ComponentArgs { component } = args(value)?;
+            let (inspection, component) = inspect_component(root, &component, true)?;
+            let entry = component_rows(&inspection)?
+                .into_iter()
+                .next()
+                .ok_or_else(unavailable)?;
+            if entry["queue_available"] != true {
+                return Err(unavailable());
+            }
+            Ok(data(json!({
+                "component": component, "in_progress": entry["in_progress"],
+                "checkpoint": entry["checkpoint"], "execution_blocker": entry["execution_blocker"],
+                "liveness": "not-confirmed",
+            })))
+        }
+        "kvist.document_resolve" => {
+            let LocatorArgs { locator } = args(value)?;
+            let (reference, _) = document(root, &locator)?;
+            Ok(data(json!(reference)))
+        }
+        "forma.get" => {
+            let ProposalArgs { id } = args(value)?;
+            valid_selector(&id)?;
+            let path = forma::proposal_dir(root, &id)
+                .map_err(|_| invalid("Expected a canonical RFC ID"))?;
+            let record = forma::get_proposal(root, &id).map_err(|_| {
+                if path
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                {
+                    missing("Proposal does not exist")
+                } else {
+                    unavailable()
+                }
+            })?;
+            Ok(data(json!({
+                "proposal_id": record.metadata.proposal_id, "title": record.metadata.title,
+                "status": record.metadata.status, "revision": record.metadata.revision,
+                "digest": record.metadata.digest, "drift_detected": record.drift_detected,
+                "target_components": record.metadata.target_components,
+            })))
+        }
+        _ => Err(missing("Tool is not available in Krona")),
+    }
+}
+
+fn data(data: Value) -> Value {
+    json!({"schema_version":1, "data":data})
+}
+
+fn inspect(root: &Path, operational: bool) -> Result<project_state::ProjectInspection> {
+    let mut inspection = if operational {
+        project_state::inspect(root)
+    } else {
+        project_state::inspect_artifacts(root)
+    }
+    .map_err(|_| unavailable())?;
+    if inspection.component_root.is_none() {
+        let (root, components, reason) =
+            project_state::inspect_components(root).map_err(|_| unavailable())?;
+        inspection.component_root = root;
+        inspection.components = components;
+        inspection.discovery_error = reason;
+    }
+    if inspection.discovery_error.is_some() {
+        return Err(unavailable());
+    }
+    Ok(inspection)
+}
+
+fn inspect_component(
+    root: &Path,
+    component: &str,
+    operational: bool,
+) -> Result<(project_state::ProjectInspection, PathBuf)> {
+    let component = safe_relative(component)?.to_path_buf();
+    let mut inspection = inspect(root, operational)?;
+    inspection
+        .components
+        .retain(|entry| entry.path == component);
+    if inspection.components.is_empty() {
+        return Err(missing(
+            "Component was not discovered; use its path from project status",
+        ));
+    }
+    Ok((inspection, component))
+}
+
+fn queue(
+    inspection: &project_state::ProjectInspection,
+    component: &Path,
+) -> Result<task_queue::TaskQueue> {
+    let path = status::component_directory(inspection, component);
+    task_commands::read_queue(&path).map_err(|_| unavailable())
+}
+
+fn component_rows(inspection: &project_state::ProjectInspection) -> Result<Vec<Value>> {
+    let mut report = status::krona_status_value(inspection);
+    match report["summary"]["components"].take() {
+        Value::Array(rows) => Ok(rows),
+        _ => Err(unavailable()),
+    }
+}
+
+fn task_record(component: &Path, task: &task_queue::Task) -> Value {
+    json!({
+        "component":component, "task_id":task.public_id(), "title":task.title,
+        "phase":task.phase_label(), "status":task.status, "requirements":task.requirements,
+        "depends_on":task.depends_on, "reason":task.blocked_reason.as_ref().and_then(|reason| reason.lines().next()).map(|line| line.chars().take(240).collect::<String>()),
+    })
+}
+
+fn list(root: &Path, name: &str, args: PageArgs) -> Result<Value> {
+    let limit = args.limit.unwrap_or(PAGE_DEFAULT);
+    if !(1..=PAGE_MAX).contains(&limit) {
+        return Err(invalid("Limit must be between 1 and 24"));
+    }
+    let component = args.component.as_deref();
+    if let Some(component) = component {
+        safe_relative(component)?;
+    }
+    let (mut scope, items) = match name {
+        "kvist.status" => {
+            let inspection = if let Some(component) = component {
+                inspect_component(root, component, true)?.0
+            } else {
+                inspect(root, true)?
+            };
+            let rows = component_rows(&inspection)?;
+            (
+                json!({"project_state":inspection.state.name(),"project_path":root,"complete":rows.iter().all(|row| row["queue_available"] == true)}),
+                rows,
+            )
+        }
+        "sovra.list" => {
+            let inspection = if let Some(component) = component {
+                inspect_component(root, component, false)?.0
+            } else {
+                inspect(root, false)?
+            };
+            let mut rows = Vec::new();
+            let mut unavailable = Vec::new();
+            for entry in &inspection.components {
+                match queue(&inspection, &entry.path) {
+                    Ok(queue) => rows.extend(
+                        task_queue::current_phases(&queue.tasks)
+                            .into_iter()
+                            .filter(|task| task.status == task_queue::TaskStatus::AwaitingDecision)
+                            .map(|task| task_record(&entry.path, task)),
+                    ),
+                    Err(error) if component.is_some() => return Err(error),
+                    Err(_) => unavailable.push(&entry.path),
+                }
+            }
+            (
+                json!({"component":component,"complete":unavailable.is_empty(),"unavailable":unavailable}),
+                rows,
+            )
+        }
+        "forma.list" => {
+            let rows = forma::list_proposals(
+                root,
+                &forma::ListFilter {
+                    component: args.component.clone(),
+                    ..forma::ListFilter::default()
+                },
+            )
+            .map_err(|_| unavailable())?
+            .into_iter()
+            .map(|summary| json!(summary))
+            .collect();
+            (json!({"component":component}), rows)
+        }
+        _ => return Err(missing("Unknown list projection")),
+    };
+    let digest = hex::encode(Sha256::digest(
+        serde_json::to_vec(&(name, component, &scope, &items)).map_err(|_| unavailable())?,
+    ));
+    let start = match args.cursor.as_deref() {
+        None => 0,
+        Some(cursor) => cursor
+            .split_once(':')
+            .and_then(|(previous, offset)| {
+                (previous == digest)
+                    .then(|| offset.parse::<usize>().ok())
+                    .flatten()
+            })
+            .filter(|start| *start > 0 && *start < items.len())
+            .ok_or_else(|| {
+                QueryError::new(
+                    "StaleCursor",
+                    "List changed or cursor is invalid; restart with the first page",
+                )
+            })?,
+    };
+    let end = start.saturating_add(limit).min(items.len());
+    scope["total_count"] = json!(items.len());
+    scope["items"] = json!(&items[start..end]);
+    let mut result = data(scope);
+    if end < items.len() {
+        result["next_cursor"] = json!(format!("{digest}:{end}"));
+    }
+    Ok(result)
+}
+
+#[derive(Serialize)]
+struct DocumentReference {
+    locator: String,
+    canonical_path: PathBuf,
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    section_anchor: Option<String>,
+}
+
+pub(super) fn read_document(root: &Path, value: &Value) -> Result<Value> {
+    let LocatorArgs { locator } = args(value.clone())?;
+    let (reference, markdown) = document(root, &locator)?;
+    Ok(json!({"reference":reference, "markdown":markdown}))
+}
+
+fn document(root: &Path, locator: &str) -> Result<(DocumentReference, String)> {
+    let (target, anchor) = match locator.split_once('#') {
+        Some((target, anchor))
+            if !anchor.is_empty()
+                && anchor.len() <= 128
+                && anchor
+                    .chars()
+                    .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_')) =>
+        {
+            (target, Some(anchor))
+        }
+        Some(_) => return Err(invalid("Expected a Markdown heading anchor")),
+        None => (locator, None),
+    };
+    let path = safe_relative(target)?;
+    let relative = if target.starts_with("RFC-") {
+        forma::validate_proposal_id(target).map_err(|_| invalid("Expected a canonical RFC ID"))?;
+        Path::new(".kvist/proposals").join(path).join("proposal.md")
+    } else if let Some(id) = target
+        .strip_prefix("docs/decisions/")
+        .filter(|id| id.len() == 4 && id.bytes().all(|b| b.is_ascii_digit()))
+    {
+        let directory = root.join("docs/decisions");
+        crate::file_io::open_directory_no_links(&directory).map_err(document_error)?;
+        let prefix = format!("{id}-");
+        let mut found = None;
+        for entry in directory.read_dir().map_err(document_error)? {
+            let name = entry.map_err(document_error)?.file_name();
+            if name
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".md"))
+                && found.replace(name).is_some()
+            {
+                return Err(invalid("More than one ADR has that ID"));
+            }
+        }
+        Path::new("docs/decisions").join(found.ok_or_else(|| missing("ADR does not exist"))?)
+    } else if matches!(target, "VISION.md" | "ARCHITECTURE.md" | "ROOT_CONTRACT.md") {
+        path.to_path_buf()
+    } else {
+        let (component, file) = target.rsplit_once('/').unwrap_or((".", target));
+        if !matches!(
+            file,
+            "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "IMPL.md"
+        ) {
+            return Err(invalid(
+                "Use a root or component workflow document, ADR number, or RFC ID",
+            ));
+        }
+        let (inspection, component) = inspect_component(root, component, false)?;
+        status::component_directory(&inspection, &component)
+            .strip_prefix(root)
+            .map_err(|_| unavailable())?
+            .join(file)
+    };
+    let full = root.join(&relative);
+    let parent = full.parent().ok_or_else(unavailable)?;
+    let filename = full.file_name().ok_or_else(unavailable)?;
+    let directory = crate::file_io::open_directory_no_links(parent).map_err(document_error)?;
+    let file = File::from(
+        openat(
+            &directory,
+            filename,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| document_error(error.into()))?,
+    );
+    if !file.metadata().map_err(document_error)?.is_file() {
+        return Err(unavailable());
+    }
+    let mut text = String::new();
+    file.take(DOC_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(document_error)?;
+    if text.len() > DOC_BYTES {
+        return Err(QueryError::new(
+            "EvidenceUnavailable",
+            "Document exceeds the 64 KiB workspace viewport source limit; use `kvist view`",
+        ));
+    }
+    let revision = hex::encode(Sha256::digest(text.as_bytes()));
+    if let Some(anchor) = anchor {
+        text = section(&text, anchor)?;
+    }
+    Ok((
+        DocumentReference {
+            locator: locator.to_owned(),
+            canonical_path: relative,
+            revision,
+            section_anchor: anchor.map(str::to_owned),
+        },
+        text,
+    ))
+}
+
+fn section(text: &str, anchor: &str) -> Result<String> {
+    let lines = crate::markdown_structure::scan(text);
+    let mut found = None;
+    for (index, line) in lines.iter().enumerate() {
+        let Some(level) = line.heading else {
+            continue;
+        };
+        let heading = line.text.trim_start()[level..]
+            .trim()
+            .trim_end_matches('#')
+            .trim();
+        let slug: String = heading
+            .chars()
+            .flat_map(char::to_lowercase)
+            .filter_map(|ch| {
+                if ch.is_whitespace() {
+                    Some('-')
+                } else if ch.is_alphanumeric() || matches!(ch, '-' | '_') {
+                    Some(ch)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if slug == anchor && found.replace((index, level)).is_some() {
+            return Err(invalid(
+                "More than one heading has that anchor; open the whole document",
+            ));
+        }
+    }
+    let (index, level) = found.ok_or_else(|| missing("Document heading does not exist"))?;
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(index + 1)
+        .find(|(_, line)| line.heading.is_some_and(|next| next <= level))
+        .map_or(lines.len(), |(index, _)| index);
+    Ok(lines[index..end]
+        .iter()
+        .map(|line| line.text)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn document_error(error: io::Error) -> QueryError {
+    if error.kind() == io::ErrorKind::NotFound {
+        missing("Document does not exist")
+    } else {
+        unavailable()
+    }
+}

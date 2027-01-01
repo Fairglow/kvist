@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod detached_task_shelves;
 #[cfg(target_os = "linux")]
+mod krona;
+#[cfg(target_os = "linux")]
 mod protected_authoring;
 #[cfg(target_os = "linux")]
 mod task_run_quality;
@@ -93,6 +95,15 @@ tasks:
 
 #[test]
 fn decision_responses_only_offer_current_approvals() {
+    exercise_decision_responses(false);
+}
+
+#[test]
+fn krona_applies_only_the_focused_exact_decision() {
+    exercise_decision_responses(true);
+}
+
+fn exercise_decision_responses(apply_in_krona: bool) {
     use serde_json::{Value, json};
     use std::{collections::BTreeSet, fs, process::Command};
 
@@ -355,7 +366,39 @@ fn decision_responses_only_offer_current_approvals() {
         "a refused number edited the queue"
     );
 
-    decision(&["do", &current_number]);
+    if apply_in_krona {
+        let mut krona = krona::Terminal::start(&home, &project, &[]);
+        krona.see("Project status");
+        let plan_id = current_plan["plan_id"].as_str().unwrap();
+        let receipt = project.join(format!("src/.kvist/decisions/{plan_id}.applied.json"));
+        let git_head = run("git", &["rev-parse", "--verify", "HEAD"]);
+        let review = format!(":review src {plan_id}\r");
+        krona.send(&review);
+        krona.see("TRUSTED DECISION");
+        krona.send(b"\x1b[200~\x19\x1b[201~");
+        krona.send(b"\x1bOP"); // F1 disarms the confirmation.
+        krona.see("Decision deferred");
+        krona.send(b"\x1bOQ\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
+        krona.see("Deterministic decision plan");
+        assert_eq!(
+            read_queue(),
+            paused_queue,
+            "pasting or returning to a previously focused panel must not approve"
+        );
+        assert!(!receipt.exists());
+        krona.send(&review);
+        krona.see("TRUSTED DECISION");
+        krona.send(b"\x19");
+        krona.see("Decision recorded");
+        let receipt: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+        assert_eq!(receipt["execution_accepted"], false);
+        assert_eq!(receipt["git_published"], false);
+        let head_after = run("git", &["rev-parse", "--verify", "HEAD"]);
+        assert_eq!(git_head.status, head_after.status);
+        assert_eq!(git_head.stdout, head_after.stdout);
+    } else {
+        decision(&["do", &current_number]);
+    }
     let applied = read_queue();
     assert!(applied.contains(CURRENT_TITLE), "{applied}");
     assert!(!applied.contains(OBSOLETE_TITLE), "{applied}");
