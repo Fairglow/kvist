@@ -1546,6 +1546,49 @@ fn test_polyglot_interactive_routes_preserve_token_styles() {
     );
 }
 
+#[test]
+fn embedded_source_uses_host_bytes_and_resolved_display_settings() {
+    let viewport = Viewport {
+        width: 40,
+        height: 4,
+        ..Viewport::default()
+    };
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 4));
+    let name = std::path::Path::new("does-not-exist/source.rs");
+    let mut viewer = DocumentViewer::from_source(
+        "fn example() {}",
+        Some(name),
+        None,
+        ViewerOptions::default(),
+        blad::RenderOptions::default(),
+    );
+    viewer.render(viewport, &mut buffer);
+    assert_eq!(buffer[(0, 0)].symbol(), "f");
+    assert_ne!(buffer[(0, 0)].style(), buffer[(3, 0)].style());
+
+    let heading = blad::Color::Rgb(11, 123, 201);
+    let explicit = blad::InputFormat::parse("markdown").unwrap();
+    let mut viewer = DocumentViewer::from_source(
+        "# Evidence\n",
+        Some(name),
+        Some(&explicit),
+        ViewerOptions {
+            syntax: Some("plain".into()),
+            ..ViewerOptions::default()
+        },
+        blad::RenderOptions {
+            palette: Some(blad::Palette {
+                heading,
+                ..blad::Palette::default()
+            }),
+            ..blad::RenderOptions::default()
+        },
+    );
+    viewer.render(viewport, &mut buffer);
+    assert_eq!(buffer[(2, 0)].symbol(), "E");
+    assert_eq!(buffer[(2, 0)].fg, ratatui::style::Color::Rgb(11, 123, 201));
+}
+
 /// Contract coverage (R-019 / R-020 / CONTRACT.md `blad.library/v1`):
 /// embedding `DocumentViewer` into a host application that owns the buffer.
 ///

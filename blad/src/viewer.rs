@@ -18,7 +18,7 @@ use ratatui::style::{Color as RatatuiColor, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
 use crate::RenderOptions;
-use crate::syntax::{DocumentSyntax, syntax_set};
+use crate::syntax::{DocumentSyntax, InputFormat, syntax_set};
 use crate::terminal_text::TerminalLine;
 use crate::theme::{ColorDepth, Theme};
 use crate::viewport::Document;
@@ -89,6 +89,7 @@ pub enum EventOutcome {
 pub struct DocumentViewer {
     content: String,
     path: Option<std::path::PathBuf>,
+    format: Option<DocumentSyntax<'static>>,
     options: ViewerOptions,
     render_options: RenderOptions,
     document: Option<Document>,
@@ -100,10 +101,36 @@ pub struct DocumentViewer {
 impl DocumentViewer {
     /// Create a viewer from in-memory document content.
     pub fn from_text(content: &str, options: ViewerOptions) -> Self {
+        let settings = render_options(&options);
+        Self::from_source(content, None, None, options, settings)
+    }
+
+    /// View host-owned text with the normal file detector and a resolved
+    /// renderer configuration. `source_name` is a label for detection only;
+    /// no path is opened or reloaded. A resolved `format` takes precedence
+    /// over the syntax tag and automatic detection.
+    pub fn from_source(
+        content: &str,
+        source_name: Option<&Path>,
+        format: Option<&InputFormat>,
+        options: ViewerOptions,
+        settings: RenderOptions,
+    ) -> Self {
+        Self::new_source(content.to_owned(), source_name, format, options, settings)
+    }
+
+    fn new_source(
+        content: String,
+        source_name: Option<&Path>,
+        format: Option<&InputFormat>,
+        options: ViewerOptions,
+        settings: RenderOptions,
+    ) -> Self {
         Self {
-            content: content.to_owned(),
-            path: None,
-            render_options: render_options(&options),
+            content,
+            path: source_name.map(Path::to_owned),
+            format: format.map(|format| format.resolved),
+            render_options: settings,
             options,
             document: None,
             scroll_offset: 0,
@@ -116,16 +143,14 @@ impl DocumentViewer {
     /// `std::io::Error` values (CONTRACT.md "Errors and failure semantics").
     pub fn from_file(path: &Path, options: ViewerOptions) -> io::Result<Self> {
         let content = crate::viewer_reload::read_document_source(path)?;
-        Ok(Self {
-            path: Some(path.to_path_buf()),
-            render_options: render_options(&options),
-            options,
+        let settings = render_options(&options);
+        Ok(Self::new_source(
             content,
-            document: None,
-            scroll_offset: 0,
-            scroll_x: 0,
-            last_viewport: None,
-        })
+            Some(path),
+            None,
+            options,
+            settings,
+        ))
     }
 
     /// Render the document directly into `buf` at `viewport`.
@@ -168,6 +193,18 @@ impl DocumentViewer {
         }
     }
 
+    /// Change the host-resolved settings without resetting position or search.
+    pub fn set_render_options(&mut self, options: RenderOptions) {
+        self.render_options = options;
+        self.document = None;
+    }
+
+    /// Refresh the bytes of the same source, preserving its viewport position.
+    pub fn replace_text(&mut self, content: String) {
+        self.content = content;
+        self.document = None;
+    }
+
     /// The window location indicator: `[ <percentage>%] L<start>-<end>/<total> <STATUS>`.
     pub fn location_summary(&self) -> String {
         let document = match &self.document {
@@ -192,12 +229,14 @@ impl DocumentViewer {
     }
 
     fn render_document(&self, columns: u16) -> io::Result<Document> {
-        let syntax = DocumentSyntax::detect(
-            syntax_set(),
-            self.options.syntax.as_deref(),
-            self.path.as_deref(),
-            &self.content,
-        );
+        let syntax = self.format.unwrap_or_else(|| {
+            DocumentSyntax::detect(
+                syntax_set(),
+                self.options.syntax.as_deref(),
+                self.path.as_deref(),
+                &self.content,
+            )
+        });
         let document = Document::render_typed(
             &self.content,
             columns,
