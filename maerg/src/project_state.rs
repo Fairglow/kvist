@@ -201,6 +201,11 @@ pub enum ComponentState {
     /// The recorded or freshly derived intent-document evidence is stale.
     Stale,
     /// A current queue contains one or more explicitly blocked tasks.
+    /// This is not an execution fence: the component stays runnable,
+    /// its dispatchable tasks still run, and `status` names a `next`
+    /// from the dispatchable predicate. Blocked tasks are failures
+    /// to inspect (`status COMPONENT TASK`), not a component-wide
+    /// stop. Only `recovery_blockers` fence the component.
     Blocked,
 }
 
