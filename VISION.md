@@ -16,10 +16,11 @@ structured through bounded roles (`navigator`, `developer`, `architect`,
 
 Kvist delivers this discipline through two complementary interfaces:
 **Krona** (`kvist`), the primary multi-tab conversational workspace TUI, and
-**Bark** (`kvist shell`), the deterministic command-line shell. Work execution
-is governed by **Sovra**, the decision engine subsystem handling paused tasks
-and deterministic scheduling, and **Forma**, the proposal lifecycle subsystem
-handling architectural changes via `.kvist/proposals/`. All terminal output,
+**Bark** (`kvist bark`, alias `kvist shell`), the deterministic command-line
+shell. Work execution is governed by **Sovra**, the decision engine subsystem
+handling paused tasks and deterministic scheduling, and **Forma**, the
+proposal lifecycle subsystem handling architectural changes via
+`.kvist/proposals/`. All terminal output,
 code, diffs, and tool inspection are presented through **Blad**, an extended
 polyglot terminal viewer designed without a vertical scrollbar for clean
 terminal copy-paste operations.
@@ -37,7 +38,7 @@ Successful use produces:
 - **Krona Conversational Workspace (`kvist`):** A multi-tab terminal workspace
   providing a dedicated project conversation guided by the `navigator` role,
   alongside embedded document viewers, execution observers, and reproduction tabs.
-- **Bark Deterministic Shell (`kvist shell`):** A model-independent command
+- **Bark Deterministic Shell (`kvist bark`):** A model-independent command
   shell providing command completion, offline inspection, settings management,
   and batch execution.
 - **Sovra Decision Engine:** Structured triaging, comparative analysis, and

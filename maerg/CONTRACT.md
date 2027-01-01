@@ -17,7 +17,7 @@ all capitals.
 - **Binary Produced**: `kvist` (unified binary hosting Krona, Bark, Sovra, Forma, and Blad).
 - **Owned Subsystems**:
   - **Krona (`kvist`)**: Primary multi-tab conversational workspace TUI.
-  - **Bark (`kvist shell`)**: Deterministic CLI shell.
+  - **Bark (`kvist bark`)**: Deterministic CLI shell.
   - **Sovra**: Decision engine subsystem handling paused tasks, comparative
     options, and deterministic scheduling.
   - **Forma**: Proposal lifecycle subsystem handling architectural changes via
@@ -72,9 +72,12 @@ surfaces below describe the same authority boundaries for operators and tools.
      required. The [private MCP contract](../docs/krona-mcp.md) describes
      the read-only tools available to the navigator.
 
-2. **`kvist shell [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
+2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with
-     dynamic Tab completion via `reedline`.
+     dynamic Tab completion via `reedline`. `kvist shell [PROJECT_DIR]` is
+     an alias with the same arguments and behavior. Both require terminal
+     input and output. Closing standalone Bark exits Kvist rather than
+     opening Krona.
    - Accepts the same subcommands, arguments, and flags as direct invocation,
      with or without the leading `kvist`. Execution and approval semantics
      are shared; the shell hosts the editor, completion and session display.

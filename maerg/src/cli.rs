@@ -362,6 +362,7 @@ fn confirm_recovery_preview(
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Open Bark, the deterministic Kvist shell with command completion.
+    #[command(name = "bark", visible_alias = "shell")]
     Shell {
         /// Project directory; defaults to the nearest Kvist project at or
         /// above the current directory.
@@ -1991,7 +1992,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 return Ok(CommandOutput::none());
             }
             Err(KvistError::ShellNotInteractive {
-                reason: "run `kvist shell` from an interactive terminal".to_owned(),
+                reason: "run `kvist bark` from an interactive terminal".to_owned(),
             })
         }
         Command::Init { path } => {
@@ -3917,14 +3918,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_shell_with_the_current_directory_by_default() {
-        let cli = Cli::try_parse_from(["kvist", "shell"]).expect("valid shell command");
+    fn parses_bark_and_its_alias_with_the_same_project_argument() {
+        for name in ["bark", "shell"] {
+            let cli = Cli::try_parse_from(["kvist", name]).expect("valid Bark command");
+            assert!(matches!(cli.command, Some(Command::Shell { path: None })));
 
-        let Some(Command::Shell { path: project }) = cli.command else {
-            panic!("expected shell command");
-        };
-
-        assert_eq!(project, None);
+            let cli = Cli::try_parse_from(["kvist", name, "demo project"])
+                .expect("valid Bark project argument");
+            assert!(
+                matches!(cli.command, Some(Command::Shell { path: Some(path) })
+                if path == Path::new("demo project"))
+            );
+        }
     }
 
     #[test]
@@ -4694,7 +4699,7 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::DisplayHelp);
         let help = error.to_string();
         for expected in [
-            "shell",
+            "bark",
             "init",
             "convert",
             "reverse-discover",
@@ -4717,6 +4722,7 @@ mod tests {
                 "help should mention {expected} command"
             );
         }
+        assert!(help.contains("[alias: shell]"));
         assert!(help.contains("[alias: overview]"));
         assert!(
             !help.contains("vcs"),

@@ -1064,6 +1064,7 @@ mod tests {
         let res = complete(&c, "");
         let got = values(&res);
         for name in [
+            "bark",
             "shell",
             "init",
             "convert",

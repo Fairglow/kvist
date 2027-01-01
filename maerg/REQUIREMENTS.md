@@ -18,7 +18,7 @@ all capitals.
 `kvist` binary, encompassing:
 
 1. **Krona (`kvist`)**: The primary multi-tab conversational workspace TUI.
-2. **Bark (`kvist shell`)**: The deterministic, scriptable CLI shell.
+2. **Bark (`kvist bark`)**: The deterministic, scriptable CLI shell.
 3. **Sovra**: The decision engine subsystem governing paused tasks, action
    plans, and deterministic scheduling.
 4. **Forma**: The proposal lifecycle subsystem governing architectural changes
@@ -109,8 +109,10 @@ not yet delivered by the default release.
 
 ### REQ-BARK-SHELL
 
-The system MUST provide Bark as the deterministic CLI shell, executable via
-`kvist shell` or direct CLI subcommands.
+The system MUST provide `kvist bark` as the standalone interactive entry
+point, with `kvist shell` as an equivalent alias. Both MUST require a
+terminal and exit to the caller on normal close without starting Krona.
+The same operations MUST remain available as direct CLI subcommands.
 
 1. **Direct Command Execution**: Bark MUST dispatch all Kvist commands directly
    without initializing conversational models or AI agents merely to interpret

@@ -21,7 +21,7 @@ constraint set injected into component work.
   white-box test authors, without adding peer intent to prompts or giving
   authors peer write authority (ADR 0014).
 - The user interface architecture consists of Krona (`kvist`), the primary
-  multi-tab conversational workspace TUI, and Bark (`kvist shell`), the
+  multi-tab conversational workspace TUI, and Bark (`kvist bark`), the
   deterministic CLI shell. Krona coordinates conversational navigation,
   multi-tab task supervision, Blad artifact viewing, and operator approvals.
   Bark provides non-conversational, model-independent command execution,

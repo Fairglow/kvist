@@ -5,7 +5,7 @@
 ## Scope, Stakeholders, and Concerns
 
 The Kvist system encompasses the primary conversational workspace **Krona**
-(`kvist`), the deterministic shell **Bark** (`kvist shell`), the decision engine
+(`kvist`), the deterministic shell **Bark** (`kvist bark`), the decision engine
 subsystem **Sovra**, the proposal lifecycle subsystem **Forma**, the polyglot
 terminal viewer **Blad**, the core engine **Maerg**, the shared model and runtime
 broker **Sav**, the Linux sandbox runner **Galla**, the offline dependency
@@ -33,7 +33,7 @@ boundaries between human intent, agent execution, and system state.
   deliveries require explicit human confirmation. Advisory reviews inform the
   architect but never unilaterally determine acceptance or compliance.
 - **Dual Interface Model:** Krona (`kvist`) provides a multi-tab conversational
-  TUI for project navigation, while Bark (`kvist shell`) provides a
+  TUI for project navigation, while Bark (`kvist bark`) provides a
   model-independent, deterministic command shell with completion, help, and
   scripting capabilities.
 - **Distinct Artifact Authority:** Every component boundary maps to a filesystem
@@ -62,7 +62,7 @@ boundaries between human intent, agent execution, and system state.
 | Stable ID      | Path                                 | Responsibility                                                                                                                                                      | Provides                                | Requires                                                                            |
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
 | `krona`        | `skott/` (mode `krona`), bin `kvist` | Primary multi-tab conversational workspace TUI; tab orchestration (`F1`–`F11`), navigator conversation, run observers, repro tabs                                   | `krona.workspace/v1`                    | `sav.library/v1`, `blad.library/v1`, `maerg.engine/v1`                              |
-| `bark`         | `maerg/src/bark/`, `kvist shell`     | Deterministic CLI shell; command completion, settings overlays, offline inspection, and script execution                                                            | `bark.shell/v1`, `kvist.cli/v1`         | `maerg.engine/v1`, `blad.library/v1`                                                |
+| `bark`         | `maerg/src/bark/`, `kvist bark`      | Deterministic CLI shell; command completion, settings overlays, offline inspection, and script execution                                                            | `bark.shell/v1`, `kvist.cli/v1`         | `maerg.engine/v1`, `blad.library/v1`                                                |
 | `sovra`        | `maerg/src/sovra/`                   | Decision engine subsystem; paused task triaging, choice evaluation, structured option comparison, and deterministic resolution staging                              | `sovra.engine/v1`, `sovra.tools/v1`     | `maerg.engine/v1`, `sav.library/v1`                                                 |
 | `forma`        | `maerg/src/forma/`                   | Proposal lifecycle subsystem; architectural change governance via `.kvist/proposals/`, staged delivery slices, requirements diffs                                   | `forma.lifecycle/v1`, `forma.tools/v1`  | `maerg.engine/v1`                                                                   |
 | `blad`         | `blad/`                              | Polyglot terminal viewer; Markdown rendering, `syntect` code highlighting, diffs, tool inspection with deterministic CLI equivalency headers, no vertical scrollbar | `blad.viewer/v1`, `blad.cli/v1`         | Terminal and operating system services                                              |
@@ -84,7 +84,7 @@ Kvist provides two operational surfaces suited to distinct workflows:
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        KVIST INTERACTIVE SURFACES                      │
 ├───────────────────────────────────┬────────────────────────────────────┤
-│ Krona (`kvist`)                   │ Bark (`kvist shell`)               │
+│ Krona (`kvist`)                   │ Bark (`kvist bark`)                │
 │ - Primary conversational TUI      │ - Deterministic CLI shell          │
 │ - Multi-tab workspace (`F1`–`F11`)│ - Command completion & help        │
 │ - Navigator-guided interaction    │ - Settings & offline inspection    │
@@ -121,7 +121,8 @@ new features follow the [coverage design](docs/proposals/skott-kvist-mcp.md#comm
 
 ### Bark: Deterministic Command Shell
 
-Bark (`kvist shell`) is the deterministic, model-independent shell interface.
+Bark (`kvist bark`, alias `kvist shell`) is the deterministic, model-independent
+shell interface. Closing it when launched standalone exits to the caller.
 It operates without an LLM dependency and provides:
 
 - Interactive tab-completion for all Kvist subcommands, component locators, and

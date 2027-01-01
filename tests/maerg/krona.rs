@@ -433,6 +433,27 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
 }
 
 #[test]
+fn standalone_bark_launches_and_exits_without_opening_krona() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    for (name, quit) in [("bark", "exit\r"), ("shell", "\x11")] {
+        let mut ui = Terminal::start(path, path, &[name]);
+        ui.see("Tab / Shift+Tab complete");
+        ui.send(quit);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = ui.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "kvist {name} did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "kvist {name} exited with {status}");
+    }
+}
+
+#[test]
 fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");

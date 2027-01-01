@@ -4,7 +4,7 @@ This directory holds the authoritative architecture specifications, subsystem
 contracts, guides, standards, and decision records for Kvist.
 
 The primary human entry point is **Krona** (`kvist`), the multi-tab
-conversational workspace TUI, complemented by **Bark** (`kvist shell`), the
+conversational workspace TUI, complemented by **Bark** (`kvist bark`), the
 deterministic CLI shell. Detailed component-specific contracts, requirements,
 and implementations are located within each component root:
 [`maerg/`](../maerg/README.md), [`skott/`](../skott/README.md),
@@ -26,7 +26,7 @@ states its implementation status at the top):
 | Document                                                                           | Subsystem / Feature | What it covers                                                                                                                                                     |
 | ---------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [Krona: Conversational Workspace](proposals/skott-kvist-mcp.md)                    | **Krona**           | Primary multi-tab interactive TUI: `navigator` guidance, embedded Blad viewer tabs, task monitors, and operator approval controls.                                 |
-| [Command-Set Design](command-set.md)                                               | **Bark & CLI**      | Authoritative design for the `kvist` command-line surface, interactive shell (`kvist shell`), completion, and headless scriptability.                              |
+| [Command-Set Design](command-set.md)                                               | **Bark & CLI**      | Authoritative design for the `kvist` command-line surface, interactive shell (`kvist bark`), completion, and headless scriptability.                               |
 | [Sovra: Decision Engine](proposals/decision-engine.md)                             | **Sovra**           | Decision engine subsystem: intake of paused tasks (`awaiting-decision`), trade-off analysis, action descriptors, and deterministic scheduling.                     |
 | [Forma: Proposal Lifecycle & Orchestration](proposals/forma.md)                    | **Forma**           | Canonical proposal lifecycle, user-edit drift reconciliation, multi-role review, human acceptance, and typed delivery orchestration via `.kvist/proposals/RFC-XXXX/`. |
 | [Greenfield Onboarding & Project Acceptance](proposals/greenfield-onboarding-and-project-acceptance.md) | **Onboarding** | Pre-initialization entry, vision-to-component Rust bootstrap via Forma, and project-level root acceptance (`kvist project accept`).                                 |

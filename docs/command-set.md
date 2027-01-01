@@ -197,7 +197,7 @@ no pager, no terminal.
 | Command                                                                                                                                                                                | Form                                                                                                                                                                                                              | Purpose (when to use)                                       |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `kvist` | _(no args)_ | Open Krona on a terminal; redirected or explicit format output is finite. |
-| `kvist shell [PROJECT_DIR]` | Optional explicit project | Open Bark, the deterministic shell with command completion. |
+| `kvist bark [PROJECT_DIR]` | Alias: `kvist shell [PROJECT_DIR]` | Open Bark, the deterministic shell with command completion. |
 | `kvist status [COMPONENT_DIR] [--project PROJECT_DIR] [--details] [--verbose] [--only-documents] [--only-impls] [--unfinished]`                                    | One summary row per component in project or exact-component scope, with single-line issues and drill-down commands. `--unfinished` retains components with known run blockers. Does not probe models or start work. JSON by default; `--format yaml` and `--format markdown`/`md` render the same value. `.` selects the root component. |
 | `kvist recover COMPONENT run [--archive\|--keep-work] [--approve SHA256]` | Preview or reconcile a retained run. `--keep-work` preserves staged and working files without disabling automatic checkpoints. Its preview supports `--page N` and `--paths-per-page N`; see [recovery](recovery.md). |
 | `kvist recover --all [--approve SHA256]` | Preview or apply batch recovery across the project: reconcile each retained run and return every unfinished task to ready, reporting anything that needs separate recovery. |
@@ -287,8 +287,9 @@ Bare `kvist` on a terminal opens Krona offline. Its deterministic shortcuts
 and navigator tools are not a replacement command grammar. Enter `:bark`
 to use the full normal command surface and its completion. Exit Bark to
 return to the same workspace; pending approvals and inference grants are
-not carried back. `kvist shell` opens standalone Bark without a parent
-workspace. Direct commands, pipes, and scripts do not launch Krona.
+not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark
+and exits to the caller on close. Direct commands, pipes, and scripts
+do not launch Krona.
 See [command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
 for how to add a route for new features.
 
@@ -624,7 +625,7 @@ all commands`. Failure (not in a project) → print the top-level help
 
 ## Proposed Krona-era CLI and Bark scope
 
-**Status:** The [Krona launcher](krona-mcp.md) and `kvist shell` split is
+**Status:** The [Krona launcher](krona-mcp.md) and `kvist bark` split is
 implemented. The selector redesign below remains proposed; it is not current
 command syntax. Keep CLI effects and report contracts independently
 testable. Migrate the parser, completion, diagnostics, printed commands and
@@ -683,7 +684,7 @@ kvist task log -c maerg -t inbox-tests
 ```
 
 In Bark, after `cd maerg`, `task run -t inbox-tests` targets the same
-component as the first example. Bark entered using `:bark` or `kvist shell`
+component as the first example. Bark entered using `:bark` or `kvist bark`
 uses the same parser and completion. Explicit commands and redirected
 invocations retain finite output. Any eventual native Krona controls must
 target the same typed identities without interpreting transcript text as argv.

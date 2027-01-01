@@ -14,7 +14,7 @@ Kvist provides two native operator interfaces:
   The operator steers the project in natural language with the `navigator`
   guide, reviews proposals, compares decisions, monitors background task
   execution across tabs, and inspects project artifacts.
-- **Bark (`kvist shell`)**: The deterministic CLI shell. It provides
+- **Bark (`kvist bark`)**: The deterministic CLI shell. It provides
   model-independent command execution, command completion, sticky component
   scoping, execution history, and direct headless scriptability.
 
@@ -71,15 +71,15 @@ To ask questions, use `:setup [PROFILE]` to inspect a local native model and
 project state but cannot act. An existing exact Sovra plan can be reviewed
 and applied in a separate operator panel. Use `:bark` for the full command
 set, including completion, execution, and recovery. Exit Bark to return to
-the same Krona tabs; inference stays off until enabled again. Standalone
-`kvist shell` and direct commands are unchanged. The
+the same Krona tabs; inference stays off until enabled again. The
 [quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
 
-### Bark (`kvist shell`)
+### Bark (`kvist bark`)
 
-Bark is the deterministic CLI shell for operator control. Open it via
-`kvist shell` or from Krona. Direct `kvist` subcommands provide the same
-operations for headless use:
+Bark is the deterministic CLI shell for operator control. Open it with
+`kvist bark` (`kvist shell` is an alias) and type `exit` to return to your
+terminal. Direct `kvist` subcommands provide the same operations for
+headless use:
 
 - Fast, model-independent execution of all Kvist operations.
 - Shell completions, persistent history, and sticky component navigation.

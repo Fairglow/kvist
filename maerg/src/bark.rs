@@ -974,7 +974,7 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
     // actionable diagnostic instead of dying inside reedline's read loop.
     if !std::io::stdin().is_terminal() {
         return Err(KvistError::ShellNotInteractive {
-            reason: "standard input is not a terminal (e.g. it is a pipe); run `kvist shell` from an interactive terminal, or use the regular CLI commands for scripts".to_owned(),
+            reason: "standard input is not a terminal (e.g. it is a pipe); run `kvist bark` from an interactive terminal, or use the regular CLI commands for scripts".to_owned(),
         });
     }
 
@@ -1074,7 +1074,7 @@ pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
                         "error: the terminal stopped responding (last error: {error})"
                     );
                     blad::diagnostic!(
-                        "hint: check the terminal size and kill hung child processes, then run `kvist shell` again"
+                        "hint: check the terminal size and kill hung child processes, then run `kvist bark` again"
                     );
                     break;
                 }

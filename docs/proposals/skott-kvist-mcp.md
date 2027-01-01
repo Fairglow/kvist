@@ -12,7 +12,8 @@ evidence.
 - **Ship a useful offline workspace as the default.** Bare `kvist` with
   terminal input and output opens Krona even without a model or project.
   Explicit output flags, help, and redirected invocations remain finite.
-  `kvist shell` remains Bark, including completion and recovery controls.
+  `kvist bark` (alias `kvist shell`) opens Bark, including completion and
+  recovery controls.
   No model probe or project initialization happens at launch.
 - **Reuse the installed binary.** Maerg already links Skott. Embed the Skott
   host in `kvist` and start the same resolved executable as the private MCP
@@ -94,7 +95,7 @@ new conversational navigation and decision views; existing Bark command,
 run and embedded-workspace behaviors are not retired by this proposal.
 Do not fork the workflow engine or make MCP the only way to operate
 Kvist. Bare `kvist` on a
-terminal opens Krona; `kvist shell` explicitly opens Bark. Explicit commands,
+terminal opens Krona; `kvist bark` explicitly opens Bark. Explicit commands,
 `--help`, and noninteractive output neither launch Krona nor prompt for
 setup. The proposed selector grammar is in the
 [command-set design](../command-set.md#proposed-krona-era-cli-and-bark-scope).
@@ -134,7 +135,7 @@ effects, and recovery. Use these complementary routes:
 Coverage means **operator access**, not exposing every command, flag, or
 standalone program as an MCP tool. Private protocol entry points are not
 operator commands. Prefer a discoverable deterministic route first, then add
-high-value native views and exact actions without removing `kvist shell`,
+high-value native views and exact actions without removing standalone Bark,
 direct invocation, or standalone Skott, Sav, Blad and Galla use.
 
 For each delivery slice, verify the deterministic path without a provider

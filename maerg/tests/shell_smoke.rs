@@ -1,4 +1,4 @@
-//! End-to-end smoke tests for the interactive workspace shell (`kvist shell`).
+//! End-to-end smoke tests for the interactive workspace shell (`kvist bark`).
 //!
 //! `shell_rejects_a_non_interactive_stdin` covers the piped-stdin rejection
 //! with its actionable hint. `shell_on_a_pty_shows_the_banner_and_exits_cleanly`
@@ -197,28 +197,30 @@ fn fixture_directory() -> tempfile::TempDir {
 fn shell_rejects_a_non_interactive_stdin() {
     let dir = fixture_directory();
     init_project(dir.path());
-    let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
-        .arg("shell")
-        .current_dir(dir.path())
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("run kvist shell");
-    assert!(
-        !output.status.success(),
-        "the shell must fail without an interactive terminal"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("interactive shell requires an interactive terminal"),
-        "stderr: {stderr}"
-    );
-    assert!(
-        stderr.contains("run `kvist shell` from an interactive terminal"),
-        "stderr: {stderr}"
-    );
+    for name in ["bark", "shell"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kvist"))
+            .arg(name)
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("launch Bark without a terminal");
+        assert!(
+            !output.status.success(),
+            "kvist {name} must fail without an interactive terminal"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("interactive shell requires an interactive terminal"),
+            "stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("run `kvist bark` from an interactive terminal"),
+            "stderr: {stderr}"
+        );
+    }
 }
 
 /// The longest valid UTF-8 prefix of `bytes`, so multi-byte characters split

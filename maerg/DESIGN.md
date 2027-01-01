@@ -1693,7 +1693,7 @@ identity and delegates each tool to existing read-only Maerg projections;
 there is no command parser or task-run dispatch in the tool table. Document
 bodies use a local-only, bounded reader and are not carried in tool results.
 
-The operator-only Bark handoff calls the same shell entry as `kvist shell`
+The operator-only Bark handoff calls the same shell entry as `kvist bark`
 with the pinned project and launch directory, after Skott restores the
 terminal. Check both directory identity and project discovery before and
 after the shell. An unmanaged directory that becomes managed re-enters
@@ -1712,7 +1712,10 @@ automatic redispatch.
 
 The shell hosts its editors over the exact `clap` command surface:
 `bark/tree.rs` introspects the same `clap::Command` the parser uses into a
-static node tree. Both hosts remove an optional first `kvist` token and
+static node tree. `bark` and its visible alias `shell` parse to the same
+standalone command. It dispatches directly to the shell host and returns
+when that host exits; only the Krona handoff resumes a parent workspace.
+Both shell editors remove an optional first `kvist` token and
 dispatch the resulting argument vector through the current executable, not
 through a system shell. Commands inherit the effective working directory
 selected by `cd`; the editors may insert an editable component argument but

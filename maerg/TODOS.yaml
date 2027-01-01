@@ -9900,7 +9900,7 @@ tasks:
     item: "bark-deterministic-shell"
     title: "implement_code: consolidate Bark deterministic CLI shell and completions"
     description: "Start at src/bark/state.rs and src/bark/completion.rs. Wire Reedline history, command completion, inspection, and run controls to the deterministic Bark command path. Test completion order and status dispatch with an isolated project and independent of model configuration."
-    context: "Direct commands and the interactive shell share the task command surface. Keep their command results and approval behavior consistent."
+    context: "Direct commands and the interactive shell share the task command surface. Keep their command results and approval behavior consistent. Route kvist bark and its shell alias through one standalone launcher; closing it must not start Krona."
     purpose: "Provide fast, model-independent shell automation."
     expected_outcome: "Bark opens without a model profile, completes component locators in stable order, and reports the same status and task controls as direct commands."
     kind: implementation
@@ -9920,7 +9920,7 @@ tasks:
   - id: "bark-shell-contract-tests"
     item: "bark-deterministic-shell"
     title: "Public contract: Bark deterministic CLI shell and completions"
-    description: "Add test_bark_deterministic_cli_and_completions in tests/contract.rs. Launch kvist shell PROJECT in a PTY for an isolated project with two distinct component names. Type a unique component prefix followed by Tab, then dispatch status for the completed component with --format json."
+    description: "Add test_bark_deterministic_cli_and_completions in tests/contract.rs. Launch kvist bark PROJECT in a PTY for an isolated project with two distinct component names. Type a unique component prefix followed by Tab, then dispatch status for the completed component with --format json. Verify that kvist bark and kvist shell both exit to the caller on normal close."
     context: "Give the child an isolated configuration with no model profile. Observe the completion and command result through the terminal; compare the selected component and structured result with direct kvist status COMPONENT --format json."
     purpose: "Independently verify Bark command dispatch and completions through its public interface."
     expected_outcome: "Tab selects the matching component; the dispatched command returns the same structured inspection as direct CLI dispatch without needing provider configuration."

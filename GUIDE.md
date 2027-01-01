@@ -83,11 +83,12 @@ current workspace commands:
 
 ### 1.3 Bark: the deterministic shell
 
-Run `kvist shell [PROJECT_DIR]`, or use `:bark` from Krona. Bark is a
-full-screen command-line interface with completion, history and direct
-workflow controls. From Krona, use `exit` or Ctrl+Q in Bark to return to
-your open tabs. The handoff cancels any navigator turn and disarms open
-approvals. Use `:refresh` to update a view; use `:setup` and `:enable`
+Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias), or use `:bark`
+from Krona. Bark is a full-screen command-line interface with completion,
+history and direct workflow controls. Use `exit` or Ctrl+Q to exit Kvist
+if Bark was launched directly, or to return to your open Krona tabs.
+The handoff cancels any navigator turn and disarms open approvals.
+Use `:refresh` to update a view; use `:setup` and `:enable`
 again to start a fresh navigator conversation. The old transcript remains
 visible but is not reused as model context.
 
@@ -108,8 +109,8 @@ blocks (maximum indivisible block: 16 MiB). Older pages are not deleted.
 Each page renders independently; cross-page reference links/footnotes are not
 resolved as a single whole-history document. This diagnostic history is not
 compliance evidence. Model/effort settings still require normal policy review
-and reapproval when configuration changes. `kvist shell PATH` remains available
-for explicit project selection. Redirected bare invocation stays finite.
+and reapproval when configuration changes. Redirected bare invocation stays
+finite.
 
 - **Status Heading:** Shows the active component together with its state and
   task progress, plus the active VCS branch, the sandbox backend, the default

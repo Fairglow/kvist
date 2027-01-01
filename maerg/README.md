@@ -25,7 +25,7 @@ component requirements, architecture realization, and internal design are in
 |                                kvist                                     |
 |                                                                          |
 |  +----------------------------------+  +-------------------------------+  |
-|  |       Krona (`kvist`)            |  |      Bark (`kvist shell`)     |  |
+|  |       Krona (`kvist`)            |  |      Bark (`kvist bark`)      |  |
 |  | Multi-tab Conversational TUI     |  | Deterministic CLI Shell       |  |
 |  | - Navigator role interaction     |  | - Direct non-conversational   |  |
 |  | - Multi-tab task supervision     |  | - Dynamic Tab completion      |  |
@@ -69,9 +69,10 @@ and a trusted panel for an existing exact Sovra plan. Use `:bark` for the
 full command surface and return with `exit` or Ctrl+Q. See the
 [rollout](../docs/proposals/skott-kvist-mcp.md) for planned native actions.
 
-### 2. Bark (`kvist shell`)
+### 2. Bark (`kvist bark`)
 
-Bark is the deterministic shell started by `kvist shell` or `:bark`.
+Bark is the deterministic shell started by `kvist bark` (alias `kvist shell`)
+or by `:bark` from Krona.
 Direct subcommands such as `kvist status` share Maerg's command implementation
 without opening a shell. Together these interfaces provide:
 
@@ -250,7 +251,7 @@ the nearest `kvist.toml`.
 | Command                                                                   | Subsystem | Description                                                                                                         |
 | :------------------------------------------------------------------------ | :-------- | :------------------------------------------------------------------------------------------------------------------ |
 | `kvist`                                                                   | **Krona** | Launch the multi-tab conversational workspace TUI.                                                                  |
-| `kvist shell [DIR]`                                                       | **Bark**  | Launch the deterministic, interactive CLI shell.                                                                    |
+| `kvist bark [DIR]`                                                        | **Bark**  | Launch the deterministic, interactive CLI shell.                                                                    |
 | `kvist status [DIR]`                                                      | **Core**  | Display project and component lifecycle status (`text`, `json`, `overview`).                                        |
 | `kvist init [DIR]`                                                        | **Core**  | Initialize deterministic project root artifacts (`VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`). |
 | `kvist tree [DIR]`                                                        | **Core**  | Render the hierarchical component tree.                                                                             |
