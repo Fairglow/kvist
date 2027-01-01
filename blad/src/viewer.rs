@@ -313,9 +313,11 @@ impl DocumentViewer {
         if key.kind == KeyEventKind::Release {
             return EventOutcome::Ignored;
         }
-        // Global host shortcuts (F1-F12) stay owned by the host and are
-        // never consumed (R-020), even before the first render.
-        if matches!(key.code, KeyCode::F(_)) {
+        // Alt+digit selects a host tab, not a digit in the search query.
+        if matches!(key.code, KeyCode::F(_))
+            || (key.modifiers.contains(KeyModifiers::ALT)
+                && matches!(key.code, KeyCode::Char('0'..='9')))
+        {
             return EventOutcome::Ignored;
         }
         let Some(document) = self.document.as_ref() else {

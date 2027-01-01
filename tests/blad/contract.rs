@@ -1756,6 +1756,30 @@ fn test_document_viewer_library_embedding() {
             "ignored host key F({n}) must not alter the viewer state"
         );
     }
+    assert_eq!(
+        viewer.handle_event(&Event::Key(KeyEvent::new(
+            KeyCode::Char('/'),
+            KeyModifiers::NONE,
+        ))),
+        EventOutcome::Handled,
+    );
+    let search = viewer.search_status();
+    for (code, modifiers) in [
+        (KeyCode::Tab, KeyModifiers::CONTROL),
+        (
+            KeyCode::BackTab,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ),
+        (KeyCode::Char('b'), KeyModifiers::CONTROL),
+        (KeyCode::Char('1'), KeyModifiers::ALT),
+    ] {
+        assert_eq!(
+            viewer.handle_event(&Event::Key(KeyEvent::new(code, modifiers))),
+            EventOutcome::Ignored,
+            "{modifiers:?} + {code:?} must reach the host while search is open",
+        );
+        assert_eq!(viewer.search_status(), search);
+    }
 }
 
 /// Contract coverage (R-009 / CONTRACT.md "YAML prose", R-027):
