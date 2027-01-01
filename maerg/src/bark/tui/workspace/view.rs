@@ -51,11 +51,15 @@ impl Workspace {
         }
         if !skott.is_empty() {
             let cursor = self.overlay.is_none() && self.skott_focused();
-            let app = self.skott_app();
-            if app.width != skott.width || app.height != skott.height {
-                app.resize(skott.width, skott.height);
+            if self.task_skott.shown {
+                self.task_skott.draw(frame, skott, cursor, None);
+            } else {
+                let app = self.free_app();
+                if app.width != skott.width || app.height != skott.height {
+                    app.resize(skott.width, skott.height);
+                }
+                skott::tui::render_in(frame, app, skott, cursor);
             }
-            skott::tui::render_in(frame, app, skott, cursor);
         }
         self.draw_overlay(frame, area)
     }
@@ -362,10 +366,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Renders the Kvist transcript view: the scrollable, disk-persisted
-    /// command history. This is the Kvist overview, reserved for task
-    /// handling; agent output never appears here except the dedicated
-    /// metrics line and the final result.
+    /// Renders the scrollable, disk-persisted command transcript.
     fn render_kvist_body(
         &mut self,
         frame: &mut Frame<'_>,
@@ -471,7 +472,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn split_replaces_the_turn_row_and_keeps_model_detail_out_of_kvist_history() {
+    fn split_keeps_live_and_final_model_details_in_skott() {
         use serde_json::json;
         use std::io::Write;
 
@@ -491,7 +492,7 @@ mod tests {
             }
         };
         send(&[
-            json!({"type":"workspace_task_start","data":"test-task"}),
+            json!({"type":"workspace_task_start","data":{"component":".","task":"test-task"}}),
             json!({"type":"workspace_turn","data":1}),
             json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":9,"reasoning_effort":"xhigh"}}),
             json!({"type":"reasoning","data":"Only in Skott.\n\n"}),
@@ -514,21 +515,26 @@ mod tests {
             terminal
                 .draw(|frame| workspace.draw(frame).unwrap())
                 .unwrap();
-            terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
+            let buffer = terminal.backend().buffer();
+            let pane = |start, end| {
+                buffer
+                    .content()
+                    .chunks_exact(200)
+                    .flat_map(|row| row[start..end].iter().map(|cell| cell.symbol()))
+                    .collect::<String>()
+            };
+            (pane(0, 100), pane(100, 200))
         };
-        let first = capture(&mut workspace);
+        let (bark, first) = capture(&mut workspace);
         assert!(first.contains("Turn 1 | 1 attempts"));
         assert!(first.contains("thinking: xhigh"), "{first}");
+        for detail in ["Turn 1", "tool output", "Visible model answer", "prefill"] {
+            assert!(!bark.contains(detail), "agent detail in Bark: {bark}");
+        }
         workspace
             .skott_key(crossterm::event::KeyCode::BackTab.into())
             .unwrap();
-        assert!(capture(&mut workspace).contains("thinking: xhigh"));
+        assert!(capture(&mut workspace).1.contains("thinking: xhigh"));
         assert!(first.contains("Visible model answer."));
         // Under AutoCompact a result arrival transiently collapses every
         // reasoning and tool-input run behind its placeholder so focus stays
@@ -570,28 +576,29 @@ mod tests {
             json!({"type":"workspace_turn","data":2}),
             json!({"type":"model_request","data":{"model":"fixture","estimated_input_tokens":18,"reasoning_effort":"none"}}),
         ]);
-        let second = capture(&mut workspace);
+        let (bark, second) = capture(&mut workspace);
         assert!(second.contains("Turn 2 | 2 attempts"));
         assert!(second.contains("thinking: none"), "{second}");
         assert!(second.contains("Repeated read; Kvist is continuing the task."));
         assert!(!second.contains("private prompt") && !second.contains("Private recovery prompt"));
         assert!(!second.contains("Turn 1"));
+        assert!(!bark.contains("2 attempts") && !bark.contains("Repeated read;"));
         send(&[
             json!({"type":"model_result","data":{"usage":{"input_tokens":18,"output_tokens":2,"total_tokens":20}}}),
             json!({"type":"workspace_task_end","data":{"elapsed":2.5}}),
         ]);
-        let done = capture(&mut workspace);
+        let (bark, done) = capture(&mut workspace);
         assert!(!done.contains("Turn 2"));
-        assert_eq!(workspace.source.matches("Task statistics").count(), 1);
         assert!(
-            workspace
-                .source
-                .contains("2 turns | 2 attempts | 2 tools | 28 in / 7 out | 2.5s")
+            done.contains("2 turns | 2 attempts | 2 tools | 28 in / 7 out | 2.5s"),
+            "{done}"
         );
+        assert!(!bark.contains("Task statistics"));
+        assert!(!workspace.source.contains("Task statistics"));
         assert!(!workspace.source.contains("Visible model answer."));
         assert!(!workspace.source.contains("Repeated read;"));
-        send(&[json!({"type":"workspace_task_start","data":"next-task"})]);
-        let next = capture(&mut workspace);
+        send(&[json!({"type":"workspace_task_start","data":{"component":".","task":"next-task"}})]);
+        let (_, next) = capture(&mut workspace);
         assert!(next.contains("thinking: unknown"));
         assert!(!next.contains("thinking: none"));
     }

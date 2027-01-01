@@ -47,12 +47,14 @@ impl LiveRun {
                 None
             }
         };
-        Ok(Self {
+        let live = Self {
             started,
             journal: Mutex::new(journal),
             redactions: redactions.to_owned(),
             feed: Mutex::new(feed),
-        })
+        };
+        live.present(&json!({"type":"workspace_session","data":path}));
+        Ok(live)
     }
 
     pub(super) fn elapsed_seconds(&self) -> f64 {
@@ -81,15 +83,15 @@ impl LiveRun {
             // what the agent is doing (including an overly broad
             // search) without waiting for the turn to end. Content is
             // never echoed here; results are reported by the broker.
-            if let Some(label) = preview
-                .get("data")
-                .and_then(|data| data.get("description"))
-                .and_then(serde_json::Value::as_str)
-            {
-                blad::diagnostic!("tool: {label}");
-            }
             if self.presenting() {
                 self.present(&preview);
+            } else if std::env::var_os(crate::bark::response::SHELL_RESPONSE).is_none()
+                && let Some(label) = preview
+                    .get("data")
+                    .and_then(|data| data.get("description"))
+                    .and_then(serde_json::Value::as_str)
+            {
+                blad::diagnostic!("tool: {label}");
             }
         }
     }
@@ -416,6 +418,7 @@ impl<T: ModelTransport> ObservedTransport<'_, T> {
                     "performance":performance
                 }}))?;
                 if self.live.is_some_and(|live| !live.presenting())
+                    && std::env::var_os(crate::bark::response::SHELL_RESPONSE).is_none()
                     && let Some(performance) = performance
                 {
                     blad::diagnostic!("{}", redact_bounded(&performance, self.redactions, 1024));
@@ -493,6 +496,14 @@ impl<T: ModelTransport> ModelTransport for ObservedTransport<'_, T> {
     ) -> sav::Result<ModelTurn> {
         self.request(request)?;
         let result = self.transport.complete(request, cancellation);
+        if let Some(live) = self.live.filter(|live| live.presenting())
+            && let Ok(turn) = &result
+            && let Some(reasoning) = turn.reasoning.as_deref().filter(|text| !text.is_empty())
+        {
+            live.present(&json!({
+                "type":"reasoning","data":redact_bounded(reasoning, self.redactions, 8192)
+            }));
+        }
         if let Err(error) = self.result(&result) {
             return self.reject(result, error, true);
         }

@@ -4,8 +4,9 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub(crate) const ENV: &str = "KVIST_WORKSPACE_FEED";
 const MAX_FRAME: usize = 64 * 1024;
@@ -53,6 +54,84 @@ impl Writer {
     }
 }
 
+/// Route the native headless NDJSON stream to the Skott view, not Bark's
+/// command-result stream. Both pipes must be drained even if display fails.
+pub(crate) fn relay_skott(command: &mut Command, mut feed: Writer) -> io::Result<ExitStatus> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing Skott stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("missing Skott stderr"))?;
+    let (status, presented) = std::thread::scope(|scope| {
+        let diagnostics = scope.spawn(move || {
+            let mut stderr = stderr;
+            let mut bytes = Vec::new();
+            stderr.by_ref().take(8193).read_to_end(&mut bytes)?;
+            io::copy(&mut stderr, &mut io::sink())?;
+            Ok::<_, io::Error>(bytes)
+        });
+        let mut reader = BufReader::new(stdout);
+        let mut result = forward_events(&mut reader, &mut feed);
+        if result.is_err() {
+            let _ = io::copy(&mut reader, &mut io::sink());
+        }
+        match diagnostics.join() {
+            Ok(Ok(bytes)) if !bytes.is_empty() => {
+                let truncated = bytes.len() > 8192;
+                let text = String::from_utf8_lossy(&bytes[..bytes.len().min(8192)]);
+                let notice = if truncated {
+                    format!("{text}\n[Skott diagnostics truncated]")
+                } else {
+                    text.into_owned()
+                };
+                result = result.and(feed.send(&json!({
+                    "type":"skott_event", "data":{"type":"note","data":notice}
+                })));
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => result = result.and(Err(error)),
+            Err(_) => result = result.and(Err(io::Error::other("Skott diagnostic reader failed"))),
+        }
+        (child.wait(), result)
+    });
+    if let Err(error) = presented {
+        blad::diagnostic!(
+            "Skott presentation was incomplete: {error}. Inspect the retained native session."
+        );
+    }
+    status
+}
+
+fn forward_events(reader: &mut impl BufRead, feed: &mut Writer) -> io::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader
+            .by_ref()
+            .take(MAX_FRAME as u64)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(());
+        }
+        if !line.ends_with(b"\n") {
+            return Err(io::Error::other("incomplete or oversized Skott event"));
+        }
+        let envelope: Value = serde_json::from_slice(&line)
+            .map_err(|_| io::Error::other("invalid Skott event stream"))?;
+        if envelope["schema_version"] != 1 || !envelope["event"]["type"].is_string() {
+            return Err(io::Error::other("incompatible Skott event stream"));
+        }
+        feed.send(&json!({"type":"skott_event","data":envelope["event"]}))?;
+    }
+}
 pub(crate) struct Reader {
     file: tempfile::NamedTempFile,
     stream: BufReader<File>,

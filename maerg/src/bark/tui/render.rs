@@ -176,6 +176,10 @@ pub(super) fn display_options(
     let mut palette = blad::Palette::for_theme(theme);
     palette.heading = blad_color(sgr(&colors.blue).fg.unwrap_or(Color::Cyan));
     palette.link = blad_color(sgr(&colors.cyan).fg.unwrap_or(Color::Cyan));
+    palette.chrome = palette.link;
+    palette.muted = blad_color(secondary(host).fg.unwrap_or(Color::Indexed(8)));
+    palette.alerts[3] = blad_color(sgr(&colors.yellow).fg.unwrap_or(Color::Indexed(3)));
+    palette.alerts[4] = blad_color(sgr(&colors.red).fg.unwrap_or(Color::Indexed(1)));
     palette.math = blad_color(sgr(&colors.magenta).fg.unwrap_or(Color::Magenta));
     palette.code_background = background;
     palette.table_background = background;

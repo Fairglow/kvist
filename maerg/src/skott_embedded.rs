@@ -373,6 +373,7 @@ pub struct EmbeddedSkott {
     model_id: Option<String>,
     started: Option<Instant>,
     pending_tasks: usize,
+    pub(crate) retained_session: Option<String>,
     effort: ReasoningEffort,
 }
 
@@ -411,6 +412,7 @@ impl EmbeddedSkott {
             model_id: None,
             started: None,
             pending_tasks: 0,
+            retained_session: None,
             effort: ReasoningEffort::Medium,
         }
     }
@@ -429,6 +431,35 @@ impl EmbeddedSkott {
         max_turns: Option<u32>,
         limits: RunLimits,
         recorder: Option<Box<dyn Recorder>>,
+    ) -> Result<Self> {
+        Self::start_inner(config, model, effort, max_turns, limits, recorder, None)
+    }
+
+    pub(crate) fn start_for_prompt(
+        config: Config,
+        model: &Model,
+        effort: ReasoningEffort,
+        prompt: &str,
+    ) -> Result<Self> {
+        Self::start_inner(
+            config,
+            model,
+            effort,
+            None,
+            RunLimits::default(),
+            None,
+            Some(prompt),
+        )
+    }
+
+    fn start_inner(
+        config: Config,
+        model: &Model,
+        effort: ReasoningEffort,
+        max_turns: Option<u32>,
+        limits: RunLimits,
+        recorder: Option<Box<dyn Recorder>>,
+        first_prompt: Option<&str>,
     ) -> Result<Self> {
         let workdir = config.working_directory.clone();
         let registry = ToolRegistry::resolve_for_workspace(
@@ -453,15 +484,40 @@ impl EmbeddedSkott {
             system_prompt(&config.tool_policy.write_root),
         );
         let context = budgets.context();
+        let mut session_id = None;
         let recorder = match recorder {
             Some(recorder) => Some(recorder),
-            None => Some(Box::new(
-                skott::session_transcript::SessionTranscript::open_private_workspace(
-                    &config.working_directory,
-                    &model.id,
-                )
-                .map_err(skott_error)?,
-            ) as Box<dyn Recorder>),
+            None => {
+                let mut transcript =
+                    skott::session_transcript::SessionTranscript::open_private_workspace(
+                        &config.working_directory,
+                        &model.id,
+                    )
+                    .map_err(skott_error)?
+                    .with_metadata(skott::session_log::SessionMetadata {
+                        execution_scope: skott::session_log::ExecutionScope::SandboxedWorkspace,
+                        working_directory: config.working_directory.clone(),
+                        write_root: config.tool_policy.write_root.clone(),
+                        policy_identity: config.tool_policy.identity(),
+                        context_limit: budgets.context_limit,
+                        context_source: budgets.context_source.into(),
+                        response_reserve: budgets.limits.response_reserve,
+                        response_source: budgets.response_source.into(),
+                        max_run_tokens: limits.max_tokens,
+                        max_run_secs: limits.wall_time.map(|time| time.as_secs()),
+                    });
+                if let Some(prompt) = first_prompt {
+                    transcript
+                        .annotate_prompt(prompt)
+                        .map_err(|source| KvistError::Io {
+                            operation: "name the native Skott session record",
+                            path: transcript.journal_path().to_owned(),
+                            source,
+                        })?;
+                    session_id = Some(transcript.session_id().to_owned());
+                }
+                Some(Box::new(transcript) as Box<dyn Recorder>)
+            }
         };
         let (handle, receiver, prompts) = start_session(
             session,
@@ -501,6 +557,7 @@ impl EmbeddedSkott {
             model_id: Some(model.id.clone()),
             started: Some(Instant::now()),
             pending_tasks: 0,
+            retained_session: session_id,
             effort,
         })
     }

@@ -1,5 +1,5 @@
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::PathBuf,
@@ -51,6 +51,8 @@ pub(crate) struct Step {
     binding: Option<ResultBinding>,
     pub(crate) disposition: Disposition,
     pub(crate) result: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sessions: Vec<String>,
 }
 
 pub(crate) struct Journal {
@@ -225,6 +227,7 @@ impl Journal {
                     binding: step.binding,
                     disposition: Disposition::NotStarted,
                     result: Value::Null,
+                    sessions: Vec::new(),
                 })
                 .collect(),
             settled: false,
@@ -256,7 +259,21 @@ impl Journal {
         self.current()?;
         let id = match read_text_bounded(&self.dir.join("latest"), 64) {
             Ok(id) => id,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                for entry in fs::read_dir(&self.dir)? {
+                    let entry = entry?;
+                    if entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.starts_with("handoff-") && name.ends_with(".json"))
+                    {
+                        return Err(io::Error::other(
+                            "Krona journal index is missing with retained handoffs present; no command will be replayed",
+                        ));
+                    }
+                }
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         self.read(&id).map(Some)
@@ -272,6 +289,7 @@ impl Journal {
         if record.version != 1
             || record.id != id
             || record.scope != self.scope
+            || record.steps.is_empty()
             || record.steps.len() > 8
         {
             return Err(io::Error::other(
@@ -340,8 +358,11 @@ pub(crate) fn redact_text(text: &str, values: &[String]) -> String {
                 || lower.contains("bearer ")
                 || lower.contains("private key")
                 || lower.contains("password=")
+                || lower.contains("password:")
                 || lower.contains("api_key=")
                 || lower.contains("api-key=")
+                || lower.contains("api key:")
+                || lower.contains("api key=")
                 || lower.contains("token=")
                 || lower.contains("://") && lower.contains('@')
             {
@@ -365,7 +386,16 @@ pub(crate) fn redact_result(value: &mut Value, values: &[String]) {
                 .map(|(key, mut entry)| {
                     if matches!(
                         key.to_ascii_lowercase().as_str(),
-                        "approval" | "authorization" | "password" | "token" | "api_key" | "secret"
+                        "approval"
+                            | "authorization"
+                            | "password"
+                            | "token"
+                            | "api_key"
+                            | "secret"
+                            | "access_token"
+                            | "refresh_token"
+                            | "client_secret"
+                            | "credentials"
                     ) {
                         entry = Value::String("[Sensitive value omitted]".into());
                     } else {

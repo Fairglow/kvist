@@ -10,9 +10,7 @@ use serde_json::json;
 use tui_textarea::{CursorRenderMode, TextArea};
 
 use super::navigator::WorkspaceRequest;
-use super::{
-    Exit, NativeView, Picker, Read, Thinking, Workspace, inline, presentation, tabs::viewer,
-};
+use super::{Exit, NativeView, Picker, Read, Workspace, inline, presentation, tabs::viewer};
 use crate::tui::{panel_top_edge, theme::Theme};
 
 const HELP: &str = "\
@@ -59,12 +57,6 @@ impl Workspace {
             WorkspaceRequest::PreviewInitialization {} => self.initialize(),
             WorkspaceRequest::ToolHistory {} => self.list_tool_reads(),
             WorkspaceRequest::ToolDetail { id } => self.open_tool_read(id),
-            WorkspaceRequest::TerminalCommand { arguments, command } => {
-                if let Some(exit) = self.leave(Exit::TerminalCommand) {
-                    self.terminal_command = Some((arguments, command));
-                    self.exit = Some(exit);
-                }
-            }
             WorkspaceRequest::Quit {} => self.exit = self.leave(Exit::Quit),
         }
     }
@@ -159,7 +151,7 @@ impl Workspace {
             .filter(|tab| tab.title.to_lowercase().contains(&filter))
             .map(|tab| tab.id)
             .collect();
-        if self.native.is_some() && "open document".contains(&filter) {
+        if "open document".contains(&filter) {
             ids.push(0);
         }
         ids
@@ -188,7 +180,10 @@ impl Workspace {
     }
 
     fn send_native(&mut self, view: NativeView, event: Event) -> Option<Exit> {
-        let result = self.native.as_mut()?.event(view, event);
+        if self.applying.is_some() && view == NativeView::Bark {
+            return None;
+        }
+        let result = self.native.event(view, event);
         match result {
             Ok(true) => self.leave(Exit::TerminalCommand),
             Ok(false) => None,
@@ -207,7 +202,7 @@ impl Workspace {
         if (self.tabs.focus != previous && !started_turn) || self.picker.is_some() {
             let pending_request = self.allow_workspace_request;
             self.disarm();
-            if self.native.is_some() && self.generation.is_some() {
+            if self.generation.is_some() {
                 self.allow_workspace_request = pending_request;
             }
         }
@@ -293,20 +288,17 @@ impl Workspace {
                     };
                 }
                 KeyCode::Char('b') => {
-                    if self.native.is_none() {
-                        return self.leave(Exit::Bark);
-                    }
                     self.picker = None;
                     self.open("native:bark".into(), "Bark".into(), "");
                     return None;
                 }
-                KeyCode::Char('k') if self.native.is_some() => {
+                KeyCode::Char('k') => {
                     self.picker = None;
                     self.open("native:skott".into(), "Skott".into(), "");
                     return None;
                 }
-                KeyCode::Char('x') if let Some(host) = &mut self.native => {
-                    match host.stop() {
+                KeyCode::Char('x') => {
+                    match self.native.stop() {
                         Ok(true) => self.message("Bark will stop the remaining handoff work."),
                         Ok(false) => self.message("There is no active Bark handoff to stop."),
                         Err(error) => self.message(&format!("Cannot stop Bark handoff: {error}")),
@@ -371,25 +363,6 @@ impl Workspace {
                 }
             }
             KeyCode::Char('g') if ctrl => self.tabs.promote(),
-            KeyCode::Char('t') if ctrl && self.native.is_none() => {
-                self.thinking = match self.thinking {
-                    Thinking::Auto => Thinking::Collapsed,
-                    Thinking::Collapsed => Thinking::Expanded,
-                    Thinking::Expanded => Thinking::Hidden,
-                    Thinking::Hidden => Thinking::Auto,
-                };
-                self.change = true;
-            }
-            KeyCode::Char('v')
-                if ctrl && key.kind == KeyEventKind::Press && self.native.is_none() =>
-            {
-                self.verbose_commands = !self.verbose_commands;
-                self.message(if self.verbose_commands {
-                    "Verbose Kvist commands on (YAML)"
-                } else {
-                    "Verbose Kvist commands off"
-                });
-            }
             _ if self.native_view().is_some() => {
                 if let Some(view) = self.native_view() {
                     return self.send_native(view, Event::Key(key));
@@ -400,12 +373,12 @@ impl Workspace {
                     app.observer_key(key);
                 }
             }
-            _ if self.tabs.focus != 1 && self.native.is_some() => {
+            KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
+            _ if self.tabs.focus != 1 => {
                 if let Some(tab) = self.tabs.get_mut(self.tabs.focus) {
                     tab.view.handle_event(&Event::Key(key));
                 }
             }
-            KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
             KeyCode::Esc => {
                 self.cancel();
             }
@@ -508,20 +481,21 @@ impl Workspace {
     }
 
     pub(super) fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
-        let display = self.native.as_ref().map(|host| host.display());
-        let theme = display
-            .as_ref()
-            .map_or_else(Theme::default, Theme::embedded);
+        let display = self.native.display();
+        let theme = Theme::embedded(&display);
         let search = self
             .tabs
             .get_mut(self.tabs.focus)
             .and_then(|tab| tab.view.search_status())
             .filter(|_| self.picker.is_none() && self.tabs.focus != 1);
         let composer_focused = self.tabs.focus == 1 && self.picker.is_none();
+        let approval = self.approval.as_ref().and_then(|(tab, approval)| {
+            (*tab == self.tabs.focus && self.picker.is_none()).then_some(approval.footer())
+        });
         let [header, main, local, status, prompt_edge, composer] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
-            Constraint::Length(u16::from(search.is_some())),
+            Constraint::Length(u16::from(search.is_some() || approval.is_some())),
             Constraint::Length(1),
             Constraint::Length(u16::from(composer_focused)),
             Constraint::Length(if composer_focused {
@@ -599,8 +573,10 @@ impl Workspace {
         }
         let viewport = Viewport {
             top: main.y,
-            left: main.x,
-            width: main.width,
+            left: main.x + u16::from(main.width >= 4),
+            width: main
+                .width
+                .saturating_sub(if main.width >= 4 { 2 } else { 0 }),
             height: main.height,
         };
         let mut location = String::new();
@@ -653,9 +629,7 @@ impl Workspace {
                 )
             };
             let mut picker = viewer(&report);
-            if let Some(display) = &display {
-                picker.set_render_options(display.clone());
-            }
+            picker.set_render_options(display.clone());
             picker.render(viewport, frame.buffer_mut());
         } else if self.navigator_focused()
             && let Some(app) = &mut self.navigator_view
@@ -670,19 +644,15 @@ impl Workspace {
                 main,
                 "Read-only navigator trace. F1 directs the conversation.",
             );
-        } else if let Some(view) = self.native_view()
-            && let Some(host) = &mut self.native
-        {
-            if let Err(error) = host.draw(view, frame, main) {
+        } else if let Some(view) = self.native_view() {
+            if let Err(error) = self.native.draw(view, frame, main) {
                 frame.render_widget(
                     Paragraph::new(format!("Native view unavailable: {error}")),
                     main,
                 );
             }
         } else if let Some(tab) = self.tabs.get_mut(self.tabs.focus) {
-            if let Some(display) = display {
-                tab.view.set_render_options(display);
-            }
+            tab.view.set_render_options(display);
             tab.view.render(viewport, frame.buffer_mut());
             if tab.id == 1 && self.jump_bottom {
                 tab.view.handle_event(&Event::Key(KeyEvent::new(
@@ -701,15 +671,10 @@ impl Workspace {
             );
         }
         self.approval_visible = false;
-        if let Some((_, approval)) = self
-            .approval
-            .as_ref()
-            .filter(|(tab, _)| *tab == self.tabs.focus && self.picker.is_none())
-        {
-            self.approval_visible =
-                main.height >= 3 && usize::from(status.width) >= approval.footer().len();
+        if let Some(approval) = approval {
+            self.approval_visible = main.height >= 3 && usize::from(local.width) >= approval.len();
             let footer = if self.approval_visible {
-                approval.footer()
+                approval
             } else {
                 " Enlarge terminal to confirm "
             };
@@ -718,9 +683,10 @@ impl Workspace {
                     footer,
                     Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
                 ),
-                status,
+                local,
             );
-        } else {
+        }
+        {
             let scope = self
                 .root
                 .as_ref()
@@ -729,38 +695,41 @@ impl Workspace {
                 .file_name()
                 .unwrap_or(scope.as_os_str())
                 .to_string_lossy();
-            let activity = self
-                .native
-                .as_ref()
-                .map(|host| host.activity())
-                .unwrap_or_default();
-            let work = if activity.input_needed {
+            let activity = self.native.activity();
+            let agents = usize::from(self.generation.is_some())
+                + usize::from(activity.agent_active)
+                + usize::from(activity.free_agent_active);
+            let work = if activity.fenced {
+                "Bark lane fenced".into()
+            } else if activity.input_needed {
                 activity.task.map_or_else(
-                    || "Input needed: Bark (Ctrl+B)".into(),
-                    |task| format!("Input needed: Bark (Ctrl+B) · {task}"),
+                    || "Input needed: Bark".into(),
+                    |task| format!("Input needed: Bark · {task}"),
                 )
-            } else if activity.busy {
+            } else if activity.busy && !activity.free_agent_active {
                 activity
                     .task
                     .unwrap_or_else(|| "Bark command active".into())
             } else {
                 self.status.clone()
             };
-            let agent = match (self.generation.is_some(), activity.agent_active) {
-                (true, true) => " · 2 agents active (F12)",
-                (true, false) => " · Navigator active",
-                (false, true) => " · Agent active: Skott (F12)",
-                (false, false) if activity.command_agent.is_some() => {
-                    " · Agent idle (recorded view available)"
-                }
-                (false, false) => "",
+            let agent = match agents {
+                0 if activity.command_agent.is_some() => " · Agent idle (recorded view)".into(),
+                0 => String::new(),
+                1 if self.generation.is_some() => " · Navigator active".into(),
+                1 => " · Agent active: Skott (F12)".into(),
+                count => format!(" · {count} agents active (F12)"),
             };
+            let width = usize::from(status.width);
+            let scope = short(&name, width.saturating_div(3).clamp(1, 24));
             frame.render_widget(
                 Paragraph::new(short(
-                    &format!(" {work}{agent} · {name}  {location}"),
-                    usize::from(status.width),
+                    &format!(" {scope} · {work}{agent}  {location}"),
+                    width,
                 ))
-                .style(Style::default().fg(if activity.input_needed {
+                .style(Style::default().fg(if activity.fenced {
+                    theme.err
+                } else if activity.input_needed {
                     theme.warn
                 } else if activity.busy {
                     theme.accent
@@ -781,6 +750,7 @@ impl Workspace {
         } else {
             composer
         };
+        self.editor.set_style(theme.prompt);
         frame.render_widget(&self.editor, input);
         if self.picker.is_none()
             && let Some(position) = self.editor.rendered_cursor_position()
@@ -814,17 +784,6 @@ impl Workspace {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n\n");
-        if self.native.is_none() && self.thinking != Thinking::Hidden && !self.reasoning.is_empty()
-        {
-            body.push_str("\n\n**Provider reasoning**\n\n");
-            if self.thinking == Thinking::Expanded
-                || (self.thinking == Thinking::Auto && self.draft_answer.is_empty())
-            {
-                body.push_str(&blad::presentation::fenced(&self.reasoning, "text"));
-            } else {
-                body.push_str("Collapsed.\n");
-            }
-        }
         if !self.draft_answer.is_empty() {
             body.push_str("\n\n### Navigator · streaming\n\n");
             body.push_str(&self.draft_answer);
@@ -838,9 +797,14 @@ impl Workspace {
 }
 
 fn short(text: &str, limit: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut width = 0;
     crate::error::terminal_text(text)
         .chars()
         .filter(|c| !c.is_control())
-        .take(limit)
+        .take_while(|ch| {
+            width += ch.width().unwrap_or_default();
+            width <= limit
+        })
         .collect()
 }

@@ -12,6 +12,21 @@ impl Workspace {
 
     pub(super) fn submit(&mut self, terminal: Option<&mut Screen>) -> io::Result<()> {
         if let Some(run) = &mut self.running {
+            let answer = self.input.text.trim();
+            if answer.len() >= 4 {
+                if self.answer_bytes + answer.len() > 64 * 1024 {
+                    self.notice =
+                        "Native answer limit reached; cancel or close the command input.".into();
+                    return Ok(());
+                }
+                self.answer_bytes += answer.len();
+                for stream in &mut self.streams {
+                    stream.redact_answer(answer);
+                }
+            }
+            if let Some(capture) = &mut self.delegated {
+                capture.operator_input = true;
+            }
             run.answer(&self.input.text)?;
             self.input.set("");
             return self
@@ -179,6 +194,14 @@ impl Workspace {
             self.task_skott.start_decision();
             return Ok(());
         }
+        if matches!(command, Some(cli::Command::Prompt { .. })) {
+            let feed = crate::workspace_feed::Reader::new()?;
+            self.start_command(arguments, Some(feed.path()))?;
+            self.new_task_agent();
+            self.task_skott.feed = Some(feed);
+            self.task_skott.shown = true;
+            return Ok(());
+        }
         self.start(arguments)
     }
 
@@ -265,6 +288,7 @@ impl Workspace {
     fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
+        self.answer_bytes = 0;
         self.needs_input = false;
         self.input_feed = if self.embedded && feed.is_none() {
             Some(crate::workspace_feed::Reader::new()?)

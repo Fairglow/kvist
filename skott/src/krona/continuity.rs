@@ -29,8 +29,7 @@ impl Workspace {
                 return;
             };
             match &view.read {
-                Read::Document(locator) => Some(bookmark::Target::Document(locator.clone())),
-                Read::Tool {
+                Read {
                     name: "kvist.run_get",
                     args,
                 } if view.watch => args["component"]

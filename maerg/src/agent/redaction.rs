@@ -23,6 +23,12 @@ impl StreamRedactor {
         self.scan(false)
     }
 
+    pub(crate) fn add(&mut self, value: &str) {
+        if !self.values.iter().any(|saved| saved == value) {
+            self.values.push(value.to_owned());
+        }
+    }
+
     fn scan(&mut self, final_chunk: bool) -> String {
         let mut output = String::new();
         let mut cursor = 0;

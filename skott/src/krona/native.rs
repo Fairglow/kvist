@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{Read, Workspace};
+use super::Workspace;
 
 impl Workspace {
     pub(super) fn show_navigator_session(&mut self) {
@@ -27,9 +27,7 @@ impl Workspace {
     }
 
     pub(super) fn receive_native(&mut self) {
-        let Some(native) = &mut self.native else {
-            return;
-        };
+        let native = &mut self.native;
         let result = native.poll();
         if self.history_dirty {
             self.history_dirty = false;
@@ -50,7 +48,7 @@ impl Workspace {
                     if !result.interpret {
                         return;
                     }
-                    let Some(host) = &self.native else { return };
+                    let host = &self.native;
                     let mut recent = Vec::new();
                     let mut bytes = 0;
                     for block in self.transcript.iter().rev().skip(1).take(4) {
@@ -86,10 +84,7 @@ impl Workspace {
                 }
             }
         }
-        if let Some(id) = self
-            .native
-            .as_ref()
-            .and_then(|host| host.activity().command_agent)
+        if let Some(id) = self.native.activity().command_agent
             && self.last_command_agent != Some(id)
         {
             self.last_command_agent = Some(id);
@@ -103,10 +98,19 @@ impl Workspace {
     }
 
     pub(super) fn open_local_document(&mut self, locator: &str, refresh: bool) {
-        let Some(native) = &self.native else {
-            self.open_read(Read::Document(locator.to_owned()), false);
+        let native = &self.native;
+        if !refresh
+            && let Some(id) = self
+                .local_documents
+                .iter()
+                .find_map(|(&id, saved)| (saved == locator).then_some(id))
+        {
+            match native.validate_scope() {
+                Ok(()) => self.tabs.select(id),
+                Err(error) => self.message(&format!("Cannot open document: {error}")),
+            }
             return;
-        };
+        }
         let source = match native.document(locator) {
             Ok(source) => source,
             Err(error) => {

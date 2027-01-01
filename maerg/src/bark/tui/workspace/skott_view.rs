@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyEvent;
+use ratatui::{Frame, layout::Rect, style::Style, widgets::Paragraph};
 use sav::runtime::{GuidanceId, GuidanceNotice, GuidanceState, ProgressTelemetry, TokenAccounting};
 use serde_json::Value;
 use skott::session::Event;
@@ -37,10 +38,12 @@ pub(super) struct TaskView {
     stats: Option<TaskStats>,
     decision_stage: Option<String>,
     pub(super) model_active: bool,
+    pub(super) sessions: Vec<String>,
 }
 
 struct TaskStats {
     id: String,
+    component: Option<String>,
     started: Instant,
     turns: u64,
     attempts: u64,
@@ -63,6 +66,7 @@ impl TaskStats {
     fn new(id: String) -> Self {
         Self {
             id,
+            component: None,
             started: Instant::now(),
             turns: 0,
             attempts: 0,
@@ -117,11 +121,19 @@ impl Default for TaskView {
             stats: None,
             decision_stage: None,
             model_active: false,
+            sessions: Vec::new(),
         }
     }
 }
 
 impl TaskView {
+    pub(super) fn active_task(&self) -> Option<String> {
+        let stats = self.stats.as_ref()?;
+        let component = stats.component.as_deref()?;
+        let component = if component.is_empty() { "." } else { component };
+        Some(format!("{component} / {}", stats.id))
+    }
+
     pub(super) fn accepts_guidance(&self) -> bool {
         self.control.is_some()
     }
@@ -139,7 +151,6 @@ impl TaskView {
         self.app.push_event(Event::Note(stage.to_owned()));
     }
 
-    #[cfg(test)]
     fn turn_line(&self) -> Option<String> {
         let s = self.stats.as_ref()?;
         if let Some(stage) = &self.decision_stage {
@@ -155,6 +166,37 @@ impl TaskView {
             s.counts(),
             s.started.elapsed().as_secs_f64()
         ))
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        mut area: Rect,
+        cursor: bool,
+        read_only: Option<&str>,
+    ) {
+        if area.height >= 6
+            && let Some(turn) = self.turn_line()
+        {
+            frame.render_widget(
+                Paragraph::new(turn).style(
+                    Style::default()
+                        .bg(self.app.theme.panel_bg)
+                        .fg(self.app.theme.accent),
+                ),
+                Rect { height: 1, ..area },
+            );
+            area.y += 1;
+            area.height -= 1;
+        }
+        if self.app.width != area.width || self.app.height != area.height {
+            self.app.resize(area.width, area.height);
+        }
+        if let Some(reason) = read_only {
+            skott::tui::render_observed_in(frame, &self.app, area, reason);
+        } else {
+            skott::tui::render_in(frame, &self.app, area, cursor);
+        }
     }
 
     pub(super) fn guide(&mut self, text: &str) -> io::Result<()> {
@@ -211,6 +253,10 @@ impl TaskView {
         let kind = event["type"].as_str()?;
         let data = &event["data"];
         match kind {
+            "skott_event" => {
+                self.observe_skott(data);
+                return None;
+            }
             "workspace_decision_stage" => {
                 let stage = data.as_str()?;
                 if self.decision_stage.is_some() {
@@ -221,9 +267,13 @@ impl TaskView {
                 return None;
             }
             "workspace_task_start" => {
+                let id = data["task"].as_str()?.to_owned();
+                let component = data["component"].as_str()?.to_owned();
                 let previous = self.finish(None);
-                let id = data.as_str()?.to_owned();
-                self.stats = Some(TaskStats::new(id.clone()));
+                self.stats = Some(TaskStats {
+                    component: Some(component),
+                    ..TaskStats::new(id.clone())
+                });
                 self.app.model = None;
                 self.app.set_observed_effort(None);
                 self.app
@@ -397,6 +447,75 @@ impl TaskView {
             _ => {}
         }
         None
+    }
+
+    fn observe_skott(&mut self, event: &Value) {
+        let data = &event["data"];
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let observed = match event["type"].as_str().unwrap_or_default() {
+            "run_start" => {
+                self.app.model = data["model"].as_str().map(str::to_owned);
+                self.model_active = true;
+                self.app.running = true;
+                self.app.running_since = Some(Instant::now());
+                return;
+            }
+            "run_summary" => {
+                self.model_active = false;
+                self.app.running = false;
+                self.app.running_since = None;
+                self.app.status = text(&data["disposition"]);
+                return;
+            }
+            "turn_start" => Event::TurnStart {
+                model: text(&data["model"]),
+            },
+            "attempt_start" => Event::AttemptStart {
+                attempt: data["attempt"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+            },
+            "reasoning" => Event::Reasoning(text(data)),
+            "text" => Event::Text(text(data)),
+            "note" => Event::Note(text(data)),
+            "failed" => Event::Failed(text(data)),
+            "finished" => Event::Finished {
+                message: text(&data["message"]),
+            },
+            "tool_call" => Event::ToolCall {
+                name: text(&data["name"]),
+                description: text(&data["description"]),
+                detail: data["detail"].as_str().map(str::to_owned),
+            },
+            "tool_result" => Event::ToolResult {
+                name: text(&data["name"]),
+                description: text(&data["description"]),
+                failed: data["failed"].as_bool().unwrap_or(true),
+            },
+            "progress" => {
+                let count = |key: &str| data[key].as_u64().unwrap_or_default();
+                let measurement = |key: &str| data[key].as_f64().unwrap_or_default();
+                Event::Progress {
+                    token_accounting: match data["token_accounting"].as_str() {
+                        Some("provider") => TokenAccounting::Provider,
+                        Some("estimated") => TokenAccounting::Estimated,
+                        _ => TokenAccounting::Unavailable,
+                    },
+                    input_tokens: count("input_tokens"),
+                    output_tokens: count("output_tokens"),
+                    total_tokens: count("total_tokens"),
+                    context_tokens: count("context_tokens") as usize,
+                    context_limit: count("context_limit") as usize,
+                    context_utilization: measurement("context_utilization"),
+                    compaction_progress: measurement("compaction_progress"),
+                    compactions: count("compactions"),
+                    generation_tokens_per_sec: measurement("generation_tokens_per_sec"),
+                    average_tokens_per_sec: measurement("average_tokens_per_sec"),
+                    elapsed_secs: measurement("elapsed_secs"),
+                    telemetry: ProgressTelemetry::default(),
+                }
+            }
+            _ => return,
+        };
+        self.app.push_event(observed);
     }
 
     fn progress(
@@ -585,18 +704,18 @@ impl Workspace {
                     "no matching model in the project's `skott.toml`; choose a model with Tab",
                 )
             })?;
-            let mut session = crate::skott_embedded::EmbeddedSkott::start(
-                config,
-                &selected,
-                effort,
-                None,
-                skott::RunLimits::default(),
-                None,
+            let mut session = crate::skott_embedded::EmbeddedSkott::start_for_prompt(
+                config, &selected, effort, prompt,
             )
             .map_err(io::Error::other)?;
             let app = self.free_app();
             app.model = Some(selected.id);
             std::mem::swap(app, &mut session.app);
+            if let Some(id) = &session.retained_session {
+                session
+                    .app
+                    .push_event(Event::Note(format!("Recorded session: session:{id}")));
+            }
             self.skott = Some(session);
         }
         let session = self
@@ -621,6 +740,15 @@ impl Workspace {
     }
 
     pub(super) fn agent_key(&mut self, task: bool, key: KeyEvent) -> io::Result<()> {
+        self.agent_key_with_lane(task, key, false)
+    }
+
+    pub(super) fn agent_key_with_lane(
+        &mut self,
+        task: bool,
+        key: KeyEvent,
+        lane_busy: bool,
+    ) -> io::Result<()> {
         let app = self.agent_app(task);
         let action = app.on_key(key);
         app.emit_pending_osc_52().map_err(io::Error::other)?;
@@ -637,6 +765,10 @@ impl Workspace {
                             "this task has ended and no longer accepts input",
                         ))
                     }
+                } else if lane_busy {
+                    Err(io::Error::other(
+                        "Wait for Bark's admitted work to settle before submitting a free-form prompt.",
+                    ))
                 } else {
                     self.send_free_prompt(&text, false)
                 };
@@ -693,6 +825,8 @@ impl Workspace {
                             self.input.set("");
                         }
                         self.needs_input = needed;
+                    } else if event["type"] == "workspace_session" {
+                        self.observe_protected_session(&event["data"])?;
                     } else {
                         self.task_skott.observe(event);
                     }
@@ -708,6 +842,43 @@ impl Workspace {
                 Ok(false)
             }
         }
+    }
+
+    fn observe_protected_session(&mut self, value: &Value) -> io::Result<()> {
+        let locator = value.as_str().and_then(|path| {
+            let path = std::path::Path::new(path)
+                .strip_prefix(&self.project)
+                .ok()?;
+            let locator = format!("session:protected:{}", path.to_str()?);
+            (locator.len() <= 512 && !locator.chars().any(char::is_control))
+                .then_some((locator, path))
+        });
+        let Some((locator, path)) = locator else {
+            self.task_skott.app.push_event(Event::Note(
+                "Retained Skott session link is outside this workspace or unavailable.".into(),
+            ));
+            return Ok(());
+        };
+        if let Err(error) = crate::krona::queries::protected_session(&self.project, path) {
+            self.task_skott.app.push_event(Event::Note(format!(
+                "Retained Skott session link unavailable: {error}"
+            )));
+            return Ok(());
+        }
+        if self.task_skott.sessions.contains(&locator) {
+            return Ok(());
+        }
+        if self.task_skott.sessions.len() == 8 {
+            self.task_skott.sessions.remove(0);
+        }
+        self.task_skott.sessions.push(locator.clone());
+        self.task_skott
+            .app
+            .push_event(Event::Note(format!("Recorded session: {locator}")));
+        self.append(&format!(
+            "\n\nSkott session: {} (open from F12 in Krona).\n\n",
+            crate::presentation::literal(&locator)
+        ))
     }
 }
 

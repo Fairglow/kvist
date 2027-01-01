@@ -326,6 +326,13 @@ impl Default for Stream {
 }
 
 impl Stream {
+    pub(super) fn redact_answer(&mut self, answer: &str) {
+        if !self.redactions.iter().any(|saved| saved == answer) {
+            self.redactions.push(answer.to_owned());
+            self.redactor.add(answer);
+        }
+    }
+
     pub(super) fn with_redactions(redactions: Vec<String>, responses: bool) -> Self {
         Self::with_preference(redactions, responses, response::OutputPreference::default())
     }

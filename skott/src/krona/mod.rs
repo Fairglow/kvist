@@ -2,7 +2,6 @@
 
 mod approval;
 mod bookmark;
-mod commands;
 mod continuity;
 mod mcp;
 mod native;
@@ -38,7 +37,6 @@ use serde_json::{Value, json};
 use tui_textarea::TextArea;
 
 pub use approval::{PreparedDecision, PreparedInitialization};
-pub use commands::{CommandDispatch, KvistHost, TerminalCommand};
 pub use workspace_host::{
     Activity, Boundary, Handoff, HandoffResult, HandoffStep, LocalDocument, NativeView,
     ResultBinding, WorkspaceHost,
@@ -92,85 +90,19 @@ impl NavigatorProfile {
 pub enum Exit {
     /// Restore the caller's terminal and exit.
     Quit,
-    /// Restore the terminal before the caller opens Bark at the same scope.
-    Bark,
     /// Restore the terminal before the caller reopens the initialized project.
     Initialized,
     /// Internal handoff to an explicitly requested native terminal command.
     TerminalCommand,
 }
 
-/// Selects a verified agent before opening the Krona terminal workspace.
-///
-/// `host` supplies the caller's trusted absolute Kvist binary and optional
-/// conversational dispatch capability. `project` is the canonical project directory, or `None` for
-/// general guidance outside a project. `select_profile` runs with the caller's
-/// terminal before the workspace is displayed. Return `Ok(None)` to cancel.
-/// `prepare_decision` reads an existing, authenticated preview and binds its
-/// guarded apply capability. Skott does not run it from a tool or model turn.
-/// `prepare_initialization` acts the same way for a new project. It must not
-/// write before the separate terminal confirmation.
-/// A Bark request returns [`Exit::Bark`]; use [`run_with_bark`] to resume
-/// the workspace in place instead.
-///
-/// # Errors
-///
-/// Returns an I/O error if terminal setup, the event loop, or terminal
-/// restoration or initial agent selection fails. Turn errors are displayed
-/// without disabling the terminal controls.
-pub fn run(
-    host: impl Into<KvistHost>,
-    project: Option<PathBuf>,
-    directory: &Path,
-    select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
-    prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
-    prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
-) -> io::Result<Exit> {
-    run_with_bark(
-        host,
-        project,
-        directory,
-        select_profile,
-        prepare_decision,
-        prepare_initialization,
-        || Ok(Some(Exit::Bark)),
-    )
-}
-
-/// Opens the Krona workspace with a returning, operator-only Bark handoff.
-///
-/// The workspace arguments have the same meaning as in [`run`]. `open_bark`
-/// runs on the foreground thread after Krona releases the terminal and
-/// disarms actions and inference. The embedder must return control of the
-/// terminal and validate the pinned scope before returning `Ok(None)` to
-/// select a fresh profile and resume the same tabs. Return `Ok(Some(exit))` to end this workspace
-/// instead, for example after initializing a previously unmanaged directory.
-///
-/// # Errors
-///
-/// Returns terminal errors as in [`run`], as well as errors from `open_bark`.
-pub fn run_with_bark(
-    host: impl Into<KvistHost>,
-    project: Option<PathBuf>,
-    directory: &Path,
-    mut select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
-    prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
-    prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
-    mut open_bark: impl FnMut() -> io::Result<Option<Exit>>,
-) -> io::Result<Exit> {
-    run_host(
-        host.into(),
-        project,
-        directory,
-        &mut select_profile,
-        Arc::new(prepare_decision),
-        Arc::new(prepare_initialization),
-        &mut open_bark,
-        None,
-    )
-}
-
 /// Open Krona with shared native Bark and Skott views.
+///
+/// The absolute `executable` is used for private read-only MCP queries.
+/// `project` is the canonical project directory, or `None` for a launch
+/// without a project. Profile selection runs before entering raw mode.
+/// The exact preview callbacks bind operator-only apply capabilities; they
+/// must not change state until the focused trusted panel is confirmed.
 ///
 /// # Errors
 ///
@@ -184,98 +116,44 @@ pub fn run_workspace(
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
     native: Box<dyn WorkspaceHost>,
 ) -> io::Result<Exit> {
-    run_host(
-        executable.into(),
-        project,
-        directory,
-        &mut select_profile,
-        Arc::new(prepare_decision),
-        Arc::new(prepare_initialization),
-        &mut || Ok(Some(Exit::Bark)),
-        Some(native),
-    )
-}
-
-fn run_host(
-    host: KvistHost,
-    project: Option<PathBuf>,
-    directory: &Path,
-    select_profile: &mut dyn FnMut() -> io::Result<Option<NavigatorProfile>>,
-    prepare_decision: Arc<PreviewLookup>,
-    prepare_initialization: Arc<InitializationLookup>,
-    open_bark: &mut dyn FnMut() -> io::Result<Option<Exit>>,
-    native: Option<Box<dyn WorkspaceHost>>,
-) -> io::Result<Exit> {
     sav::install_handler();
     let project = project.map(Project::pin).transpose()?;
     let Some(profile) = select_profile()? else {
         return Ok(Exit::Quit);
     };
     let mut app = Workspace::new(
-        host,
+        executable,
         project,
         directory,
         profile,
-        prepare_decision,
-        prepare_initialization,
+        Arc::new(prepare_decision),
+        Arc::new(prepare_initialization),
+        native,
     );
-    app.native = native;
-    if let Some(native) = &app.native {
-        match native.history() {
-            Ok(history) => app.transcript.extend(history),
-            Err(error) => app.message(&format!("Workspace history unavailable: {error}")),
-        }
+    match app.native.history() {
+        Ok(history) if !history.is_empty() => app.transcript = history.into(),
+        Ok(_) => {}
+        Err(error) => app.message(&format!("Workspace history unavailable: {error}")),
     }
     if app.root.is_some() {
         app.start_read(Read::tool("kvist.status", json!({})), 1, false);
     }
     loop {
         let result = run_terminal(&mut app);
-        if app.native.is_some() {
-            if matches!(result, Ok(Exit::TerminalCommand)) {
-                let resumed = app
-                    .native
-                    .as_mut()
-                    .map(|host| host.foreground())
-                    .transpose();
-                match resumed {
-                    Ok(Some(Some(exit))) => return Ok(exit),
-                    Ok(_) => continue,
-                    Err(error) => {
-                        app.message(&format!("Native terminal operation: {error}"));
-                        continue;
-                    }
-                }
-            }
-            app.release_to_bark();
-            if let Some(native) = &mut app.native {
-                native.detach()?;
-            }
-            return result;
-        }
-        match result? {
-            exit @ (Exit::Bark | Exit::TerminalCommand) => {
-                app.release_to_bark();
-                let resumed = if matches!(exit, Exit::Bark) {
-                    open_bark()?
-                } else {
-                    app.handoff_command()
-                };
-                if let Some(exit) = resumed {
+        if matches!(result, Ok(Exit::TerminalCommand)) {
+            match app.native.foreground() {
+                Ok(Some(exit)) => {
+                    app.native.detach()?;
                     return Ok(exit);
                 }
-                let Some(profile) = select_profile()? else {
-                    return Ok(Exit::Quit);
-                };
-                app.profile = profile;
-                app.message(if matches!(exit, Exit::Bark) {
-                    "Returned from Bark. Ask a question to start a fresh agent conversation."
-                } else {
-                    "Returned to Krona with a fresh agent conversation."
-                });
+                Ok(None) => {}
+                Err(error) => app.message(&format!("Native terminal operation: {error}")),
             }
-            exit => return Ok(exit),
+            continue;
         }
+        app.generation.take();
+        app.native.detach()?;
+        return result;
     }
 }
 
@@ -393,29 +271,26 @@ impl<T> Drop for Job<T> {
 }
 
 #[derive(Clone)]
-enum Read {
-    Tool { name: &'static str, args: Value },
-    Document(String),
+struct Read {
+    name: &'static str,
+    args: Value,
 }
 
 impl Read {
     fn tool(name: &'static str, args: Value) -> Self {
-        Self::Tool { name, args }
+        Self { name, args }
     }
 
     fn label(&self) -> String {
-        match self {
-            Self::Tool { name, args } => format!(
-                "{}{}",
-                title(name),
-                ["component", "task_id", "id"]
-                    .iter()
-                    .filter_map(|field| args[field].as_str())
-                    .map(|value| format!(" · {value}"))
-                    .collect::<String>(),
-            ),
-            Self::Document(locator) => locator.clone(),
-        }
+        format!(
+            "{}{}",
+            title(self.name),
+            ["component", "task_id", "id"]
+                .iter()
+                .filter_map(|field| self.args[field].as_str())
+                .map(|value| format!(" · {value}"))
+                .collect::<String>(),
+        )
     }
 
     fn load(
@@ -425,54 +300,19 @@ impl Read {
         cancel: &CancellationToken,
     ) -> io::Result<ReadResult> {
         let mut client = mcp::Connection::start(executable, root, cancel)?;
-        match self {
-            Self::Tool { name, args } => {
-                let payload = mcp::data(client.request(
-                    "tools/call",
-                    json!({"name":name,"arguments":args}),
-                    cancel,
-                )?)?;
-                Ok(ReadResult {
-                    markdown: detail(name, args, &payload)?,
-                    cursor: payload["next_cursor"].as_str().map(str::to_owned),
-                })
-            }
-            Self::Document(locator) => {
-                let payload = mcp::data(client.request(
-                    "krona/document",
-                    json!({"locator":locator}),
-                    cancel,
-                )?)?;
-                let data = &payload["data"];
-                let field = |value: &Value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| io::Error::other("Incomplete document response"))
-                };
-                let path = field(&data["reference"]["canonical_path"])?;
-                let digest = field(&data["reference"]["revision"])?;
-                let text = field(&data["markdown"])?;
-                let reference = data["reference"]["section_anchor"]
-                    .as_str()
-                    .map_or(path.clone(), |anchor| format!("{path}#{anchor}"));
-                Ok(ReadResult {
-                    markdown: format!(
-                        "**Source:** {} · **Revision:** {}\n\n{text}",
-                        inline(&reference),
-                        inline(&digest)
-                    ),
-                    cursor: None,
-                })
-            }
-        }
+        let payload = mcp::data(client.request(
+            "tools/call",
+            json!({"name":self.name,"arguments":self.args}),
+            cancel,
+        )?)?;
+        Ok(ReadResult {
+            markdown: detail(self.name, &self.args, &payload)?,
+            cursor: payload["next_cursor"].as_str().map(str::to_owned),
+        })
     }
 
     fn key(&self) -> String {
-        match self {
-            Self::Tool { name, args } => format!("{name}:{args}"),
-            Self::Document(locator) => format!("document:{locator}"),
-        }
+        format!("{}:{}", self.name, self.args)
     }
 }
 
@@ -491,14 +331,6 @@ struct View {
     watch: bool,
     refresh_at: Instant,
     markdown: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Thinking {
-    Auto,
-    Collapsed,
-    Expanded,
-    Hidden,
 }
 
 struct Picker {
@@ -520,7 +352,7 @@ struct ToolRead {
 }
 
 struct Workspace {
-    host: KvistHost,
+    executable: PathBuf,
     root: Option<Project>,
     directory: PathBuf,
     preview: Arc<PreviewLookup>,
@@ -535,8 +367,6 @@ struct Workspace {
     change: bool,
     jump_bottom: bool,
     draft_answer: String,
-    reasoning: String,
-    thinking: Thinking,
     tool_reads: VecDeque<ToolRead>,
     next_tool_read: u64,
     reading: Option<Reading>,
@@ -551,9 +381,7 @@ struct Workspace {
     approval: Option<(u64, PreparedAction)>,
     approval_visible: bool,
     applying: Option<(u64, Job<ActionResult>)>,
-    verbose_commands: bool,
-    terminal_command: Option<(Vec<String>, TerminalCommand)>,
-    native: Option<Box<dyn WorkspaceHost>>,
+    native: Box<dyn WorkspaceHost>,
     local_documents: BTreeMap<u64, String>,
     handoff: Option<(String, String)>,
     current_request: Option<String>,
@@ -567,12 +395,13 @@ struct Workspace {
 
 impl Workspace {
     fn new(
-        host: KvistHost,
+        executable: PathBuf,
         root: Option<Project>,
         directory: &Path,
         profile: NavigatorProfile,
         preview: Arc<PreviewLookup>,
         initialize: Arc<InitializationLookup>,
+        native: Box<dyn WorkspaceHost>,
     ) -> Self {
         let transcript = VecDeque::from([if root.is_some() {
             "# Krona · Kvist workspace\n\nAsk about this project or ask Krona to run a Kvist operation. Press Ctrl+H for keys.\n".to_owned()
@@ -580,7 +409,7 @@ impl Workspace {
             "# Krona · Kvist workspace\n\nNo Kvist project was found. Ask to initialize a project, preview a scaffold, or ask a general question. Nothing has been written. Press Ctrl+H for keys.\n".to_owned()
         }]);
         Self {
-            host,
+            executable,
             root,
             directory: directory.to_owned(),
             preview,
@@ -595,8 +424,6 @@ impl Workspace {
             change: true,
             jump_bottom: false,
             draft_answer: String::new(),
-            reasoning: String::new(),
-            thinking: Thinking::Auto,
             tool_reads: VecDeque::new(),
             next_tool_read: 1,
             reading: None,
@@ -611,9 +438,7 @@ impl Workspace {
             approval: None,
             approval_visible: false,
             applying: None,
-            verbose_commands: false,
-            terminal_command: None,
-            native: None,
+            native,
             local_documents: BTreeMap::new(),
             handoff: None,
             current_request: None,
@@ -682,7 +507,7 @@ impl Workspace {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let executable = self.host.executable.clone();
+        let executable = self.executable.clone();
         match Job::spawn("krona-reader", move |cancel| {
             read.load(&executable, &root, &cancel)
         }) {
@@ -707,13 +532,11 @@ impl Workspace {
         };
         let mut read = view.read.clone();
         if next {
-            match (&mut read, &view.cursor) {
-                (Read::Tool { args, .. }, Some(cursor)) => args["cursor"] = json!(cursor),
-                _ => {
-                    self.message("This tab has no next page");
-                    return;
-                }
-            }
+            let Some(cursor) = &view.cursor else {
+                self.message("This tab has no next page");
+                return;
+            };
+            read.args["cursor"] = json!(cursor);
         }
         self.start_read(read, tab, view.watch);
     }
@@ -725,6 +548,11 @@ impl Workspace {
             return;
         }
         if self.generation.is_some() {
+            if self.native.activity().busy || self.handoff.is_some() || self.interpreting.is_some()
+            {
+                self.message("Wait for this turn to finish, then submit your question again.");
+                return;
+            }
             if self.pending.is_none() {
                 self.pending = Some(prompt);
                 self.status = "One question queued · Escape clears it".into();
@@ -741,10 +569,8 @@ impl Workspace {
             "### You\n\n{}\n",
             blad::presentation::fenced(&prompt, "text")
         ));
-        let read_only = self
-            .native
-            .as_ref()
-            .is_some_and(|host| host.activity().busy);
+        let read_only =
+            self.native.activity().busy || self.handoff.is_some() || self.applying.is_some();
         let request = (!read_only).then(|| prompt.clone());
         self.start_navigator(prompt, request, None);
     }
@@ -757,31 +583,25 @@ impl Workspace {
     ) {
         self.status = "Navigator working · Escape cancels this turn".into();
         let root = self.root.clone();
-        let selected = self
-            .native
-            .as_ref()
-            .map(|host| host.selected_profile(&self.profile.0.name))
-            .transpose();
-        let selected = match selected {
-            Ok(selected) => selected,
+        let profile = match self.native.selected_profile(&self.profile.0.name) {
+            Ok(profile) => profile,
             Err(error) => {
                 self.message(&format!("Navigator unavailable: {error}"));
                 return;
             }
         };
-        let profile = selected.unwrap_or_else(|| self.profile.0.clone());
         let revalidate = profile != self.profile.0;
-        let host = self.host.clone();
-        let reactive = self.native.is_some();
-        let can_handoff = reactive && request.is_some();
-        let prompt = match (&self.native, &boundary) {
-            (Some(host), None) => host.model_text(&prompt),
-            _ => prompt,
+        let executable = self.executable.clone();
+        let can_handoff = request.is_some();
+        let prompt = if boundary.is_none() {
+            self.native.model_text(&prompt)
+        } else {
+            prompt
         };
         let previous = self
             .navigator
             .take()
-            .filter(|_| boundary.is_none() && !revalidate && (!reactive || can_handoff));
+            .filter(|_| boundary.is_none() && !revalidate && can_handoff);
         self.current_request = request;
         self.interpreting = boundary;
         let (send, receive) = mpsc::channel();
@@ -792,19 +612,16 @@ impl Workspace {
             Navigator::invoke(
                 previous,
                 &profile,
-                &host,
+                &executable,
                 root.as_ref(),
                 prompt,
                 &send,
                 &cancel,
-                reactive,
                 can_handoff,
             )
         }) {
             Ok(job) => {
-                if reactive {
-                    self.show_navigator_session();
-                }
+                self.show_navigator_session();
                 self.generation = Some(job);
                 self.allow_workspace_request = true;
                 self.notices = Some(receive);
@@ -827,18 +644,6 @@ impl Workspace {
         } else {
             false
         }
-    }
-
-    fn release_to_bark(&mut self) {
-        self.disarm();
-        self.navigator = None;
-        self.pending = None;
-        self.notices = None;
-        self.generation = None;
-        self.current_request = None;
-        self.draft_answer.clear();
-        self.reasoning.clear();
-        self.change = true;
     }
 
     fn review(&mut self, component: String, plan: String) {
@@ -910,6 +715,10 @@ impl Workspace {
             return;
         };
         if self.tabs.focus != tab || self.picker.is_some() || self.applying.is_some() {
+            return;
+        }
+        if self.native.activity().busy || self.handoff.is_some() {
+            self.message("Bark owns the command lane. Request a fresh preview once it settles.");
             return;
         }
         let decision = matches!(action, PreparedAction::Decision(_));
@@ -1029,7 +838,6 @@ impl Workspace {
                 .is_some_and(|job| job.cancel.is_cancelled());
             self.generation = None;
             self.draft_answer.clear();
-            self.reasoning.clear();
             self.change = true;
             match result {
                 Ok(Turn {
@@ -1039,31 +847,35 @@ impl Workspace {
                     profile,
                 }) if !cancelled => {
                     self.profile = NavigatorProfile(profile);
-                    self.navigator = (self.native.is_none()
-                        || (handoff.is_none() && self.current_request.is_some()))
-                    .then_some(navigator);
+                    self.navigator =
+                        (handoff.is_none() && self.current_request.is_some()).then_some(navigator);
                     self.status = "Agent ready".into();
                     let operator = self.current_request.take();
-                    let interpreted = match (boundary.as_deref(), self.native.as_mut()) {
-                        (Some(id), Some(native)) => native.interpreted(id),
-                        _ => Ok(()),
-                    };
+                    let interpreted = boundary
+                        .as_deref()
+                        .map_or(Ok(()), |id| self.native.interpreted(id));
                     let admission_allowed = interpreted.is_ok();
                     if let Err(error) = interpreted {
                         self.message(&format!(
                             "Bark interpretation could not be recorded: {error}"
                         ));
                     }
-                    if let (Some(handoff), Some(operator), Some(native)) =
-                        (handoff, operator, self.native.as_mut())
+                    if let (Some(handoff), Some(operator)) = (handoff, operator)
                         && admission_allowed
                     {
-                        match native.admit(&operator, boundary.as_deref(), handoff) {
+                        self.disarm();
+                        let result = if self.applying.is_some() {
+                            Err(io::Error::other("Wait for the trusted action to settle"))
+                        } else {
+                            self.native.admit(&operator, boundary.as_deref(), handoff)
+                        };
+                        match result {
                             Ok(id) => {
+                                self.message(&format!("Bark accepted the request (handoff:{id}). Ctrl+B opens the command session."));
                                 self.handoff = Some((id, operator));
-                                self.message(
-                                    "Bark accepted the request. Ctrl+B opens the command session.",
-                                );
+                                if self.pending.take().is_some() {
+                                    self.message("Bark took the lane. Resubmit the queued question when ready.");
+                                }
                             }
                             Err(error) => {
                                 self.message(&format!("Bark did not start the request: {error}"))
@@ -1090,7 +902,7 @@ impl Workspace {
             }
         }
         self.receive_native();
-        if self.native.as_ref().is_some_and(|host| host.initialized()) {
+        if self.native.initialized() {
             self.exit = Some(Exit::Initialized);
         }
         if self.generation.is_none() && self.exit.is_none() {
@@ -1121,10 +933,7 @@ impl Workspace {
 
     fn notice(&mut self, notice: Notice) {
         match notice {
-            Notice::Attempt => {
-                self.draft_answer.clear();
-                self.reasoning.clear();
-            }
+            Notice::Attempt => self.draft_answer.clear(),
             Notice::Text(text) => {
                 append_bounded(&mut self.draft_answer, &text);
                 if let Some(app) = &mut self.navigator_view {
@@ -1134,8 +943,6 @@ impl Workspace {
             Notice::Reasoning(text) => {
                 if let Some(app) = &mut self.navigator_view {
                     app.push_event(sav::runtime::Event::Reasoning(text));
-                } else {
-                    append_bounded(&mut self.reasoning, &text);
                 }
             }
             Notice::Session(event) => {
@@ -1143,8 +950,6 @@ impl Workspace {
                     app.push_event(*event);
                 }
             }
-            Notice::CommandStarted(arguments) => self.command_started(&arguments),
-            Notice::CommandResult { status, response } => self.command_result(&status, &response),
             Notice::Tool { name, args, result } => {
                 match presentation::tool_read(name, &args, &result) {
                     Ok(markdown) => {
@@ -1162,12 +967,6 @@ impl Workspace {
                         if self.tool_reads.len() > 12 {
                             self.tool_reads.pop_front();
                         }
-                        if self.native.is_none() {
-                            self.log(format!(
-                                "**Read {id}:** {} · ask to inspect this read for details\n",
-                                inline(name)
-                            ));
-                        }
                     }
                     Err(error) => self.message(&format!("Cannot display tool detail: {error}")),
                 }
@@ -1178,18 +977,10 @@ impl Workspace {
                     app.push_event(sav::runtime::Event::Finished {
                         message: answer.clone(),
                     });
-                } else if self.thinking == Thinking::Expanded && !self.reasoning.is_empty() {
-                    answer_text.push_str(&format!(
-                        "**Provider reasoning**\n\n{}\n",
-                        blad::presentation::fenced(&self.reasoning, "text")
-                    ));
-                } else if self.thinking != Thinking::Hidden && !self.reasoning.is_empty() {
-                    answer_text.push_str("**Provider reasoning collapsed**\n\n");
                 }
                 answer_text.push_str("### Navigator\n\n");
                 append_bounded(&mut answer_text, &answer);
                 self.draft_answer.clear();
-                self.reasoning.clear();
                 self.log(answer_text);
             }
         }

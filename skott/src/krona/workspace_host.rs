@@ -115,14 +115,18 @@ pub enum NativeView {
 /// Activity observed by native command and agent owners.
 #[derive(Default)]
 pub struct Activity {
-    /// The command lane is occupied.
+    /// The workspace cannot accept another delegated command.
     pub busy: bool,
+    /// A supervision or recording failure has fenced dispatch.
+    pub fenced: bool,
     /// Native task identity or a brief command-level project activity.
     pub task: Option<String>,
     /// The command owner needs operator input in Bark.
     pub input_needed: bool,
     /// A live Skott agent is active, not merely a retained record.
     pub agent_active: bool,
+    /// A free-form Skott turn is active independently of the command session.
+    pub free_agent_active: bool,
     /// Identity of the latest Bark-supervised agent view.
     pub command_agent: Option<u64>,
 }
@@ -157,6 +161,8 @@ pub trait WorkspaceHost {
     fn initialized(&self) -> bool;
     /// Reconcile or finish admitted work without workspace presentation.
     fn detach(&mut self) -> io::Result<()>;
+    /// Verify that the pinned checkout or launch directory is still current.
+    fn validate_scope(&self) -> io::Result<()>;
     /// Validate and read a local document without exposing it to the model.
     fn document(&self, locator: &str) -> io::Result<LocalDocument>;
     /// Resolved display settings for the frame and its Blad viewports.

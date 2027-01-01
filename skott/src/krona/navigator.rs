@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     io,
+    path::Path,
     sync::{Mutex, mpsc::Sender},
     time::Duration,
 };
@@ -18,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    CommandDispatch, Handoff, HandoffStep, KvistHost, TerminalCommand, commands,
+    Handoff, HandoffStep,
     mcp::{Connection, Project, data},
 };
 
@@ -136,24 +137,6 @@ fn parse_handoff(value: &Value) -> Option<Handoff> {
     Some(handoff)
 }
 
-fn command_definition() -> ToolDefinition {
-    ToolDefinition {
-        name: COMMAND_TOOL.into(),
-        description: "Invoke a public Kvist command in the pinned scope when the operator requests \
-            it. Supply one argv array without `kvist` or shell syntax, e.g. [\"verify\", \"--fix\"] \
-            or [\"task\", \"run\"]. Run known arguments directly; use --help only if exact usage \
-            is unknown. Captured commands return JSON; commands that need the terminal return \
-            handoff_pending (staged, not started). Use native plan references directly for \
-            explicitly requested effects. Read-only questions authorize only inspection."
-            .into(),
-        parameters: json!({
-            "type": "object", "required": ["arguments"], "additionalProperties": false,
-            "properties": {"arguments": {"type": "array", "minItems": 1, "maxItems": 64,
-                "items": {"type": "string", "maxLength": 4096}}}
-        }),
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommandArgs {
@@ -248,27 +231,13 @@ pub(super) struct Turn {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum WorkspaceRequest {
-    OpenDocument {
-        locator: String,
-    },
-    Watch {
-        component: String,
-    },
-    PreviewDecision {
-        component: String,
-        plan: String,
-    },
+    OpenDocument { locator: String },
+    Watch { component: String },
+    PreviewDecision { component: String, plan: String },
     PreviewInitialization {},
     ToolHistory {},
-    ToolDetail {
-        id: Option<u64>,
-    },
+    ToolDetail { id: Option<u64> },
     Quit {},
-    #[serde(skip_deserializing)]
-    TerminalCommand {
-        arguments: Vec<String>,
-        command: TerminalCommand,
-    },
 }
 
 impl WorkspaceRequest {
@@ -311,12 +280,11 @@ impl Navigator {
     pub(super) fn invoke(
         previous: Option<Self>,
         profile: &ResolvedProfile,
-        host: &KvistHost,
+        executable: &Path,
         root: Option<&Project>,
         prompt: String,
         events: &Sender<Notice>,
         cancel: &CancellationToken,
-        reactive: bool,
         can_handoff: bool,
     ) -> io::Result<Turn> {
         let native = profile.native().map_err(io::Error::other)?;
@@ -327,7 +295,7 @@ impl Navigator {
             can_handoff.then_some(&handoff),
         );
         let mut connection = root
-            .map(|root| Connection::start(&host.executable, root, cancel))
+            .map(|root| Connection::start(executable, root, cancel))
             .transpose()?;
         let mut definitions = match &mut connection {
             Some(connection) => {
@@ -338,8 +306,6 @@ impl Navigator {
         definitions.push(WorkspaceRequest::definition());
         if can_handoff {
             definitions.push(handoff_definition());
-        } else if host.dispatch.is_some() {
-            definitions.push(command_definition());
         }
         let scope = if root.is_some() {
             "Your queries are pinned to one worktree. Re-query rather than guessing state."
@@ -348,10 +314,10 @@ impl Navigator {
         };
         let system = if can_handoff {
             format!("{SYSTEM}\n{scope}\n{REACTIVE}")
-        } else if reactive {
-            format!("{SYSTEM}\n{scope}\nThis turn can inspect only. Bark owns the command lane.")
         } else {
-            format!("{SYSTEM}\n{scope}")
+            format!(
+                "{SYSTEM}\n{scope}\nThis turn can inspect only. The command lane is unavailable."
+            )
         };
         let mut state = previous.unwrap_or_else(|| Self {
             session: AgentSession::new(
@@ -375,14 +341,11 @@ impl Navigator {
             response_reserve: role.response_reserve,
         })
         .map_err(io::Error::other)?;
-        state.session.push_user(prompt.clone());
+        state.session.push_user(prompt);
         let executor = Executor {
             connection: Mutex::new((connection, 0)),
             events: events.clone(),
             request: Mutex::new(None),
-            operator: &prompt,
-            host,
-            commands: Mutex::new(Vec::new()),
         };
         let result = runner.run(
             &mut state.session,
@@ -400,19 +363,20 @@ impl Navigator {
         match result {
             Ok(result) if result.success() => {
                 send(events, Notice::Answer(result.answer.unwrap_or_default()))?;
+                let handoff = handoff
+                    .into_inner()
+                    .map_err(|_| io::Error::other("Navigator handoff was interrupted"))?;
                 Ok(Turn {
                     navigator: state,
-                    request,
+                    request: if handoff.is_none() { request } else { None },
                     profile: profile.clone(),
-                    handoff: handoff
-                        .into_inner()
-                        .map_err(|_| io::Error::other("Navigator handoff was interrupted"))?,
+                    handoff,
                 })
             }
             result => {
                 const PROVIDER_FAILED: &str = "The local provider could not finish the request. \
                     Check the selected profile or use Bark (Ctrl+B).";
-                let mut message = match result {
+                let message = match result {
                     Ok(result) => match result.stop_reason {
                         Some(StopReason::Limit(resource)) => budget_message(resource),
                         Some(StopReason::Cancelled) => {
@@ -426,9 +390,6 @@ impl Navigator {
                     Err(runtime::Error::ModelTransport { .. }) => PROVIDER_FAILED.into(),
                     Err(error) => error.describe(),
                 };
-                if matches!(request, Some(WorkspaceRequest::TerminalCommand { .. })) {
-                    message.push_str(" Staged Kvist command was not run.");
-                }
                 Err(io::Error::other(message))
             }
         }
@@ -549,11 +510,6 @@ pub(super) enum Notice {
     Text(String),
     Reasoning(String),
     Session(Box<Event>),
-    CommandStarted(Vec<String>),
-    CommandResult {
-        status: String,
-        response: Value,
-    },
     Tool {
         name: &'static str,
         args: Value,
@@ -593,107 +549,22 @@ fn send(events: &Sender<Notice>, event: Notice) -> io::Result<()> {
         .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "Krona terminal closed"))
 }
 
-struct Executor<'a> {
+struct Executor {
     connection: Mutex<(Option<Connection>, usize)>,
     events: Sender<Notice>,
     request: Mutex<Option<WorkspaceRequest>>,
-    operator: &'a str,
-    host: &'a KvistHost,
-    commands: Mutex<Vec<Vec<String>>>,
 }
 
-impl Executor<'_> {
-    fn reject_command(&self, reason: impl Into<String>) -> runtime::Result<ToolOutcome> {
-        self.report_command(ToolOutcome::rejected_with(reason), false)
-    }
-
-    fn report_command(
-        &self,
-        mut outcome: ToolOutcome,
-        started: bool,
-    ) -> runtime::Result<ToolOutcome> {
-        let status = if outcome.cancelled {
-            "interrupted; changes may have been made".into()
-        } else if outcome.timed_out {
-            "timed out; changes may have been made".into()
-        } else if let Some(code) = outcome.status {
-            format!("exit status {code}")
-        } else if started {
-            "ended without a confirmed exit code".into()
-        } else {
-            "not run".into()
-        };
-        let response = commands::encode_response(&mut outcome)?;
-        send(&self.events, Notice::CommandResult { status, response })
-            .map_err(|_| runtime::Error::ChannelClosed)?;
-        Ok(outcome)
-    }
-
-    fn command(&self, args: &Value, cancel: &CancellationToken) -> runtime::Result<ToolOutcome> {
-        let Some(dispatch) = &self.host.dispatch else {
-            return self.reject_command("No Kvist command host is configured.");
-        };
-        let Some(CommandArgs { arguments }) = CommandArgs::parse(args) else {
-            return self.reject_command(
-                "Expected bounded Kvist arguments without a shell or executable prefix.",
-            );
-        };
-        let mut commands = self
-            .commands
-            .lock()
-            .map_err(|_| runtime::Error::ChannelClosed)?;
-        let mut request = self
-            .request
-            .lock()
-            .map_err(|_| runtime::Error::ChannelClosed)?;
-        if cancel.is_cancelled() || request.is_some() {
-            return self
-                .reject_command("The turn was cancelled or already staged a workspace handoff.");
-        }
-        if commands.contains(&arguments) {
-            return self
-                .reject_command("This exact invocation was already attempted in this turn.");
-        }
-        if commands.len() >= MAX_CALLS {
-            return self.reject_command(format!(
-                "This turn has reached its limit of {MAX_CALLS} command invocations."
-            ));
-        }
-        commands.push(arguments.clone());
-        let mut started = false;
-        let outcome = dispatch(self.operator, &arguments, cancel, &mut || {
-            started = true;
-            let _ = send(&self.events, Notice::CommandStarted(arguments.clone()));
-        });
-        let outcome = match outcome {
-            Ok(CommandDispatch::Completed(outcome)) => outcome,
-            Ok(CommandDispatch::Foreground(command)) => {
-                *request = Some(WorkspaceRequest::TerminalCommand { arguments, command });
-                let mut staged = ToolOutcome::rejected();
-                staged.stdout = serde_json::to_vec(&json!({
-                    "state": "handoff_pending",
-                    "message": "Native terminal handoff staged for the end of this turn. The command has not run yet."
-                }))
-                .map_err(io::Error::other)?;
-                return Ok(staged);
-            }
-            Err(error) if started => ToolOutcome::rejected_with(format!(
-                "Command outcome not confirmed: {error}. Inspect current Kvist state before retrying."
-            )),
-            Err(error) => ToolOutcome::rejected_with(format!("Command not run: {error}")),
-        };
-        self.report_command(outcome, started)
-    }
-}
-
-impl runtime::ToolExecutor for Executor<'_> {
+impl runtime::ToolExecutor for Executor {
     fn execute(
         &self,
         intent: &ToolIntent,
         cancel: &CancellationToken,
     ) -> runtime::Result<ToolOutcome> {
         if intent.name == COMMAND_TOOL {
-            return self.command(&intent.arguments, cancel);
+            return Ok(ToolOutcome::rejected_with(
+                "Bark handoffs require one valid terminal call when the command lane is available.",
+            ));
         }
         if intent.name == WORKSPACE_TOOL {
             let Some(request) = WorkspaceRequest::parse(&intent.arguments) else {

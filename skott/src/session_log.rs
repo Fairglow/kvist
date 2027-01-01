@@ -201,7 +201,7 @@ fn session_directory(path: &Path, create: bool) -> io::Result<(PathBuf, File)> {
 }
 
 /// Opens the private retained transcript for one exact session in the
-/// workspace's default session store. This is a read-only report, not a live
+/// workspace's default or Skott's private XDG session store. This is a read-only report, not a live
 /// attachment; it never creates the store or opens a control endpoint.
 ///
 /// # Errors
@@ -220,7 +220,32 @@ pub fn retained_transcript(scope: &Path, id: &str) -> io::Result<File> {
             "Expected a Skott session ID",
         ));
     }
-    let (_, directory) = session_directory(&scope.join(DEFAULT_LOG_DIR), false)?;
+    let local = scope.join(DEFAULT_LOG_DIR);
+    let state = crate::headless::state_directory().ok();
+    let mut found = None;
+    for directory in std::iter::once(&local).chain(state.iter().filter(|path| *path != &local)) {
+        match retained_in(directory, scope, id) {
+            Ok(file) => {
+                if found.replace(file).is_some() {
+                    return Err(io::Error::other(
+                        "Ambiguous Skott session ID in the workspace and XDG stores",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    found.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "No retained Skott session matches this scope",
+        )
+    })
+}
+
+fn retained_in(log_dir: &Path, scope: &Path, id: &str) -> io::Result<File> {
+    let (_, directory) = session_directory(log_dir, false)?;
     let open = |ext| -> io::Result<File> {
         let name = format!("session-{id}.{ext}");
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;

@@ -169,4 +169,22 @@ mod tests {
         tabs.close(1);
         assert!(tabs.get_mut(1).is_some());
     }
+
+    #[test]
+    fn full_pinned_strip_keeps_new_tabs_in_the_cycle_without_stealing_a_slot() {
+        let mut tabs = Tabs::new("");
+        for id in 2..=11 {
+            let tab = tabs.open(id.to_string(), "Pinned".into(), "", false);
+            tabs.get_mut(tab).unwrap().pinned = true;
+        }
+        let overflow = tabs.open("extra".into(), "Extra".into(), "", false);
+        assert_eq!(tabs.get_mut(overflow).unwrap().slot, None);
+        assert_eq!(tabs.focus, 1);
+        tabs.cycle(true);
+        assert_eq!(tabs.focus, overflow);
+        tabs.close(6);
+        assert_eq!(tabs.get_mut(overflow).unwrap().slot, None);
+        tabs.promote();
+        assert_eq!(tabs.get_mut(overflow).unwrap().slot, Some(6));
+    }
 }

@@ -2521,8 +2521,7 @@ impl App {
                 if self.show_help {
                     self.help_scroll = self.help_scroll.saturating_sub(self.help_visible_rows());
                 } else {
-                    self.unpin_follow();
-                    self.scroll_back(amount);
+                    self.scroll_transcript_up(amount);
                 }
             }
         }
@@ -2531,23 +2530,32 @@ impl App {
     /// Scroll a read-only session without forwarding input to its editor.
     pub fn observer_scroll(&mut self, up: bool) {
         if up {
-            self.scroll_up(3);
+            self.scroll_transcript_up(3);
         } else {
-            self.scroll_down(3);
+            self.scroll_transcript_down(3);
         }
     }
 
-    /// Route navigation to an observed session without permitting commands.
+    /// Route display controls to an observed session without permitting commands.
     pub fn observer_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Up => self.scroll_up(1),
-            KeyCode::Down => self.scroll_down(1),
-            KeyCode::PageUp => self.scroll_up(self.height.saturating_sub(3).max(1)),
-            KeyCode::PageDown => self.scroll_down(self.height.saturating_sub(3).max(1)),
-            KeyCode::Home => self.scroll_up(u16::MAX),
-            KeyCode::End => self.scroll_down(u16::MAX),
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, _) => self.scroll_transcript_up(1),
+            (KeyCode::Down, _) => self.scroll_transcript_down(1),
+            (KeyCode::PageUp, _) => self.scroll_transcript_up(self.height.saturating_sub(3).max(1)),
+            (KeyCode::PageDown, _) => {
+                self.scroll_transcript_down(self.height.saturating_sub(3).max(1))
+            }
+            (KeyCode::Home, _) => self.scroll_transcript_up(u16::MAX),
+            (KeyCode::End, _) => self.scroll_transcript_down(u16::MAX),
+            (KeyCode::Char('v'), KeyModifiers::NONE) => self.cycle_content_state(true),
+            (KeyCode::Char('o'), KeyModifiers::NONE) => self.cycle_content_state(false),
             _ => {}
         }
+    }
+
+    fn scroll_transcript_up(&mut self, amount: u16) {
+        self.unpin_follow();
+        self.scroll_back(amount);
     }
 
     /// Scrolls down (toward newer lines). While a history overlay is open this

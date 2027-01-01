@@ -82,6 +82,11 @@ impl SessionTranscript {
         self.log.transcript_path()
     }
 
+    /// The native session identifier, after any first-prompt annotation.
+    pub fn session_id(&self) -> &str {
+        self.log.session_id()
+    }
+
     /// Caller-supplied descriptive label.
     pub fn task_id(&self) -> &str {
         self.log.task_id()

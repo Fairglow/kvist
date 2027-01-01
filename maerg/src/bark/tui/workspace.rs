@@ -96,6 +96,7 @@ pub(super) struct Workspace {
     viewport: usize,
     follow: bool,
     mask_answers: bool,
+    answer_bytes: usize,
     dirty: bool,
     width: u16,
     theme: crate::bark::Theme,
@@ -415,6 +416,7 @@ impl Workspace {
             viewport: 1,
             follow: true,
             mask_answers: false,
+            answer_bytes: 0,
             dirty: true,
             width: 80,
             preference: crate::bark::response::OutputPreference::load(&project),
@@ -846,6 +848,7 @@ impl Workspace {
                 }
             ))?;
             self.running.take();
+            self.streams = std::array::from_fn(|_| Default::default());
             self.task_progress = None;
             self.refresh();
             if !self.capture_failed {

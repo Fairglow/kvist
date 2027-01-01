@@ -67,7 +67,7 @@ impl EventSink for OutputSink {
     }
 }
 
-fn state_directory() -> Result<PathBuf> {
+pub(crate) fn state_directory() -> Result<PathBuf> {
     let base = if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
         PathBuf::from(state)
     } else if let Some(home) = std::env::var_os("HOME") {

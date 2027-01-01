@@ -24,7 +24,7 @@ use crate::{
     presentation,
 };
 
-use super::{Overlay, RunProgress, Workspace, render};
+use super::{Overlay, Workspace, render};
 
 const RESULT_BYTES: usize = 8 * 1024;
 const RECOVERY_PREVIEW: [&str; 2] = ["recover", "--all"];
@@ -34,6 +34,7 @@ pub(super) struct CommandCapture {
     bytes: String,
     omitted: bool,
     outcome: Option<Disposition>,
+    pub(super) operator_input: bool,
 }
 
 impl CommandCapture {
@@ -42,6 +43,7 @@ impl CommandCapture {
             bytes: String::new(),
             omitted: false,
             outcome: None,
+            operator_input: false,
         }
     }
 
@@ -97,6 +99,7 @@ struct Batch {
     stopped: bool,
     input_detached: bool,
     approvals: [Option<String>; 8],
+    agent_before_step: u64,
 }
 
 struct EmbeddedBark {
@@ -217,23 +220,32 @@ impl EmbeddedBark {
         if let Some(capture) = &mut workspace.delegated {
             if let Some(disposition) = capture.outcome {
                 let mut result = capture.result();
-                let disposition = if disposition == Disposition::Success
+                let disposition = if disposition != Disposition::Unknown
                     && (batch.input_detached
-                        || result["status"] == "cancelled"
-                        || result["result"]["state"] == "cancelled")
+                        || (disposition == Disposition::Success
+                            && (result["status"] == "cancelled"
+                                || result["result"]["state"] == "cancelled")))
                 {
                     Disposition::Cancelled
                 } else {
                     disposition
                 };
                 if disposition == Disposition::Success
+                    && !capture.operator_input
                     && batch.plan.steps[index].arguments == RECOVERY_PREVIEW
                     && let Some(approval) = recovery_approval(&result)
                     && let Some(batch) = &mut self.batch
                 {
                     batch.approvals[index] = Some(approval.to_owned());
                 }
-                journal::redact_result(&mut result, &workspace.redactions);
+                if capture.operator_input {
+                    result = json!({"omitted": "Result may reflect native operator input; inspect Bark"});
+                } else {
+                    journal::redact_result(&mut result, &workspace.redactions);
+                    if serde_json::to_vec(&result)?.len() > RESULT_BYTES {
+                        result = json!({"omitted": "Sanitized result exceeds the workspace bound; inspect Bark"});
+                    }
+                }
                 return self.record_step(disposition, result);
             }
             if workspace.running.is_some() {
@@ -266,6 +278,7 @@ impl EmbeddedBark {
             );
         }
         let arguments = match materialize(batch, index).and_then(|arguments| {
+            self.check_scope()?;
             self.check_arguments(&batch.operator, &arguments)?;
             Ok(arguments)
         }) {
@@ -312,6 +325,12 @@ impl EmbeddedBark {
         let step = &mut batch.record.steps[batch.next];
         step.disposition = disposition;
         step.result = result;
+        if let Some(workspace) = &self.workspace {
+            if workspace.task_skott_id != batch.agent_before_step {
+                step.sessions.clone_from(&workspace.task_skott.sessions);
+            }
+            batch.agent_before_step = workspace.task_skott_id;
+        }
         batch.next += 1;
         let settle = batch.stopped
             || batch.next == batch.plan.steps.len()
@@ -324,9 +343,13 @@ impl EmbeddedBark {
                 }
             }
             batch.record.settled = true;
-            batch.record.pending_interpretation = !batch.stopped;
+            batch.record.pending_interpretation =
+                !batch.stopped && disposition != Disposition::Unknown;
         }
         self.persist()?;
+        if disposition == Disposition::Unknown {
+            self.poisoned = true;
+        }
         if let Some(workspace) = &mut self.workspace {
             workspace.delegated = None;
         }
@@ -367,7 +390,8 @@ impl EmbeddedBark {
             self.notification = Some(HandoffResult {
                 id: batch.record.id.clone(),
                 status: format!(
-                    "Bark {state}; {skipped} remaining steps did not run. See Bark for details."
+                    "Bark {state}; {skipped} remaining steps did not run. See Bark or handoff:{} for details.",
+                    batch.record.id
                 ),
                 data: json!({
                     "request": batch.record.request,
@@ -384,17 +408,16 @@ impl EmbeddedBark {
     }
 
     fn pump(&mut self, attached: bool) -> io::Result<()> {
-        if let Some(workspace) = &mut self.workspace {
-            if let Err(error) = workspace.pump() {
-                if self.batch.is_some() && !self.poisoned {
-                    self.record_step(
-                        Disposition::Unknown,
-                        json!({"reason":"Native Bark supervision or output recording failed"}),
-                    )?;
-                    self.poisoned = true;
-                }
-                return Err(error);
+        if let Some(workspace) = &mut self.workspace
+            && let Err(error) = workspace.pump()
+        {
+            if self.batch.is_some() && !self.poisoned {
+                self.record_step(
+                    Disposition::Unknown,
+                    json!({"reason":"Native Bark supervision or output recording failed"}),
+                )?;
             }
+            return Err(error);
         }
         self.step(attached)?;
         if !self.managed
@@ -492,7 +515,12 @@ impl EmbeddedBark {
             .admit(operator, previous, &handoff, labels, &redactions)?;
         let workspace = self.create_workspace()?;
         workspace.candidates.clear();
+        workspace.overlay = None;
+        workspace.menu_stack.clear();
+        workspace.pending_page = None;
+        workspace.authored_prompt.take();
         workspace.parked_input = Some(std::mem::take(&mut workspace.input));
+        let agent_before_step = workspace.task_skott_id;
         let id = record.id.clone();
         self.manual_directory = Some(manual_directory);
         self.batch = Some(Batch {
@@ -503,6 +531,7 @@ impl EmbeddedBark {
             stopped: false,
             input_detached: false,
             approvals: Default::default(),
+            agent_before_step,
         });
         Ok(id)
     }
@@ -541,24 +570,24 @@ impl EmbeddedBark {
 
     fn activity(&self) -> Activity {
         let Some(workspace) = &self.workspace else {
-            return Activity::default();
+            return Activity {
+                busy: self.poisoned,
+                fenced: self.poisoned,
+                ..Activity::default()
+            };
         };
-        let active = workspace
-            .task_progress
-            .as_ref()
-            .and_then(RunProgress::current)
-            .map(|progress| {
-                let id = progress
-                    .state
-                    .as_ref()
-                    .ok()
-                    .and_then(|state| state.active.as_ref())
-                    .map(|(_, id)| id.as_str());
-                id.map_or_else(
-                    || progress.component.to_string(),
-                    |id| format!("{} / {id}", progress.component),
-                )
-            });
+        let active = workspace.task_skott.active_task().or_else(|| {
+            let progress = workspace.task_progress.as_ref()?.current()?;
+            let id = progress
+                .state
+                .as_ref()
+                .ok()
+                .and_then(|state| state.active.as_ref());
+            Some(id.map_or_else(
+                || progress.component.clone(),
+                |(_, id)| format!("{} / {id}", progress.component),
+            ))
+        });
         Activity {
             busy: self.batch.is_some()
                 || self.poisoned
@@ -572,18 +601,20 @@ impl EmbeddedBark {
                     workspace.overlay,
                     Some(Overlay::Confirm { .. } | Overlay::RunPolicy { .. })
                 ),
+            fenced: self.poisoned,
             task: active,
-            input_needed: workspace.exclusive.is_some()
-                || workspace.needs_input
-                || matches!(
-                    workspace.overlay,
-                    Some(Overlay::Confirm { .. } | Overlay::RunPolicy { .. })
-                ),
-            agent_active: workspace.task_skott.model_active
-                || workspace
-                    .skott
-                    .as_ref()
-                    .is_some_and(|session| session.is_busy()),
+            input_needed: !self.poisoned
+                && (workspace.exclusive.is_some()
+                    || workspace.needs_input
+                    || matches!(
+                        workspace.overlay,
+                        Some(Overlay::Confirm { .. } | Overlay::RunPolicy { .. })
+                    )),
+            agent_active: workspace.task_skott.model_active,
+            free_agent_active: workspace
+                .skott
+                .as_ref()
+                .is_some_and(|session| session.is_busy()),
             command_agent: (workspace.task_skott_id != 0).then_some(workspace.task_skott_id),
         }
     }
@@ -627,25 +658,13 @@ impl EmbeddedBark {
                     return Ok(());
                 };
                 let interactive = live && agent.accepts_guidance();
-                let app = &mut agent.app;
-                app.use_host_theme(theme);
-                if app.width != area.width || app.height != area.height {
-                    app.resize(area.width, area.height);
-                }
-                if interactive {
-                    skott::tui::render_in(frame, app, area, true);
+                agent.app.use_host_theme(theme);
+                let read_only = (!interactive).then_some(if live {
+                    "Read-only: native policy does not currently permit guidance."
                 } else {
-                    skott::tui::render_observed_in(
-                        frame,
-                        app,
-                        area,
-                        if live {
-                            "Read-only: native policy does not currently permit guidance."
-                        } else {
-                            "Recorded view: the command ended; Ctrl+K opens free-form Skott."
-                        },
-                    );
-                }
+                    "Recorded view: the command ended; Ctrl+K opens free-form Skott."
+                });
+                agent.draw(frame, area, interactive, read_only);
                 Ok(())
             }
         }
@@ -655,11 +674,42 @@ impl EmbeddedBark {
         self.check_scope()?;
         let batch = self.batch.is_some();
         let poisoned = self.poisoned;
+        let permit = match (&self.batch, &self.workspace, &event) {
+            (Some(batch), Some(workspace), Event::Key(key))
+                if view == NativeView::Bark && key.kind != KeyEventKind::Release =>
+            {
+                match &workspace.overlay {
+                    Some(
+                        Overlay::Confirm { arguments, .. } | Overlay::RunPolicy { arguments, .. },
+                    ) if matches!(key.code, KeyCode::Char('y' | 'Y')) => {
+                        Some(self.check_arguments(&batch.operator, arguments))
+                    }
+                    None if workspace.needs_input && key.code == KeyCode::Enter => Some(Ok(())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(permit) = permit {
+            if poisoned {
+                return Err(io::Error::other(
+                    "Bark cannot accept input for a fenced handoff",
+                ));
+            }
+            if let Err(error) = permit {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.overlay.take();
+                }
+                self.record_step(Disposition::Failure, json!({"reason": error.to_string()}))?;
+                return Err(error);
+            }
+            self.persist()?;
+        }
         let workspace = self.create_workspace()?;
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if view == NativeView::Skott {
-                    workspace.agent_key(false, key)?;
+                    workspace.agent_key_with_lane(false, key, batch || poisoned)?;
                 } else if let NativeView::CommandAgent(id) = view {
                     if id == workspace.task_skott_id && workspace.task_skott.accepts_guidance() {
                         workspace.agent_key(true, key)?;
@@ -668,6 +718,9 @@ impl EmbeddedBark {
                     }
                 } else if workspace.exclusive.is_some() {
                     match key.code {
+                        KeyCode::Enter if poisoned => {
+                            return Err(io::Error::other("Bark's dispatch lane is fenced"));
+                        }
                         KeyCode::Enter => return Ok(true),
                         KeyCode::Esc => {
                             workspace.exclusive.take();
@@ -677,17 +730,28 @@ impl EmbeddedBark {
                 } else if workspace.overlay.is_none()
                     && !workspace.needs_input
                     && (batch || poisoned || workspace.running.is_some())
-                    && !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Esc)
-                    && !key.modifiers.contains(KeyModifiers::CONTROL)
                 {
-                    if key.code == KeyCode::Enter {
-                        workspace.notice =
-                            "Bark's dispatch lane is busy or fenced; manual draft preserved."
-                                .into();
-                    } else if let Some(input) = &mut workspace.parked_input {
-                        input.key(key);
-                    } else {
-                        workspace.input.key(key);
+                    match key.code {
+                        KeyCode::Enter => {
+                            workspace.notice =
+                                "Bark's dispatch lane is busy or fenced; manual draft preserved."
+                                    .into();
+                        }
+                        KeyCode::Esc => workspace.candidates.clear(),
+                        KeyCode::PageUp | KeyCode::PageDown => workspace.key(key, None)?,
+                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            if let Some(run) = &mut workspace.running {
+                                run.cancel()?;
+                                workspace.notice = "Cancellation requested; observed effects remain for review/recovery".into();
+                            }
+                        }
+                        _ => {
+                            if let Some(input) = &mut workspace.parked_input {
+                                input.key(key);
+                            } else {
+                                workspace.input.key(key);
+                            }
+                        }
                     }
                 } else {
                     workspace.key(key, None)?;
@@ -739,11 +803,25 @@ impl EmbeddedBark {
 
     fn foreground(&mut self) -> io::Result<Option<Exit>> {
         self.check_scope()?;
-        let workspace = self.create_workspace()?;
-        let arguments = workspace
+        if self.poisoned {
+            return Err(io::Error::other("Bark's dispatch lane is fenced"));
+        }
+        let arguments = self
+            .create_workspace()?
             .exclusive
             .take()
             .ok_or_else(|| io::Error::other("No native foreground command is pending"))?;
+        if let Some(batch) = &self.batch
+            && let Err(error) = self.check_arguments(&batch.operator, &arguments)
+        {
+            self.record_step(Disposition::Failure, json!({"reason": error.to_string()}))?;
+            return Err(error);
+        }
+        if self.batch.is_some() {
+            self.persist()?;
+        }
+        let workspace = self.create_workspace()?;
+        workspace.notice.clear();
         let result = bark::run_foreground(&workspace.command_directory, &arguments);
         match result {
             Ok(status) => {
@@ -865,11 +943,11 @@ fn serve_session((lock, wake): &SessionState) -> io::Result<()> {
                 batch.input_detached = true;
             }
             if !attached
-                && let Some(run) = owner.bark.workspace.as_mut().and_then(|work| {
-                    work.needs_input
-                        .then_some(())
-                        .and_then(|_| work.running.as_mut())
-                })
+                && let Some(run) = owner
+                    .bark
+                    .workspace
+                    .as_mut()
+                    .and_then(|work| work.needs_input.then_some(()).and(work.running.as_mut()))
             {
                 run.close_input();
             }
@@ -921,6 +999,7 @@ impl WorkspaceHost for BarkSession {
         self.lock().map_or_else(
             |_| Activity {
                 busy: true,
+                fenced: true,
                 ..Activity::default()
             },
             |owner| owner.bark.activity(),
@@ -957,6 +1036,10 @@ impl WorkspaceHost for BarkSession {
             })??;
         }
         Ok(())
+    }
+
+    fn validate_scope(&self) -> io::Result<()> {
+        self.lock()?.bark.check_scope()
     }
 
     fn document(&self, locator: &str) -> io::Result<LocalDocument> {
@@ -1069,8 +1152,14 @@ impl EmbeddedBark {
                 .map(|step| format!("{:?}", step.disposition))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let sessions = record
+                .steps
+                .iter()
+                .flat_map(|step| &step.sessions)
+                .map(|session| format!(" `{session}`"))
+                .collect::<String>();
             history.push(format!(
-                "**Retained Bark handoff `handoff:{}`:** {}. {} Open the record from F12. No work was started on reopen.\n",
+                "**Retained Bark handoff `handoff:{}`:** {}. {} Open the record from F12. No work was started on reopen.{}\n",
                 record.id,
                 dispositions,
                 if record.pending_interpretation {
@@ -1079,7 +1168,8 @@ impl EmbeddedBark {
                     "The recorded handoff settled."
                 } else {
                     "Live status unobserved; inspect native evidence."
-                }
+                },
+                if sessions.is_empty() { String::new() } else { format!(" Recorded Skott sessions:{sessions}.") }
             ));
         }
         Ok(history)

@@ -20,6 +20,7 @@ use nix::{
     pty::{Winsize, openpty},
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 
 const KVIST: &str = env!("CARGO_BIN_EXE_kvist");
 
@@ -385,10 +386,14 @@ impl Screen {
 
 impl Terminal {
     pub(super) fn start(home: &Path, root: &Path, args: &[&str]) -> Self {
+        Self::start_with_width(home, root, args, 124)
+    }
+
+    fn start_with_width(home: &Path, root: &Path, args: &[&str], width: u16) -> Self {
         let pty = openpty(
             Some(&Winsize {
                 ws_row: 32,
-                ws_col: 124,
+                ws_col: width,
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             }),
@@ -445,7 +450,15 @@ impl Terminal {
         });
     }
 
-    fn open_document(&mut self, locator: &str) {
+    pub(super) fn screen_contains(&self, marker: &str) -> bool {
+        self.screen.text().contains(marker)
+    }
+
+    pub(super) fn see_on_screen(&mut self, marker: &str) {
+        self.wait_for(marker, |_, screen| screen.contains(marker));
+    }
+
+    pub(super) fn open_document(&mut self, locator: &str) {
         self.send(b"\x1b[24~");
         self.see("Filter:");
         self.send("Open document\r");
@@ -521,6 +534,12 @@ enum Reply {
     UntilCancelled(mpsc::Sender<()>),
 }
 
+enum ProviderRequest {
+    Properties,
+    Models,
+    Completion(Value),
+}
+
 impl Provider {
     fn start(reply: impl FnMut(Value) -> Reply + Send + 'static) -> Self {
         Self::start_with_props("unconfigured-model", reply)
@@ -541,6 +560,7 @@ impl Provider {
         let props =
             json!({"model_path":loaded_model,"default_generation_settings":{"n_ctx":131072}})
                 .to_string();
+        let models = json!({"data":[{"id":loaded_model,"meta":{"n_ctx":131072}}]}).to_string();
         let worker = thread::spawn(move || {
             let mut calls = 0;
             loop {
@@ -558,16 +578,24 @@ impl Provider {
                     .set_read_timeout(Some(Duration::from_secs(8)))
                     .unwrap();
                 let mut input = BufReader::new(&stream);
-                let Some(request) = read_request(&mut input) else {
-                    props_requested.store(true, Ordering::Relaxed);
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
-                         Content-Length: {}\r\nConnection: close\r\n\r\n{props}",
-                        props.len()
-                    )
-                    .unwrap();
-                    continue;
+                let request = match read_request(&mut input) {
+                    ProviderRequest::Completion(request) => request,
+                    request => {
+                        let metadata = if matches!(request, ProviderRequest::Properties) {
+                            props_requested.store(true, Ordering::Relaxed);
+                            &props
+                        } else {
+                            &models
+                        };
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{metadata}",
+                            metadata.len()
+                        )
+                        .unwrap();
+                        continue;
+                    }
                 };
                 if request["messages"]
                     == json!([{"role":"user","content":"Reply with exactly: OK"}])
@@ -649,12 +677,13 @@ impl Drop for Provider {
     }
 }
 
-fn read_request(input: &mut impl BufRead) -> Option<Value> {
+fn read_request(input: &mut impl BufRead) -> ProviderRequest {
     let mut line = String::new();
     input.read_line(&mut line).unwrap();
     let props = line.starts_with("GET /props ");
+    let models = line.starts_with("GET /models ");
     assert!(
-        props || line.starts_with("POST /v1/chat/completions "),
+        props || models || line.starts_with("POST /v1/chat/completions "),
         "{line:?}"
     );
     let mut length = None;
@@ -670,13 +699,17 @@ fn read_request(input: &mut impl BufRead) -> Option<Value> {
             length = Some(value.trim().parse().unwrap());
         }
     }
-    if props {
+    if props || models {
         assert_eq!(length.unwrap_or(0), 0);
-        return None;
+        return if props {
+            ProviderRequest::Properties
+        } else {
+            ProviderRequest::Models
+        };
     }
     let mut body = vec![0; length.unwrap()];
     input.read_exact(&mut body).unwrap();
-    Some(serde_json::from_slice(&body).unwrap())
+    ProviderRequest::Completion(serde_json::from_slice(&body).unwrap())
 }
 
 fn complete(stream: &mut TcpStream, choice: Value) {
@@ -1470,6 +1503,420 @@ fn krona_detaches_without_inference_and_bark_finishes_the_deterministic_suffix()
 }
 
 #[test]
+fn krona_fences_an_unrecorded_effect_and_does_not_replay_on_reopen() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    held_import(home.path(), &root);
+    let provider = Provider::start(|_| {
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["import","source","--branch","fixture","imported"]},
+                {"arguments":["component","new","src/suffix"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Import source and create src/suffix.\r");
+    let starts = home.path().join("import-starts");
+    wait_for_file(&starts);
+    let journal = fs::read_dir(root.join(".kvist/sessions/krona"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::remove_file(journal.join("latest")).unwrap();
+    fs::write(home.path().join("release-import"), "").unwrap();
+    ui.see("effects may be unknown");
+    assert!(root.join("imported/kvist.toml").is_file());
+    assert!(!root.join("src/suffix").exists());
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+
+    let mut reopened = Terminal::start(home.path(), &root, &[]);
+    reopened.see("Krona journal index is missing");
+    reopened.send("Import source and create src/suffix.\r");
+    reopened.see("Bark did not start the request");
+    assert!(!root.join("src/suffix").exists());
+    assert_eq!(fs::read_to_string(starts).unwrap(), "started\n");
+}
+
+#[test]
+fn krona_interprets_a_checkpoint_and_runs_only_its_unstarted_suffix() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let mut boundary_count = 0;
+    let provider = Provider::start(move |request| {
+        let message = last_message(&request)["content"].as_str().unwrap();
+        if let Some(result) = continuation_result(message) {
+            boundary_count += 1;
+            assert_eq!(request["messages"].as_array().unwrap().len(), 2);
+            assert_eq!(result["steps"][0]["disposition"], "success");
+            if boundary_count == 1 {
+                assert_eq!(result["steps"][1]["disposition"], "not_started");
+                return Reply::Tool(
+                    "kvist_command",
+                    json!({"steps":[result["remaining"][0].clone()]}),
+                );
+            }
+            assert_eq!(boundary_count, 2);
+            return Reply::Answer("Both components were created.");
+        }
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["component","new","src/first"]},
+                {"arguments":["component","new","src/second"]}
+            ], "boundary":"command"}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Create src/first and then src/second, with a checkpoint.\r");
+    ui.see("Both components were created.");
+    assert!(root.join("src/first/CONTRACT.md").is_file());
+    assert!(root.join("src/second/CONTRACT.md").is_file());
+}
+
+#[test]
+fn krona_places_prompt_streams_in_skott_not_in_bark() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    checked(home.path(), &root, &["theme", "set", "light"]);
+    fs::write(
+        root.join("OPERATIONS.md"),
+        "# Local operations\n\nProcedure.",
+    )
+    .unwrap();
+    let provider = Provider::start(|_| Reply::Answer("No work to do."));
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    fs::create_dir(home.path().join("bin")).unwrap();
+    let skott = home.path().join("bin/skott");
+    fs::write(
+        &skott,
+        r#"#!/bin/sh
+printf '%s\n' \
+ '{"schema_version":1,"sequence":1,"event":{"type":"run_start","data":{"model":"fixture"}}}' \
+ '{"schema_version":1,"sequence":2,"event":{"type":"tool_call","data":{"name":"tool","description":"TOOL_DETAIL_SENTINEL"}}}'
+i=0
+while [ ! -f "$HOME/release-prompt" ] && [ "$i" -lt 300 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+[ -f "$HOME/release-prompt" ] || exit 1
+printf '%s\n' \
+ '{"schema_version":1,"sequence":3,"event":{"type":"finished","data":{"message":"AGENT_ANSWER_SENTINEL"}}}' \
+ '{"schema_version":1,"sequence":4,"event":{"type":"run_summary","data":{"disposition":"completed"}}}'
+printf 'AGENT_DIAGNOSTIC_SENTINEL\n' >&2
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(skott, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut ui = Terminal::start_with_width(home.path(), &root, &[], 58);
+    ui.see_composer();
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.send("prompt 'Inspect this workspace'\r");
+    const ACTIVE: &str = "project · Bark command active · Agent active";
+    ui.see(ACTIVE);
+    assert!(!ui.screen.text().contains("TOOL_DETAIL_SENTINEL"));
+    ui.send(b"\x1bOP");
+    ui.see("> F1 Krona");
+    assert!(ui.screen.text().contains(ACTIVE));
+    ui.open_document("OPERATIONS.md");
+    ui.see("Local operations");
+    assert!(ui.screen.text().contains(ACTIVE));
+    ui.send(b"\x1bOR");
+    ui.see("TOOL_DETAIL_SENTINEL");
+    assert!(ui.screen.text().contains(ACTIVE));
+    fs::write(home.path().join("release-prompt"), "").unwrap();
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.see("Prompt run completed");
+    for marker in [
+        "TOOL_DETAIL_SENTINEL",
+        "AGENT_ANSWER_SENTINEL",
+        "AGENT_DIAGNOSTIC_SENTINEL",
+    ] {
+        assert!(!ui.screen.text().contains(marker));
+    }
+    ui.send(b"\x1bOR");
+    ui.see("AGENT_ANSWER_SENTINEL");
+    ui.see("AGENT_DIAGNOSTIC_SENTINEL");
+}
+
+#[test]
+fn krona_reuses_bark_and_the_conversation_across_handoffs_with_free_form_skott() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let provider = Provider::start_with_props("fixture-model", |request| {
+        let message = last_message(&request)["content"].as_str().unwrap();
+        if message.trim_end() == "A free-form Skott prompt." {
+            return Reply::Answer("FREE_FORM_RESULT_SENTINEL");
+        }
+        if let Some(result) = continuation_result(message) {
+            assert_eq!(result["steps"][0]["disposition"], "success");
+            assert!(!request.to_string().contains("FREE_FORM_RESULT_SENTINEL"));
+            return Reply::Answer(if message.contains("src/first") {
+                "First handoff finished."
+            } else {
+                "Second handoff finished."
+            });
+        }
+        let component = match message {
+            "Create src/first." => "src/first",
+            "Create src/second." => "src/second",
+            _ => panic!("unexpected request: {message:?}"),
+        };
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[{"arguments":["component","new",component]}]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    fs::write(
+        root.join("skott.toml"),
+        format!(
+            "schema_version = 1\ndefault_provider = \"llama-server\"\n\
+             [[models]]\nid = \"fixture\"\nprovider = \"llama-server\"\n\
+             base_url = \"http://{}\"\nmodel = \"fixture-model\"\n\
+             context_limit = 65536\n[tool_profiles]\nrust = \"off\"\n",
+            provider.address
+        ),
+    )
+    .unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.send(b"\x1bOP");
+    ui.see_composer();
+    ui.send("Create src/first.\r");
+    ui.see("First handoff finished.");
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.send("cd src/first\r");
+    ui.see("src/first");
+    ui.send("status\r");
+    ui.see_on_screen("Command finished: status");
+    ui.send(b"\x0b");
+    ui.see("> F4 Skott");
+    ui.send("A free-form Skott prompt.\r\r");
+    ui.see("FREE_FORM_RESULT_SENTINEL");
+    ui.see("Recorded session: session:");
+    let log_dir = home.path().join("state/skott/runs");
+    let record = fs::read_dir(log_dir)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .into_iter()
+        .find_map(|file| {
+            file.file_name()
+                .to_str()?
+                .strip_prefix("session-")?
+                .strip_suffix(".log")
+                .map(str::to_owned)
+        })
+        .expect("the native Skott transcript");
+    ui.open_document(&format!("session:{record}"));
+    ui.wait_for(
+        "a Blad tab containing recorded free-form history",
+        |_, screen| {
+            screen.contains("> F5 Recorded Skott") && screen.contains("FREE_FORM_RESULT_SENTINEL")
+        },
+    );
+    ui.send(b"\x1bOP");
+    ui.see_composer();
+    ui.send("Create src/second.\r");
+    ui.see("Second handoff finished.");
+    assert!(root.join("src/first/CONTRACT.md").is_file());
+    assert!(root.join("src/second/CONTRACT.md").is_file());
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    assert!(!ui.screen.text().contains("FREE_FORM_RESULT_SENTINEL"));
+}
+
+#[test]
+fn krona_routes_native_input_to_bark_without_giving_it_to_the_navigator() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    fs::write(
+        root.join("OPERATIONS.md"),
+        "# Local operations\n\nProcedure.",
+    )
+    .unwrap();
+    const ANSWER: &str = "PRIVATE_NATIVE_ANSWER";
+    let provider = Provider::start(|request| {
+        assert!(!request.to_string().contains(ANSWER));
+        if let Some(result) =
+            continuation_result(last_message(&request)["content"].as_str().unwrap())
+        {
+            assert_eq!(result["steps"][0]["disposition"], "failure");
+            assert_eq!(result["steps"][1]["disposition"], "skipped");
+            assert!(result["steps"][0]["result"]["omitted"].is_string());
+            return Reply::Answer("The setup did not complete.");
+        }
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["agent","setup"]},
+                {"arguments":["component","new","src/suffix"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Run agent setup, then create src/suffix if it succeeds.\r");
+    ui.see("project · Input needed: Bark");
+    ui.open_document("OPERATIONS.md");
+    ui.see("Local operations");
+    assert!(ui.screen.text().contains("project · Input needed: Bark"));
+    ui.send(b"\x02");
+    ui.see("Reuse profile name");
+    ui.send(format!("{ANSWER}\r"));
+    ui.see("Command failed");
+    assert!(!ui.screen.text().contains(ANSWER));
+    ui.send(b"\x1bOP");
+    ui.see("The setup did not complete.");
+    assert!(!root.join("src/suffix").exists());
+}
+
+#[test]
+fn krona_stops_a_handoff_waiting_for_operator_input_from_another_tab() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let provider = Provider::start(|request| {
+        assert!(
+            continuation_result(last_message(&request)["content"].as_str().unwrap()).is_none(),
+            "a stopped handoff started interpretation"
+        );
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["agent","setup"]},
+                {"arguments":["component","new","src/suffix"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Run agent setup, then create src/suffix on success.\r");
+    ui.see("Input needed: Bark");
+    ui.send(b"\x1bOP");
+    ui.see("> F1 Krona");
+    ui.send(b"\x18");
+    ui.see("1 remaining steps did not run");
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+    assert!(!root.join("src/suffix").exists());
+    let mut reopened = Terminal::start(home.path(), &root, &[]);
+    reopened.see("Cancelled, Skipped");
+}
+
+#[test]
+fn krona_waits_for_exclusive_terminal_consent_and_restores_the_same_views() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    fs::write(root.join("OPERATIONS.md"), "# Local operations\n").unwrap();
+    fs::create_dir(home.path().join("bin")).unwrap();
+    let editor = home.path().join("bin/vi");
+    fs::write(
+        &editor,
+        "#!/bin/sh\nprintf 'EDITOR_RAN\\n' > \"$HOME/editor-ran\"\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(editor, fs::Permissions::from_mode(0o700)).unwrap();
+    let provider = Provider::start(|request| {
+        if let Some(result) =
+            continuation_result(last_message(&request)["content"].as_str().unwrap())
+        {
+            assert_eq!(result["steps"][0]["disposition"], "failure");
+            assert_eq!(result["steps"][1]["disposition"], "skipped");
+            return Reply::Answer("The editor did not complete.");
+        }
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["prompt","--editor"]},
+                {"arguments":["component","new","src/suffix"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.open_document("OPERATIONS.md");
+    ui.see("Local operations");
+    ui.send(b"\x1bOP");
+    ui.see_composer();
+    ui.send("Open the prompt editor, then create src/suffix only on success.\r");
+    ui.see("Input needed: Bark");
+    ui.send(b"\x02");
+    ui.see("This command needs the foreground terminal");
+    assert!(!home.path().join("editor-ran").exists());
+    ui.send("\r");
+    wait_for_file(&home.path().join("editor-ran"));
+    ui.see("> F2 Bark");
+    ui.send(b"\x1bOR");
+    ui.see("Local operations");
+    ui.send(b"\x1bOP");
+    ui.see("The editor did not complete.");
+    assert!(!root.join("src/suffix").exists());
+}
+
+#[test]
+fn krona_retained_session_opens_as_local_history_only() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let runs = root.join(".kvist/runs");
+    fs::create_dir_all(&runs).unwrap();
+    let mut journal = sav::observation::RunJournal::create(
+        &runs.join("fixture.events.jsonl"),
+        &format!("kvist-{}", hex::encode(sha2::Sha256::digest(b"fixture"))),
+        json!({"host":"kvist","canonical_evidence":false,"execution_scope":"protected_task"}),
+    )
+    .unwrap();
+    journal
+        .record(&json!({"type":"text","data":"RECORDED_SESSION_SENTINEL"}))
+        .unwrap();
+    journal.finish("completed").unwrap();
+    let provider = Provider::start(|request| {
+        panic!("opening a retained session started inference: {request:?}");
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.open_document("session:protected:.kvist/runs/fixture.events.jsonl");
+    ui.see("RECORDED_SESSION_SENTINEL");
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+}
+
+#[test]
 fn krona_checkpoint_retains_the_suffix_but_refuses_to_replay_a_started_step() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
@@ -1574,6 +2021,56 @@ fn krona_picker_reuses_local_document_and_preserves_the_focused_search() {
     assert_eq!(ui.screen.text().matches("> F3 OPERATIONS.md").count(), 1);
     ui.open_document("../outside.txt");
     ui.see("Cannot open document");
+}
+
+#[test]
+fn krona_local_document_refresh_keeps_a_frozen_tab_and_rejects_unsupported_sources() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let document = root.join("notes.txt");
+    const ORIGINAL: &str = "ORIGINAL_NOTE\n";
+    fs::write(&document, ORIGINAL).unwrap();
+    fs::write(root.join("binary.txt"), b"a\0b").unwrap();
+    fs::write(root.join("oversized.txt"), vec![b'a'; 65_537]).unwrap();
+    std::os::unix::fs::symlink(&document, root.join("link.txt")).unwrap();
+    let provider = Provider::start(|request| {
+        panic!("inspecting a document started inference: {request:?}");
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.open_document("notes.txt");
+    ui.see("> F3 notes.txt");
+    ui.open_document(&format!(
+        "notes.txt@sha256:{}",
+        hex::encode(sha2::Sha256::digest(ORIGINAL))
+    ));
+    ui.see("> F4 notes.txt");
+    fs::write(&document, "EDITED_NOTE\n").unwrap();
+    ui.send(b"\x1bOR");
+    ui.wait_for("the current tab with its original text", |_, screen| {
+        screen.contains("> F3 notes.txt") && screen.contains("ORIGINAL_NOTE")
+    });
+    ui.send(b"\x12");
+    ui.see("EDITED_NOTE");
+    ui.send(b"\x1bOS");
+    ui.wait_for("the frozen tab with its original text", |_, screen| {
+        screen.contains("> F4 notes.txt")
+            && screen.contains("ORIGINAL_NOTE")
+            && !screen.contains("EDITED_NOTE")
+    });
+    for (locator, error) in [
+        ("binary.txt", "Binary or terminal-control content"),
+        ("oversized.txt", "64 KiB workspace viewport source limit"),
+        ("link.txt", "Cannot open document"),
+    ] {
+        ui.open_document(locator);
+        ui.see(error);
+    }
 }
 
 #[test]

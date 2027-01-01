@@ -115,23 +115,6 @@ fn token(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-pub(super) fn command_line(arguments: &[String]) -> String {
-    std::iter::once("kvist".to_owned())
-        .chain(arguments.iter().map(|arg| {
-            if !arg.is_empty()
-                && arg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/_.=-:".contains(&b))
-            {
-                arg.clone()
-            } else {
-                token(arg)
-            }
-        }))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 pub(super) fn inline(text: &str) -> String {
     let mut text = crate::error::terminal_text(text).replace(['\n', '\t'], " ");
     // Markdown code span delimiters must not occur inside the span.

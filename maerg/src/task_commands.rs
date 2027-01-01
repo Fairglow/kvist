@@ -5975,7 +5975,7 @@ fn run_task_under_lock(
     })?;
     let started = std::time::Instant::now();
     crate::workspace_feed::boundary(serde_json::json!({
-        "type":"workspace_task_start","data":public_id,
+        "type":"workspace_task_start","data":{"task":public_id,"component":component_path},
     }));
     crate::run_reporting::task_start(
         public_id,

@@ -120,6 +120,8 @@ impl Theme {
         theme.info = color(palette.link);
         theme.warn = color(palette.alerts[3]);
         theme.err = color(palette.alerts[4]);
+        theme.model_active = theme.accent;
+        theme.prompt = theme.prompt.fg(color(palette.heading));
         if let Some(background) = palette.code_background {
             theme.panel_bg = color(background);
             theme.menu_plain = theme.menu_plain.bg(theme.panel_bg);

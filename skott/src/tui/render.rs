@@ -124,7 +124,11 @@ fn render_view(
 
     render_header(f, app, header_area);
     render_stats(f, app, stats_area);
-    match (app.show_help, app.overlay) {
+    match if observed.is_some() {
+        (false, Overlay::None)
+    } else {
+        (app.show_help, app.overlay)
+    } {
         // The help overlay keeps its own dedicated rendering and scroll state.
         (true, _) => render_help(f, app, transcript_area),
         (false, Overlay::History) => render_history(f, app, transcript_area),
@@ -153,7 +157,8 @@ fn render_view(
     }
     if let Some(reason) = observed {
         f.render_widget(
-            Paragraph::new(reason).style(Style::default().fg(app.theme.dim)),
+            Paragraph::new(format!("{reason} · v thinking · o tools"))
+                .style(Style::default().fg(app.theme.dim)),
             input_area,
         );
     } else {

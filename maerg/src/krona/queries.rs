@@ -1,6 +1,7 @@
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -543,11 +544,34 @@ pub(crate) fn open_local(root: &Path, locator: &str) -> io::Result<skott::krona:
     } else {
         (locator, None)
     };
-    let (identity, name, text, format) = if let Some(id) = locator.strip_prefix("session:") {
+    let (identity, name, text, format) = if let Some(path) =
+        locator.strip_prefix("session:protected:")
+    {
+        let path = safe_relative(path).map_err(query)?;
+        let file = protected_session(root, path)?;
+        let text = display_text(file)?;
+        let (identity, _, text, _) = resolve_local_text(
+            format!("session:protected:{}", path.display()).into(),
+            text,
+            None,
+            frozen,
+        )?;
+        (
+            identity,
+            PathBuf::from(format!(
+                "Recorded protected Skott session · {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            text,
+            Some(blad::InputFormat::parse("json").map_err(io::Error::other)?),
+        )
+    } else if let Some(id) = locator.strip_prefix("session:") {
         let id = id.strip_prefix("session-").unwrap_or(id);
         let text = display_text(skott::session_log::retained_transcript(root, id)?)?;
+        let (identity, _, text, _) =
+            resolve_local_text(format!("session:{id}").into(), text, None, frozen)?;
         (
-            format!("session:{id}"),
+            identity,
             PathBuf::from(format!("Recorded Skott history · session-{id}.log")),
             text,
             Some(blad::InputFormat::parse("log").map_err(io::Error::other)?),
@@ -556,16 +580,13 @@ pub(crate) fn open_local(root: &Path, locator: &str) -> io::Result<skott::krona:
         let (id, anchor) = locator
             .split_once('#')
             .map_or((locator, None), |(id, anchor)| (id, Some(anchor)));
-        let proposal = forma::get_proposal(root, id).map_err(io::Error::other)?;
-        let text = proposal.content_markdown;
-        if text.len() > DOC_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "Proposal exceeds the 64 KiB workspace viewport source limit",
-            ));
-        }
-        validate_display_text(&text)?;
-        let path = Path::new(&proposal.proposal_dir).join("proposal.md");
+        let directory = forma::proposal_dir(root, id).map_err(io::Error::other)?;
+        let path = directory
+            .strip_prefix(root)
+            .map_err(io::Error::other)?
+            .join("proposal.md");
+        let directory = crate::file_io::open_directory_no_links(&directory)?;
+        let text = display_text(open_regular(&directory, "proposal.md".as_ref()).map_err(query)?)?;
         resolve_local_text(path, text, anchor, frozen)?
     } else if locator.split('#').next().is_some_and(|path| {
         path.strip_prefix("docs/decisions/")
@@ -599,6 +620,70 @@ pub(crate) fn open_local(root: &Path, locator: &str) -> io::Result<skott::krona:
         text,
         format,
     })
+}
+
+pub(crate) fn protected_session(root: &Path, path: &Path) -> io::Result<File> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Not a scoped protected Skott session",
+        )
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| parent.ends_with(".kvist/runs"))
+        .ok_or_else(invalid)?;
+    if path
+        .components()
+        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(invalid());
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(invalid)?;
+    let id = name
+        .strip_suffix(".events.jsonl")
+        .filter(|id| !id.is_empty())
+        .ok_or_else(invalid)?;
+    let directory = crate::file_io::open_directory_no_links(&root.join(parent))?;
+    let mut file = open_regular(&directory, name.as_ref()).map_err(|error| {
+        let kind = if error.code == "NotFound" {
+            io::ErrorKind::NotFound
+        } else {
+            io::ErrorKind::InvalidData
+        };
+        io::Error::new(kind, error.message)
+    })?;
+    let metadata = file.metadata()?;
+    if metadata.mode() & 0o077 != 0
+        || metadata.uid() != nix::unistd::geteuid().as_raw()
+        || metadata.nlink() != 1
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Protected Skott session is not private",
+        ));
+    }
+    let mut header = String::new();
+    io::BufRead::read_line(
+        &mut io::BufReader::new(file.by_ref().take(16 * 1024)),
+        &mut header,
+    )?;
+    let header: Value = serde_json::from_str(&header).map_err(|_| invalid())?;
+    if header["schema_version"] != 1
+        || header["sequence"] != 1
+        || header["run_id"] != format!("kvist-{}", super::journal::digest(id.as_bytes()))
+        || header["event"]["type"] != "run_start"
+        || header["event"]["data"]["host"] != "kvist"
+        || header["event"]["data"]["canonical_evidence"] != false
+        || header["event"]["data"]["execution_scope"] != "protected_task"
+    {
+        return Err(invalid());
+    }
+    file.rewind()?;
+    Ok(file)
 }
 
 fn resolve_local_text(

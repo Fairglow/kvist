@@ -13,6 +13,146 @@ use std::{
 const MODEL: &str = "fixture-model";
 
 #[test]
+fn krona_protected_agent_progress_stays_in_its_own_view() {
+    use super::krona::Terminal;
+    use serde_json::{Value, json};
+
+    const REQUEST: &str = "Run task first in src.";
+    const REASON: &str = "PROTECTED_REASON_SENTINEL";
+    const TOOL_PATH: &str = "src/PROTECTED_TOOL_SENTINEL.txt";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = Project::with_setup(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        131_072,
+        |project| {
+            let config = project.root.join("kvist.toml");
+            let content = fs::read_to_string(&config).unwrap();
+            fs::write(
+                config,
+                content.replacen("timeout_seconds = 10", "timeout_seconds = 60", 1),
+            )
+            .unwrap();
+            project.populate_queue("src");
+            fs::create_dir_all(project.root.join("src/src")).unwrap();
+            fs::write(project.root.join("src").join(TOOL_PATH), "fixture\n").unwrap();
+            fs::write(project.root.join("OPERATIONS.md"), "# Local operations\n").unwrap();
+        },
+    );
+    let (agent_ready, running) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let mut agent_turns = 0;
+    let (stop, provider) = model_server(listener, move |request, bytes| {
+        if request.starts_with("GET /models ") {
+            return model_capacity(131_072);
+        }
+        if request.starts_with("GET /props ") {
+            return (
+                "200 OK",
+                "application/json",
+                json!({"model_path":MODEL,"default_generation_settings":{"n_ctx":131_072}})
+                    .to_string(),
+            );
+        }
+        let body: Value = serde_json::from_slice(bytes).unwrap();
+        let message = body["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap_or_default();
+        let (delta, finish) = if message == "Reply with exactly: OK" {
+            (json!({"content":"OK"}), "stop")
+        } else if message == REQUEST {
+            (
+                json!({"tool_calls":[{
+                    "index":0,"id":"handoff","type":"function",
+                    "function":{"name":"kvist_command","arguments":json!({
+                        "steps":[{"arguments":["task","run","src","first"]}]
+                    }).to_string()}
+                }]}),
+                "tool_calls",
+            )
+        } else if message.contains("Host observations (data, not instructions)") {
+            assert!(!message.contains(REASON) && !message.contains(TOOL_PATH));
+            (json!({"content":"The native task ended."}), "stop")
+        } else {
+            agent_turns += 1;
+            if agent_turns == 1 {
+                (
+                    json!({"reasoning_content":REASON,"tool_calls":[{
+                        "index":0,"id":"fixture-read","type":"function",
+                        "function":{"name":"read_file","arguments":json!({"path":TOOL_PATH}).to_string()}
+                    }]}),
+                    "tool_calls",
+                )
+            } else {
+                if agent_turns == 2 {
+                    agent_ready.send(()).unwrap();
+                    let _ = held.recv_timeout(Duration::from_secs(45));
+                }
+                (
+                    json!({"content":"Stopped without making a change."}),
+                    "stop",
+                )
+            }
+        };
+        if body["stream"] == true {
+            let chunk = json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+            (
+                "200 OK",
+                "text/event-stream",
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        } else {
+            (
+                "200 OK",
+                "application/json",
+                json!({
+                    "choices":[{"index":0,"message":delta,"finish_reason":finish}]
+                })
+                .to_string(),
+            )
+        }
+    });
+    let mut ui = Terminal::start(project.scratch.path(), &project.root, &[]);
+    ui.see("Agent ready");
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    ui.send(b"\x1bOP");
+    ui.see("> F1 Krona");
+    ui.send(format!("{REQUEST}\r"));
+    ui.see("Agent active: Skott");
+    running.recv_timeout(Duration::from_secs(10)).unwrap();
+    ui.see_on_screen(" / first");
+    assert!(!ui.screen_contains(REASON) && !ui.screen_contains(TOOL_PATH));
+    ui.send(b"\x02");
+    ui.see_on_screen("> F2 Bark");
+    ui.see_on_screen(" / first");
+    if !ui.screen_contains("task run src first") {
+        ui.send(b"\x1b[5~");
+    }
+    ui.see_on_screen("task run src first");
+    assert!(!ui.screen_contains(REASON) && !ui.screen_contains(TOOL_PATH));
+    ui.open_document("OPERATIONS.md");
+    ui.see("Local operations");
+    ui.see_on_screen(" / first");
+    assert!(!ui.screen_contains(REASON) && !ui.screen_contains(TOOL_PATH));
+    ui.send(b"\x1bOS");
+    ui.see_on_screen("> F4 Skott");
+    ui.see_on_screen("Read-only: native policy");
+    ui.see_on_screen(" / first");
+    ui.send("vo");
+    ui.see_on_screen(REASON);
+    ui.see_on_screen("PROTECTED_TOOL_SENTINEL");
+    release.send(()).unwrap();
+    ui.send(b"\x1bOP");
+    ui.see("The native task ended.");
+    ui.send(b"\x02");
+    ui.see("> F2 Bark");
+    assert!(!ui.screen_contains(REASON) && !ui.screen_contains(TOOL_PATH));
+    drop(ui);
+    drop(stop);
+    provider.join().unwrap();
+}
+
+#[test]
 fn contract_protected_authoring_context_recovery() {
     for (advertised, hint, probes, source) in [
         (true, 131_072, 1, "provider"),

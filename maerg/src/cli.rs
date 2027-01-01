@@ -3620,7 +3620,12 @@ fn run_headless_prompt(
         .stderr(std::process::Stdio::inherit())
         .current_dir(&current_dir)
         .arg("--headless");
-    if json_output {
+    let feed = crate::workspace_feed::Writer::open().map_err(|source| KvistError::Io {
+        operation: "open private Skott presentation feed",
+        path: current_dir.clone(),
+        source,
+    })?;
+    if json_output || feed.is_some() {
         command.arg("--json");
     }
     command.args(["--model", model, "--effort", effort.as_str()]);
@@ -3628,7 +3633,11 @@ fn run_headless_prompt(
     // run, reporting the final disposition through the NDJSON stream.
     command.arg(prompt);
 
-    let status = command.status().map_err(|source| KvistError::Io {
+    let status = match feed {
+        Some(feed) => crate::workspace_feed::relay_skott(&mut command, feed),
+        None => command.status(),
+    }
+    .map_err(|source| KvistError::Io {
         operation: "run skott",
         path: binary,
         source,
