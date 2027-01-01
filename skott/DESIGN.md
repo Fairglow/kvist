@@ -30,24 +30,18 @@ cursor. A completed turn can request one bounded local UI operation.
 Document bodies and exact previews remain on the host. A tool request
 never dispatches the apply capability or invokes Bark.
 
-During a submitted turn, the separate command tool passes bounded argv
-to the Maerg host, serially. The navigator interprets the request's purpose;
-the host enforces the command grammar, path scope, and native validation
-rather than evaluating model prose. The broker keeps complete JSON records
-in a bounded response alongside diagnostics; it reports omission rather
-than passing truncated records to the model. The UI always reports the
-observed exit or dispatch disposition. A session-only flag controls whether
-the UI also shows the invocation and a YAML projection of the response.
-The worker's cancellation token reaches the command supervisor. Interactive
-handoffs finish the turn, restore the terminal, and do not expose native
-prompt input to the model.
+The navigator stages a typed handoff as its terminal action. The host
+joins that invocation before release to Bark. A fresh interpretation
+receives bounded context and complete correlated JSON or an omission
+notice. Navigator cancellation is separate from native command cancellation.
+No native prompt input crosses into model context.
 
-For `Ctrl+B`, the UI loop restores raw mode, alternate screen and bracketed
-paste before invoking the embedder's foreground callback. Workspace state
-remains in memory. Disarm any preview and retire navigator work before
-handing off. On return require a newly verified profile, build a new
-terminal renderer and preserve snapshot tabs, without merging Bark output
-into chat. Do not hand off while an exact action is being applied.
+The controller resolves global keys before the focused view's editor or
+search. Keep stable identities separate from slots, preserve drafts and
+scroll on focus changes, and use view-owned facts for shared status.
+`Ctrl+B` focuses the native Bark view. When exclusive terminal ownership
+is necessary, restore the terminal and preserve the frame until return.
+Use host-owned document sources and one resolved theme for all viewports.
 
 The profile gate uses a short Sav transport deadline and a synthetic,
 tool-free request after profile disclosure. Success permits opening the
@@ -82,8 +76,8 @@ explicit epoch fails the build instead of substituting a nondeterministic time.
 ## Failure and recovery
 
 Terminal guards restore screen and input state on normal exit and returned
-errors. A crash does not save or replay pending actions. Only explicitly
-saved bookmarks survive reopening.
+errors. Scoped retained conversation and handoff results do not restore
+live execution or inference; bookmarks separately preserve locators only.
 
 The host prompt adapter constructs typed argv with `--yolo` and `--no-ask-user`
 for Copilot, never from provider profile argument templates. It announces that

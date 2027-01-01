@@ -36,9 +36,10 @@ Successful use produces:
 - **Human-Approved Architecture:** Product vision and system architecture
   approved by the human architect before component design or implementation.
 - **Krona Conversational Workspace (`kvist`):** A multi-tab terminal workspace
-  providing a dedicated project conversation that drives Kvist commands
-  at the operator's request and explains their results, alongside embedded
-  document viewers, execution observers, and reproduction tabs.
+  providing one conversation for intent and results, Bark for commands and
+  task progress, Skott for agent interaction, and Blad for scoped document
+  inspection. The navigator hands work to Bark and stops; a fresh invocation
+  interprets results. Reopening the workspace restores history, not authority.
 - **Bark Deterministic Shell (`kvist bark`):** A model-independent command
   shell providing command completion, offline inspection, settings management,
   and batch execution.
@@ -129,8 +130,9 @@ Bubblewrap for strict process and filesystem isolation.
 10. **Polyglot terminal presentation.** Every command, document, and tool
     interaction uses Blad wherever Kvist owns human presentation. Structured
     command results go to Krona as JSON for interpretation, not automatic
-    display. On request, Krona shows the result as YAML. Bark uses its selected
-    format (YAML by default). Prose defaults to Markdown, and stderr is shown
+    display. Inspect exact commands and structured results in Bark using its
+    selected format (YAML by default); inspect agent details in Skott.
+    Prose defaults to Markdown, and stderr is shown
     as logs, and supported Mermaid diagrams render inline. Syntax
     highlighting, CLI equivalency headers, and scrollbar-free viewports aid
     inspection. Explicit machine output and stored artifacts retain their

@@ -100,15 +100,16 @@ tab model (`F1`–`F11`). The target includes independent background workers;
 see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
 
 - **`F1` (Project Workspace):** The fixed project conversation driven by the
-  `navigator` role. It cannot be closed or unbound. It maintains overall
-  project context and status overviews, runs requested Kvist commands, and
-  explains their observed outcomes.
+  `navigator` role. It cannot be closed or unbound. It maintains project
+  context and explains observed outcomes. It proposes work and stops
+  before Bark dispatches; results are interpreted in a fresh invocation.
 - **`F2`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded
-  instances of the Blad document viewer, active run observers, live reproduction
-  sandboxes, or isolated sub-agent sessions.
+  Blad viewers, the reusable Bark shell, and native Skott sessions, as
+  well as observers and reproduction views. F12 searches all tabs,
+  including overflow. All views share navigation, scoped activity and theme.
 - **Non-Blocking Composer:** The prompt input area remains responsive while
   background tasks or model calls execute.
-- **Thinking Visibility Modes:** Configurable display of model reasoning:
+- **Thinking Visibility Modes:** Skott-only display of model reasoning:
   `auto-compact`, `collapsed`, `expanded`, or `hidden`.
 - **Action Confirmation Panel:** Staged resolutions from Sovra or delivery slices
   from Forma present typed descriptors in Krona for explicit human confirmation.
@@ -116,16 +117,16 @@ see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
 Krona requires a verified native agent before showing its free-text prompt
 ([ADR 0024](docs/decisions/0024-krona-agent-readiness.md)). With no working
 explicit binding, a unique configured match for an already-loaded model
-avoids the profile chooser. `Ctrl+B` temporarily
-hands the terminal to the normal Bark shell, then returns to the same workspace
-at the pinned checkout after checking agent readiness again. Native
-views and actions reuse Maerg's typed state and guarded operations. The
-conversational command broker invokes only the public Kvist parser and
-dispatcher, never a system shell. It is separate from the read-only MCP
-connection. Clear current requests authorize the named effects; Krona carries
-forward generated plan references without asking the operator to copy them.
-Scoped file reads, native policy, and operator-controlled command visibility are
-specified by the [Maerg contract](maerg/CONTRACT.md).
+avoids the profile chooser. `Ctrl+B` focuses the Bark tab. Only native
+operations requiring exclusive terminal ownership suspend the frame.
+Maerg admits ordered, pinned public commands and journals their outcomes;
+Bark uses the same guarded session lane for these actions as for manual
+commands. No navigator waits during execution, and scope-aware restoration
+never restores approval or dispatch authority. Read-only MCP is separate from
+handoff admission and the local Blad document resolver. Clear current requests
+authorize named effects; supported typed bindings can carry generated references.
+See [ADR 0025](docs/decisions/0025-krona-reactive-workspace.md) and the
+[Maerg contract](maerg/CONTRACT.md).
 
 ### Bark: Deterministic Command Shell
 

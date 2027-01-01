@@ -52,6 +52,11 @@ for a scalar. YAML Markdown fields are opt-in. Use log rendering for
 diagnostics, not the human stdout heuristic. Explicit file/source viewing
 retains its own format selection.
 
+For scoped inspection, pass already-read text with its source name or known
+format and the host's resolved display settings. The source name participates
+in detection only: Blad does not open it or resolve a separate theme. The
+host owns document identity, refresh, authority, and frame navigation.
+
 ## Required interfaces
 
 None. Blad operates as an independent, self-contained terminal rendering library without cross-component service dependencies.

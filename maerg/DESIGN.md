@@ -1704,25 +1704,21 @@ there is no command parser or task-run dispatch in the tool table. Document
 views keep bodies local. Explicit regular-file reads use bounded byte pages,
 no-follow directory traversal and an offset; binary pages use hex.
 
-The separate conversational dispatcher validates argv with the public Clap
-tree, excludes internal commands, and binds the launch directory before
-each invocation. The navigator interprets the latest request. It can pass
-native plan hashes and receipt IDs obtained from Kvist without the operator
-echoing them; the command revalidates the reference before applying. Only
-explicitly requested effects are in scope; separately authored waivers and
-host-execution policy are not inferred. Reuse Bark's owned subprocess and its
-JSON child mode, drain bounded output, and close stdin. Never retry after
-dispatch. A command that actually needs a terminal hands off after leaving
-raw mode; do not feed model text to its prompts. Validate the scope again
-before returning from the handoff.
+The handoff uses the public Clap tree and the native Bark lane, separate
+from MCP. Persist admission, a pre-dispatch start fence, and bounded
+dispositions under the admitted owner and pinned directory identity.
+Materialize only supported typed fields from a successful earlier JSON
+result, then revalidate the complete command. Unknown effects fence the
+suffix. Native prompts expose only input-needed status to the frame; the
+operator supplies input in the owning view. An exclusive command uses
+the foreground terminal only with presentation available. Result
+notifications carry identity and do not execute effects themselves.
 
-The operator-only Bark handoff calls the same shell entry as `kvist bark`
-with the pinned project and launch directory, after Skott restores the
-terminal. Check both directory identity and project discovery before and
-after the shell. Re-run the agent selector before resuming the UI; an
-unmanaged directory that becomes managed re-enters normal launch. Drift of
-an already pinned checkout fails closed.
-The handoff does not add a command parser, broker endpoint, or approval path.
+The local document resolver uses no-follow bounded reads after checking
+the scope. Native owners resolve proposal and retained-session selectors;
+the model receives an open disposition rather than document bytes.
+The host exposes task, command and prompt facts separately from the
+Skott agent-detail stream.
 
 Exact paused-task approval is a separate in-process callback. Preview
 loads the existing secret, authenticated plan, and exact Markdown,

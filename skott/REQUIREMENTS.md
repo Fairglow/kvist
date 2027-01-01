@@ -33,10 +33,11 @@ checkout, and limited to document or observer selectors. Reopening MUST
 re-query current evidence; no chat, inference permission, worker ownership,
 or approval state may be saved or restored.
 
-If the host provides Bark, the terminal handoff MUST preserve open tabs
-while transferring foreground control, disarm approvals and cancel
-navigator work. Resuming MUST require a freshly verified profile before
-reopening the composer.
+If the host provides Bark, `Ctrl+B` MUST open or focus its reusable view.
+The frame MUST preserve drafts, position and focus on completion, and
+disarm focus-bound approvals on navigation. Only native exclusive operations
+may transfer the foreground terminal. New launches and changed profiles
+retain the readiness gate; tab switches do not repeat it.
 
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through
@@ -51,15 +52,13 @@ or general workflow action descriptors have shipped:
   sub-agent sessions.
 - The prompt composer MUST remain responsive and non-blocking while background sandboxed
   tasks or model inference turns are active.
-- Model reasoning display MUST support configurable visibility modes: `auto-compact`,
+- Skott's agent-only reasoning display MUST support visibility modes: `auto-compact`,
   `collapsed`, `expanded`, and `hidden`.
 - Staged action descriptors from Sovra and delivery slices from Forma MUST be presented
   in a dedicated confirmation panel for explicit human acceptance prior to execution.
 - **Structured command results:** Krona MUST give the navigator bounded
-  JSON command results to interpret. It MUST hide the captured payload
-  by default, and display it as YAML through Blad in verbose mode. Explicit
-  tool-read details also use YAML. The navigator's own explanation and local
-  document views can still use Markdown.
+  JSON command results to interpret. Exact command output MUST stay in Bark;
+  reasoning, tool events and agent metrics MUST stay in Skott.
 
 ### RUN-REQ-KRONA-COMMAND-DELEGATION
 
@@ -70,8 +69,21 @@ It MUST NOT start dispatch from an unsolicited event,
 replay a command automatically, or infer fresh consent from evidence or
 conversation history. It MUST report actual successes, failures, and
 uncertain outcomes even if the model does not reply. The operator MUST be
-able to toggle display of command arguments and YAML results independently
-from model reasoning. Verify this behavior in a terminal.
+able to inspect exact results in Bark. Verify this behavior in a terminal.
+
+### RUN-REQ-KRONA-REACTIVE-HANDOFF
+
+The navigator MUST propose typed actions and a continuation boundary, then
+end with its helpers before dispatch. No worker or inference call may wait
+on its behalf. A fresh invocation consumes correlated bounded results at a
+boundary, within the original request. Progress and rehydration MUST NOT
+start inference or confer command authority.
+
+Krona MUST restore bounded scoped conversation and outcomes, not unsent
+input or live authority. The common frame MUST route global keys first and
+local keys only to the focused view. It MUST reuse Bark and native Skott
+views and supply shared activity and theme. The host MUST open the same
+validated Blad sources from a model request or a model-independent picker.
 
 ### RUN-REQ-BARK-INTEGRATION
 
@@ -80,8 +92,8 @@ from model reasoning. Verify this behavior in a terminal.
 - Headless execution routines MUST provide deterministic exit codes, non-interactive
   diagnostics, and version-one NDJSON streaming (`--json`) for Bark automated scripts
   and background task supervisors.
-- In-process and IPC inspection handles MUST expose structured task progress, tool
-  dispatches, and terminal dispositions to Bark queue managers.
+- In-process and IPC inspection handles MUST expose structured task progress
+  and terminal dispositions to Bark, not agent tool presentation.
 
 ### RUN-REQ-SOVRA-FORMA-INTERACTION
 

@@ -19,6 +19,10 @@ Blad realizes a universal terminal viewer, streaming pager, and tool execution i
 
 When embedded in Krona, the host application owns the Ratatui event loop and allocates sub-viewports to `DocumentViewer`. `DocumentViewer` renders styled text and ANSI spans directly to the provided buffer without spawning subprocesses or PTYs.
 
+Host-owned sources share file detection over an optional name and the
+supplied bytes. The viewer receives resolved syntax and palette settings;
+it does not consult the host path or independently resolve configuration.
+
 ## Algorithms and decisions
 
 The application-output adapter classifies complete payloads before rendering,

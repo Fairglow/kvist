@@ -66,14 +66,12 @@ surfaces below describe the same authority boundaries for operators and tools.
      workflow-document views, Sovra and Forma inspection, and `navigator`
      conversation. The trusted panel can apply an existing exact paused-task
      plan without starting a run or committing.
-   - The composer accepts free text, not commands. `Ctrl+B` transfers the
-     foreground terminal to the normal Bark command
-     surface at the launch scope. Exiting Bark returns to the same workspace
-     if the checkout is unchanged and agent readiness is re-established. If
-     Bark initializes a project at the previously unmanaged launch scope,
-     Krona starts a fresh session in that project after the readiness gate.
-     The handoff does not retain approvals or the model's chat context. Bark and
-     direct commands retain their own execution and recovery semantics.
+   - The composer accepts free text, not commands. `Ctrl+B` opens or focuses
+     the workspace's native Bark session. The shared picker and scoped
+     document requests open read-only Blad views; opening a retained session
+     never acquires a live session. Only a native exclusive operation takes
+     the foreground terminal. Reopening a workspace at the same checkout
+     restores bounded history, not an approval, draft, grant or inference.
    - Non-interactive invocation (`!isatty(1)`) outputs finite project status overview.
    - Terminal input and output are both required. Explicit `--json` or
      `--format` without a command also produces the finite overview (help
@@ -89,10 +87,13 @@ surfaces below describe the same authority boundaries for operators and tools.
      project. Command path arguments stay within that scope. A command's
      own validation, sandbox policy, and exact revision checks still apply.
      Waivers require an operator-supplied rationale. Native interactive input
-     is handled by the operator, never by the model. Krona interprets JSON
-     command results; `Ctrl+V` shows invoked arguments and the captured
-     response as YAML for subsequent commands. Outcome reporting stays on.
-     No arbitrary shell, executable or project write tool is available.
+     is handled by the operator, never by the model. The navigator stops
+     before dispatch. Bark owns the admitted lane and exact command output;
+     Krona interprets bounded JSON at the declared result boundary and stays
+     useful without a model. Bark does not present Skott's agent details.
+     The private handoff journal distinguishes unknown from failed outcomes
+     and cannot itself authorize replay. No arbitrary shell, executable or
+     project write tool is available.
 
 2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with

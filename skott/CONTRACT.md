@@ -30,11 +30,10 @@ separate from model output in either mode.
   directory scaffold. Only focused operator confirmation applies a preview;
   leaving the panel disarms it.
 - Ask Krona to perform a Kvist operation in free text. The host runs
-  public Kvist commands only during a submitted turn, returning observed
-  outcomes without a second Krona approval. `Ctrl+V` toggles verbose command
-  display for the workspace (off initially). It shows arguments and YAML
-  results for subsequent commands; it never hides the observed exit or
-  dispatch disposition.
+  public Kvist commands in Bark after the proposing invocation ends.
+  Observed outcomes return to the same conversation at the declared boundary;
+  exact commands and structured payloads stay in Bark, and agent details
+  stay in Skott.
 - `Ctrl+S` saves the focused Blad document or retained-run view, replacing
   the last bookmark for this checkout. `Ctrl+O` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
@@ -42,10 +41,14 @@ separate from model output in either mode.
 - Krona retains a bounded in-memory history of completed navigator reads.
   Inspection opens a read's inputs and result as YAML in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
-- `Ctrl+B` hands terminal control to the embedder. With a returning shell
-  host, the same tabs and local transcript resume after selecting and verifying
-  a profile; pending approvals, model context, and queued questions do not. Shell output stays in
-  Bark rather than entering the navigator's conversation.
+- `Ctrl+B` focuses the workspace's normal Bark session. Use `F12` for
+  the searchable picker and its Open document route, `Ctrl+Tab` or
+  `Ctrl+Shift+Tab` to cycle, and `Alt+1` through `Alt+0` for direct slots.
+  Switching preserves view state but disarms approval. The shared scope,
+  work and input-needed summary is independent of focused content.
+- Reopening a matching workspace restores bounded history; it does not
+  start a navigator, attach an agent without owner verification, or restore
+  authority. A retained Skott document is history rather than a session.
 - Captured command output goes to the navigator as JSON, independently of
   verbose mode. Complete native JSON records are preserved; unavailable
   or oversized output is marked explicitly rather than shown as partial
@@ -110,7 +113,8 @@ are not evidence of native tool execution or effects.
 ## Security and authority
 
 - Model text and tool results never dispatch commands. Only a typed request
-  through the host broker can invoke Kvist in a live user turn. Bookmark writes are
+  admitted by the native host for a current request can invoke Kvist after
+  the proposing turn ends. Bookmark writes are
   explicit per-user UI preferences, not workflow effects.
 - Sandboxed task execution is mediated exclusively through Galla.
 

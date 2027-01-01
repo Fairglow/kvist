@@ -82,11 +82,11 @@ queries and regular-file reads for a pinned checkout. It MUST NOT register
 mutation, shell, or approval tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
-From Krona the operator MUST be able to use the normal Bark command surface
-without a model and return to the same workspace if agent readiness is
-re-established. The handoff MUST NOT reuse a pending approval, chat context,
-queued input, or silently adopt a replaced checkout. Verify command execution
-and return through the terminal.
+From Krona the operator MUST be able to focus the reusable native Bark
+session without a model. Switching tabs preserves drafts and scope without
+restoring an approval or rechecking the profile. Exclusive terminal
+operations are explicit exceptions. Reopening MUST restore bounded scoped
+history but not approvals, unsent input, provider state or authority.
 
 The shipped Krona decision panel MAY apply an existing authenticated
 paused-task plan only after focused terminal confirmation. It MUST
@@ -133,6 +133,29 @@ It MUST NOT invent evidence, imply unrequested waivers, or supply answers to
 native terminal input. Verify acceptance and exact recovery without a second
 approval, truthful failures, and rejection of out-of-scope reads or private
 dispatch.
+
+### REQ-KRONA-HOST-EXECUTION
+
+Maerg MUST durably admit a bounded ordered handoff before dispatch and only
+after the proposing invocation and its helpers stop. Bark MUST execute it
+through the native lane with ordered success prerequisites, supported typed
+result bindings, and revalidation of scope and policy per step. It MUST
+reject arbitrary expressions and never supply native terminal input.
+An occupied lane MUST preserve manual drafts without queuing or interleaving.
+
+Maerg MUST record each disposition before publishing the declared boundary.
+Uncertain starts, failed outcome writes and invalid dependencies MUST stop
+advancement; duplicate, stale or foreign events MUST NOT replay effects.
+Journal routes MUST be private and scope-aware; retained history MUST NOT
+admit or automatically resume work. UI detach MUST NOT cancel work the
+native owner can continue.
+
+Bark MUST identify command origin and show task status and exit dispositions
+without copying Skott's agent details into live, final or retained Bark views,
+including standalone Bark. Native machine streams and evidence do not change.
+Maerg MUST supply typed activity and input-needed observations without model
+involvement, and resolve local document selectors to bounded host-only content
+under the pinned scope.
 
 ### REQ-BARK-SHELL
 

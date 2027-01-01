@@ -60,6 +60,9 @@ host selects plain output.
 ### Embedded Library API (`blad.library/v1`)
 
 19. **R-019 Host viewport rendering:** The library provides `DocumentViewer`, accepting document content and `ViewerOptions`, and renders directly into an existing Ratatui `Buffer` within a defined `Viewport`.
+    Host-owned text MUST accept a source name or resolved format and shared
+    display settings, applying normal file syntax precedence without reading
+    a path or independently loading a theme.
 20. **R-020 Event handling delegation:** `DocumentViewer` consumes forwarded keyboard and mouse events from the host terminal event loop and returns structured `EventOutcome` signals without intercepting global host shortcuts.
 
 ### Configuration and Theming

@@ -24,8 +24,13 @@ constraint set injected into component work.
   multi-tab conversational workspace TUI, and Bark (`kvist bark`), the
   deterministic CLI shell. Krona coordinates conversational navigation,
   multi-tab task supervision, Blad artifact viewing, and operator approvals.
-  Bark provides non-conversational, model-independent command execution,
-  completions, and direct scriptable control. Make public commands reachable
+  Bark owns non-conversational command execution, completion, and task
+  progress. Skott alone presents agent details. A common workspace frame
+  preserves each view's state across focus changes. After a navigator
+  invocation ends, Maerg may dispatch a durably admitted handoff through
+  Bark; only a correlated result boundary may start a fresh invocation.
+  Reopening scoped history never restores authority or starts inference.
+  Make public commands reachable
   through Krona. A current explicit user request authorizes the public Kvist
   actions necessary to fulfill it, not just their invocation. Ask only if
   scope or intended effects are unclear; never require a second approval or
@@ -35,9 +40,9 @@ constraint set injected into component work.
   arbitrary executable tool. Preserve native approval evidence, execution
   policy, sandboxing, and standalone, headless, and direct interfaces.
 - Use Blad wherever a component or its host presents output to an operator.
-  Krona interprets JSON command results without displaying their payloads by
-  default; explicit command-output inspection uses YAML, never Markdown.
-  Bark defaults to YAML. Use Markdown for otherwise untyped text and designated
+  Krona interprets JSON command results without displaying their payloads.
+  Bark owns command-output inspection and defaults to YAML.
+  Use Markdown for otherwise untyped text and designated
   prose fields, preserve known syntax, and render stderr as logs. Prefer
   supported Mermaid diagrams when they clarify a result or design. This is a
   projection: preserve native machine formats, evidence and opaque process
