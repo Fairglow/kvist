@@ -461,6 +461,56 @@ fn krona_observes_and_detaches_without_writing_project_state() {
 }
 
 #[test]
+fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let document = root.join("VISION.md");
+    let old_text = "# Fixture vision\n\nOriginal bookmark evidence.\n";
+    fs::write(&document, old_text).unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.send(":open VISION.md\r");
+    ui.see("Original bookmark evidence");
+    ui.send(":bookmark\r");
+    ui.see("Workspace bookmark saved");
+    drop(ui);
+
+    let state = home.path().join("state/kvist/krona");
+    let entries: Vec<_> = fs::read_dir(state).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let path = entries.into_iter().next().unwrap().unwrap().path();
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+    let stored: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        stored,
+        json!({"version":1,"target":{"kind":"document","selector":"VISION.md"}})
+    );
+
+    fs::write(
+        &document,
+        "# Fixture vision\n\nUpdated bookmark evidence.\n",
+    )
+    .unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.send(":reopen\r");
+    ui.see("Updated bookmark evidence");
+    drop(ui);
+
+    fs::rename(&root, home.path().join("previous")).unwrap();
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.send(":reopen\r");
+    ui.see("No workspace bookmark for this checkout");
+}
+
+#[test]
 fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     use std::{net::TcpListener, thread};
 
@@ -488,11 +538,9 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     ui.send(":setup\r");
     ui.see("Profile ready");
     assert!(listener.accept().unwrap_err().kind() == std::io::ErrorKind::WouldBlock);
-    ui.send(":enable\r");
-    ui.see("Navigator enabled");
     let project_path = root.to_string_lossy().into_owned();
     let provider = thread::spawn(move || {
-        for turn in 0..2 {
+        for turn in 0..4 {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -537,6 +585,26 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
                 !String::from_utf8_lossy(&body).contains(&project_path),
                 "absolute checkout path reached the model"
             );
+            if turn < 2 {
+                assert_eq!(
+                    request["messages"],
+                    json!([{"role":"user","content":"Reply with exactly: OK"}])
+                );
+                assert!(
+                    request
+                        .get("tools")
+                        .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
+                );
+                if turn == 0 {
+                    let body =
+                        json!({"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]})
+                            .to_string();
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                } else {
+                    write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                }
+                continue;
+            }
             let tools = request["tools"].as_array().unwrap();
             assert_eq!(tools.len(), 8);
             assert!(
@@ -549,7 +617,7 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
                     .iter()
                     .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
             );
-            let choice = if turn == 0 {
+            let choice = if turn == 2 {
                 let instructions = request["messages"][0]["content"].as_str().unwrap();
                 for expected in ["Blad", "pipe tables", "mermaid", "text equivalent"] {
                     assert!(instructions.contains(expected), "{instructions}");
@@ -573,6 +641,14 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
+    ui.send(":check\r");
+    ui.see("Provider check passed");
+    ui.send("Do not send this before enabling.\r");
+    ui.see("Navigator is offline");
+    ui.send(":check\r");
+    ui.see("Provider check failed");
+    ui.send(":enable\r");
+    ui.see("Navigator enabled");
     ui.send("How is the project doing?\r");
     ui.see("Ready to inspect");
     provider.join().unwrap();

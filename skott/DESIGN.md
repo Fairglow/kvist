@@ -23,6 +23,17 @@ the host as data. The host renders the transcript and embedded detail views
 through Blad, keeps navigator tools on an explicit allowlist, and opens
 documents only in response to a local operator action.
 
+The check worker uses a short Sav transport deadline and a synthetic,
+tool-free request after profile disclosure. Its success only establishes
+that this provider returned a usable response to that request.
+
+The optional bookmark owns one versioned locator under the private
+per-user XDG state directory, outside the checkout. Writes use a
+same-directory atomic replacement. A digest of the canonical path and
+directory identity scopes the slot. Load and save are explicit host
+operations, not model tools. Reopening schedules an ordinary scoped read
+instead of hydrating a rendered view or restoring background work.
+
 The Ratatui loop handles terminal input. When an in-flight tool executes, the composer remains responsive, allowing the operator to steer or cancel without blocking.
 
 ## Algorithms and decisions
@@ -44,7 +55,9 @@ explicit epoch fails the build instead of substituting a nondeterministic time.
 
 ## Failure and recovery
 
-Process crashes or signal interrupts are handled cleanly: terminal state is restored to raw mode exit, and active bookmarks are written to `$XDG_STATE_HOME/kvist/` or `.kvist/sessions/`.
+Terminal guards restore screen and input state on normal exit and returned
+errors. A crash does not save or replay pending actions. Only explicitly
+saved bookmarks survive reopening.
 
 The host prompt adapter constructs typed argv with `--yolo` and `--no-ask-user`
 for Copilot, never from provider profile argument templates. It announces that

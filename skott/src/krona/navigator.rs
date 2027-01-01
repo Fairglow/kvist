@@ -50,6 +50,39 @@ const TURN_TIME: Duration = Duration::from_secs(90);
 const MODEL_TOOL_BYTES: usize = 8 * 1024;
 const MAX_CALLS: usize = 8;
 
+pub(super) fn check(profile: &ResolvedProfile, cancel: &CancellationToken) -> io::Result<()> {
+    let native = profile.native().map_err(io::Error::other)?;
+    let transport = native
+        .transport_bounded(Duration::from_secs(12), 16 * 1024)
+        .map_err(io::Error::other)?;
+    let request = ModelRequest {
+        model: native.model.clone(),
+        messages: vec![sav::ModelMessage::User(sav::SETUP_TEST_PROMPT.into())],
+        tools: Vec::new(),
+        tool_choice: sav::ToolChoice::None,
+        reasoning_effort: None,
+        output_schema: None,
+        max_output_tokens: Some(32),
+    };
+    let turn = transport.complete(&request, cancel).map_err(|_| {
+        if cancel.is_cancelled() {
+            io::Error::new(io::ErrorKind::Interrupted, "Provider check cancelled")
+        } else {
+            io::Error::other("Provider check failed; verify the endpoint and model shown by :setup")
+        }
+    })?;
+    if turn.finish_reason == sav::FinishReason::Stop
+        && turn.tool_intents.is_empty()
+        && turn.text.trim() == "OK"
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Provider check did not complete the synthetic instruction; no response was retained",
+        ))
+    }
+}
+
 pub(super) struct Navigator {
     session: AgentSession,
     context: ContextManager,

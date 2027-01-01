@@ -34,6 +34,17 @@ impl Project {
             identity: format!("{}:{}", metadata.dev(), metadata.ino()),
         })
     }
+
+    pub(super) fn current(&self) -> io::Result<std::fs::Metadata> {
+        let metadata = self.path.symlink_metadata()?;
+        if metadata.is_dir() && self.identity == format!("{}:{}", metadata.dev(), metadata.ino()) {
+            Ok(metadata)
+        } else {
+            Err(io::Error::other(
+                "The pinned checkout changed; reopen Krona",
+            ))
+        }
+    }
 }
 
 pub(super) struct Connection {

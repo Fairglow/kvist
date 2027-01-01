@@ -20,6 +20,13 @@ native profile. Its system instructions MUST request concise Markdown,
 tables for comparisons, supported Mermaid for meaningful dependencies, and
 text equivalents. Model output MUST NOT bind UI actions or open a file.
 
+An explicit provider check MUST use a fixed synthetic prompt, no tools, and
+no project content. A check MUST NOT enable inference for later questions.
+Explicit workspace bookmarks MUST be bounded, private, scoped to the same
+checkout, and limited to document or observer selectors. Reopening MUST
+re-query current evidence; no chat, inference permission, worker ownership,
+or approval state may be saved or restored.
+
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
 

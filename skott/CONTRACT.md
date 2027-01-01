@@ -24,6 +24,13 @@ separate from model output in either mode.
 - Interactive Tab Strip replacing top transcript border.
 - Non-blocking composer allowing command interleaving and steering during in-flight tool execution.
 - Thinking visibility modes: `auto-compact`, `collapsed`, `expanded`, and `hidden`.
+- `:setup [PROFILE]` inspects and discloses a local profile. `:check` tests
+  the selected endpoint with a fixed synthetic prompt, without tools or
+  project data. It neither changes the binding nor enables chat.
+- `:bookmark` saves the focused Blad document or retained-run view, replacing
+  the last bookmark for this checkout. `:reopen` explicitly fetches the
+  current view. Missing or invalid bookmarks report an error. Neither
+  operation saves or restores chat, profile grants, or pending actions.
 - **Markdown-only output:** every command and tool result is rendered
   as Markdown through Blad — tables and Mermaid diagrams where the
   data supports them. Krona never surfaces raw JSON or YAML: it

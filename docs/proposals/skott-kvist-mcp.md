@@ -38,9 +38,11 @@ document is not a Forma acceptance or a compliance receipt.
 
 Delivery order: pin the launcher and MCP schema; connect the bounded native
 navigator and deterministic Blad workspace; then qualify guarded decisions
-and independent observation. Wizard persistence, owned reproduction workers,
-provider-wide admission, durable bookmarks, and full lifecycle coverage are
-separate improvements, not prerequisites to offline startup.
+and independent observation. Follow with an explicit tool-free provider
+check and one private document/observer bookmark per checkout. Profile
+provisioning and persistent bindings, owned reproduction workers,
+provider-wide admission, and full lifecycle coverage are separate
+improvements, not prerequisites to offline startup.
 
 ## Recommendation
 

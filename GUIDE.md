@@ -58,13 +58,17 @@ writing files. Use `:help` to see the current workspace commands:
 - `F1` is the workspace conversation. `F2`–`F11` select detail and document
   tabs; `F12` or `:tabs` searches all open tabs. PageUp and PageDown scroll;
   Home and End navigate to the top and latest output.
+- `:bookmark` saves the focused document or retained-run view. `:reopen`
+  reads its current state in the same checkout. A bookmark never saves
+  conversation history, inference permission, or a pending approval.
 - `:setup` displays the profile referenced by Sav's `[roles.navigator]`
   binding. `:setup PROFILE` picks a named native profile instead. Krona
   uses the shared Sav registry (including the project's declared
   `[agent.registry].path`, if present). `:enable` allows questions and
   bounded query results to reach the displayed loopback endpoint for
-  this window. `:disable` revokes that permission. Model failure does not
-  disable offline inspection.
+  this window. `:check` optionally sends a fixed test with no project data
+  or tools; it does not enable chat. `:disable` revokes the window's
+  permission. Model failure does not disable offline inspection.
 - Prepare a paused-task resolution in Bark or the CLI. Then enter
   `:review COMPONENT PLAN-ID` in Krona. The trusted panel shows the full
   preview; Ctrl+Y applies it without a run or commit. Esc or switching

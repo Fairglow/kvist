@@ -1,6 +1,8 @@
 //! Krona, Skott's restricted conversational workspace for the Kvist host.
 
 mod approval;
+mod bookmark;
+mod continuity;
 mod mcp;
 mod navigator;
 mod presentation;
@@ -64,11 +66,13 @@ to allow the listed model to answer a question.
 | `:proposals [COMPONENT]` / `:proposal RFC-ID` | Proposal inbox or revision |
 | `:open LOCATOR` | Open a workflow document, ADR, or RFC in Blad |
 | `:watch COMPONENT` | Observe retained run state (does not run or cancel work) |
+| `:bookmark` / `:reopen` | Save or reopen the last document or observer view for this checkout |
 | `:refresh` / `:next` | Refresh the current detail or show the next page |
 | `:tool` | Inspect the latest navigator tool call and result |
 | `:tabs [FILTER]` / `:tab SLOT` | Search or switch tabs |
 | `:pin` / `:promote` / `:close` | Manage the current tab |
 | `:thinking MODE` | auto-compact, collapsed, expanded, hidden |
+| `:check` | Send a synthetic, tool-free test to the profile disclosed by `:setup` |
 | `:cancel` / `:disable` | Cancel the turn or disable inference for this window |
 | `:bark` / `:quit` | Open Bark in this directory or leave |
 
@@ -365,6 +369,8 @@ struct Workspace {
     last_tool: Option<(String, String)>,
     reading: Option<Reading>,
     setup: Option<Job<ResolvedProfile>>,
+    checking: Option<Job<()>>,
+    bookmark: Option<Job<continuity::BookmarkResult>>,
     profile: Option<ResolvedProfile>,
     active: bool,
     navigator: Option<Navigator>,
@@ -410,6 +416,8 @@ impl Workspace {
             last_tool: None,
             reading: None,
             setup: None,
+            checking: None,
+            bookmark: None,
             profile: None,
             active: false,
             navigator: None,
@@ -514,7 +522,7 @@ impl Workspace {
             self.message("Navigator setup requires a Kvist project");
             return;
         }
-        if self.generation.is_some() || self.setup.is_some() {
+        if self.generation.is_some() || self.setup.is_some() || self.checking.is_some() {
             self.message("Finish or cancel the current navigator operation before setup");
             return;
         }
@@ -532,6 +540,10 @@ impl Workspace {
     }
 
     fn ask(&mut self, prompt: String) {
+        if self.checking.is_some() {
+            self.message("Finish or cancel the provider check before submitting a question");
+            return;
+        }
         if !self.active {
             self.message("Navigator is offline. Use :setup [PROFILE], then :enable, or :help for offline commands.");
             return;
@@ -589,6 +601,10 @@ impl Workspace {
         if let Some(job) = &self.generation {
             job.cancel.cancel();
             self.status = "Cancelling navigator…".into();
+            true
+        } else if let Some(job) = &self.checking {
+            job.cancel.cancel();
+            self.status = "Cancelling provider check…".into();
             true
         } else if let Some(reading) = &self.reading {
             reading.job.cancel.cancel();
@@ -713,6 +729,7 @@ impl Workspace {
                     self.tabs.select(1);
                     self.follow = true;
                     self.log(format!("### Local navigator profile\n\n{markdown}\n\
+                        `:check` sends only a synthetic, tool-free test and may load the displayed model. \
                         `:enable` allows this window to send your questions and bounded project query fields \
                         to the endpoint above. It can consume local provider compute; no inference has been sent.\n"));
                     self.status = "Profile ready • :enable to allow inference".into();
@@ -784,6 +801,7 @@ impl Workspace {
                 }
             }
         }
+        self.receive_continuity();
         if self.reading.is_none()
             && let Some((id, view)) = self
                 .views
@@ -894,6 +912,8 @@ impl Workspace {
             ":next" if tail.is_empty() => self.refresh(true),
             ":refresh" if tail.is_empty() => self.refresh(false),
             ":setup" => self.setup((!tail.is_empty()).then(|| tail.to_owned())),
+            ":check" if tail.is_empty() => self.check_profile(),
+            ":bookmark" | ":reopen" if tail.is_empty() => self.bookmark(verb == ":reopen"),
             ":enable" if tail.is_empty() => {
                 if self.profile.is_some() && self.generation.is_none() {
                     self.active = true;
@@ -908,6 +928,9 @@ impl Workspace {
                 self.navigator = None;
                 self.pending = None;
                 if let Some(job) = &self.generation {
+                    job.cancel.cancel();
+                }
+                if let Some(job) = &self.checking {
                     job.cancel.cancel();
                 }
                 self.message("Navigator disabled; local inspection remains available");
@@ -929,6 +952,11 @@ impl Workspace {
                 if id == 1 {
                     self.message("F1 is the fixed navigator tab");
                 } else {
+                    if let Some(active) = &self.reading
+                        && active.tab == id
+                    {
+                        active.job.cancel.cancel();
+                    }
                     self.views.remove(&id);
                     self.tabs.close(id);
                 }
@@ -1080,7 +1108,7 @@ impl Workspace {
                     .by_slot(if digit == '0' { 10 } else { digit as u8 - b'0' });
             }
             KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
-            KeyCode::Esc if self.generation.is_some() => {
+            KeyCode::Esc if self.generation.is_some() || self.checking.is_some() => {
                 self.cancel();
             }
             KeyCode::Enter => {
