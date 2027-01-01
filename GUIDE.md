@@ -65,38 +65,49 @@ For work without a model, use `kvist bark` or direct CLI commands.
   “Preview recovery for all unfinished tasks” only previews; “Recover all
   unfinished tasks now” authorizes applying recovery. Kvist's native
   validation, execution policy, and terminal input still apply.
-- Krona reads JSON and summarizes relevant results. Press `Ctrl+V` to turn
-  on verbose display of arguments and YAML results for subsequent commands.
-  Verbose mode starts off; Krona reports observed outcomes in either mode.
-- Each submitted request has a navigator limit of 90 seconds, six model
-  rounds, and 60,000 cumulative prompt tokens, including repeated input and
-  reserved output. The 90 seconds currently include time spent waiting for
-  captured commands such as `kvist verify --fix`. If Krona stops, inspect
-  observed outcomes before retrying. A staged terminal command has not run;
-  it starts only after the navigator finishes the turn. Use Bark (`Ctrl+B`)
-  or the direct CLI for long commands that should not depend on inference.
-  Krona does not save the conversation when you exit.
-- `F1` is the conversation; `F2`–`F11` select detail tabs; `F12` opens the
-  tab picker. PageUp and PageDown scroll; `Ctrl+S` bookmarks the current
-  document or observer, and `Ctrl+O` reopens it. `Ctrl+H` shows all keys.
+- The navigator ends before Bark runs an admitted command or batch. The
+  90-second, six-round, and 60,000-token limits apply to each navigator
+  invocation, not the commands. Bark marks the command origin and shows
+  exact commands, native prompts, progress, and structured results (YAML
+  by default). Skott tabs show agent reasoning, tools, and metrics.
+  Krona shows milestones and explains results in the same conversation.
+- `F1` is Krona, `Ctrl+B` focuses Bark, and `Ctrl+K` opens a separate Skott
+  session. `F2`–`F11` and `Alt+1` through `Alt+0` select slots;
+  `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle. `F12` finds any view, including
+  overflow. The status row identifies scope, active work, and native input.
+  Opening or switching views does not submit a draft, stop work, or probe
+  the agent. `Ctrl+H` shows more keys.
+- Ask Krona to open a file, RFC, or `session:ID`, or use **Open document**
+  in `F12` without a model call. Blad renders the in-scope source locally.
+  Use `/` to find text, `Ctrl+R` to refresh, and `Ctrl+S`/`Ctrl+O` to save
+  or reopen a scoped bookmark. To inspect a recorded command or protected
+  agent, paste its `handoff:` or `session:protected:` reference from Bark.
+  A retained transcript never attaches a worker.
 - Ask for a scaffold preview in an empty directory, or for a preview of a
   paused-task resolution already prepared in Bark or the CLI. `Ctrl+Y` in
   the focused trusted panel confirms it. Esc, switching tabs, or editing the
   prompt disarms it. A preview is only a preview; a request to run a Kvist
   command is distinct and must still satisfy its native requirements.
-- Escape cancels a turn. `Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt
-  quits. You can also ask the agent to close the workspace.
+- Escape in Krona cancels a navigator turn. `Ctrl+X` stops an admitted Bark
+  batch; effects already made are not rolled back. When a batch owns the
+  lane, Bark preserves manual drafts and will not queue a new command. If
+  a command requires the whole terminal, Bark lets you enter it explicitly
+  and restores the tabs afterward.
+- `Ctrl+Q` detaches the workspace. Admitted deterministic commands can
+  finish without the renderer; advancement stops at a native input or
+  interpretation boundary. Reopening restores bounded history and outcomes,
+  not drafts, approvals, or a model turn. Inspect unknown outcomes in Bark
+  or the CLI; a damaged or uncertain handoff journal does not permit
+  delegated replay.
 
 ### 1.3 Bark: the deterministic shell
 
 Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias), or use `Ctrl+B`
-from Krona. Bark is a full-screen command-line interface with completion,
-history and direct workflow controls. Use `exit` or Ctrl+Q to exit Kvist
-if Bark was launched directly, or to return to your open Krona tabs.
-The handoff cancels any navigator turn and disarms open approvals.
-Krona checks agent readiness again before returning. Use `Ctrl+R` to
-refresh a detail view. The old transcript stays visible but is not reused
-as model context.
+to focus the same command surface inside Krona. Bark has native completion,
+history and direct workflow controls. In the shared frame, `F1` returns to
+Krona without closing Bark. In standalone Bark, `exit` or `Ctrl+Q` leaves
+the shell. Global function keys navigate the shared workspace; use Esc for
+the embedded Bark menu.
 
 Use Esc or F2 for the workspace menu and F1 for Markdown shortcut help.
 Esc dismisses completion first, otherwise returns one menu level; only the

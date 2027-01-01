@@ -3,18 +3,15 @@
 **Status:** Krona is the interactive default. The implemented workspace
 covers conversational triage, scoped file inspection, public Kvist command
 delegation, the greenfield setup preview, documents, retained run summaries, confirmation of an
-already-prepared Sovra plan, and a returning Bark handoff. The designs
+already-prepared Sovra plan, and a shared Bark workspace. The designs
 and remaining delivery gates below are not Forma acceptance or compliance
 evidence. [Forma RFC-0005](../../.kvist/proposals/RFC-0005/proposal.md)
 supersedes read-only navigator restrictions in earlier rollout designs.
-[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) proposes replacing
-in-turn dispatch and foreground-only shell switching. The same Krona
-conversation would show request-level progress across navigator invocations,
-Bark would run the planned commands and show task detail, and Skott would
-host the interactive agent session and all reasoning and tool detail.
-The views would remain open and usable after commands finish. They and Blad
-document tabs would share [navigation, activity status, and one theme](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame).
-This is not shipped; RFC-0006 records the affected requirements and documentation.
+[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) replaces in-turn
+dispatch with Bark-owned execution and a fresh navigator at result boundaries.
+Krona shows request-level milestones; Bark shows commands and task progress;
+Skott shows agent detail. The views remain open after commands finish. They
+and Blad document tabs share [navigation, activity status, and one theme](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame).
 
 ## Implementation review and rollout decision
 
@@ -126,14 +123,13 @@ the latter.
 Krona is the primary operator workspace, not a second engine. Every public
 Kvist operation must be reachable without inference, using Maerg's existing
 parser, scope rules, approval checks, and durable records. From Krona,
-`Ctrl+B` gives the operator the normal command surface, including completion,
-settings, execution, and recovery. Bark takes the foreground terminal;
-exiting it returns to the same workspace and tabs if the checkout is
-unchanged and readiness is re-established. The switch disarms previews and
-cancels navigator work; Bark can change the configuration. Refresh
-snapshots when inspecting changes.
-Detect a newly initialized project at the original launch directory on return
-and use the normal agent gate, but do not silently adopt a replacement checkout.
+`Ctrl+B` focuses the native command surface, including completion, settings,
+execution, and recovery. `F1` returns to the conversation. Switching tabs
+disarms focus-bound previews without interrupting work or testing the agent.
+Only a terminal-exclusive action takes the foreground; the owner restores
+the same views after it ends. New navigator work revalidates changed
+configuration. Initializing at the launch directory enters the new project
+workspace through the usual agent gate; a replacement checkout is refused.
 
 When designing a feature, provide the operator route in the same delivery
 slice as the feature, and document its scope, prerequisites, expected
@@ -194,15 +190,18 @@ flowchart LR
     S --> M[Sav model transport]
     S --> Q[Maerg MCP adapter]
     S --> A[Operator-only action path]
+    S --> B[Terminal handoff, after navigator exits]
+    B --> K
     Q --> K[Maerg workflow operations]
     A --> K
     K --> G[Galla for approved task effects]
 ```
 
 In words: Skott calls the model through Sav and mediates its requests to
-Maerg's MCP adapter. A separate path in the trusted Skott host dispatches
-human-confirmed actions to Maerg. Only Maerg adjudicates and records workflow
-effects; existing protected task execution still goes through Galla.
+Maerg's MCP adapter. Skott hands a completed proposal to Maerg's Bark
+owner, which records and dispatches it. A separate trusted panel binds
+human-confirmed actions to Maerg's guarded API. Only Maerg adjudicates and
+records workflow effects; existing protected execution goes through Galla.
 
 - **Skott host:** The operator explicitly opens Kvist mode for a local project
   and sees the pinned project/worktree identity throughout the session.
@@ -470,10 +469,10 @@ produce intermediate deliberation tokens. While invaluable during active generat
 retaining full thinking blocks permanently in the transcript bloats the view and
 requires extensive vertical scrolling.
 
-The current Krona conversation can display thinking. Under
+Under
 [RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md#one-workspace-three-interactive-levels),
 agent thinking belongs to Skott's session view; the shared frame shows only
-activity. The proposed detail modes are:
+activity. The session detail modes are:
 
 - **`Auto-compact` (Recommended default):** While reasoning is actively streaming,
   the thinking block renders live in an indented, muted block, providing immediate
@@ -496,7 +495,7 @@ both for security auditing and to learn Kvist's deterministic interfaces:
 - **Extended viewer integration:** Ask for recent completed reads or ask to
   inspect a read's parameters and results in a read-only Blad tab.
   Explicit tool details use YAML. The navigator interprets JSON command
-  results and summarizes them; `Ctrl+V` enables verbose YAML display. Future
+  results and summarizes them; Bark shows exact command arguments and YAML results. Future
   action previews should preserve diff highlighting where applicable.
 - **Deterministic CLI equivalency:** Show the corresponding CLI command when
   it has the same effect boundary. A command that takes a write lock or
@@ -777,18 +776,16 @@ an agent or navigator awaits tool execution or model completion:
 
 ### Tab model and shortcuts
 
-Today `F1` is the Krona conversation, `F2`–`F11` select detail tabs, and
-`F12` opens the tab picker. Bark still takes the foreground on `Ctrl+B`.
-The [proposed common tab controller](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame)
-keeps the slot model and picker across all embedded views. `Ctrl+B` would
-focus Bark in place; cycling and direct shortcuts work from every tab, not
-just the conversation. Use stable slots and overflow rather than moving or
-closing other views when focus changes.
+`F1` is the Krona conversation, `F2`–`F11` select slots, and `F12` opens
+the tab picker. `Ctrl+B` focuses Bark in place. The
+[common tab controller](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame)
+uses stable slots and overflow, and cycling and direct shortcuts work
+from every tab.
 
 “Open the design for this component” already resolves a scoped workflow
-document and opens it in Blad. The [proposed document route](../../.kvist/proposals/RFC-0006/proposal.md#open-documents-in-blad-tabs)
-adds Markdown, logs, source files, proposals and retained sessions from a
-Krona request or the shared picker, with the body rendered locally. A
+document and opens it in Blad. The [document route](../../.kvist/proposals/RFC-0006/proposal.md#open-documents-in-blad-tabs)
+accepts Markdown, logs, source files, proposals and retained sessions from
+Krona or the shared picker, with the body rendered locally. A
 retained session is a document, not a live Skott session.
 
 “Start a Skott session to reproduce this issue” prepares a typed session

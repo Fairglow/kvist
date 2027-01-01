@@ -67,9 +67,11 @@ Bare interactive `kvist` opens Krona after verifying a configured local
 agent, reusing a uniquely matched loaded model when no binding takes
 precedence. Ask Krona to inspect files or to perform a Kvist operation.
 An explicit request authorizes the needed Kvist actions, without repeated
-approval, manually copying hashes, or bypassing Maerg's safeguards. Krona
-interprets JSON results; `Ctrl+V` shows command arguments and YAML results.
-`Ctrl+B` opens the same command surface in Bark without inference.
+approval, manually copying hashes, or bypassing Maerg's safeguards. A
+navigator invocation ends before Bark runs the admitted commands. `Ctrl+B`
+shows command origin, scope, native prompts and exact results (YAML by
+default); Skott shows agent detail and `F1` shows the request and outcome.
+`F12` finds views or opens a scoped document. Tab changes do not run work.
 
 ### 2. Bark (`kvist bark`)
 

@@ -5,15 +5,18 @@ lifecycle architecture for runtime session metadata, diagnostic logs, and
 operator transcripts across all Kvist tools.
 
 This is a target layout, not an inventory of current paths. Krona keeps
-its tabs and chat in memory. Its explicit bookmark is a private
+its tabs in memory. The separate owner-fenced handoff journal and bounded
+conversation use `.kvist/sessions/krona/` or standalone
+`$XDG_DATA_HOME/kvist/sessions/krona/`. Its explicit bookmark is a private
 checkout-keyed selector at `$XDG_STATE_HOME/kvist/krona/<digest>.json`
 (with the usual home fallback), even for a managed project. Do not move
 this user continuity record into project/task state or restore it as a
 worker, approval, or saved model grant.
 
-Launching Krona offline does not create project state. Explicitly entering
-`Ctrl+B` uses Bark's existing history and transcript paths, including in an
-unmanaged directory, until standalone storage is migrated.
+Launching Krona without a ready model does not create project state.
+Embedded Bark reuses native history and transcript storage in a project
+and private XDG storage otherwise. Reopening never restores dispatch
+authority, including when interpretation remains pending.
 
 ## Motivation and Scope
 

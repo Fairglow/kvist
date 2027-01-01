@@ -287,13 +287,14 @@ Bare `kvist` on a terminal opens Krona after verifying a native agent.
 The composer accepts free text. Ask Krona to perform a public Kvist
 operation; your request authorizes the necessary Kvist actions. Krona
 passes generated hashes itself and native command prerequisites remain in
-force. It interprets JSON results instead of printing them. `Ctrl+V`
-toggles verbose display of arguments and YAML results.
-Press `Ctrl+B` for direct commands and completion. Exit Bark to return to the same
-workspace after rechecking the agent; pending approvals and model context
-are not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark
-and exits to the caller on close. Direct commands, pipes, and scripts
-do not launch Krona.
+force. The navigator ends before Bark runs an admitted batch. A fresh
+invocation interprets the bounded result at the declared boundary.
+`Ctrl+B` focuses the native Bark editor for commands, exact results and
+prompts; use `F1` to return. Skott tabs show agent detail. `F12` finds tabs
+and opens local documents. Focus changes do not recheck the agent; a new
+turn revalidates a changed profile. `kvist bark` (alias `kvist shell`) opens
+standalone Bark and exits to the caller on close. Direct commands, pipes,
+and scripts do not launch Krona.
 See [command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
 for how to add a route for new features.
 

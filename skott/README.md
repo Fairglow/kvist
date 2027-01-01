@@ -134,20 +134,21 @@ Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
 - **`F1` (Project Workspace):** Permanent project conversation guided by the `navigator`
   role. Inspects project files and state, runs requested public Kvist
   commands via Maerg, and explains their observed outcomes.
-- **`F2`–`F11` (Dynamic Embedded Tabs):** Blad documents, read details, and
-  retained run observations. A retained view does not own or control a worker.
+- **`F2`–`F11` (Dynamic Embedded Tabs):** Bark, Skott sessions, and Blad
+  documents share a frame and activity row. Use `F12` to find any tab or
+  open a local document without inference. Retained views control no worker.
 - **Non-Blocking Composer:** Krona opens only with a verified native agent.
   The composer sends free text; keyboard controls remain available while
   the navigator is working.
-- **Thinking Visibility:** Reasoning display is selectable across `auto-compact`,
-  `collapsed`, `expanded`, and `hidden` modes. `Ctrl+V` independently
-  toggles verbose display of command arguments and YAML results. By default,
-  Krona interprets the JSON payload and reports relevant outcomes without
-  showing the raw output.
+- **Agent detail:** The navigator trace and Bark-supervised runs have
+  separate Skott views. Inspect reasoning, tools, and metrics there.
+  Native policy governs interaction; use `Ctrl+K` for a separate free-form
+  session. Bark shows exact command results, not agent internals.
 - **Operator control:** The host can apply an existing exact decision plan.
-  `Ctrl+B` opens the full deterministic shell and returns to the same tabs
-  after rechecking agent readiness. A command with native prompts uses the
-  operator's terminal, not model-supplied answers.
+  `Ctrl+B` focuses the native Bark shell without cancelling a navigator
+  turn. An admitted batch runs after the proposing invocation exits, and a
+  fresh invocation interprets the bound result. Native prompts belong to the
+  operator, including any exclusive terminal operation.
 
 Krona's private XDG bookmark retains only a document or observer selector.
 Owned reproduction sessions, native live run controls and Forma effect

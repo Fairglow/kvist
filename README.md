@@ -71,11 +71,11 @@ Type a request and press Enter. Ask Krona to inspect files or to run Kvist
 operations, such as accepting changes for stale components. A clear request
 authorizes the necessary Kvist actions; Krona handles generated approval
 hashes without asking you to copy them. Native safeguards still apply.
-Krona reads JSON results and summarizes what matters. Use `Ctrl+V` to show
-command arguments and YAML results,
-`Ctrl+H` for keys, `Ctrl+B` for Bark, and
-`Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt to quit. The
-[quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
+The navigator hands off to Bark and stops; Bark runs the commands and Krona
+explains the observed result at the next boundary. `F1` is the conversation,
+`Ctrl+B` opens Bark for native commands and results, and Skott tabs show
+agent detail. `F12` finds tabs or opens local documents in Blad. The
+[quick start](GUIDE.md#12-krona-the-default-workspace) covers setup and controls.
 
 ### Bark (`kvist bark`)
 
@@ -188,9 +188,10 @@ describes the target layout for project and standalone data:
   - `$XDG_DATA_HOME/kvist/`: Command history and standalone session transcripts.
   - `$XDG_CACHE_HOME/kvist/`: Toolchain distributions and syntax highlighting caches.
 
-Krona starts without writing project state. Its tabs and chat are in memory,
-and an explicit bookmark writes only a checkout-scoped locator under private
-XDG state. The `Ctrl+B` handoff uses Bark's existing history and storage.
+Krona keeps its tabs in memory and retains bounded conversation and handoff
+outcomes in a private scope-keyed journal. An explicit bookmark writes
+only a checkout-scoped locator under private
+XDG state. The embedded Bark session uses native history and transcript storage.
 
 ## Development Lifecycle
 
