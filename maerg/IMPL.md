@@ -245,3 +245,13 @@ admission, private standalone storage, a skipped suffix after native
 failure, post-dispatch recording failure, and reopening retained output
 in standalone Bark without agent details on screen. These are fixture
 observations, not component acceptance or live-provider evidence.
+
+Follow-up PTY cases passed with the selected navigator profile removed
+while a command was held and with the workspace narrowed to 58 columns.
+They observed the completed native outcome and pending interpretation on
+reopen without replay, checked the shared theme on the frame and each
+view, and exercised navigation, isolated drafts, and Markdown, source,
+literal, log, and diff rendering. Separate Skott and Blad cases passed for
+stale or duplicate result correlation and host shortcuts during document
+search. Repeating already-attempted argv after a settled boundary still
+requires a new operator request.

@@ -2,6 +2,16 @@ use serde_json::json;
 
 use super::Workspace;
 
+fn take_correlated_request(
+    handoff: &mut Option<(String, String)>,
+    result_id: &str,
+) -> Option<String> {
+    if handoff.as_ref().is_some_and(|(id, _)| id == result_id) {
+        return handoff.take().map(|(_, request)| request);
+    }
+    None
+}
+
 impl Workspace {
     pub(super) fn show_navigator_session(&mut self) {
         if self.navigator_view.is_none() {
@@ -38,12 +48,7 @@ impl Workspace {
         }
         match result {
             Ok(Some(result)) => {
-                if self
-                    .handoff
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &result.id)
-                    && let Some((_, request)) = self.handoff.take()
-                {
+                if let Some(request) = take_correlated_request(&mut self.handoff, &result.id) {
                     self.message(&result.status);
                     if !result.interpret {
                         return;
@@ -150,5 +155,29 @@ impl Workspace {
             );
             self.local_documents.insert(id, locator.to_owned());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_correlated_request;
+
+    #[test]
+    fn result_boundary_consumes_only_the_matching_live_request_once() {
+        let mut pending = Some(("first".into(), "Run the first step".into()));
+        assert_eq!(take_correlated_request(&mut pending, "foreign"), None);
+        assert_eq!(
+            take_correlated_request(&mut pending, "first").as_deref(),
+            Some("Run the first step")
+        );
+        assert_eq!(take_correlated_request(&mut pending, "first"), None);
+
+        pending = Some(("next".into(), "Continue the same work".into()));
+        assert_eq!(take_correlated_request(&mut pending, "first"), None);
+        assert_eq!(
+            take_correlated_request(&mut pending, "next").as_deref(),
+            Some("Continue the same work")
+        );
+        assert!(pending.is_none());
     }
 }

@@ -19,6 +19,7 @@ use nix::{
     poll::{PollFd, PollFlags, poll},
     pty::{Winsize, openpty},
 };
+use ratatui::style::Color;
 use serde_json::{Value, json};
 use sha2::Digest;
 
@@ -317,6 +318,8 @@ pub(super) struct Terminal {
 
 struct Screen {
     cells: [[char; 124]; 32],
+    foregrounds: [[Color; 124]; 32],
+    foreground: Color,
     row: usize,
     col: usize,
     cursor_visible: bool,
@@ -326,6 +329,8 @@ impl Default for Screen {
     fn default() -> Self {
         Self {
             cells: [[' '; 124]; 32],
+            foregrounds: [[Color::Reset; 124]; 32],
+            foreground: Color::Reset,
             row: 0,
             col: 0,
             cursor_visible: true,
@@ -341,6 +346,7 @@ impl vte::Perform for Screen {
             .and_then(|row| row.get_mut(self.col))
         {
             *cell = ch;
+            self.foregrounds[self.row][self.col] = self.foreground;
         }
         self.col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or_default();
     }
@@ -355,6 +361,10 @@ impl vte::Perform for Screen {
 
     fn csi_dispatch(&mut self, params: &vte::Params, modes: &[u8], _: bool, command: char) {
         let mut params = params.iter().filter_map(|values| values.first().copied());
+        if command == 'm' {
+            self.sgr(&mut params);
+            return;
+        }
         let first = usize::from(params.next().unwrap_or(1).max(1));
         match command {
             'H' | 'f' => {
@@ -366,7 +376,10 @@ impl vte::Perform for Screen {
             'C' => self.col += first,
             'D' => self.col = self.col.saturating_sub(first),
             'G' => self.col = first - 1,
-            'J' if first == 2 => self.cells.fill([' '; 124]),
+            'J' if first == 2 => {
+                self.cells.fill([' '; 124]);
+                self.foregrounds.fill([Color::Reset; 124]);
+            }
             'h' | 'l' if modes == b"?" && first == 25 => self.cursor_visible = command == 'h',
             'h' | 'l' if modes == b"?" && first == 1049 => *self = Self::default(),
             _ => {}
@@ -375,6 +388,41 @@ impl vte::Perform for Screen {
 }
 
 impl Screen {
+    fn sgr(&mut self, params: &mut impl Iterator<Item = u16>) {
+        while let Some(code) = params.next() {
+            match code {
+                0 | 39 => self.foreground = Color::Reset,
+                30..=37 => self.foreground = Color::Indexed((code - 30) as u8),
+                90..=97 => self.foreground = Color::Indexed((code - 90 + 8) as u8),
+                38 | 48 | 58 => {
+                    let color = match params.next() {
+                        Some(2) => match [params.next(), params.next(), params.next()] {
+                            [Some(r), Some(g), Some(b)] => Color::Rgb(r as u8, g as u8, b as u8),
+                            _ => return,
+                        },
+                        Some(5) => match params.next() {
+                            Some(index) => Color::Indexed(index as u8),
+                            None => return,
+                        },
+                        _ => return,
+                    };
+                    if code == 38 {
+                        self.foreground = color;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn color_of(&self, row: usize, marker: &str) -> Option<Color> {
+        let marker: Vec<_> = marker.chars().collect();
+        let col = self.cells[row]
+            .windows(marker.len())
+            .position(|cells| cells == marker)?;
+        Some(self.foregrounds[row][col])
+    }
+
     fn text(&self) -> String {
         self.cells
             .iter()
@@ -1573,6 +1621,51 @@ fn krona_detaches_without_inference_and_bark_finishes_the_deterministic_suffix()
 }
 
 #[test]
+fn krona_retains_the_outcome_when_the_model_is_unavailable_at_the_boundary() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    held_import(home.path(), &root);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = requests.clone();
+    let provider = Provider::start(move |request| {
+        assert_eq!(observed.fetch_add(1, Ordering::SeqCst), 0);
+        assert_eq!(last_message(&request)["content"], "Import source.");
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[{"arguments":["import","source","--branch","fixture","imported"]}]}),
+        )
+    });
+    let profiles = [("fixture", "fixture-model")];
+    provider.configure(home.path(), &profiles, "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Import source.\r");
+    let starts = home.path().join("import-starts");
+    wait_for_file(&starts);
+    fs::remove_file(home.path().join("config/kvist/providers.toml")).unwrap();
+    fs::write(home.path().join("release-import"), "").unwrap();
+
+    ui.see("selected Krona profile is no longer configured");
+    assert!(root.join("imported/kvist.toml").is_file());
+    ui.send(b"\x02");
+    ui.see_on_screen("> F3 Bark");
+    ui.see("Command finished: import");
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+
+    provider.configure(home.path(), &profiles, "");
+    let mut reopened = Terminal::start(home.path(), &root, &[]);
+    reopened.see("Interpretation is pending");
+    reopened.see("Import source.");
+    reopened.send(b"\x11");
+    reopened.wait_for_exit(true);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read_to_string(starts).unwrap(), "started\n");
+}
+
+#[test]
 fn krona_fences_an_unrecorded_effect_and_does_not_replay_on_reopen() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
@@ -1813,6 +1906,7 @@ fn krona_reuses_bark_and_the_conversation_across_handoffs_with_free_form_skott()
     ui.see("Second handoff finished.");
     assert!(root.join("src/first/CONTRACT.md").is_file());
     assert!(root.join("src/second/CONTRACT.md").is_file());
+    assert!(!root.join("src/first/src/second").exists());
     ui.send(b"\x02");
     ui.see("> F2 Bark");
     assert!(!ui.screen.text().contains("FREE_FORM_RESULT_SENTINEL"));
@@ -1849,13 +1943,13 @@ fn krona_routes_native_input_to_bark_without_giving_it_to_the_navigator() {
         )
     });
     provider.configure(home.path(), &[("fixture", "fixture-model")], "");
-    let mut ui = Terminal::start(home.path(), &root, &[]);
+    let mut ui = Terminal::start_with_width(home.path(), &root, &[], 58);
     ui.see_composer();
     ui.send("Run agent setup, then create src/suffix if it succeeds.\r");
     ui.see("project · Input needed: Bark");
     ui.open_document("OPERATIONS.md");
     ui.see("Local operations");
-    assert!(ui.screen.text().contains("project · Input needed: Bark"));
+    ui.see_on_screen("project · Input needed: Bark");
     ui.send(b"\x02");
     ui.see("Reuse profile name");
     ui.send(format!("{ANSWER}\r"));
@@ -2024,6 +2118,7 @@ fn krona_checkpoint_retains_the_suffix_but_refuses_to_replay_a_started_step() {
     ui.see_composer();
     ui.send("Create src/first and then src/second, with a checkpoint.\r");
     ui.see("already attempted that command");
+    ui.see("Submit a new request");
     assert!(root.join("src/first/CONTRACT.md").is_file());
     assert!(!root.join("src/second").exists());
 }
@@ -2141,6 +2236,123 @@ fn krona_local_document_refresh_keeps_a_frozen_tab_and_rejects_unsupported_sourc
         ui.open_document(locator);
         ui.see(error);
     }
+}
+
+#[test]
+fn krona_applies_one_theme_to_the_frame_editors_and_local_documents() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let config = home.path().join("config/kvist");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.toml"), "[ui]\ntheme = \"dark\"\n").unwrap();
+    fs::write(
+        config.join("theme.toml"),
+        "name = \"fixture\"\nmode = \"light\"\n[colors]\nblue = \"#2468ac\"\n",
+    )
+    .unwrap();
+    checked(home.path(), &root, &["theme", "set", "fixture"]);
+    checked(
+        home.path(),
+        &root,
+        &[
+            "proposal",
+            "new",
+            "Workspace qualification",
+            "--id",
+            "RFC-0042",
+        ],
+    );
+    for (file, content) in [
+        ("example.rs", "fn example() {}\n"),
+        ("literal.txt", "fn example() {}\n**LITERAL**\n"),
+        (
+            "events.log",
+            "2027-01-02T00:00:00Z ERROR fixture\n2027-01-02T00:00:00Z WARN fixture\n",
+        ),
+        (
+            "change.diff",
+            "--- a/example.rs\n+++ b/example.rs\n@@ -1 +1 @@\n-old_line\n+new_line\n",
+        ),
+    ] {
+        fs::write(root.join(file), content).unwrap();
+    }
+    let decisions = root.join("docs/decisions");
+    fs::create_dir_all(&decisions).unwrap();
+    for file in ["0042-first.md", "0042-second.md"] {
+        fs::write(decisions.join(file), "# Ambiguous fixture\n").unwrap();
+    }
+    let provider = Provider::start(|request| {
+        panic!("keyboard-only navigation started inference: {request:?}");
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+
+    const ACCENT: Color = Color::Rgb(0x24, 0x68, 0xac);
+    const WIDTH: u16 = 58;
+    let mut ui = Terminal::start_with_width(home.path(), &root, &[], WIDTH);
+    ui.see_composer();
+    assert_eq!(ui.screen.color_of(0, "> F1 Krona"), Some(ACCENT));
+    ui.send("Draft for Krona");
+    ui.see_on_screen("Draft for Krona");
+    assert_eq!(ui.screen.color_of(31, "Draft for Krona"), Some(ACCENT));
+    ui.send(b"\x02");
+    ui.see_on_screen("> F2 Bark");
+    assert_eq!(ui.screen.color_of(1, "Kvist |"), Some(ACCENT));
+    ui.send("Draft for Bark");
+    ui.see_on_screen("Draft for Bark");
+    ui.send(b"\x0b");
+    ui.see_on_screen("> F3 Skott");
+    ui.see_on_screen(" model: ");
+    assert_eq!(ui.screen.color_of(1, " model: "), Some(ACCENT));
+
+    ui.open_document("RFC-0042");
+    ui.see_on_screen("Workspace qualification");
+    assert_eq!(ui.screen.color_of(0, "> F4"), Some(ACCENT));
+    assert_eq!(
+        ui.screen.color_of(1, "Workspace qualification"),
+        Some(ACCENT)
+    );
+    assert!(
+        ui.screen.cells[1..30]
+            .iter()
+            .all(|row| row[usize::from(WIDTH - 1)] == ' '),
+        "Blad wrote chrome at the document body's right edge"
+    );
+    ui.send(b"\x1b1");
+    ui.see_on_screen("> F1 Krona");
+    ui.see_on_screen("Draft for Krona");
+    assert!(!ui.screen_contains("Draft for Bark"));
+    ui.send(b"\x1b[9;5u");
+    ui.see_on_screen("> F2 Bark");
+    ui.see_on_screen("Draft for Bark");
+    assert!(!ui.screen_contains("Draft for Krona"));
+
+    ui.open_document("example.rs");
+    ui.see_on_screen("fn example()");
+    let syntax = ui.screen.color_of(1, "fn").unwrap();
+    ui.open_document("literal.txt");
+    ui.see_on_screen("**LITERAL**");
+    assert_ne!(ui.screen.color_of(1, "fn"), Some(syntax));
+    ui.open_document("events.log");
+    ui.see_on_screen("WARN fixture");
+    assert_ne!(
+        ui.screen.color_of(1, "ERROR").unwrap(),
+        ui.screen.color_of(2, "WARN").unwrap()
+    );
+    ui.open_document("change.diff");
+    ui.see_on_screen("+new_line");
+    assert_ne!(
+        ui.screen.color_of(4, "-old_line").unwrap(),
+        ui.screen.color_of(5, "+new_line").unwrap()
+    );
+
+    ui.send(b"\x1bOP");
+    ui.see_on_screen("> F1 Krona");
+    ui.open_document("docs/decisions/0042");
+    ui.see("More than one ADR has that ID");
+    ui.open_document("missing.txt");
+    ui.see("Document does not exist");
 }
 
 #[test]

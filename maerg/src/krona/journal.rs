@@ -194,7 +194,7 @@ impl Journal {
                         )
                 }) {
                     return Err(io::Error::other(
-                        "The request already attempted that command; it will not be replayed",
+                        "The request already attempted that command; it will not be replayed. Submit a new request if you intend to run it again.",
                     ));
                 }
                 entry = record
