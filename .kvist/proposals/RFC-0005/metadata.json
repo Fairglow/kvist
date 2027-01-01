@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0005",
+  "revision": 1,
+  "digest": "sha256:164c097a6c4b174e534fb568b4219f755b1ee2ec59c701799a2da4f19d908e84",
+  "content_sha256": "sha256:bca2870140390ea65a580976d0869ea786ea6e1da8b9eef46061b165f4233d21",
+  "title": "Krona delegates operator-requested Kvist commands",
+  "kind": "direction_change",
+  "target_components": [
+    "maerg",
+    "skott"
+  ],
+  "provenance": "user",
+  "status": "accepted",
+  "created_at": "2027-01-01T16:50:22Z",
+  "updated_at": "2027-01-01T16:51:09Z",
+  "baseline_revisions": {},
+  "review_receipts": [
+    {
+      "review_id": "rev-0001",
+      "revision": 1,
+      "digest": "sha256:164c097a6c4b174e534fb568b4219f755b1ee2ec59c701799a2da4f19d908e84",
+      "role": "architect",
+      "reviewer": "copilot-advisory",
+      "verdict": "recommend_revise",
+      "findings_count": 3,
+      "summary": "Bind dispatch to the current request and exact target scope; distinguish invocation from native approval evidence and report engine outcomes; specify active profile identity, fallback, and read confinement. Findings are advisory and inform the component contracts.",
+      "receipt_digest": "sha256:ca9fd96c1a844a4eae583cfaee08249bc02e4e1d3086d44c28fc12b99fb028c3",
+      "reviewed_at": "2027-01-01T16:51:08Z",
+      "acknowledged_at": "2027-01-01T16:51:09Z"
+    }
+  ],
+  "disposition": {
+    "decision": "accepted",
+    "revision": 1,
+    "digest": "sha256:164c097a6c4b174e534fb568b4219f755b1ee2ec59c701799a2da4f19d908e84",
+    "rationale": "Operator explicitly requested Kvist-only command delegation without repeat approvals, project inspection, command visibility, and active model reuse. Preserve canonical command safeguards and specify advisory refinements in delivery.",
+    "decided_by": "operator",
+    "decided_at": "2027-01-01T16:51:09Z"
+  },
+  "linked_decisions": [],
+  "related_adrs": [],
+  "delivery_slices": []
+}
