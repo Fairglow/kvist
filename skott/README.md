@@ -141,7 +141,9 @@ Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
   the navigator is working.
 - **Thinking Visibility:** Reasoning display is selectable across `auto-compact`,
   `collapsed`, `expanded`, and `hidden` modes. `Ctrl+V` independently
-  toggles display of command arguments.
+  toggles verbose display of command arguments and YAML results. By default,
+  Krona interprets the JSON payload and reports relevant outcomes without
+  showing the raw output.
 - **Operator control:** The host can apply an existing exact decision plan.
   `Ctrl+B` opens the full deterministic shell and returns to the same tabs
   after rechecking agent readiness. A command with native prompts uses the

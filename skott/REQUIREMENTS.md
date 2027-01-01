@@ -55,29 +55,23 @@ or general workflow action descriptors have shipped:
   `collapsed`, `expanded`, and `hidden`.
 - Staged action descriptors from Sovra and delivery slices from Forma MUST be presented
   in a dedicated confirmation panel for explicit human acceptance prior to execution.
-- **Markdown-only rendering:** Krona MUST render every command and tool
-  result as Markdown through Blad, and MUST never surface raw JSON or
-  YAML in its responses. Krona receives the structured value and
-  renders it with tables and Mermaid diagrams where the data supports
-  them (component states, task progress, queue tables, run outcomes).
-  The three CLI formats (`json`, `yaml`, `markdown`/`md`) are known to
-  Krona: JSON and YAML are lossless encodings of one canonical value.
-  Krona uses the Markdown rendering. Exact quoted evidence in a trusted
-  preview may contain JSON or YAML as source, rather than exposing the
-  transport response as the UI. Where a command provides a
-  rich Markdown rendering, Krona MUST prefer it over the generic
-  projection.
+- **Structured command results:** Krona MUST give the navigator bounded
+  JSON command results to interpret. It MUST hide the captured payload
+  by default, and display it as YAML through Blad in verbose mode. Explicit
+  tool-read details also use YAML. The navigator's own explanation and local
+  document views can still use Markdown.
 
 ### RUN-REQ-KRONA-COMMAND-DELEGATION
 
 Krona MUST offer project-file reads and invocation of public Kvist commands
-needed for the current submitted request. It MUST NOT require a separate
-confirmation for invocation, start dispatch from an unsolicited event,
+needed for the current submitted request. It MUST NOT ask the operator
+to reconfirm an explicit request or re-enter generated approval references.
+It MUST NOT start dispatch from an unsolicited event,
 replay a command automatically, or infer fresh consent from evidence or
 conversation history. It MUST report actual successes, failures, and
 uncertain outcomes even if the model does not reply. The operator MUST be
-able to toggle display of the actual command arguments independently from
-model reasoning. Verify this behavior in a terminal.
+able to toggle display of command arguments and YAML results independently
+from model reasoning. Verify this behavior in a terminal.
 
 ### RUN-REQ-BARK-INTEGRATION
 

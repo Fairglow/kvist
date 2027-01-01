@@ -928,7 +928,7 @@ impl Workspace {
             Notice::Text(text) => append_bounded(&mut self.draft_answer, &text),
             Notice::Reasoning(text) => append_bounded(&mut self.reasoning, &text),
             Notice::CommandStarted(arguments) => self.command_started(&arguments),
-            Notice::CommandResult(text) => self.log(text),
+            Notice::CommandResult { status, response } => self.command_result(&status, &response),
             Notice::Tool { name, args, result } => {
                 match presentation::tool_read(name, &args, &result) {
                     Ok(markdown) => {

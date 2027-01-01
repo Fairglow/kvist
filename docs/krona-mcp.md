@@ -52,7 +52,10 @@ It accepts `{"arguments": ["component", "accept", "src/example"]}` (no
 executable prefix or shell syntax). A current explicit request is authority
 to invoke the Kvist commands needed for that request. The host runs only
 public Kvist commands in the pinned scope, never a shell or direct edit.
-Captured commands get closed stdin; native interactive commands hand the
-terminal to the operator. Exact approval evidence cannot be sourced from
-model output or repository evidence. The host reports observed outcomes;
-`Ctrl+V` changes only whether it displays the invocation arguments.
+Captured commands get closed stdin and use the CLI's JSON response path.
+Native interactive commands hand the terminal to the operator. For an
+explicitly requested effect, the navigator can resolve exact plan
+references from returned Kvist data and pass them without user re-entry.
+A reference is not authority: the current user request supplies consent
+and the command validates the reference. The host reports observed exit and
+dispatch outcomes; `Ctrl+V` adds invocation arguments and YAML results.

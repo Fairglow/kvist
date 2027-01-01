@@ -285,8 +285,10 @@ acknowledgements, not task-policy approval.
 
 Bare `kvist` on a terminal opens Krona after verifying a native agent.
 The composer accepts free text. Ask Krona to perform a public Kvist
-operation; your request authorizes the invocation, and native command
-prerequisites remain in force. `Ctrl+V` toggles invocation display.
+operation; your request authorizes the necessary Kvist actions. Krona
+passes generated hashes itself and native command prerequisites remain in
+force. It interprets JSON results instead of printing them. `Ctrl+V`
+toggles verbose display of arguments and YAML results.
 Press `Ctrl+B` for direct commands and completion. Exit Bark to return to the same
 workspace after rechecking the agent; pending approvals and model context
 are not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark

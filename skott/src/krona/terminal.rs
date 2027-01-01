@@ -27,7 +27,7 @@ Kvist's native policy still applies. Asking for a preview never applies it.
 | Ctrl+R / Ctrl+N | Refresh the current detail or show the next page |
 | Ctrl+S / Ctrl+O | Save / reopen this checkout's document or observer bookmark |
 | Ctrl+T | Cycle thinking visibility |
-| Ctrl+V | Toggle display of Kvist command arguments |
+| Ctrl+V | Toggle verbose Kvist commands (arguments and YAML results) |
 | PageUp / PageDown | Scroll the current view |
 | Esc | Cancel the current turn or defer a preview |
 | Ctrl+B | Open Bark for direct commands |
@@ -266,9 +266,9 @@ impl Workspace {
             KeyCode::Char('v') if ctrl && key.kind == KeyEventKind::Press => {
                 self.verbose_commands = !self.verbose_commands;
                 self.message(if self.verbose_commands {
-                    "Kvist command visibility on"
+                    "Verbose Kvist commands on (YAML)"
                 } else {
-                    "Kvist command visibility off"
+                    "Verbose Kvist commands off"
                 });
             }
             KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),

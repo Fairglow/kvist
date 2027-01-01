@@ -1706,11 +1706,15 @@ no-follow directory traversal and an offset; binary pages use hex.
 
 The separate conversational dispatcher validates argv with the public Clap
 tree, excludes internal commands, and binds the launch directory before
-each invocation. Reuse Bark's owned subprocess, drain bounded output, and
-close stdin. Never retry after dispatch. A command that needs a terminal
-hands off after leaving raw mode; do not feed model text to its prompts.
-Validate the scope again before returning. The model and operator see the
-observed exit or error, independently of generated narration.
+each invocation. The navigator interprets the latest request. It can pass
+native plan hashes and receipt IDs obtained from Kvist without the operator
+echoing them; the command revalidates the reference before applying. Only
+explicitly requested effects are in scope; separately authored waivers and
+host-execution policy are not inferred. Reuse Bark's owned subprocess and its
+JSON child mode, drain bounded output, and close stdin. Never retry after
+dispatch. A command that actually needs a terminal hands off after leaving
+raw mode; do not feed model text to its prompts. Validate the scope again
+before returning from the handoff.
 
 The operator-only Bark handoff calls the same shell entry as `kvist bark`
 with the pinned project and launch directory, after Skott restores the

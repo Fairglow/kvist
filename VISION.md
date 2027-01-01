@@ -128,8 +128,9 @@ Bubblewrap for strict process and filesystem isolation.
    output; clean-slate observation and independent testing precede promotion.
 10. **Polyglot terminal presentation.** Every command, document, and tool
     interaction uses Blad wherever Kvist owns human presentation. Structured
-    results use Markdown in Krona and the selected format in Bark (YAML by
-    default). Prose defaults to Markdown, diagnostics and stderr are shown
+    command results go to Krona as JSON for interpretation, not automatic
+    display. On request, Krona shows the result as YAML. Bark uses its selected
+    format (YAML by default). Prose defaults to Markdown, and stderr is shown
     as logs, and supported Mermaid diagrams render inline. Syntax
     highlighting, CLI equivalency headers, and scrollbar-free viewports aid
     inspection. Explicit machine output and stored artifacts retain their
@@ -137,5 +138,8 @@ Bubblewrap for strict process and filesystem isolation.
 11. **Complete operator access without model dependence.** Krona requires an
     agent for conversation and offers the deterministic command surface through
     Bark. Bark, headless commands, and standalone tools
-    remain usable without Krona. The user's request authorizes the Kvist
-    work it calls for, not autonomous decisions or arbitrary system access.
+    remain usable without Krona. A clear request authorizes the Kvist work
+    needed to carry it out, without repeated approval or copying generated
+    hashes. Clarify consequential ambiguity rather than deciding on the
+    user's behalf. This is not authority for unrelated work or arbitrary
+    system access.

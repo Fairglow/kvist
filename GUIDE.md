@@ -59,12 +59,15 @@ For work without a model, use `kvist bark` or direct CLI commands.
 
 - Type a request and press Enter, e.g. “Show blockers for `src`”,
   “Read `src/DESIGN.md`”, or “Accept the changes for the stale components.”
-  Your request authorizes the Kvist commands needed to do it; Krona won't
-  ask you to approve each invocation. It reads project files but never
-  edits them directly or runs an arbitrary shell command. Kvist's own
-  policy, required approvals, and interactive input still apply.
-- Press `Ctrl+V` to show or hide actual command arguments for this workspace
-  (hidden by default). Krona reports outcomes in either mode.
+  A clear request authorizes the Kvist actions needed to carry it out. Krona
+  looks up and passes any generated hashes itself; it won't ask for repeat
+  approval or ask you to copy a token. It clarifies ambiguous requests.
+  “Preview recovery for all unfinished tasks” only previews; “Recover all
+  unfinished tasks now” authorizes applying recovery. Kvist's native
+  validation, execution policy, and terminal input still apply.
+- Krona reads JSON and summarizes relevant results. Press `Ctrl+V` to turn
+  on verbose display of arguments and YAML results for subsequent commands.
+  Verbose mode starts off; Krona reports observed outcomes in either mode.
 - `F1` is the conversation; `F2`–`F11` select detail tabs; `F12` opens the
   tab picker. PageUp and PageDown scroll; `Ctrl+S` bookmarks the current
   document or observer, and `Ctrl+O` reopens it. `Ctrl+H` shows all keys.
@@ -796,7 +799,7 @@ For detailed instructions on compliance reviews, refer to [`REVIEW_RUNBOOK.md`](
 | Command                                                | Description                                                                                                                                                                                  |
 | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kvist` _(no args)_                                    | Inside a project: the project overview and what to do next. Outside: the guided help.                                                                                                        |
-| `kvist`                                                | Open the Markdown workspace with command input and dynamic tab-completion.                                                                                                                   |
+| `kvist`                                                | Open the Krona conversational workspace. |
 | `kvist status [COMPONENT] [--project DIR]`              | Quick overview in either scope: one row per component, task counts, the next dispatchable task, and one line per issue with an inspection command. `--format text\|json` retains native script forms. |
 | `kvist doctor [DIR] [--component COMPONENT]`           | Inspect detailed workflow blockers, retained evidence, and recovery guidance. |
 | `kvist validate [DIR] [--component COMPONENT]`         | List every artifact in scope with its verdict and any defects, including stale intent. Exits nonzero on validation issues; `kvist --json validate` emits compact JSON. |

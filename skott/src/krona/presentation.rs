@@ -10,12 +10,15 @@ pub(super) fn tool_read(tool: &str, args: &Value, result: &Value) -> io::Result<
     let parameters = if args.as_object().is_some_and(|args| args.is_empty()) {
         "No parameters; used the tool defaults.".to_owned()
     } else {
-        markdown(args)?
+        blad::presentation::yaml_document(args)?
     };
+    let equivalent = equivalent(tool, args)
+        .map(|command| format!("**Equivalent CLI:** {}\n\n", inline(&command)))
+        .unwrap_or_default();
+    let result = blad::presentation::yaml_document(result)?;
     Ok(format!(
-        "# Tool read: {}\n\n## Parameters\n\n{parameters}\n\n{}",
+        "# Tool read: {}\n\n{equivalent}## Parameters\n\n{parameters}\n\n## Result\n\n{result}",
         inline(tool),
-        detail(tool, args, result)?
     ))
 }
 

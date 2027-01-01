@@ -68,9 +68,11 @@ direct CLI commands.
 The check sends no project information.
 
 Type a request and press Enter. Ask Krona to inspect files or to run Kvist
-operations, such as accepting changes for stale components. Your request
-authorizes the invocation; Kvist's native safeguards still apply. Krona
-doesn't edit project files itself. Use `Ctrl+V` to toggle command visibility,
+operations, such as accepting changes for stale components. A clear request
+authorizes the necessary Kvist actions; Krona handles generated approval
+hashes without asking you to copy them. Native safeguards still apply.
+Krona reads JSON results and summarizes what matters. Use `Ctrl+V` to show
+command arguments and YAML results,
 `Ctrl+H` for keys, `Ctrl+B` for Bark, and
 `Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt to quit. The
 [quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.

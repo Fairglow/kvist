@@ -44,6 +44,7 @@ tasks:
       - "krona_mcp_reads_non_workflow_files_but_rejects_traversal_and_symlinks"
       - "krona_reuses_the_unique_loaded_profile_without_asking"
       - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
+      - "krona_applies_requested_recovery_without_copying_an_approval_hash"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
       updated_at: "2027-01-01T16:50:22Z"

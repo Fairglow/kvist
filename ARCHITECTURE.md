@@ -122,8 +122,9 @@ at the pinned checkout after checking agent readiness again. Native
 views and actions reuse Maerg's typed state and guarded operations. The
 conversational command broker invokes only the public Kvist parser and
 dispatcher, never a system shell. It is separate from the read-only MCP
-connection and does not add per-command confirmation. Scoped file reads,
-native approval gates, and operator-controlled command visibility are
+connection. Clear current requests authorize the named effects; Krona carries
+forward generated plan references without asking the operator to copy them.
+Scoped file reads, native policy, and operator-controlled command visibility are
 specified by the [Maerg contract](maerg/CONTRACT.md).
 
 ### Bark: Deterministic Command Shell
@@ -215,10 +216,10 @@ and opaque live terminal/byte relays bypass the human projection.
   `syntect`, leveraging local XDG-cached syntax databases.
 - **Diff Rendering:** Structured visual presentation of unified diffs with clear
   additions, deletions, and hunk context.
-- **Tool Inspection:** Presents structured results as Markdown in Krona
-  and as highlighted YAML by default in other human views. Stderr stays
-  separate and is rendered as logs, including when captured into a
-  transcript. Tool results may identify a deterministic CLI equivalent
+- **Tool Inspection:** Krona interprets canonical JSON command results and
+  summarizes what matters. It shows the captured result only in verbose mode,
+  as highlighted YAML through Blad. Bark defaults to YAML. Stderr stays
+  diagnostic data, not a source of authority. Tool results may identify a deterministic CLI equivalent
   only if its scope and effects match.
 - **Scrollbar Policy:** Blad omits vertical scrollbars by default, ensuring that
   terminal selections and copy-paste buffers remain free of trailing column

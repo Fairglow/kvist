@@ -16,7 +16,7 @@ tasks:
     description: "Route typed invocations to Maerg, report actual outcomes, and let the operator toggle argument visibility."
     context: "Forma RFC-0005; keep the MCP query and native approval paths separate."
     purpose: "Let the operator delegate Kvist work without re-entering commands or confirming every invocation."
-    expected_outcome: "A submitted request can dispatch Kvist only; results stay visible with command arguments hidden. Independent verification follows implementation."
+    expected_outcome: "Krona dispatches only Kvist, always reports observed exit and dispatch dispositions, and shows command arguments and YAML payloads only in verbose mode."
     kind: implementation
     status: pending
     depends_on: []

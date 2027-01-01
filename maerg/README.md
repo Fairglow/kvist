@@ -66,8 +66,9 @@ component requirements, architecture realization, and internal design are in
 Bare interactive `kvist` opens Krona after verifying a configured local
 agent, reusing a uniquely matched loaded model when no binding takes
 precedence. Ask Krona to inspect files or to perform a Kvist operation.
-An explicit request authorizes invocation, without a second Krona approval
-or a bypass of Maerg's safeguards. `Ctrl+V` toggles command arguments;
+An explicit request authorizes the needed Kvist actions, without repeated
+approval, manually copying hashes, or bypassing Maerg's safeguards. Krona
+interprets JSON results; `Ctrl+V` shows command arguments and YAML results.
 `Ctrl+B` opens the same command surface in Bark without inference.
 
 ### 2. Bark (`kvist bark`)

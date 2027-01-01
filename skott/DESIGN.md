@@ -32,10 +32,12 @@ never dispatches the apply capability or invokes Bark.
 
 During a submitted turn, the separate command tool passes bounded argv
 to the Maerg host, serially. The navigator interprets the request's purpose;
-the host enforces the command grammar, path scope, and native approval
-inputs rather than evaluating model prose. The host reports when it actually starts a
-command, and its exit or dispatch error before model interpretation.
-The workspace uses a session-only visibility flag for argument display.
+the host enforces the command grammar, path scope, and native validation
+rather than evaluating model prose. The broker keeps complete JSON records
+in a bounded response alongside diagnostics; it reports omission rather
+than passing truncated records to the model. The UI always reports the
+observed exit or dispatch disposition. A session-only flag controls whether
+the UI also shows the invocation and a YAML projection of the response.
 The worker's cancellation token reaches the command supervisor. Interactive
 handoffs finish the turn, restore the terminal, and do not expose native
 prompt input to the model.

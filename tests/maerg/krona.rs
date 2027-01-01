@@ -1166,6 +1166,9 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
                 )
             }
             (ACCEPT, "tool") => {
+                let (_, response) = content.split_once('\n').unwrap();
+                let response: Value = serde_json::from_str(response).unwrap();
+                assert!(response["output"].is_object(), "{response}");
                 accepted_turns += 1;
                 Reply::Answer(if accepted_turns == 1 {
                     "First fixture turn finished."
@@ -1191,10 +1194,8 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see_composer();
     ui.send(format!("{ACCEPT}\r"));
-    ui.wait_for("actual acceptance result and exit code 0", |_, screen| {
-        let lower = screen.to_ascii_lowercase();
-        reports_exit_zero(&lower)
-            && (lower.contains("component-accept") || lower.contains("accepted"))
+    ui.wait_for("observed exit code 0", |_, screen| {
+        reports_exit_zero(&screen.to_ascii_lowercase())
     });
     ui.see("First fixture turn finished.");
     let rendered = ui
@@ -1204,6 +1205,8 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(!rendered.contains(INVOCATION), "{rendered}");
+    assert!(!rendered.contains("output:"), "{rendered}");
+    assert!(!rendered.contains("component-accept"), "{rendered}");
     assert!(!String::from_utf8_lossy(&ui.observed).contains(INVOCATION));
     assert!(!stale(&status(&mut wire)));
     let accepted = revision();
@@ -1213,6 +1216,7 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
     assert!(stale(&status(&mut wire)));
     ui.send(format!("\x16{ACCEPT}\r"));
     ui.see(INVOCATION);
+    ui.see("output:");
     ui.see("Second fixture turn finished.");
     assert!(!stale(&status(&mut wire)));
     let accepted_again = revision();
@@ -1224,6 +1228,95 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
     });
     ui.see("Third fixture turn finished.");
     assert_eq!(revision(), accepted_again);
+}
+
+#[test]
+fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
+    const PREVIEW: &str = "Preview recovery for all unfinished tasks.";
+    const RECOVER: &str = "Recover all unfinished tasks now.";
+    const TASK: &str = r#"tasks:
+  - id: retry-me
+    title: Retry the fixture task
+    description: Exercise recovery through the workspace.
+    context: A blocked task that can be returned to pending.
+    purpose: Verify that the plan token stays inside Krona.
+    expected_outcome: The task returns to pending.
+    kind: implementation
+    status: blocked
+    depends_on: []
+    requirements: [REQUIREMENTS.md#Purpose-and-scope]
+    timestamps:
+      created_at: 2026-11-29T12:00:00Z
+      updated_at: 2026-11-29T12:00:00Z
+      completed_at: null
+    blocked_reason: Fixture blocker
+"#;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let mut git = Command::new("git");
+    configure(&mut git, home.path(), &root);
+    assert!(git.args(["init", "--quiet"]).status().unwrap().success());
+    checked(home.path(), &root, &["init"]);
+    let queue = root.join("src/TODOS.yaml");
+    let initial = fs::read_to_string(&queue)
+        .unwrap()
+        .replace("tasks: []", TASK);
+    fs::write(&queue, &initial).unwrap();
+    let mut git = Command::new("git");
+    configure(&mut git, home.path(), &root);
+    assert!(git.args(["add", "."]).status().unwrap().success());
+
+    let provider = Provider::start(move |request| {
+        let message = last_message(&request);
+        let user = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "user")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap();
+        if message["role"] == "user" {
+            return Reply::Tool("kvist_command", json!({"arguments": ["recover", "--all"]}));
+        }
+        let (_, content) = message["content"]
+            .as_str()
+            .unwrap()
+            .split_once('\n')
+            .unwrap();
+        let response: Value = serde_json::from_str(content).unwrap();
+        let result = &response["output"]["result"];
+        match (user, result["state"].as_str()) {
+            (PREVIEW, Some("preview")) => Reply::Answer("Recovery preview only; no tasks reset."),
+            (RECOVER, Some("preview")) => {
+                let token = result["approval"].as_str().unwrap();
+                assert!(token.starts_with("sha256:"));
+                Reply::Tool(
+                    "kvist_command",
+                    json!({"arguments": ["recover", "--all", "--approve", token]}),
+                )
+            }
+            (RECOVER, Some("applied")) => Reply::Answer("Recovered the unfinished task."),
+            _ => panic!("unexpected recovery result: {response}"),
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(format!("{PREVIEW}\r"));
+    ui.see("Recovery preview only; no tasks reset.");
+    assert_eq!(fs::read_to_string(&queue).unwrap(), initial);
+    assert!(!String::from_utf8_lossy(&ui.observed).contains("sha256:"));
+    ui.send(format!("{RECOVER}\r"));
+    ui.see("Recovered the unfinished task.");
+    assert!(
+        fs::read_to_string(&queue)
+            .unwrap()
+            .contains("status: pending")
+    );
+    assert!(!String::from_utf8_lossy(&ui.observed).contains("--approve"));
 }
 
 #[test]

@@ -31,28 +31,25 @@ separate from model output in either mode.
   leaving the panel disarms it.
 - Ask Krona to perform a Kvist operation in free text. The host runs
   public Kvist commands only during a submitted turn, returning observed
-  outcomes without a second Krona approval. `Ctrl+V` toggles command
-  arguments on or off for the workspace (off initially); it never hides
-  whether a command succeeded, failed, or was interrupted.
+  outcomes without a second Krona approval. `Ctrl+V` toggles verbose command
+  display for the workspace (off initially). It shows arguments and YAML
+  results for subsequent commands; it never hides the observed exit or
+  dispatch disposition.
 - `Ctrl+S` saves the focused Blad document or retained-run view, replacing
   the last bookmark for this checkout. `Ctrl+O` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
   operation saves or restores chat, profile grants, or pending actions.
 - Krona retains a bounded in-memory history of completed navigator reads.
-  Inspection opens a read's inputs and result in Blad. Equivalent
+  Inspection opens a read's inputs and result as YAML in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
 - `Ctrl+B` hands terminal control to the embedder. With a returning shell
   host, the same tabs and local transcript resume after selecting and verifying
   a profile; pending approvals, model context, and queued questions do not. Shell output stays in
   Bark rather than entering the navigator's conversation.
-- **Markdown-only output:** every command and tool result is rendered
-  as Markdown through Blad — tables and Mermaid diagrams where the
-  data supports them. Krona never surfaces raw JSON or YAML: it
-  renders the structured value (JSON with Markdown prose fields, or a
-  command's rich Markdown rendering) and chooses the rendering that
-  best serves the data. The CLI formats are `json` (default), `yaml`
-  (lossless conversion of the same value), and `markdown` (alias
-  `md`); Krona always uses the Markdown side of that rule.
+- Captured command output goes to the navigator as JSON, independently of
+  verbose mode. Complete native JSON records are preserved; unavailable
+  or oversized output is marked explicitly rather than shown as partial
+  JSON. Markdown remains for conversational prose and document views.
 
 ### 2. Bark CLI and Headless Execution (`skott.cli/v1`)
 - Deterministic non-conversational execution with NDJSON event streaming.

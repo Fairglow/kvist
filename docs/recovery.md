@@ -200,7 +200,12 @@ worktree.
 
 ### Recover across the project
 
-Run `kvist recover --all` to preview batch recovery for every component.
+In Krona, ask to preview recovery or to recover all unfinished tasks. A
+clear request to recover authorizes applying the native plan without asking
+you to copy its hash. A request to preview does not authorize applying it.
+
+In Bark or the CLI, run `kvist recover --all` to preview batch recovery for
+every component.
 Stale component operation locks (a lock whose owning process is no longer
 running) are released automatically as part of the preview, so a component
 fenced by a crashed owner can be recovered in the same batch; a live lock is

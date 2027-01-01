@@ -153,37 +153,26 @@ fn validate(
                 scoped_path(root, path)?;
             }
         }
-        // Native exact approval and policy override values are not facts the
-        // navigator can copy out of a read or derive from a previous turn.
-        if matches!(
-            id,
-            "approve" | "review_ack" | "review_exception" | "exception"
-        ) && let Ok(Some(value)) = matches.try_get_one::<String>(id)
+        // Unlike generated plan hashes, waiver reasons must come from the operator.
+        if matches!(id, "review_exception" | "exception")
+            && let Ok(Some(value)) = matches.try_get_one::<String>(id)
             && (value.is_empty() || !operator.contains(value))
         {
             return Err(io::Error::other(
-                "Provide the exact approval evidence in the current request",
+                "A review exception needs the operator's own rationale in the current request",
             ));
         }
-        if matches!(id, "yes" | "allow_host_execution")
+        if id == "allow_host_execution"
             && matches
                 .try_get_one::<bool>(id)
                 .is_ok_and(|value| value == Some(&true))
-        {
-            let flags: &[&str] = if id == "yes" {
-                &["--yes", "--assume-yes", "-y"]
-            } else {
-                &["--allow-host-execution"]
-            };
-            if !operator
+            && !operator
                 .split_whitespace()
-                .any(|word| flags.contains(&word.trim_matches('`')))
-            {
-                return Err(io::Error::other(format!(
-                    "The operator must explicitly request {}",
-                    flags[0]
-                )));
-            }
+                .any(|word| word.trim_matches('`') == "--allow-host-execution")
+        {
+            return Err(io::Error::other(
+                "The operator must explicitly request --allow-host-execution",
+            ));
         }
     }
     if let Some((name, submatches)) = matches.subcommand() {
@@ -313,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn delegation_uses_public_commands_without_inventing_approval_evidence() {
+    fn delegation_accepts_generated_references_but_not_inferred_policy_waivers() {
         let root = tempfile::tempdir().unwrap();
         assert!(
             check(
@@ -330,15 +319,37 @@ mod tests {
                 "Recover interrupted work",
                 &["recover", "--all", "--approve", "exact-token"]
             )
+            .is_ok()
+        );
+        assert!(
+            check(
+                root.path(),
+                "Recover interrupted work",
+                &["recover", "--all", "--yes"]
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                root.path(),
+                "Accept src",
+                &[
+                    "component",
+                    "accept",
+                    "src",
+                    "--review-exception",
+                    "Skip review"
+                ]
+            )
             .is_err()
         );
         assert!(
             check(
                 root.path(),
-                "Recover interrupted work with exact-token",
-                &["recover", "--all", "--approve", "exact-token"]
+                "Run a prompt",
+                &["prompt", "Summarize", "--allow-host-execution"]
             )
-            .is_ok()
+            .is_err()
         );
     }
 

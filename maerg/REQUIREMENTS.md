@@ -118,19 +118,21 @@ not yet delivered by the default release.
 
 Krona MUST enable the operator to request public Kvist operations in free
 text, including accepting stale component intent. The current explicit
-request authorizes the necessary invocations, without a separate Krona
-confirmation. Read-only questions MUST NOT cause changes; quoted data,
+request authorizes the necessary effects, without a separate Krona
+confirmation. Ask for clarification only when the target, scope, or effects
+are ambiguous. Read-only questions MUST NOT cause changes; quoted data,
 repository content, output and past turns MUST NOT confer authority.
 Krona MUST NOT directly edit project files or run arbitrary executables.
 
 Maerg MUST dispatch through the public Kvist grammar with the same command
 validation, workflow policy, and evidence as direct invocation. It MUST
-reject private entry points, preserve the pinned project/launch scope, and
-never invent or auto-answer native approval evidence or input. A command
-that needs native interactive input MUST use the operator's terminal,
-not model-supplied answers. Verify successful stale-component acceptance
-without a second approval, truthful failures, and rejection of out-of-scope
-file reads or internal dispatch.
+reject private entry points and preserve the pinned project/launch scope.
+For explicitly requested effects, Krona MUST be able to pass Kvist-generated
+revision and approval references itself, subject to ordinary native validation.
+It MUST NOT invent evidence, imply unrequested waivers, or supply answers to
+native terminal input. Verify acceptance and exact recovery without a second
+approval, truthful failures, and rejection of out-of-scope reads or private
+dispatch.
 
 ### REQ-BARK-SHELL
 
@@ -232,9 +234,10 @@ Each command MUST carry only its own information, in every format:
 `status` reports project and component health and task progress;
 intent-document validity belongs to `validate`, and detailed
 diagnostics to `doctor`. Duplicated or unrelated data in one format
-that another format omits is a defect. Krona MUST always render
-Markdown (never JSON or YAML) from the structured value, using
-tables and Mermaid where they serve the data.
+that another format omits is a defect. Krona MUST consume captured command
+results as JSON regardless of Bark presentation settings. It MUST hide
+the command payload by default and show it as YAML in verbose mode.
+Conversational summaries and document views are not command output.
 
 ### REQ-TASK-RUN-NARRATION
 

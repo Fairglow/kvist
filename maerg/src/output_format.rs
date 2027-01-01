@@ -46,11 +46,9 @@
 //! compatibility alias that selects the JSON form; the CLI already
 //! emits it, so it changes nothing about the wire format.
 //!
-//! Presenters that render Markdown for humans (Bark, Krona) receive
-//! the structured value and render it themselves. Krona always
-//! renders Markdown — it never surfaces raw JSON or YAML — so this
-//! module is also the place that tells Krona which formats exist
-//! and how they relate.
+//! Krona consumes JSON for interpretation, independently of Bark's
+//! format selection. It shows the captured response as YAML only
+//! when the operator enables verbose command display.
 //!
 //! Bark is the host that *does* choose a format, because the
 //! operator asked for one. Its children always emit the canonical

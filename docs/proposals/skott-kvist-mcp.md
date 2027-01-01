@@ -36,10 +36,11 @@ supersedes read-only navigator restrictions in earlier rollout designs.
   can go to a model; the body is read separately for local display. Disclose
   the selected profile before the readiness probe. Do not change providers
   during the conversation.
-- **Do not confuse a command example with authority.** The current operator
-  request authorizes needed public Kvist invocations through a separate
-  host broker. MCP stays read-only, and a preview is not an instruction to apply.
-  An exact decision application uses
+- **Do not confuse a command example with authority.** A clear current
+  operator request authorizes the necessary effects through the public Kvist
+  command broker. The navigator uses native plan references without asking
+  the operator to copy them. MCP stays read-only, and a request to preview
+  does not authorize applying anything. The trusted decision panel uses
   a separate host-only path with no run or commit. Retain native command
   prerequisites and report them as such.
   Do not invent auto-resume, release integrations, provider FIFO admission, or
@@ -485,7 +486,8 @@ both for security auditing and to learn Kvist's deterministic interfaces:
 
 - **Extended viewer integration:** Ask for recent completed reads or ask to
   inspect a read's parameters and results in a read-only Blad tab.
-  Structured values use the Markdown projection, not raw JSON/YAML. Future
+  Explicit tool details use YAML. The navigator interprets JSON command
+  results and summarizes them; `Ctrl+V` enables verbose YAML display. Future
   action previews should preserve diff highlighting where applicable.
 - **Deterministic CLI equivalency:** Show the corresponding CLI command when
   it has the same effect boundary. A command that takes a write lock or

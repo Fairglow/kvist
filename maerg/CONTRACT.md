@@ -81,15 +81,18 @@ surfaces below describe the same authority boundaries for operators and tools.
      the read-only tools available to the navigator.
    - A free-text request to perform an action (for example, “accept the
      changes for the stale components”) authorizes the required public
-     Kvist invocations without a second Krona approval. Commands default
+     Kvist effects without a second Krona approval. A request to inspect or
+     preview does not authorize applying anything. Krona uses generated
+     hashes or receipt IDs directly as needed; the operator need not copy
+     them. Commands default
      to the pinned project root, or the launch directory outside a
      project. Command path arguments stay within that scope. A command's
-     own validation, sandbox policy, revision and approval evidence still
-     apply; a preview is not an approval. Native interactive input is
-     handled by the operator, never by the model. `Ctrl+V` toggles the
-     display of invoked arguments for the session; outcome reporting
-     remains on. No arbitrary shell, executable or project write tool is
-     available to the conversation.
+     own validation, sandbox policy, and exact revision checks still apply.
+     Waivers require an operator-supplied rationale. Native interactive input
+     is handled by the operator, never by the model. Krona interprets JSON
+     command results; `Ctrl+V` shows invoked arguments and the captured
+     response as YAML for subsequent commands. Outcome reporting stays on.
+     No arbitrary shell, executable or project write tool is available.
 
 2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with
