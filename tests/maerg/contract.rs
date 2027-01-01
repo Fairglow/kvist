@@ -395,6 +395,17 @@ fn exercise_decision_responses(apply_in_krona: bool) {
 
         krona.send(&review);
         krona.see("TRUSTED DECISION");
+        krona.send(":bark\r");
+        krona.see("Tab / Shift+Tab complete");
+        krona.send(b"\x11");
+        krona.see("Returned from Bark");
+        krona.send(b"\x19");
+        krona.see("Deterministic decision plan");
+        assert_eq!(read_queue(), paused_queue, "Bark must not re-arm a plan");
+        assert!(!receipt.exists());
+
+        krona.send(&review);
+        krona.see("TRUSTED DECISION");
         let design = project.join("src/DESIGN.md");
         let original = fs::read(&design).unwrap();
         fs::write(&design, [original.as_slice(), b"\n"].concat()).unwrap();

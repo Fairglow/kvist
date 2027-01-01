@@ -5,6 +5,11 @@ describes shipped behavior. It records evidence gathered during the Merman 0.12
 upgrade (2026-12-10) and the work needed to admit the Mermaid families that
 still do not render in Blad's default text view.
 
+This is a historical Merman 0.12 inventory. The
+[0.14 upgrade](merman-0.14-reedline-0.54-upgrade.md) changed the upstream
+rendering behavior and admitted `pie`. Use Blad's current admission list,
+not this inventory, when determining what Krona and standalone Blad support.
+
 ## Background
 
 The 0.4.0 Merman 0.12 upgrade admitted four new families — `block`,
@@ -104,6 +109,9 @@ should probably be rejected deliberately.
 3. `--mermaid-tree merman` continues to expose Merman's native output.
 4. `docs/USAGE.md` family table, `blad/CHANGELOG.md`, and this document are
    updated; a regression test pins the clean-rendering contract.
+5. Krona and standalone Blad share the same family admission and resource
+   bounds. Unsupported diagrams keep an understandable source/text fallback;
+   narrower embedded views do not enable an alternate renderer.
 
 ## References
 

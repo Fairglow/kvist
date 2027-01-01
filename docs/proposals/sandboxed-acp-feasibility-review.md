@@ -1,6 +1,11 @@
 # Sandboxed ACP Agents with Galla, Bubblewrap, and Rust (Feasibility Review)
 
 **Status:** Deferred feasibility review (2026-12-01, against Kvist `935ae40`).
+
+This review applies to standalone Skott and any separately owned external
+agent tab in Krona. It does not qualify the native navigator or justify
+forwarding Krona's private Maerg tools or operator confirmation channel
+through ACP. Qualification must not depend on an interactive workspace.
 Companion technical evidence to [Sandboxed External Agents](sandboxed-external-agents.md)
 and [ADR 0021](../decisions/0021-provider-owned-inference-and-effect-scope.md).
 This document neither approves a new provider connector nor weakens Galla

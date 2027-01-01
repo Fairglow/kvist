@@ -3,6 +3,13 @@
 **Status:** Proposal. Read-only benchmark access is implemented; writable
 benchmark authoring and flamegraph support are proposed here.
 
+Expose benchmark controls through the deterministic command path (`:bark`
+and direct CLI) before adding a specialized Krona view. Krona can present
+bounded retained summaries and comparisons in Blad without owning the
+run. Profiling remains an explicit host operation, not a navigator tool;
+SVG/HTML output stays a standalone artifact rather than a terminal
+rendering requirement.
+
 ## Current state (implemented)
 
 Top-level `benchmarks/<component>/` areas are available read-only:

@@ -1693,6 +1693,13 @@ identity and delegates each tool to existing read-only Maerg projections;
 there is no command parser or task-run dispatch in the tool table. Document
 bodies use a local-only, bounded reader and are not carried in tool results.
 
+The operator-only Bark handoff calls the same shell entry as `kvist shell`
+with the pinned project and launch directory, after Skott restores the
+terminal. Check both directory identity and project discovery before and
+after the shell. An unmanaged directory that becomes managed re-enters
+normal offline launch; drift of an already pinned checkout fails closed.
+The handoff does not add a command parser, broker endpoint, or approval path.
+
 Exact paused-task approval is a separate in-process callback. Preview
 loads the existing secret, authenticated plan, and exact Markdown,
 rejecting drift, an active journal, or an applied receipt before arming a

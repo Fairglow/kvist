@@ -6,9 +6,15 @@ blocked. A completed phase is not a published task or human acceptance.
 If authoring succeeds but a contract assertion fails, the diagnostic names
 the failing test and retains the full evidence. Shared-checkout runs stop
 before starting more work in that case; a safely parked detached failure
-allows independent tasks to proceed. Krona labels the exit record for each
-command separately, so a subsequent successful `status` does not imply
-the task run succeeded.
+allows independent tasks to proceed. Use `:bark` for the normal recovery
+commands from Krona, or invoke them directly. A retained `:watch` view
+does not own the run, and a successful `status` does not imply that the
+previous task run succeeded.
+
+The [verified baseline and cleanup draft](../.kvist/proposals/RFC-0002/proposal.md)
+would report holds, cleanup plans, and verification evidence through the same
+Maerg route. A future read-only Krona view should show that evidence without
+scheduling cleanup, waiving a check, or owning a run.
 
 If verification produces a large transcript, follow `verification_log` in the
 phase's attempt journal to the bounded redacted capture under the component's

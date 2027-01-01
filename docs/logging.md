@@ -119,14 +119,15 @@ diagnostic logs into clean, non-interfering storage domains:
 
 ### Scope-Aware Routing: Project vs. Standalone
 
-To prevent workspace pollution when tools run outside a repository, Kvist uses
-strict scope-aware routing:
+The [runtime consolidation proposal](proposals/runtime-state-and-session-consolidation.md)
+defines this target routing. Current Krona tabs and conversation are memory-only;
+an explicit bookmark writes a private locator, not chat or an approval.
 
 | Artifact Kind           | Managed Project Scope (`<project_root>/.kvist/`) | Standalone User Scope (XDG Base Directories)                                                        | Retention & Rotation Policy                                                    |
 | :---------------------- | :----------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
 | **Diagnostic Logs**     | `.kvist/logs/<tool>.log`                         | `$XDG_STATE_HOME/kvist/logs/standalone.log`<br>(default `~/.local/state/kvist/logs/`)               | Rotating: 5 MiB max per file, 3 rotated backups retained (`.log.1`, `.log.2`). |
 | **Session Metadata**    | `.kvist/sessions/session.json`                   | `$XDG_STATE_HOME/kvist/sessions/standalone_session.json`                                            | Ephemeral: removed on clean exit; stale sessions (dead PIDs) pruned on launch. |
-| **Session Bookmarks**   | `.kvist/sessions/bookmarks.json`                 | `$XDG_STATE_HOME/kvist/bookmarks.json`                                                              | Versioned JSON, retained across exits for session continuity.                  |
+| **Krona bookmark**      | User-private, outside the checkout                | `$XDG_STATE_HOME/kvist/krona/<digest>.json`                                                          | One bounded document/run locator for a managed checkout; no unmanaged bookmark. |
 | **Transcripts**         | `.kvist/transcripts/segment-NNN.md`              | `$XDG_DATA_HOME/kvist/transcripts/<session_id>.md`<br>(default `~/.local/share/kvist/transcripts/`) | Bounded: segmented at 1 MiB boundaries, latest 100 segments retained.          |
 | **Command History**     | `.kvist/history/history.json`                    | `$XDG_DATA_HOME/kvist/history.json`                                                                 | Bounded: 500 most recent unique commands per scope.                            |
 | **Caches & Toolchains** | `.kvist/cache/` (or toolchain store)             | `$XDG_CACHE_HOME/kvist/`<br>(default `~/.cache/kvist/`)                                             | Prunable: toolchain tarballs, syntect syntax caches.                           |
@@ -146,6 +147,6 @@ strict scope-aware routing:
    replacement (write to sibling temporary file, flush/fsync, atomic rename) to
    prevent corruption during power loss or abrupt termination.
 4. **Lock Coordination:**
-   Session and run locks (`session.lock`, `run.lock`) use non-blocking kernel locks
-   (`flock`). Stale locks from terminated processes are cleanly identified by PID
-   liveness verification and reclaimed automatically.
+   An observer record is diagnostic only. The operation owner determines
+   lock and recovery state; do not break a lock or replay work based solely
+   on a PID found in metadata.

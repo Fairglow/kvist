@@ -427,6 +427,71 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     krona.see("What it does");
     krona.send(":bark\r");
     krona.see("Tab / Shift+Tab complete");
+    krona.send(b"\x11");
+    krona.see("Returned from Bark");
+    krona.see("What it does");
+}
+
+#[test]
+fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    fs::write(
+        root.join("VISION.md"),
+        "# Fixture vision\n\nDocument remains open across the handoff.\n",
+    )
+    .unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.send(":open VISION.md\r");
+    ui.see("Document remains open");
+    ui.send(":bark\r");
+    ui.see("Tab / Shift+Tab complete");
+    ui.send("component new src/krona-fixture\r");
+    ui.see("component-new");
+    ui.send(b"\x11");
+    ui.see("Returned from Bark");
+    ui.see("Document remains open");
+    ui.send(":status krona-fixture\r");
+    ui.see("Project status");
+    assert!(root.join("src/krona-fixture/CONTRACT.md").is_file());
+}
+
+#[test]
+fn krona_reopens_offline_after_initializing_through_bark() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("No Kvist project was found");
+    ui.send(":bark\r");
+    ui.see("Tab / Shift+Tab complete");
+    ui.send("init\r");
+    ui.see("outcome: initialized");
+    ui.send("exit\r");
+    ui.see("Project status");
+    ui.see("No model is running");
+    assert!(root.join("kvist.toml").is_file());
+    assert!(root.join("src/TODOS.yaml").is_file());
+}
+
+#[test]
+fn krona_does_not_resume_into_a_replaced_checkout_after_bark() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.send(":bark\r");
+    ui.see("Tab / Shift+Tab complete");
+    fs::rename(&root, home.path().join("previous")).unwrap();
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    ui.send(b"\x11");
+    ui.see("The pinned checkout changed; reopen Krona");
 }
 
 #[test]
@@ -582,7 +647,7 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     let project_path = root.to_string_lossy().into_owned();
     let (accepted, request_in_flight) = mpsc::channel();
     let provider = thread::spawn(move || {
-        for turn in 0..5 {
+        for turn in 0..6 {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -659,7 +724,7 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
                     .iter()
                     .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
             );
-            if turn == 4 {
+            if turn >= 4 {
                 accepted.send(()).unwrap();
                 let mut byte = [0];
                 assert_eq!(
@@ -667,7 +732,7 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
                     0,
                     "cancel should close the provider connection"
                 );
-                break;
+                continue;
             }
             let choice = if turn == 2 {
                 let instructions = request["messages"][0]["content"].as_str().unwrap();
@@ -717,5 +782,15 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     ui.see("Read-only observation");
     ui.send(":cancel\r");
     ui.see("cancelled");
+    ui.send("Cancel this turn when switching to Bark.\r");
+    request_in_flight
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    ui.send(":bark\r");
+    ui.see("Tab / Shift+Tab complete");
     provider.join().unwrap();
+    ui.send(b"\x11");
+    ui.see("Returned from Bark");
+    ui.send(":enable\r");
+    ui.see("Inspect the local profile with :setup before enabling");
 }

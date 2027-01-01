@@ -125,9 +125,15 @@ Bubblewrap for strict process and filesystem isolation.
 9. **Independent compliance evidence.** Implementers cannot certify their own
    output; clean-slate observation and independent testing precede promotion.
 10. **Polyglot terminal presentation.** Every command, document, and tool
-    interaction uses Blad wherever Kvist owns human presentation. JSON is
-    shown as YAML, prose defaults to Markdown, diagnostics and stderr are
-    shown as logs, and supported Mermaid diagrams render inline. Syntax
+    interaction uses Blad wherever Kvist owns human presentation. Structured
+    results use Markdown in Krona and the selected format in Bark (YAML by
+    default). Prose defaults to Markdown, diagnostics and stderr are shown
+    as logs, and supported Mermaid diagrams render inline. Syntax
     highlighting, CLI equivalency headers, and scrollbar-free viewports aid
     inspection. Explicit machine output and stored artifacts retain their
     native formats.
+11. **Complete operator access without model dependence.** Krona provides the
+    deterministic command surface through Bark, with native views and guarded
+    controls where they help. Bark, headless commands, and standalone tools
+    remain usable without Krona. Conversational convenience does not expand
+    agent authority.

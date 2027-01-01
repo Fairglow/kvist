@@ -6,6 +6,14 @@ below and the companion [Sandboxed ACP Feasibility Review](sandboxed-acp-feasibi
 record what was tested and what remains open. The component contracts govern
 current behavior.
 
+Krona may eventually host an explicitly confirmed, separately owned
+reproduction session using this same standalone Skott/Galla boundary.
+It is not the navigator or a back door into Maerg: it inherits neither
+Krona's MCP connection nor its approvals, and a protected run remains a
+Maerg operation. Keep direct Skott use and headless qualification
+independent of Krona, and add live controls only when the host can bind
+them to the confirmed session owner.
+
 ## Scheduled delivery
 
 | Component | Priority work |

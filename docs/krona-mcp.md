@@ -41,4 +41,6 @@ never advertised as a model tool. No tool stages, applies, launches, or
 confirms an operation. The terminal can request a frozen Sovra plan through
 a distinct in-process Maerg interface; that interface and its exact apply
 capability are not MCP methods or model tools. Krona does not adopt pending
-decision transactions. Recovery and preparation remain in Bark and the CLI.
+decision transactions. Recovery and preparation remain operator paths.
+`:bark` opens the normal foreground shell from Krona and is not an MCP
+operation. Bark commands and output are not fed back into the navigator.

@@ -68,6 +68,8 @@ pub enum Exit {
 /// guarded apply capability. Skott does not run it from a tool or model turn.
 /// `prepare_initialization` acts the same way for a new project. It must not
 /// write before the separate terminal confirmation.
+/// A Bark request returns [`Exit::Bark`]; use [`run_with_bark`] to resume
+/// the workspace in place instead.
 ///
 /// # Errors
 ///
@@ -82,13 +84,39 @@ pub fn run(
     prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
 ) -> io::Result<Exit> {
+    run_with_bark(
+        executable,
+        project,
+        directory,
+        resolve_profile,
+        prepare_decision,
+        prepare_initialization,
+        || Ok(Some(Exit::Bark)),
+    )
+}
+
+/// Opens the Krona workspace with a returning, operator-only Bark handoff.
+///
+/// The workspace arguments have the same meaning as in [`run`]. `open_bark`
+/// runs on the foreground thread after Krona releases the terminal and
+/// disarms actions and inference. The embedder must return control of the
+/// terminal and validate the pinned scope before returning `Ok(None)` to
+/// resume the same tabs. Return `Ok(Some(exit))` to end this workspace
+/// instead, for example after initializing a previously unmanaged directory.
+///
+/// # Errors
+///
+/// Returns terminal errors as in [`run`], as well as errors from `open_bark`.
+pub fn run_with_bark(
+    executable: PathBuf,
+    project: Option<PathBuf>,
+    directory: &Path,
+    resolve_profile: impl Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync + 'static,
+    prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
+    prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
+    mut open_bark: impl FnMut() -> io::Result<Option<Exit>>,
+) -> io::Result<Exit> {
     let project = project.map(Project::pin).transpose()?;
-    enable_raw_mode()?;
-    let mut restore = crate::tui::TerminalRestore(true);
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let mut paste = BracketedPaste::enable()?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let mut app = Workspace::new(
         executable,
         project,
@@ -100,7 +128,30 @@ pub fn run(
     if app.root.is_some() {
         app.start_read(Read::tool("kvist.status", json!({})), 1, false);
     }
-    let result = event_loop(&mut terminal, &mut app);
+    loop {
+        match run_terminal(&mut app)? {
+            Exit::Bark => {
+                app.release_to_bark();
+                if let Some(exit) = open_bark()? {
+                    return Ok(exit);
+                }
+                app.message(
+                    "Returned from Bark. Refresh views as needed; the navigator is offline.",
+                );
+            }
+            exit => return Ok(exit),
+        }
+    }
+}
+
+fn run_terminal(app: &mut Workspace) -> io::Result<Exit> {
+    enable_raw_mode()?;
+    let mut restore = crate::tui::TerminalRestore(true);
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    let mut paste = BracketedPaste::enable()?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    let result = event_loop(&mut terminal, app);
     let restored = paste.restore().and(restore.restore());
     match result {
         Ok(exit) => restored.map(|()| exit),
@@ -146,6 +197,11 @@ fn event_loop(
         app.receive();
         if app.initialized {
             return Ok(Exit::Initialized);
+        }
+        if sav::take_interrupted()
+            && let Some(exit) = app.leave(Exit::Quit)
+        {
+            return Ok(exit);
         }
         terminal.draw(|frame| app.draw(frame))?;
         if event::poll(Duration::from_millis(40))? {
@@ -375,7 +431,7 @@ impl Workspace {
         initialize: Arc<InitializationLookup>,
     ) -> Self {
         let transcript = VecDeque::from([if root.is_some() {
-            "# Krona · Kvist workspace\n\nUse `:status`, `:help` or `:setup [PROFILE]`. No model is running.\n".to_owned()
+            "# Krona · Kvist workspace\n\nUse `:bark` for the full command shell, `:help` for workspace keys, or `:setup [PROFILE]` to inspect a model binding. No model is running.\n".to_owned()
         } else {
             "# Krona · Kvist workspace\n\nNo Kvist project was found. Use `:init` to preview a scaffold in an empty directory, open Krona from an existing project, or use `:bark`. Nothing has been written.\n\nUse `:help` for keys.\n".to_owned()
         }]);
@@ -601,6 +657,21 @@ impl Workspace {
         } else {
             false
         }
+    }
+
+    fn release_to_bark(&mut self) {
+        self.disarm();
+        self.active = false;
+        self.profile = None;
+        self.navigator = None;
+        self.pending = None;
+        self.notices = None;
+        self.generation = None;
+        self.checking = None;
+        self.setup = None;
+        self.draft_answer.clear();
+        self.reasoning.clear();
+        self.change = true;
     }
 
     fn review(&mut self, component: String, plan: String) {

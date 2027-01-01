@@ -36,12 +36,12 @@ to allow the listed model to answer a question.
 | `:thinking MODE` | auto-compact, collapsed, expanded, hidden |
 | `:check` | Send a synthetic, tool-free test to the profile disclosed by `:setup` |
 | `:cancel` / `:disable` | Cancel the turn or disable inference for this window |
-| `:bark` / `:quit` | Open Bark in this directory or leave |
+| `:bark` / `:quit` | Enter the full command shell, or leave the workspace |
 
 F1–F11 switch slots, F12 opens the picker. Ctrl+Tab cycles tabs. Use
 PageUp/PageDown to scroll, Ctrl+C to cancel or quit. Command and tool
-results are rendered through Blad. To change workflow state, use Bark
-or a direct `kvist` command.
+results are rendered through Blad. For the full Kvist command set, including
+execution and recovery, use `:bark`. Exit Bark to return to Krona.
 ";
 
 impl Workspace {
@@ -235,7 +235,7 @@ impl Workspace {
         }
     }
 
-    fn leave(&mut self, exit: Exit) -> Option<Exit> {
+    pub(super) fn leave(&mut self, exit: Exit) -> Option<Exit> {
         if self.applying.is_some() {
             self.message(
                 "Wait for Maerg to record the action outcome; there is no automatic retry",

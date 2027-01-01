@@ -25,15 +25,18 @@ constraint set injected into component work.
   deterministic CLI shell. Krona coordinates conversational navigation,
   multi-tab task supervision, Blad artifact viewing, and operator approvals.
   Bark provides non-conversational, model-independent command execution,
-  completions, and direct scriptable control.
+  completions, and direct scriptable control. Make public commands reachable
+  through Krona's operator path without exposing the command surface to
+  the model. Preserve standalone, headless, and direct command interfaces.
 - Use Blad wherever a component or its host presents output to an operator.
-  Present JSON as YAML, use Markdown for otherwise untyped text and designated
+  Present structured results as Markdown in Krona and default to YAML in
+  Bark. Use Markdown for otherwise untyped text and designated
   prose fields, preserve known syntax, and render stderr as logs. Prefer
   supported Mermaid diagrams when they clarify a result or design. This is a
   projection: preserve native machine formats, evidence and opaque process
   streams. Blad viewports omit vertical scrollbars.
 - Configuration follows an XDG-compliant 5-file hierarchy:
-  1. `providers.toml`: Provider endpoints, credentials, and model profiles
+  1. `providers.toml`: Provider endpoints, credential references, and model profiles
      (system `/etc/kvist/providers.toml` or user `$XDG_CONFIG_HOME/kvist/providers.toml`).
      Providers are completely decoupled from projects and can be shared
      system-wide. Never committed to version control.
@@ -54,6 +57,9 @@ constraint set injected into component work.
     `$XDG_DATA_HOME/kvist/` for session metadata and command history, and
     `$XDG_CACHE_HOME/kvist/` for toolchains and syntax caches). Standalone runs
     must never create `.kvist/` directories in arbitrary working directories.
+  - Private UI bookmarks are user state, not project execution state. They
+    may live outside a managed checkout in XDG state and must never restore
+    approval, execution, or inference authority.
 - Model interactions are organized around four explicit, bounded roles:
   - `navigator`: Front-end guide assisting the operator in Krona, driving
     project-level discovery, decision exploration, and proposal formulation.

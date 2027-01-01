@@ -23,6 +23,11 @@ Both bumped cleanly at the API level: `cargo check` and the full
 call-site changes. The merman bump needed one behavioral fix (below) and
 three test expectations that pinned 0.12 output.
 
+For Krona, diagram admission is a Blad library concern, shared with standalone
+`blad`. Reedline changes remain Bark-specific; opening Bark from Krona gives
+the same editor and completion behavior as standalone Bark, not a second
+command grammar or a requirement to replace Krona's composer.
+
 ## What is new in merman 0.13 / 0.14
 
 Merman 0.13 adopted Mermaid 13.0.0 input semantics and 0.14 adds the

@@ -6,6 +6,13 @@ in [ADR 0002](../decisions/0002-advisory-document-review.md) and defines the
 complete pre-initialization user journey for new projects—with first-class Rust
 ergonomics.
 
+**Available now:** Bare `kvist` opens an offline workspace. `:init` previews
+the normal scaffold for a strictly empty directory and requires separate
+confirmation. Existing codebases and partial setup keep the `convert`,
+`reverse-discover`, `doctor`, and `repair` routes in `:bark` or the direct CLI.
+Rust-specific scaffolding flags, project acceptance, and guided Forma
+adoption below are targets, not current commands.
+
 ---
 
 ## 1. Problem and Recommendation
@@ -14,9 +21,9 @@ Kvist already has a strong workflow *after* a project and its components exist
 (`component accept` → `task plan` → `task run` → sandboxed verification). Two
 critical gaps remain at the front of the lifecycle:
 
-1. **No smooth pre-initialization journey:** Running `kvist` in an empty
-   directory fails or drops the operator into raw empty templates (`kvist init`)
-   with no structured path from a plain-language idea to a coherent `VISION.md`,
+1. **No guided design-to-scaffold journey:** Krona can initialize an empty
+   directory but does not yet guide the operator from a plain-language idea
+   to a coherent `VISION.md`,
    `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, Cargo workspace layout, and
    dependency-ordered component intent.
 2. **No project-level acceptance surface:** [ADR 0002](../decisions/0002-advisory-document-review.md)
@@ -34,8 +41,9 @@ critical gaps remain at the front of the lifecycle:
    greenfield creation through Forma (`RFC-0001`, `kind: "greenfield_project"`).
 2. Add **Project-Level Acceptance** (`kvist project validate`, `kvist project
    review`, `kvist project accept`), recording root artifact hashes and review
-   receipts in Maerg's internal project ledger (`.kvist/ledger/project.kvstate`),
-   detecting root staleness identically to component staleness.
+   receipts in a Maerg-owned project acceptance record, detecting root
+   staleness independently of the UI. The [ledger proposal](internal-task-ledger.md)
+   specifies a possible storage backend, not a prerequisite for onboarding.
 3. Support **progressive, dependency-ordered component creation** with native
    Rust workspace/crate alignment ([ADR 0003](../decisions/0003-align-rust-workspace-with-components.md),
    [ADR 0008](../decisions/0008-top-level-workspace-peer-components.md),
@@ -57,10 +65,12 @@ classifies `DIR` deterministically without writing any files:
 | **Initialized Kvist project** (`kvist.toml` present and valid) | Opens normal Krona workspace; highlights unaccepted root intent or next ready action. | `kvist status` |
 | **Partial / broken Kvist state** | Refuses silent initialization; renders diagnostic summary and routes to `kvist doctor` / `kvist repair`. | `kvist doctor` |
 
-**Non-interactive & offline rule:** Explicit CLI commands (`kvist init`,
-`kvist validate`, `--help`, `--json`) and non-TTY invocations NEVER launch Krona
-or require a configured LLM. A user can complete the entire greenfield lifecycle
-by hand in their editor using only deterministic `kvist` commands.
+**Non-interactive & offline rule:** Explicit CLI commands and non-TTY
+invocations never launch Krona. Local scaffolding, review-exception handling,
+validation and acceptance must not require a configured LLM. Selected
+model-backed steps such as advisory review or reverse discovery retain
+their own prerequisites. Ship a deterministic command route in each slice
+so the operator can also complete it from `:bark`, standalone Bark or scripts.
 
 ---
 
@@ -93,8 +103,11 @@ kvist
 
 ### Stage 1 — Forma Proposal `RFC-0001` (`greenfield_project`)
 
-1. Once the user says *"Looks good, draft the project proposal"*, `architect`
-   calls `forma.prepare_draft` (`kind: "greenfield_project"`).
+1. When the operator explicitly requests a draft, the host offers a typed
+   preparation operation (`kind: "greenfield_project"`), disclosing any
+   model or storage use. No project MCP server runs before managed scope
+   exists; an optional `architect` drafting request is separate from the
+   navigator and does not enroll the directory or gain write permission.
 2. Krona opens a **host confirmation panel** with a full Blad preview of
    `RFC-0001/proposal.md` (covering Problem/Vision summary, proposed Component
    Topology diagram in Mermaid, Rust workspace structure, non-goals, and
@@ -116,7 +129,7 @@ kvist
 
 Accepting `RFC-0001` unlocks **Slice 1 (`kind: "root_documents"`)**:
 
-1. `forma.preview_delivery` stages exact, validated drafts of:
+1. The host requests an exact, validated Maerg preview of:
    - **`VISION.md`** — purpose, target users, principles, explicit non-goals.
    - **`ARCHITECTURE.md`** — system boundaries, component dependency table,
      Mermaid topology diagram, trust boundaries, quality attributes.
@@ -136,7 +149,7 @@ Accepting `RFC-0001` unlocks **Slice 1 (`kind: "root_documents"`)**:
    ```bash
    kvist project validate        # structural & link validation (local, fast)
    kvist project review          # optional/configured advisory AI review (ADR-0002)
-   kvist project accept          # records canonical root digests in .kvist/ledger/project.kvstate
+   kvist project accept          # records canonical root digests
    ```
    - `kvist project accept` binds the exact SHA-256 digests of `VISION.md`,
      `ARCHITECTURE.md`, and `ROOT_CONTRACT.md` (plus the review receipt or
@@ -155,7 +168,7 @@ time, in topological (provider-first) order**:
 For example, in a workspace with `core` (library) → `cli` (binary):
 
 1. **Bootstrap `core` first (provider before consumer):**
-   - `forma.preview_delivery` stages:
+   - A host-only delivery preview stages:
      - `core/Cargo.toml` + `core/src/lib.rs` (minimal compiling stub) + update
        to workspace `Cargo.toml` `members`.
      - `core/REQUIREMENTS.md` (testable requirements & acceptance criteria).
@@ -164,9 +177,7 @@ For example, in a workspace with `core` (library) → `cli` (binary):
      - `core/DESIGN.md` (private data structures, module strategy, failure
        handling).
      - `core/IMPL.md` (initial empty implementation record).
-     - Initialized internal ledger entry in `.kvist/ledger/components/core.kvq`.
-   - Note: `core/` contains ONLY clean human-facing docs and Rust code — no
-     user-editable `TODOS.yaml` clutter!
+     - An empty task queue initialized through Maerg's active queue backend.
 2. **Iterative refinement per component:**
    - The user can accept all three docs together, OR refine progressively
      (`REQUIREMENTS.md` first → `CONTRACT.md` → `DESIGN.md`), editing any file
@@ -193,13 +204,15 @@ Before the first `developer` sandbox runs:
      --locked` with zero network access.
    - `kvist task approve-policy` — operator signs effective sandbox/test policy.
 2. **Task delivery slice (`kind: "component_delivery"`):**
-   - `forma.preview_delivery` stages a `NewWorkPlan` for `core` (then `cli`),
+   - A host-only delivery preview stages a `NewWorkPlan` for `core` (then `cli`),
      showing ordered 5-phase delivery items (implementation + white-box tests,
      independent public-contract tests, source review, security audit,
      compliance review) traced to `REQUIREMENTS.md` locators.
-   - Operator confirms → Maerg writes the tasks into `.kvist/ledger/components/core.kvq`.
+   - Operator confirms → Maerg records the tasks through the active queue backend.
 3. **Execution & RFC Closure:**
-   - Operator runs `kvist task run core` (or monitors live tabs in Krona).
+   - Operator runs `kvist task run core` in `:bark` or directly. Native
+     launch and live observation depend on Krona's separately qualified
+     run ownership and control routes.
    - Once all slices of `RFC-0001` are completed and verified, operator closes
      `RFC-0001` via `kvist proposal close RFC-0001 --summary "..."` (`status:
      delivered`).
@@ -215,8 +228,8 @@ project` command group mirroring `kvist component`:
 | :--- | :--- |
 | `kvist project status` | Shows root document revisions (`VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`), acceptance state (`unaccepted` \| `current` \| `stale`), and exact staleness causes. |
 | `kvist project validate` | Local deterministic validation: version headers, required sections, valid Markdown, component-table topology consistency with workspace directories, non-symlink checks. |
-| `kvist project review` | Runs scoped advisory review (`architect` and optionally `security-reviewer`) over the exact canonical root bundle (`VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`) and stores a hash-bound receipt in `.kvist/ledger/project.kvstate`. |
-| `kvist project accept [--proposal <RFC-XXXX>] [--exception "<REASON>"]` | Local, deterministic operator acceptance. Validates root bundle, verifies review receipt acknowledgement (or records explicit exception when `[review] required = true`), enforces `[forma]` policy if configured, and records exact SHA-256 digests in `.kvist/ledger/project.kvstate`. |
+| `kvist project review` | Runs scoped advisory review (`architect` and optionally `security-reviewer`) over the exact canonical root bundle (`VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`) and stores a hash-bound receipt. |
+| `kvist project accept [--proposal <RFC-XXXX>] [--exception "<REASON>"]` | Local, deterministic operator acceptance. Validates root bundle, verifies review receipt acknowledgement (or records explicit exception when `[review] required = true`), enforces `[forma]` policy if configured, and records exact SHA-256 digests. |
 
 ### Root Staleness Propagation Rules
 
@@ -259,14 +272,16 @@ project` command group mirroring `kvist component`:
 ## 6. Delivery and Verification
 
 1. **Gate 1 (Foundation):** Implement `kvist project validate|status|accept`,
-   root state storage in `.kvist/ledger/project.kvstate`, root staleness
+   Maerg-owned root acceptance storage, root staleness
    detection, and `kvist init --rust [--workspace]` deterministic scaffolding.
 2. **Gate 2–3 (Krona Pre-Init):** Teach bare `kvist` / Krona to detect empty
    and non-Kvist Rust directories and present Pre-Init / Adoption modes cleanly.
 3. **Gate 4 (Forma Integration):** Wire `root_documents` and
-   `component_bootstrap` slice staging in `forma.preview_delivery` and host
-   confirmation panels.
+   `component_bootstrap` slice staging into Maerg's deterministic operations
+   and Krona's host confirmation panels.
 4. **Gate 5 (End-to-End Verification):** Automated fixture test exercising the
    full greenfield Rust journey from an empty temp directory → `RFC-0001` →
    root acceptance → provider crate + consumer crate bootstrap → offline
-   verification → passing tests → `RFC-0001` closed `delivered`.
+   verification → passing tests → `RFC-0001` closed `delivered`. Exercise
+   the same lifecycle without inference through Bark and direct CLI,
+   and check that cancellation before confirmation writes no scaffold.

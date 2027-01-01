@@ -2,10 +2,10 @@
 
 **Status:** Krona is the interactive default. The implemented workspace
 covers offline triage, a bounded native navigator, the greenfield setup
-preview, documents, retained run summaries, and confirmation of an
-already-prepared Sovra plan. The rest of this document describes the
-target design and its remaining delivery gates; it is not a Forma
-acceptance or a compliance receipt.
+preview, documents, retained run summaries, confirmation of an
+already-prepared Sovra plan, and a returning `:bark` handoff. The designs
+and remaining delivery gates below are not Forma acceptance or compliance
+evidence.
 
 ## Implementation review and rollout decision
 
@@ -35,7 +35,7 @@ acceptance or a compliance receipt.
 - **Do not confuse a command example with authority.** Model-callable tools
   offer inspection only. An exact decision application, when available, uses
   a separate host-only path with no run or commit. Until a feature has an
-  existing guarded path and independent evidence, show the Bark/CLI handoff.
+  independently qualified native Krona path, show its Bark or CLI route.
   Do not invent auto-resume, release integrations, provider FIFO admission, or
   review receipts. Leave the Sav and Skott task queues untouched.
 
@@ -89,9 +89,10 @@ only the operator can approve an exact effect.**
 
 Keep **Bark** as the model-independent command shell with completion,
 history, sticky scope, help and settings, and keep the **headless CLI** for
-scripts, offline inspection and recovery. Bark keeps command output and run
-controls, not its own embedded Skott conversation or dedicated decision
-view. Do not fork the workflow engine or make MCP the only way to operate
+scripts, offline inspection and recovery. Krona is the primary home for
+new conversational navigation and decision views; existing Bark command,
+run and embedded-workspace behaviors are not retired by this proposal.
+Do not fork the workflow engine or make MCP the only way to operate
 Kvist. Bare `kvist` on a
 terminal opens Krona; `kvist shell` explicitly opens Bark. Explicit commands,
 `--help`, and noninteractive output neither launch Krona nor prompt for
@@ -104,6 +105,46 @@ work?" It is weakest where predictability matters more than conversation:
 recovering an interrupted operation, comparing exact changes, or issuing a
 known command. Use the model for the former and keep deterministic paths for
 the latter.
+
+## Command and feature coverage
+
+Krona is the primary operator workspace, not a second engine. Every public
+Kvist operation must be reachable without inference, using Maerg's existing
+parser, scope rules, approval checks, and durable records. From Krona,
+`:bark` gives the operator the normal command surface, including completion,
+settings, execution, and recovery. Bark takes the foreground terminal;
+exiting it returns to the same workspace and tabs if the checkout is
+unchanged. The switch disarms previews, cancels navigator work, and revokes
+inference until the operator inspects and enables a profile again; Bark can
+have changed the configuration. Refresh snapshots when inspecting changes.
+Detect a newly initialized project at the original launch directory on return
+and open it offline, but do not silently adopt a replacement checkout.
+
+When designing a feature, provide the operator route in the same delivery
+slice as the feature, and document its scope, prerequisites, expected
+effects, and recovery. Use these complementary routes:
+
+| Feature | Deterministic Krona route | Native integration when it adds value |
+| --- | --- | --- |
+| Project inspection, queues, Sovra and Forma inboxes, logs and evidence | Use an offline view or the equivalent command in `:bark`. Preserve precise CLI identifiers and distinguish unavailable evidence from empty results. | Reuse bounded typed Maerg projections; render through Blad. Admit only fields safe to disclose to the navigator. |
+| Init/adoption, task and intent authoring, decisions, proposal delivery, acceptance, repair and recovery | Use the exact preview and approval flow of the corresponding command in `:bark`. | Use the same typed operation in a trusted panel; no new approval, transaction, retry, or recovery semantics. |
+| Run, verify, provision toolchains or dependencies, manage providers, and administer policy | Use `:bark` with existing prompts and guards. No inference is needed to reach the controls; the selected operation may itself require a provider, tool, or network approval. | Observe canonical run records first. Add owner-checked control and explicit effect/disclosure confirmation separately. |
+| Independent tools, interactive editors, opaque terminal output and machine interfaces (including CI and Git drivers) | Use the existing foreground handoff where supported or show the exact standalone command. Never parse a machine stream as instructions or make automation open a TUI. | Embed only documented library/views and typed integrations; preserve standalone arguments, bytes, bindings and exit status. |
+
+Coverage means **operator access**, not exposing every command, flag, or
+standalone program as an MCP tool. Private protocol entry points are not
+operator commands. Prefer a discoverable deterministic route first, then add
+high-value native views and exact actions without removing `kvist shell`,
+direct invocation, or standalone Skott, Sav, Blad and Galla use.
+
+For each delivery slice, verify the deterministic path without a provider
+and, if a native view or action is added, check that it agrees on identity,
+scope, outcomes, approvals and recovery. Verify normal headless and
+standalone behavior separately. Display equivalent commands only when the
+scope and effects actually match; otherwise label them as handoffs rather
+than equivalents.
+
+## Naming
 
 **Krona** is a good name: it is the crown in Swedish _trädkrona_, the canopy
 where the tree's work becomes visible. Used alone it can also mean a crown
@@ -167,12 +208,12 @@ effects; existing protected task execution still goes through Galla.
   the underlying state. Extract a shared query where needed; do
   not scrape CLI Markdown, shell out through an agent, write a parallel
   projection, or build a second scheduler.
-  The MCP adapter operates strictly as a non-blocking query and staging server:
-  it reads snapshots and prepares frozen plans without holding long-lived
-  exclusive file or component write locks. Exclusive mutation locks are reserved
-  for the host-only action dispatcher and CLI commands during their short-lived
-  atomic transaction commits. This prevents deadlocks between the long-lived
-  MCP stdio subprocess and operator dispatches.
+  The MCP adapter operates as a bounded query server. Future pure previews
+  may return candidate data without persisting records, starting inference, or
+  acquiring mutation locks. A preparation that persists state or launches a
+  review is a separately authorized host operation using the same Maerg
+  guards as the CLI. The long-lived stdio connection holds no exclusive
+  file or component write lock.
   Scope each connection to the pinned worktree; changing projects opens a
   new session. Skott consumes the wire contract, not Maerg internals.
 - **Isolation:** Use Skott's host-owned **native** loop rather than launching
@@ -192,27 +233,29 @@ effects; existing protected task execution still goes through Galla.
 ### MCP surface
 
 Start with three separately documented tool namespaces on **one**
-project-scoped MCP connection. Prefixes below are illustrative tool names,
-not shipped interfaces.
+project-scoped MCP connection. This table describes the target shape, not
+the [shipped wire contract](../krona-mcp.md).
 
 | Namespace | Owns                                                                              | First tools                                                 |
 | --------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `kvist.*` | Maerg project, component, task (over Maerg's [Internal Task Ledger](internal-task-ledger.md)), run, evidence, and versioned document projections | `status`, `task_get`, `run_get`, `document_resolve`         |
-| `sovra.*` | [Decision inbox, choices and resolution preparation](decision-engine.md)          | `list`, `get`, later `compare` and `prepare_resolution`     |
-| `forma.*` | [Proposal intake, review and change preparation](forma.md) and [Greenfield Onboarding](greenfield-onboarding-and-project-acceptance.md) | `list`, `get`, later `prepare_draft`, `prepare_sync`, `prepare_review`, `preview_delivery` |
-| `memory.*` *(deferred)* | Optional advisory workspace notes ([Persistent Memory](persistent-memory.md)); never authoritative over intent | `list`, `search`, `get`, later host-confirmed `prepare_write` / `prepare_deprecate` |
+| `kvist.*` | Maerg project, component, task, run, evidence, and versioned document projections; independent of the proposed [Internal Task Ledger](internal-task-ledger.md) | `status`, `task_get`, `run_get`, `document_resolve` |
+| `sovra.*` | [Decision inbox and choices](decision-engine.md) | `list`, `get`, later bounded comparisons |
+| `forma.*` | [Proposal inspection](forma.md) | `list`, `get`; bodies and delivery previews inspected locally |
+| `memory.*` *(deferred)* | Optional advisory workspace notes ([Persistent Memory](persistent-memory.md)); never authoritative over intent | `list`, `search`, `get` |
 
 These are independent contracts with one Maerg implementation boundary, not
 three daemons or three copies of the queue. Skott session/tab operations
 are host capabilities, not Maerg workflow tools. The navigator can request a
-Blad tab for a validated reference or prepare a session/action descriptor;
-the host binds it to the originating user request and performs any required
-confirmation. Do not mirror every CLI flag, expose arbitrary file reading
+Blad tab for a validated reference or suggest an action. The host owns
+preparation and dispatch when they require authority, binds the typed
+request to the originating operator gesture, and performs any required
+confirmation. [Pre-init setup](greenfield-onboarding-and-project-acceptance.md)
+uses the host, not a project MCP connection to an unmanaged directory.
+Do not mirror every CLI flag, expose arbitrary file reading
 or generic command execution, or put approval or recovery controls on
 the model tool list.
-Third-party MCP clients can start with the same read-only surface; access to
-that surface is not an approval credential. Third-party client support is
-deferred until gate 1 passes; the pilot ships the Skott-hosted surface only.
+Third-party MCP access requires separate qualification and is not covered by
+the private host contract. Read access would not be an approval credential.
 Keep grant changes, dependency acquisition, and recovery on the
 deterministic path in the pilot. Adding a conversational entry for any of
 them later requires a typed preview and its own authority checks, not an
@@ -223,8 +266,8 @@ unrestricted tool.
 - **`kvist.status`**: Read project and component summaries.
   - _Parameters_: `component` (string, optional: filter to one component path),
     `include_tasks` (boolean, optional, default `false`).
-  - _Result_: `schema_version` (1), `project_dir` (string), `pinned_worktree` (string),
-    `components` (array of objects: `path`, `status`, `tasks_total`, `tasks_pending`,
+  - _Result_: `schema_version` (1),
+    `components` (array of objects: relative `path`, `status`, `tasks_total`, `tasks_pending`,
     `tasks_awaiting_decision`, `tasks_in_progress`, `tasks_completed`),
     `active_runs` (array of run IDs), `open_decisions_count` (integer),
     `open_proposals_count` (integer).
@@ -245,11 +288,12 @@ unrestricted tool.
     `current_task` (optional string task ID), `events` (array of bounded events),
     `next_cursor` (optional string).
 - **`kvist.document_resolve`**: Resolve a stable locator to a displayable document reference.
-  - _Parameters_: `locator` (string, required: e.g. `maerg/CONTRACT.md#sovra`,
+  - _Parameters_: `locator` (string, required: e.g. `maerg/CONTRACT.md#sovra-decision-interface`,
     `docs/decisions/0015`, `RFC-0001`).
   - _Result_: `resolved` (boolean), `canonical_path` (string), `revision` (optional string),
     `section_anchor` (optional string), `exists` (boolean), `is_stale` (boolean),
-    `display_title` (string), `blad_tab_target` (string URI for host Blad tab opening).
+    `display_title` (string). The host resolves and opens local display
+    references; no absolute checkout path or executable link goes to the model.
 
 Standard error taxonomy across all tools: `NotFound` (component, task, or document missing),
 `InvalidRevision` (target revision drifted or mismatched), `StaleCursor` (pagination cursor
@@ -295,7 +339,7 @@ model says:
 
 1. **Prepare.** Maerg validates the typed request and produces a frozen
    preview or a reference to it. Reuse the
-   [existing exact-plan workflow](../../maerg/CONTRACT.md#deterministic-decisions)
+   [existing exact-plan workflow](../../maerg/CONTRACT.md#sovra-decision-interface)
    and its review or explicit-exception checks; don't invent a second
    acceptance rule. A recommendation, edited chat message, or draft does not
    authorize the preview. Preparation returns an `ActionDescriptor`:
@@ -314,6 +358,7 @@ model says:
      "cli_invocation": [
        "kvist",
        "decision",
+       "sav",
        "apply",
        "plan-d9c4",
        "--approve",
@@ -335,8 +380,11 @@ model says:
    confirms it; returning requires a fresh deliberate confirmation. Neither
    a prompt replay nor an event from another tab can dispatch the action.
 3. **Dispatch and verify.** Only the trusted host may invoke the approved path,
-   executing the typed arguments from `cli_invocation` directly (fixed
-   executable and typed arguments, no shell). The MCP surface has no
+   using the Maerg operation bound to the frozen preview. An equivalent
+   `cli_invocation` is for operator display; never dispatch from model-supplied
+   arguments or text. A trusted CLI adapter, if used, invokes the fixed
+   executable with arguments derived from validated host data, without a shell.
+   The MCP surface has no
    `approve` or `apply` tool. Never place credentials for the operator path in
    the transcript, model context, or a sandbox. Maerg rechecks the exact
    revision/digests, worktree identity, guards, and lock at application;
@@ -420,8 +468,9 @@ Krona provides four thinking visibility modes, selectable via Menu or `:thinking
   summary line. Pressing `Enter` on the summary line or clicking it expands the
   full reasoning trace.
 - **`Expanded`:** Thinking blocks remain permanently expanded in the transcript.
-- **`Hidden`:** Thinking tokens are suppressed from the transcript display
-  entirely, though still logged to the diagnostic journal for auditing.
+- **`Hidden`:** Thinking tokens are suppressed from the transcript display.
+  Visibility does not imply recording; any retention is subject to the
+  separate private transcript policy.
 
 #### Tool call inspection and CLI command equivalency
 
@@ -437,8 +486,8 @@ both for security auditing and to learn Kvist's deterministic interfaces:
   registers a shortcut is not equivalent to a read. A `kvist.task_get`
   invocation displays:
   ```text
-  ⚙ Tool: kvist.task_get(component="sav", task_id="acp-auth")
-  ↳ Equivalent CLI: kvist status sav acp-auth
+  Tool: kvist.task_get(component="sav", task_id="acp-auth")
+  Equivalent CLI: shown only if the published command matches this read.
   ```
   This demystifies model actions and educates the operator on the equivalent
   scriptable commands.
@@ -461,8 +510,10 @@ unified theme engine:
     clean multi-line text selection.
   - **Bottom:** Unified status bar containing component focus, active mode,
     window location indicator, and keyboard affordances.
-- **Centralized configuration:** Theme selection is configured once in `kvist.toml`
-  under `[tui.theme]` or dynamically switched via the Settings menu (`F2`).
+- **Centralized configuration:** Share user-level theme definitions and
+  preferences, with mode-specific overrides from the
+  [configuration design](unified-configuration-hierarchy.md). Do not reuse
+  Krona's document-tab shortcut `F2` for a settings menu.
 
 #### Architectural assessment: Ratatui vs. Zellij
 
@@ -557,11 +608,10 @@ separation:
   architectural questions, and plots trajectories, while the operator retains
   the wheel and ultimate authority.
 - **Responsibilities:** Drives Krona's primary conversational workspace (`F1`).
-  Explains project state, runs read-only status and run queries (`kvist.*`),
-  triages open blockers, guides decision resolution via Sovra (`sovra.*`), and
-  shapes proposals via Forma (`forma.*`). When a mutation is needed, the navigator
-  stages an `ActionDescriptor` for the operator; it possesses no direct write or
-  execution authority.
+  Explains project state, runs read-only queries (`kvist.*`, `sovra.*`,
+  `forma.*`), and helps compare options or draft ideas in chat. The
+  navigator can suggest a typed request; only the host prepares a durable
+  proposal, decision plan, or `ActionDescriptor` at the operator's direction.
 - **Performance profile:** The navigator is optimized for low turn latency,
   streaming responsiveness, and concise synthesis (e.g. conversational models
   with fast time-to-first-token and reliable tool-calling). It does not require
@@ -595,7 +645,7 @@ guidance and a tiered inheritance hierarchy:
 │ 4. Project Contract (kvist.toml in repo root)          │
 ├────────────────────────────────────────────────────────┤
 │ 5. User Global Config ($XDG_CONFIG_HOME/kvist/)        │
-│    - providers.toml (shared endpoints & credentials)   │
+│    - providers.toml (endpoints & credential references)│
 │    - config.toml (user UI & role defaults)             │
 │    - themes/ (custom user themes)                      │
 ├────────────────────────────────────────────────────────┤
@@ -610,13 +660,12 @@ guidance and a tiered inheritance hierarchy:
 #### Shared provider configuration across projects and users
 
 - **Configure providers once at user or machine scope:** Provider definitions
-  (e.g., local `llama-server` endpoints, Ollama addresses, remote model API keys,
-  and profile metadata) live in `providers.toml`:
+  (e.g., local `llama-server` endpoints, Ollama addresses, credential
+  references, and profile metadata) live in `providers.toml`:
   - **User scope (`$XDG_CONFIG_HOME/kvist/providers.toml`, default `~/.config/kvist/providers.toml`):**
     Shared automatically across all projects opened by the user. An operator
-    configures their model endpoints once via `kvist agent provider add` or
-    `skott --setup`, and every current and future project on the machine can
-    reference those profiles without duplicating configuration.
+    configures profiles through the existing Sav setup or registry paths.
+    Projects reuse definitions; they do not acquire credentials.
   - **Multi-user machine sharing (`/etc/kvist/providers.toml` or `$XDG_CONFIG_DIRS/kvist/providers.toml`):**
     On shared workstations, lab servers, or multi-user GPU nodes, a system
     administrator can configure shared local GPU servers (e.g. a system-level
@@ -667,8 +716,9 @@ complete TOML schemas, multi-user deployment patterns, and migration tasks.
 
 ## Concurrency, switching, and resuming
 
-The terminal doesn't have to lock. Separate **UI focus**, **conversation
-worker**, and **run ownership**. First support one Kvist conversation plus a
+Except for an explicit foreground handoff such as `:bark`, terminal focus
+does not transfer ownership. Separate **UI focus**, **conversation worker**,
+and **run ownership**. First support one Kvist conversation plus a
 read-only view of an independently owned run, reusing Sav's journal and
 Skott's inspection mechanisms. A run can be launched from the existing CLI
 for this pilot. Skott can answer while that run proceeds, and detaching the
@@ -814,7 +864,7 @@ approvals.
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Switch / detach**          | Leave the worker or independent run alone. Preserve the tab's draft and view, and show fresh run state on return.                                                                                                                                                                                                                                                                                                |
 | **Park conversation**        | In memory first. If requested mid-turn, honor it at the next safe model-turn boundary: finish and record any dispatched tool/result pair, mark remaining proposals explicitly not executed, and stop before the next request. If effects are uncertain, record that fact and reconcile before continuing. Parking does not cancel or checkpoint a task run.                                                      |
-| **Reopen after exit**        | Start a new navigator conversation with a bounded, versioned private bookmark: project/worktree identity, focus, optional redacted recap, and plan/run IDs or event cursor. Re-fetch current state. Do not restore approval tokens, pending calls, unsubmitted confirmations, or inferred authority. A previously dispatched operation is inspected, never replayed. A changed target needs a new exact preview. |
+| **Reopen after exit**        | Start offline. Explicitly reopen a bounded, checkout-scoped bookmark for a document or retained-run view. Re-fetch current state, without restoring chat, pending work, or authority. A previously dispatched operation is inspected, never replayed. A changed target needs a new exact preview. |
 | **Stop / resume a task run** | Separate operator controls. An owned cancellation stops future work and may leave partial or unknown effects; it is not rollback. Resume uses Maerg's [retained state and recovery fences](../recovery.md#retained-continuous-runs), not a language-model snapshot. If safe ownership or recovery is unclear, surface the existing recovery path.                                                                |
 
 This preserves practical continuity without promising exact restoration of
@@ -822,12 +872,11 @@ a model's hidden state, provider cache, or tool execution. Persisting a
 complete, typed conversation checkpoint could be a later convenience; the
 bookmark and live re-query should be tried first. Existing transcripts are
 private diagnostics and can contain sensitive text. Keep bookmarks and
-transcripts bounded and private outside writable task scopes, following the
-consolidated runtime state routing in [Logging Guide](../logging.md#runtime-session-metadata-transcripts-and-log-routing)
-and [Runtime State Consolidation](runtime-state-and-session-consolidation.md)
-(`.kvist/sessions/` and `.kvist/transcripts/` in projects, or `$XDG_STATE_HOME/kvist/`
-and `$XDG_DATA_HOME/kvist/` in standalone execution). Keep canonical intent,
-results, approvals, and attempt evidence in Maerg's durable project records.
+transcripts private and outside writable task scopes. View bookmarks stay
+in private XDG state; future transcript storage follows the separate
+[runtime consolidation design](runtime-state-and-session-consolidation.md).
+Keep canonical intent, results, approvals, and attempt evidence in Maerg's
+durable project records.
 
 ## Whole-project use
 
@@ -888,7 +937,7 @@ operator process with the same host permissions.
    `sovra.list`/`get`, and `forma.list`/`get`). This aligns with
    [Sovra Phase 1](decision-engine.md#delivery-and-bark-transition) and
    [Forma Phase 1](forma.md#8-delivery-and-verification).
-   Wire one native Skott mode, a raw/detail fallback, and offline inspection
+   Wire one native Skott mode, deterministic Blad details, and offline inspection
    without a provider. Compare three pilot workflows in Bark and Skott: finding
    blockers, understanding a paused decision, and watching unrelated work while
    asking about it. Check that the reported IDs, dependency edges and incomplete
@@ -932,8 +981,10 @@ operator process with the same host permissions.
    guarded multi-component sequencing). Compare operator steps, time to
    actionable answer and model cost with Bark; define acceptable budgets
    before the pilot. Verify Bark remains a supported deterministic shell and
-   the CLI remains scriptable. Retire only the superseded interactive work,
-   not its evidence or reusable behavior.
+   the CLI remains scriptable. Exercise the [command coverage routes](#command-and-feature-coverage)
+   for each feature; native integration need not block deterministic
+   access. Do not retire existing Bark or standalone behavior as part of
+   delivering native Krona views.
 
 Use deterministic fixtures and a fake model/client before native Linux
 isolation and provider qualification. Pin malformed and oversized JSON,
@@ -954,6 +1005,7 @@ Skott (host/session/tab/setup), and any touched Blad (embeddable view)
 or Sav (shared setup/runtime) requirements, contracts, designs and ordered
 queues before implementation. Own versioned schemas with the provider.
 Galla's existing enforcement boundary is reused; no protocol change is
-assumed. Explicitly review the superseded Bark View/Split and decision-view
-queue as described in [Sovra](decision-engine.md#delivery-and-bark-transition).
-This proposal does not approve any of those changes or rewrite task history.
+assumed. Reconcile overlapping *unshipped* Bark decision-view work as
+described in [Sovra](decision-engine.md#delivery-and-bark-transition),
+without removing shipped controls. This proposal does not approve any of
+those changes or rewrite task history.

@@ -44,6 +44,10 @@ separate from model output in either mode.
 - `:tools` lists a bounded in-memory history of completed navigator reads.
   `:tool [READ-ID]` opens a read's inputs and result in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
+- `:bark` hands terminal control to the embedder. With a returning shell
+  host, the same tabs and local transcript resume; pending approvals,
+  inference grants, and queued questions do not. Shell output stays in
+  Bark rather than entering the navigator's conversation.
 - **Markdown-only output:** every command and tool result is rendered
   as Markdown through Blad — tables and Mermaid diagrams where the
   data supports them. Krona never surfaces raw JSON or YAML: it

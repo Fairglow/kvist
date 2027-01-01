@@ -8,7 +8,7 @@ per-component `TODOS.yaml` files. No backwards compatibility with legacy
 
 ## 1. Problem and Recommendation
 
-Previously, Kvist placed `TODOS.yaml` directly inside every component directory
+Today, Kvist places `TODOS.yaml` directly inside each component directory
 alongside human-authored specifications (`REQUIREMENTS.md`, `CONTRACT.md`,
 `DESIGN.md`, `IMPL.md`). In practice this created three persistent problems:
 
@@ -162,6 +162,14 @@ clean and focused on human specifications.
 
 Because nobody reads or edits `.kvq` directly, Maerg MUST expose complete,
 ergonomic, Blad-rendered commands for every legitimate workflow operation:
+
+Krona reads canonical task projections, not `.kvq` files. Switching the
+storage backend must preserve task IDs, selectors, statuses, deterministic
+output and approval semantics. Expose new operator commands through
+`:bark` and direct CLI, and embed bounded task or graph views through Blad
+where useful. Raw exports and Git drivers remain standalone machine
+interfaces; they are not navigator tools. Prove parity with the existing
+Maerg-backed CLI and Krona views before changing the storage backend.
 
 ### Inspection & visualization (read-only)
 

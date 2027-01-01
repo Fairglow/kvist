@@ -27,6 +27,11 @@ checkout, and limited to document or observer selectors. Reopening MUST
 re-query current evidence; no chat, inference permission, worker ownership,
 or approval state may be saved or restored.
 
+If the host provides Bark, the terminal handoff MUST preserve open tabs
+while transferring foreground control, disarm approvals and cancel
+navigator work. Resuming MUST require a freshly inspected profile and
+explicit consent before inference.
+
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through
 `F11`. This is the full workspace target, not a claim that owned workers

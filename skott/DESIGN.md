@@ -27,6 +27,13 @@ the host as data. The host renders the transcript and embedded detail views
 through Blad, keeps navigator tools on an explicit allowlist, and opens
 documents only in response to a local operator action.
 
+For `:bark`, the UI loop restores raw mode, alternate screen and bracketed
+paste before invoking the embedder's foreground callback. Workspace state
+remains in memory. Disarm any preview and retire navigator work and the
+resolved profile before handing off. On return build a new terminal
+renderer and preserve snapshot tabs, without merging Bark output into
+chat. Do not hand off while an exact action is being applied.
+
 The check worker uses a short Sav transport deadline and a synthetic,
 tool-free request after profile disclosure. Its success only establishes
 that this provider returned a usable response to that request.

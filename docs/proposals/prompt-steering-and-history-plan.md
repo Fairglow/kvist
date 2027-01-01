@@ -17,6 +17,13 @@ Deliver the work in four independently usable increments:
 Executable queueing is deliberately deferred until steering works. Saving a
 draft must never authorize execution.
 
+Keep the standalone Skott workflow usable and reuse its typed controls in
+Krona only where it owns the target session. A queued navigator question is
+not an authorized task or shell command. A protected Maerg run uses its own
+owner-checked guide/cancel path; a retained-run tab cannot steer it. Drafts
+and history are scoped by session kind, with no replay of approvals,
+operator commands from `:bark`, or protected-run guidance into chat.
+
 ## Vocabulary and recommended interaction
 
 | Term | Meaning |

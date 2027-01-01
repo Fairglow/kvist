@@ -96,8 +96,8 @@ Kvist provides two operational surfaces suited to distinct workflows:
 ### Krona: Primary Multi-Tab Conversational Workspace
 
 Krona (`kvist`) is the default interactive workspace. It operates a slot-based
-tab model (`F1`–`F11`) allowing simultaneous background operations without
-blocking operator interaction:
+tab model (`F1`–`F11`). The target includes independent background workers;
+see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
 
 - **`F1` (Project Workspace):** The fixed project conversation driven by the
   `navigator` role. It cannot be closed or unbound. It maintains overall
@@ -111,6 +111,13 @@ blocking operator interaction:
   `auto-compact`, `collapsed`, `expanded`, or `hidden`.
 - **Action Confirmation Panel:** Staged resolutions from Sovra or delivery slices
   from Forma present typed descriptors in Krona for explicit human confirmation.
+
+`:` shortcuts are not a replacement command grammar. `:bark` temporarily
+hands the terminal to the normal Bark shell, then returns to the same workspace
+at the pinned checkout without restoring approval or inference grants. Native
+views and actions reuse Maerg's typed state and guarded operations rather than
+calling the shell from a model. Public commands remain available directly and
+new features follow the [coverage design](docs/proposals/skott-kvist-mcp.md#command-and-feature-coverage).
 
 ### Bark: Deterministic Command Shell
 
@@ -159,8 +166,8 @@ pauses a task due to an ambiguity, missing prerequisite, or design conflict:
 1. **Triaging:** Sovra registers the pause in the project decision queue.
 2. **Options Evaluation:** Sovra extracts or requests structured choices
    (`sovra.get`, `sovra.compare`).
-3. **Resolution Staging:** Sovra prepares an exact, frozen `ActionDescriptor`
-   (`sovra.prepare_resolution`) specifying the exact queue and artifact edits.
+3. **Resolution Staging:** Through the host's explicit preparation path,
+   Sovra binds an exact, frozen `ActionDescriptor` to queue and artifact edits.
 4. **Deterministic Confirmation:** The operator reviews and confirms the staged
    descriptor through Krona or Bark. Sovra applies the edits deterministically
    and unblocks execution.
@@ -200,12 +207,11 @@ and opaque live terminal/byte relays bypass the human projection.
   `syntect`, leveraging local XDG-cached syntax databases.
 - **Diff Rendering:** Structured visual presentation of unified diffs with clear
   additions, deletions, and hunk context.
-- **Tool Inspection:** Presents structured results as highlighted YAML with
-  Markdown only in identified prose fields. Stderr stays separate and is
-  rendered as logs, including when captured into a transcript. Tool views
-  retain deterministic CLI
-  equivalency headers (`kvist.*`, `sovra.*`, `forma.*`) that show the exact
-  terminal command equivalent to the tool call.
+- **Tool Inspection:** Presents structured results as Markdown in Krona
+  and as highlighted YAML by default in other human views. Stderr stays
+  separate and is rendered as logs, including when captured into a
+  transcript. Tool results may identify a deterministic CLI equivalent
+  only if its scope and effects match.
 - **Scrollbar Policy:** Blad omits vertical scrollbars by default, ensuring that
   terminal selections and copy-paste buffers remain free of trailing column
   artifacts.
@@ -214,7 +220,7 @@ and opaque live terminal/byte relays bypass the human projection.
 flowchart TD
     A[Component output] --> B{Presentation channel}
     B -->|Machine contract| C[Native bytes]
-    B -->|Structured JSON| D[YAML with declared prose]
+    B -->|Structured data| D[Host-selected Markdown or YAML]
     B -->|Diagnostics or stderr| E[Logs]
     B -->|Known format or Markdown default| F[Document]
     D --> G[Blad]
@@ -229,7 +235,7 @@ infrastructure from versioned project repositories:
 
 | File                     | Scope                                                                    | VCS Status       | Purpose                                                                               |
 | ------------------------ | ------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------- |
-| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | LLM providers, endpoints, API keys, context limits, and profile definitions.          |
+| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | Provider definitions, endpoints, credential references, and profile settings.          |
 | **`config.toml`**        | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | UI settings (theme, scrollbar, thinking mode, tool view), keybindings, default roles. |
 | **`kvist.toml`**         | Project root (`<project>/kvist.toml`)                                    | Committed to Git | Team contract: component root, sandbox mounts, test policy, role-to-profile bindings. |
 | **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`)                         | Gitignored       | Developer-private local project overrides (e.g. temporary profile or role bindings).  |
@@ -257,8 +263,10 @@ Configuration values resolve in strict descending order of precedence:
 
 ## Runtime State and Scope-Aware Routing
 
-Kvist segregates execution state based on execution context to maintain a strict
-zero-pollution invariant:
+The [consolidation design](docs/proposals/runtime-state-and-session-consolidation.md)
+separates project execution data from standalone state. Krona keeps tabs and
+conversation in memory. Its explicit per-checkout bookmark belongs to the
+operator's private XDG state, not to project runtime or verification evidence:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -283,7 +291,7 @@ zero-pollution invariant:
     v               v               v v               v               v
 .kvist/logs/  .kvist/sessions/ .kvist/ $XDG_STATE_   $XDG_DATA_   $XDG_CACHE_
 - kvist.log   - session.json   transcripts/ HOME/kvist/ HOME/kvist/ HOME/kvist/
-- sav.log     - bookmarks.json - seg-01.md  - logs/     - history/  - toolchains/
+- sav.log     - locks/        - seg-01.md   - logs/     - history/  - toolchains/
 - galla.log   - observer.json  - history.json- sessions/- transcripts/- syntax/
 ```
 
@@ -294,12 +302,11 @@ When executing inside a recognized project workspace:
 - **Logs (`.kvist/logs/<component>.log`):** Bounded rolling diagnostic logs for
   `kvist`, `sav`, `galla`, and `skott`.
 - **Sessions (`.kvist/sessions/`):**
-  - `session.json`: Active Krona tab descriptors, focused slots, and observer PIDs.
-  - `bookmarks.json`: Project navigation bookmarks across restarts.
+  - Per-session records without authority to adopt a task run.
   - `locks/`: Non-blocking file locks (`run.lock`, `component.lock`).
 - **Transcripts (`.kvist/transcripts/`):**
   - Segmented Markdown transcripts (`segment-001.md`).
-  - Command input history (`history.json`) for Bark and Krona composer recall.
+  - Separate command and conversation history; no import from `:bark` into chat.
 
 Runtime state under `.kvist/` (`config.toml`, `logs/`, `sessions/`,
 `transcripts/`, caches, scratch, and vendored artifacts) is gitignored;

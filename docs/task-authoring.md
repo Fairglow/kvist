@@ -35,6 +35,10 @@ implementation.
 
 ## From an idea to ready work
 
+Run these commands directly, or enter `:bark` from Krona and omit the
+`kvist` prefix. The planner still uses the configured architect, not
+Krona's navigator.
+
 ```bash
 # Draft and review work; does not change intent or run tasks.
 kvist task plan storage --idea \

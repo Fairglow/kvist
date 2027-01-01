@@ -85,7 +85,11 @@ current workspace commands:
 
 Run `kvist shell [PROJECT_DIR]`, or use `:bark` from Krona. Bark is a
 full-screen command-line interface with completion, history and direct
-workflow controls:
+workflow controls. From Krona, use `exit` or Ctrl+Q in Bark to return to
+your open tabs. The handoff cancels any navigator turn and disarms open
+approvals. Use `:refresh` to update a view; use `:setup` and `:enable`
+again to start a fresh navigator conversation. The old transcript remains
+visible but is not reused as model context.
 
 Use Esc or F2 for the workspace menu and F1 for Markdown shortcut help.
 Esc dismisses completion first, otherwise returns one menu level; only the

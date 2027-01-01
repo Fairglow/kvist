@@ -89,7 +89,7 @@ standard tiers:
 
 | File                     | Scope                                                    | VCS Status       | Purpose                                                                           |
 | :----------------------- | :------------------------------------------------------- | :--------------- | :-------------------------------------------------------------------------------- |
-| **`providers.toml`**     | `/etc/kvist/` or `$XDG_CONFIG_HOME/kvist/`               | Never committed  | Providers, endpoints, API keys, context limits, and profile catalog.              |
+| **`providers.toml`**     | `/etc/kvist/` or `$XDG_CONFIG_HOME/kvist/`               | Never committed  | Providers, endpoints, credential references, context limits, and profile catalog. |
 | **`config.toml`**        | `/etc/kvist/` or `$XDG_CONFIG_HOME/kvist/`               | Never committed  | Global UI settings (theme, scrollbar, thinking mode), keybindings, default roles. |
 | **`kvist.toml`**         | `<project>/kvist.toml`                                   | Committed to Git | Team contract: component paths, sandbox mounts, test policy, role bindings.       |
 | **`.kvist/config.toml`** | `<project>/.kvist/config.toml`                           | Gitignored       | Developer-private local project overrides.                                        |
@@ -118,7 +118,7 @@ inherit these models without manual setup.
 - **Project Workspace Scope:** When launched inside a recognized Kvist project root, all
   runtime artifacts are contained within `<project>/.kvist/`:
   - Logs: `.kvist/logs/skott.log`, `.kvist/logs/galla.log`
-  - Sessions: `.kvist/sessions/session.json` (active Krona tab layout, focused slots)
+  - Session and transcript paths depend on the host; Krona keeps tab layout in memory.
   - Transcripts: `.kvist/transcripts/segment-*.md` (Blad-formatted Markdown records)
 - **Standalone Scope:** When launched outside a managed project root, `skott` strictly
   routes state to XDG Base Directories and never creates a `.kvist/` folder:
@@ -128,19 +128,24 @@ inherit these models without manual setup.
 
 ## Krona Workspace Mode
 
-When executed as `kvist` (or `skott --krona`), the shell runs the full multi-tab
-conversational workspace:
+Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
+`skott` remains an independent agent workspace and headless runner.
 
 - **`F1` (Project Workspace):** Permanent project conversation guided by the `navigator`
   role. Triages project state, inspects component queues, and presents Sovra decisions.
-- **`F2`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded Blad document
-  viewers, live Galla task execution observers, reproduction environments, or sub-agent runs.
-- **Non-Blocking Composer:** Input area accepts prompt entries and guidance edits while
-  background sandboxes and inference streams are running.
+- **`F2`–`F11` (Dynamic Embedded Tabs):** Blad documents, read details, and
+  retained run observations. A retained view does not own or control a worker.
+- **Non-Blocking Composer:** Local inspection stays available while the
+  navigator is working; inference is opt-in.
 - **Thinking Visibility:** Reasoning display is selectable across `auto-compact`,
   `collapsed`, `expanded`, and `hidden` modes.
-- **Action Confirmation:** Staged resolutions from Sovra or delivery slices from Forma
-  present structured descriptors for human confirmation before execution.
+- **Operator control:** The host can apply an existing exact decision plan.
+  `:bark` opens the full deterministic shell and returns to the same tabs
+  on exit. Neither capability is a navigator tool.
+
+Krona's private XDG bookmark retains only a document or observer selector.
+Owned reproduction sessions, native live run controls and Forma effect
+panels are [planned](../docs/proposals/skott-kvist-mcp.md).
 
 ## Offline Dependencies and Sandboxing
 

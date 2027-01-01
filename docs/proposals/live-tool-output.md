@@ -3,6 +3,14 @@
 **Status:** Proposal. Dispatch narration is implemented; rendered
 result streaming is proposed here.
 
+Krona's `:tool` shows completed, bounded navigator reads. It is not a
+protected-run event feed. For live output, consume redacted events from
+the existing run owner or journal and render them locally through Blad;
+do not send the event stream to the navigator or make an observer the
+run owner. Until an observer is qualified, use `:bark` or the direct CLI.
+Standalone Skott, native machine output, and opaque stderr/terminal
+streams keep their existing contracts.
+
 ## Current state (implemented)
 
 - Verification stages stream verbatim live output to stderr on a

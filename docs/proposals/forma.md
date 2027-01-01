@@ -1,18 +1,17 @@
 # Forma: Proposal Lifecycle, Planning Intake, and Delivery Orchestration
 
-**Status:** Proposed subsystem specification (foundation store and deterministic
-CLI implemented in `maerg::forma`; MCP tools and Krona integration staged per
-[Delivery and verification](#delivery-and-verification)). This document is the
-single authoritative specification for Forma and supersedes earlier fragmented
-drafts.
+**Status:** The foundation store, deterministic CLI, and bounded Krona
+`forma.list`/`forma.get` reads exist. The [private wire contract](../krona-mcp.md)
+describes the shipped projection. The expanded lifecycle and native Krona
+actions below are proposed; see [Delivery and verification](#8-delivery-and-verification).
 
 Companion specifications:
 
 - [Greenfield Onboarding, Rust Bootstrap, and Project-Level Acceptance](greenfield-onboarding-and-project-acceptance.md)
   — pre-init entry, vision-to-component progressive creation, and root intent
   acceptance.
-- [Internal Task Ledger](internal-task-ledger.md) — Maerg-owned, opaque,
-  compressed task bookkeeping replacing user-editable `TODOS.yaml`.
+- [Internal Task Ledger](internal-task-ledger.md) — a proposed Maerg
+  storage backend, not a dependency of Forma or Krona's interfaces.
 - [Sovra: Decisions That Unblock Work](decision-engine.md) — intake and
   resolution of paused tasks (`awaiting-decision`).
 - [Krona: Kvist's Conversational Workspace](skott-kvist-mcp.md) — multi-tab TUI,
@@ -371,8 +370,8 @@ as adversaries.
    `reject`, `preview_delivery`, and `delivery apply`** with Exit Code `5` and
    an actionable message:
    > `RFC-0005 has unsynced edits to proposal.md; run 'kvist proposal sync RFC-0005' to record a new user-authored revision.`
-4. Running `kvist proposal sync RFC-0005` (or confirming the staged
-   `forma.prepare_sync` action in Krona):
+4. Running `kvist proposal sync RFC-0005` in `:bark` or the direct CLI (or,
+   in the target design, confirming the host's exact sync preview in Krona):
    - Validates the file is non-link, bounded, valid UTF-8 Markdown.
    - Increments `revision`, updates `content_sha256` and `digest`, sets
      `provenance: "user"`, and transitions `in_review` or `accepted` back to
@@ -405,9 +404,9 @@ When the user drafts a design note outside `.kvist/proposals/` (for example,
     (with ADR-0002 advisory review or exception).
   - Root project docs → `kvist project validate` + `kvist project accept` (see
     [Greenfield Onboarding & Project Acceptance](greenfield-onboarding-and-project-acceptance.md)).
-- Only Maerg's internal task ledger (`.kvist/ledger/`, replacing `TODOS.yaml`)
-  is exclusively Maerg-owned and never edited directly by humans; see
-  [Internal Task Ledger](internal-task-ledger.md).
+- Forma reads and updates queues through Maerg, regardless of the active
+  backend. `TODOS.yaml` remains the current artifact; the
+  [proposed ledger](internal-task-ledger.md) would be engine-owned storage.
 
 ---
 
@@ -424,8 +423,8 @@ explicit, separate host confirmation.
 | :--- | :--- | :--- | :--- |
 | 1 | `root_documents` | `VISION.md`, `ARCHITECTURE.md`, `ROOT_CONTRACT.md`, `kvist.toml`, workspace manifest (`Cargo.toml`, `rust-toolchain.toml`) | `kvist project validate` + `kvist project accept` |
 | 2 | `adr` | `docs/decisions/NNNN-<slug>.md` | Verified by Maerg ADR schema/numbering check + human confirmation |
-| 3 | `component_bootstrap` | New component dir (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `IMPL.md`, build manifest stub, initialized internal ledger) | `kvist component validate` + `kvist component accept` |
-| 4 | `component_delivery` | Existing component `NewWorkPlan` (exact intent patches + ordered 5-phase tasks in Maerg's internal task ledger) | Exact `NewWorkPlan` digest confirmation + `kvist component accept` if intent changed |
+| 3 | `component_bootstrap` | New component scaffold, build manifest stub, and an initialized queue through Maerg | `kvist component validate` + `kvist component accept` |
+| 4 | `component_delivery` | Existing component `NewWorkPlan` (exact intent patches + ordered 5-phase tasks recorded by Maerg) | Exact `NewWorkPlan` digest confirmation + `kvist component accept` if intent changed |
 | 5 | `sovra_link` | Linked Sovra `DecisionPlan` resolving an `awaiting-decision` pause | Single authoritative Sovra confirmation (`kvist decision <COMP> apply`) |
 
 ### Multi-component sequencing and safety rules
@@ -457,7 +456,9 @@ explicit, separate host confirmation.
 
 The deterministic CLI (`kvist proposal ...`) and the Krona MCP namespace
 (`forma.*`) share the exact same Maerg domain logic, validators, canonical
-digest function, and atomic store transactions.
+digest function, and state. Operators can reach every shipped command in
+Krona through `:bark` or use it directly without Krona. The tables describe
+the target interface; installed CLI help lists current commands and options.
 
 ### Deterministic CLI (`kvist proposal`)
 
@@ -481,14 +482,12 @@ output through Blad.
 | `kvist proposal delivery preview <ID> --slice <SLICE_ID>` | Stage an exact frozen delivery preview and emit its `ActionDescriptor`. | Read / Stage |
 | `kvist proposal delivery apply <ID> --slice <SLICE_ID> --approve <PLAN_DIGEST>` | Apply an exact staged delivery slice through Maerg's guarded transaction. | **Operator ONLY** |
 
-### MCP tools (`forma.*`) — strict host-only mutation boundary
+### MCP tools (`forma.*`) — read projections
 
-Every `forma.*` tool runs over the project-scoped Maerg MCP connection alongside
-`kvist.*` and `sovra.*`. **No `forma.*` MCP tool ever mutates `.kvist/proposals/`
-or project files directly.** All write-intent tools return a frozen
-[`ActionDescriptor`](skott-kvist-mcp.md#authority-and-the-operator-experience)
-for Krona's host-only confirmation panel, which dispatches the exact
-`cli_invocation` without a shell.
+Every `forma.*` tool runs over the project-scoped Maerg MCP connection
+alongside `kvist.*` and `sovra.*`. No model tool persists a draft, launches a
+review, stages a durable slice, or changes project state. Blad displays the
+proposal body and previews locally through validated references.
 
 1. **`forma.list`** *(read-only)*
    - *Params:* `status` (optional enum), `component` (optional string),
@@ -499,10 +498,20 @@ for Krona's host-only confirmation panel, which dispatches the exact
      `drift_detected`, `updated_at`, `slice_summary`), `next_cursor`.
 2. **`forma.get`** *(read-only)*
    - *Params:* `proposal_id` (required `RFC-NNNN`).
-   - *Result:* `metadata` (full schema v1 object), `content_markdown` (live
-     bytes), `drift_detected` (bool), `observed_content_sha256`,
-     `delivery_slices[]` (enriched with live task progress from Maerg's ledger).
-3. **`forma.prepare_draft`** *(staging only — returns `ActionDescriptor`)*
+   - *Result:* Bounded revision metadata, `drift_detected` (bool),
+     `observed_content_sha256`, delivery slice summaries, and a validated
+     local document reference, not the proposal body.
+
+### Host-only preparation and actions (proposed)
+
+These are typed Maerg operations, not MCP methods. When explicitly requested,
+the host can prepare and display a frozen
+[`ActionDescriptor`](skott-kvist-mcp.md#authority-and-the-operator-experience).
+It dispatches only the Maerg operation bound to the confirmed preview, not
+displayed command text. Retention and model use require separate disclosure
+and consent.
+
+1. **Prepare draft** *(staging only — returns `ActionDescriptor`)*
    - *Params:* `proposal_id` (optional `RFC-NNNN`; omit for new), `title`,
      `kind`, `target_components[]`, `content_markdown`, `rationale`.
    - *Behavior:* Validates Markdown and metadata, checks that an existing
@@ -511,17 +520,17 @@ for Krona's host-only confirmation panel, which dispatches the exact
      isolated staging area, and returns an `ActionDescriptor`
      (`action_type: "forma_write_draft"`, `staged_digest`, `diff_preview`,
      `cli_invocation`).
-4. **`forma.prepare_sync`** *(staging only — returns `ActionDescriptor`)*
+2. **Prepare sync** *(staging only — returns `ActionDescriptor`)*
    - *Params:* `proposal_id` (required).
-   - *Behavior:* Computes diff between recorded and live `proposal.md`, returns
-     an `ActionDescriptor` (`cli_invocation: ["kvist", "proposal", "sync", "<ID>"]`)
-     for host confirmation.
-5. **`forma.prepare_review`** *(staging only — returns `ActionDescriptor`)*
+   - *Behavior:* Computes a diff between recorded and live `proposal.md` and
+     binds the observed digest to the host confirmation. If the bare CLI sync
+     would accept new bytes, it is not equivalent to that exact action.
+3. **Prepare review** *(staging only — returns `ActionDescriptor`)*
    - *Params:* `proposal_id`, `role` (`architect` | `security-reviewer`).
    - *Behavior:* Verifies zero drift and `in_review` status; stages a bounded,
      read-only review run descriptor (never invokes an external model silently
      without user consent).
-6. **`forma.preview_delivery`** *(staging only — returns `ActionDescriptor`)*
+4. **Preview delivery** *(staging only — returns `ActionDescriptor`)*
    - *Params:* `proposal_id`, `revision`, `digest`, `slice_id`.
    - *Behavior:* Verifies proposal is `accepted`, zero drift, prerequisites
      satisfied, and target not busy (`TargetBusy`); materializes the exact
@@ -563,10 +572,14 @@ Deliver in four phases synchronized with [Krona's decision gates](skott-kvist-mc
    - Expose read-only `forma.list` and `forma.get` in MCP and Blad preview tabs.
    - Verify: zero writes on read, exact digest determinism, external-edit drift detection, invalid transition refusal, and unchanged component discovery.
 2. **Phase 2 — Host-confirmed drafting, review, and project acceptance (Krona Gate 4):**
-   - Implement `forma.prepare_draft`, `forma.prepare_sync`, `forma.prepare_review` emitting `ActionDescriptor`s, plus [Project-Level Acceptance](greenfield-onboarding-and-project-acceptance.md) (`kvist project validate|review|accept`).
+   - Qualify typed host preparation of drafts, syncs, and reviews, plus
+     [Project-Level Acceptance](greenfield-onboarding-and-project-acceptance.md)
+     (`kvist project validate|review|accept`).
    - Verify: model tools cannot write or accept directly, edits invalidate prior review/acceptance, and external user edits are never clobbered.
 3. **Phase 3 — Typed delivery slices and Sovra coordination (Krona Gate 4):**
-   - Implement `forma.preview_delivery` and `kvist proposal delivery apply` across all five slice kinds (`root_documents`, `adr`, `component_bootstrap`, `component_delivery`, `sovra_link`), reusing `NewWorkPlan` and Maerg's [Internal Task Ledger](internal-task-ledger.md).
+   - Implement host-only delivery preview and `kvist proposal delivery
+     apply` across all five slice kinds, reusing `NewWorkPlan` and the
+     existing Maerg queue and transaction interfaces.
    - Verify: rejected/stale slices, baseline drift, `TargetBusy`, live/fenced retirement refusal, interrupted-apply recovery, and single-application Sovra handoff.
 4. **Phase 4 — Multi-component orchestration and greenfield end-to-end (Krona Gates 4 & 5):**
    - Deliver guarded multi-component DAG sequencing, Rust greenfield bootstrap flow, and superseding/withdrawal rehearsal.

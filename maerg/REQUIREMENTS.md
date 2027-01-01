@@ -76,6 +76,11 @@ queries for a pinned checkout. It MUST NOT register mutation, shell, approval,
 or generic file tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
+From Krona the operator MUST be able to use the normal Bark command surface
+without a model and return to the same workspace. The handoff MUST NOT
+reuse a pending approval, grant model access, or silently adopt a replaced
+checkout. Verify command execution and return through the terminal.
+
 The shipped Krona decision panel MAY apply an existing authenticated
 paused-task plan only after focused terminal confirmation. It MUST
 revalidate the approval, plan inputs, and transaction state under Maerg's

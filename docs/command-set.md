@@ -283,8 +283,16 @@ acknowledgements, not task-policy approval.
 
 ### 4.5 The interactive TUI and Markdown-first output
 
-Bare `kvist` opens a full-screen terminal UI in the shape of the `skott`
-layout, not a line-oriented REPL:
+Bare `kvist` on a terminal opens Krona offline. Its deterministic shortcuts
+and navigator tools are not a replacement command grammar. Enter `:bark`
+to use the full normal command surface and its completion. Exit Bark to
+return to the same workspace; pending approvals and inference grants are
+not carried back. `kvist shell` opens standalone Bark without a parent
+workspace. Direct commands, pipes, and scripts do not launch Krona.
+See [command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
+for how to add a route for new features.
+
+The following describes the full-screen **Bark** host:
 
 - **Status heading.** Shows the active component together with its state and
   task progress, plus the VCS branch, sandbox backend, default model, and
@@ -303,21 +311,22 @@ layout, not a line-oriented REPL:
   tab-completion and keyboard-shortcut help rendered the same way `skott` does
   it.
 
-**Markdown is the human rendering.** Every command builds one canonical
-structured value and the CLI emits it as compact single-line JSON
+**Rendering does not change the command contract.** Structured commands
+build one canonical value and the CLI emits it as compact single-line JSON
 (NDJSON-shaped). Bark renders that value with the `blad` renderer in
 the operator's selected format — JSON, YAML (lossless, still
 machine-parseable), or Markdown (tables and lists, readable for
 people, not parseable as data) — so tables, diagrams, math, and code
-blocks display with full fidelity. Krona always renders Markdown and
-never surfaces raw JSON or YAML.
+blocks display with full fidelity. Krona-owned views render Markdown,
+with raw source or diagnostics shown only as literal evidence.
 Global `--json`, generated completion scripts and internal effect
 protocols retain their native formats. Agent/tool JSON objects become
 readable metadata, tables and decoded Markdown report bodies in the
 transcript.
 
-The host owns terminal drawing; child commands use isolated pipes, never a
-nested terminal UI. Input while a command runs supplies its stdin; answers are
+The host owns terminal drawing. Ordinary child commands use isolated pipes;
+an explicitly interactive editor or child UI takes the foreground terminal.
+Input while a piped command runs supplies its stdin; answers are
 masked and excluded from history. Ctrl+C cancels the owned command without
 claiming rollback. Ctrl+D on empty input closes a running command's stdin (EOF)
 or exits when idle. Ctrl+Q and menu Quit share idle exit and an explicit
@@ -674,10 +683,10 @@ kvist task log -c maerg -t inbox-tests
 ```
 
 In Bark, after `cd maerg`, `task run -t inbox-tests` targets the same
-component as the first example. Bare `kvist` at a terminal opens Krona;
-`kvist shell` explicitly opens Bark. Explicit commands and redirected
-invocations retain finite output. Linux shell completion and Bark use the
-same grammar and scope rules.
+component as the first example. Bark entered using `:bark` or `kvist shell`
+uses the same parser and completion. Explicit commands and redirected
+invocations retain finite output. Any eventual native Krona controls must
+target the same typed identities without interpreting transcript text as argv.
 
 Before delivery, cover all accepted flag positions, aliases for the long
 and short forms, `--`, paths with spaces and command names, missing values,

@@ -16,6 +16,10 @@ frequently need to inspect non-Markdown project artifacts:
 - Tool input parameters and execution outputs produced during agent runs.
 - Plain text files without markdown parsing overhead.
 
+These are local operator views, not navigator file or shell tools. Krona
+opens only validated references through its host. Standalone `blad`
+continues to accept operator-supplied files and streams without a project.
+
 Instead of spawning external pagers (`less`), delegating to external terminal
 editors, or having Skott implement an ad-hoc viewer, **Blad is extended into
 Kvist's universal terminal viewer**. It provides syntax-highlighted, wrap-aware,
@@ -44,25 +48,17 @@ When driving tasks or investigating blockers, Krona's navigator or the operator 
 inspect tool invocations through Blad:
 
 1. **Structured Input/Output Viewing:**
-   - Tool call arguments and results are rendered as clean YAML at the human
-     presentation boundary (per `RFC-0004` and `ROOT_CONTRACT.md`; literal JSON
-     remains available under `--json`) with syntax highlighting.
+   - Blad provides one structured-value renderer with host-selected
+     presentation: Krona uses Markdown details and tables; Bark or
+     standalone hosts can use syntax-highlighted YAML. Explicit machine
+     output and retained evidence keep their native format.
    - File edits and diff payloads are automatically recognized and rendered with unified diff highlighting.
    - Standard output and error streams are distinguished and presented cleanly.
 2. **Deterministic CLI Equivalency:**
-   - For every Kvist MCP tool call (`kvist.*`, `sovra.*`, `forma.*`), Blad renders a
-     header displaying the equivalent deterministic CLI invocation:
-     ```text
-     ┌─ Tool Call: kvist.task_get ───────────────────────────────────────────────┐
-     │ Equivalent CLI: kvist task show sav acp-auth                              │
-     ├───────────────────────────────────────────────────────────────────────────┤
-     │ Parameters:                                                               │
-     │   component: sav                                                          │
-     │   task_id: acp-auth                                                       │
-     └───────────────────────────────────────────────────────────────────────────┘
-     ```
-   - This provides transparency into model actions and trains the operator on
-     the headless command set.
+   - The host supplies an equivalent command only when it matches the same
+     scope and effects; Blad displays it without making it executable.
+     Never substitute a command that writes state for a read-only tool.
+     If only a related operator command exists, label it as a handoff.
 
 ## Viewing Ergonomics and Copy-Paste Cleanliness
 
@@ -137,3 +133,7 @@ Deliver extended Blad functionality in three phases:
 3. **Public `DocumentViewer` library API (`blad.library/v1`):** Refactor the interactive
    pager to export `DocumentViewer` accepting an external viewport and buffer, verified
    via contract tests with Skott embedding fixtures.
+
+Qualify new formats in both the standalone viewer and Krona's bounded
+embedded viewport. Resizing or switching tabs does not change semantic
+admission, trust, or the underlying artifact.

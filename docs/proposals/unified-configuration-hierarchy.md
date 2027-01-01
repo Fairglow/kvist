@@ -12,8 +12,9 @@ In traditional development toolchains, tools often either:
 
 Kvist establishes a consolidated, XDG-compliant configuration architecture guided
 by four principles:
-- **Configure providers once:** Provider endpoints, base URLs, and credentials live
-  at the user or machine scope in `providers.toml`. All local projects inherit them.
+- **Configure providers once:** Provider definitions, endpoint addresses, and
+  credential references live at user or machine scope in `providers.toml`.
+  Providers own credentials; projects, transcripts, and sandboxes never do.
 - **Projects declare intent, not infrastructure:** Versioned repository `kvist.toml`
   files bind abstract roles (`navigator`, `developer`, `architect`) to named
   profile aliases. They never contain machine-specific ports or secrets.
@@ -30,11 +31,11 @@ Kvist consolidates configuration across all tools into five specific files:
 
 | File | Scope | VCS Status | Purpose |
 | --- | --- | --- | --- |
-| **`providers.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | LLM providers, gateway URLs, API keys, context bounds, and profile definitions. |
+| **`providers.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | LLM providers, gateway URLs, credential references, context bounds, and profile definitions. |
 | **`config.toml`** | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`) | Never committed | UI preferences (theme, thinking mode, tool inspection), keybindings, fallback roles. |
 | **`kvist.toml`** | Project root (`<project>/kvist.toml`) | Committed to Git | Team contract: component root, review/Forma governance policy, test policies, sandbox mounts, and role-to-profile bindings. |
 | **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`) | Gitignored | Developer-private local project overrides (e.g. temporary model or role overrides). |
-| **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed | Custom theme definitions shared identically across Skott, Blad, and Bark. |
+| **`themes/<name>.toml`** | System (`/etc/kvist/themes/`) or User (`$XDG_CONFIG_HOME/kvist/themes/`) | Never committed | Shared Blad theme definitions for Krona, Bark, and standalone tools. |
 
 ## XDG Base Directory Specification Mapping
 
@@ -52,7 +53,7 @@ and aligned with [Consolidated Runtime State](runtime-state-and-session-consolid
 - **State (`$XDG_STATE_HOME`, defaults to `~/.local/state`):**
   - `$XDG_STATE_HOME/kvist/logs/` (Standalone rotating diagnostic logs)
   - `$XDG_STATE_HOME/kvist/sessions/` (Standalone ephemeral session state & locks)
-  - `$XDG_STATE_HOME/kvist/bookmarks.json` (Standalone continuity bookmarks)
+  - `$XDG_STATE_HOME/kvist/krona/` (Private per-checkout view bookmarks)
 - **Data (`$XDG_DATA_HOME`, defaults to `~/.local/share`):**
   - `$XDG_DATA_HOME/kvist/history.json` (Standalone command input history)
   - `$XDG_DATA_HOME/kvist/transcripts/` (Standalone session transcripts)
@@ -62,8 +63,12 @@ and aligned with [Consolidated Runtime State](runtime-state-and-session-consolid
 
 ## Cascading Resolution Order
 
-When any tool in the Kvist suite resolves configuration, it merges layers in
-strict descending order:
+For each supported setting, apply the following layers in descending order.
+These are proposed defaults, not a promise that every executable accepts
+every flag or setting. Sav resolves model bindings; Maerg owns project
+policy; presentation hosts consume Blad themes without taking ownership
+of either. Skip project layers for standalone use, and do not let a
+preference or override bypass an approved execution policy:
 
 1. **CLI Arguments:** Explicit flags (e.g., `--theme light`, `--model qwen`, `--provider llama-server`).
 2. **Environment Variables:** `KVIST_THEME`, `KVIST_PROVIDER`, `KVIST_CONFIG`, `XDG_*`.
@@ -179,11 +184,21 @@ On a shared machine (e.g. workstation with local GPUs):
 2. **Administrator:** Writes `/etc/kvist/providers.toml` defining provider `llama-server` and profiles `qwen38-27b` and `tiel-coder-35b`.
 3. **Users (Alice, Bob, etc.):** Run `kvist`, `skott`, or `blad`.
    - Without running any setup, Alice's project `kvist.toml` references `profile = "qwen38-27b"`.
-   - The runtime finds the profile in `/etc/kvist/providers.toml` and connects immediately.
-   - If Alice wants to use a private Anthropic or Gemini key, she writes `$HOME/.config/kvist/providers.toml`. Her personal configuration merges with and selectively overrides the system definitions.
+   - The runtime finds the profile in `/etc/kvist/providers.toml` locally.
+     Opening Krona does not connect or probe. `:setup [PROFILE]` discloses
+     the binding, `:check` optionally tests it, and `:enable` separately
+     grants inference for the current window.
+   - A private provider continues to manage its authentication; Alice can
+     add a user-level profile definition without putting the secret in Kvist.
 
 ## Standalone Zero-Setup Tool Invariants
 
 - **`blad`:** Requires no project files, no initialized state, and no network. Run `blad /etc/hosts` or `blad diff.patch`. Reads theme from `$XDG_CONFIG_HOME/kvist/config.toml` if present; otherwise renders using built-in terminal defaults.
 - **`skott`:** Run `skott --cwd /some/directory`. Loads models from user or system `providers.toml`. If none are configured, offers the wizard and writes the selected provider to `$XDG_CONFIG_HOME/kvist/providers.toml`.
-- **`kvist`:** Run in any directory. If `kvist.toml` exists, validates against project contract and resolves providers from user/system files. If absent, launches Krona in Pre-Init / Adoption Mode (see [Greenfield Onboarding](greenfield-onboarding-and-project-acceptance.md)) for interactive TTY sessions, or allows deterministic CLI commands (`kvist init`, `kvist convert`, `--help`).
+- **`kvist`:** Bare terminal launch opens Krona offline, even outside a
+  project. In the current workspace, `:bark` exposes settings and the
+  normal Maerg commands; provider provisioning can use standalone
+  `sav setup`. Future settings panels must reuse those owners, keep the
+  navigator binding independent of protected roles, and preserve
+  `kvist shell` and direct CLI workflows. See [Onboarding](greenfield-onboarding-and-project-acceptance.md)
+  for the proposed pre-init and adoption flows.

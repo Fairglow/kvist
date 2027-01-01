@@ -69,14 +69,17 @@ tables and Mermaid dependency diagrams where useful. In an empty directory,
 To ask questions, use `:setup [PROFILE]` to inspect a local native model and
 `:enable` to allow inference for this window. The navigator can inspect
 project state but cannot act. An existing exact Sovra plan can be reviewed
-and applied in a separate operator panel. Use `:bark` or `kvist shell` to
-start work, stage plans, or recover an interrupted operation. The
+and applied in a separate operator panel. Use `:bark` for the full command
+set, including completion, execution, and recovery. Exit Bark to return to
+the same Krona tabs; inference stays off until enabled again. Standalone
+`kvist shell` and direct commands are unchanged. The
 [quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
 
 ### Bark (`kvist shell`)
 
-Bark is the deterministic CLI shell for operator control. Opened via
-`kvist shell` or used non-interactively via subcommands:
+Bark is the deterministic CLI shell for operator control. Open it via
+`kvist shell` or from Krona. Direct `kvist` subcommands provide the same
+operations for headless use:
 
 - Fast, model-independent execution of all Kvist operations.
 - Shell completions, persistent history, and sticky component navigation.
@@ -162,7 +165,7 @@ Kvist consolidates configuration into an XDG-compliant 5-file hierarchy:
 
 | File                     | Scope                                                                    | VCS Status       | Purpose                                                                                                               |
 | ------------------------ | ------------------------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | LLM providers, base URLs, credentials, context bounds, and profiles. Decoupled from projects and shared across users. |
+| **`providers.toml`**     | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | Providers, endpoints, credential references, context bounds, and profiles. Decoupled from projects. |
 | **`config.toml`**        | System (`/etc/kvist/`) or User (`$XDG_CONFIG_HOME/kvist/`)               | Never committed  | Operator preferences, themes, scrollbar behavior, thinking mode, and default role bindings.                           |
 | **`kvist.toml`**         | Project root (`<project>/kvist.toml`)                                    | Committed to Git | Team contract: component roots, test policies, sandbox mounts, and role-to-profile bindings.                          |
 | **`.kvist/config.toml`** | Project private (`<project>/.kvist/config.toml`)                         | Gitignored       | Developer-private local project overrides (temporary model or profile choices).                                       |
@@ -170,7 +173,8 @@ Kvist consolidates configuration into an XDG-compliant 5-file hierarchy:
 
 ## Runtime State and Storage Routing
 
-Kvist applies scope-aware routing to isolate project data from standalone operations:
+The [runtime consolidation proposal](docs/proposals/runtime-state-and-session-consolidation.md)
+describes the target layout for project and standalone data:
 
 - **Managed Project Bounds (`<project_root>/.kvist/`)**:
   - `logs/`: Rotating diagnostic logs (`kvist.log`, `sav.log`, `galla.log`).
@@ -181,8 +185,9 @@ Kvist applies scope-aware routing to isolate project data from standalone operat
   - `$XDG_DATA_HOME/kvist/`: Command history and standalone session transcripts.
   - `$XDG_CACHE_HOME/kvist/`: Toolchain distributions and syntax highlighting caches.
 
-Standalone tool invocations never create unmanaged `.kvist/` directories in the
-current working directory.
+Krona starts without writing project state. Its tabs and chat are in memory,
+and an explicit bookmark writes only a checkout-scoped locator under private
+XDG state. The `:bark` handoff uses Bark's existing history and storage.
 
 ## Development Lifecycle
 

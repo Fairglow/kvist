@@ -10,6 +10,12 @@ session envelopes, and explicit continuation in **Skott** (`skott/`) and
 **Krona**; never Kvist intent, human approval, or canonical verification
 evidence.
 
+Krona's shipped transcript is in memory; the bookmark saves a view locator,
+not conversation state. A returning `:bark` handoff retains the visible
+Krona transcript but does not import Bark's command history, terminal
+answers, diagnostics, or approvals. Persisting or continuing conversations
+is a separate proposed capability for both Krona and standalone Skott.
+
 ---
 
 ## 1. Recommendation

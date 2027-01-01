@@ -63,20 +63,17 @@ component requirements, architecture realization, and internal design are in
 
 ### 1. Krona (`kvist`)
 
-Krona is the primary multi-tab conversational workspace TUI. Invoking `kvist`
-at an interactive terminal opens Krona. It provides:
-
-- Multi-tab management for parallel task monitoring, live agent interaction,
-  and document browsing.
-- Interactive steering with the conversational `navigator` role.
-- Native Blad transcript rendering for command outputs, tool calls, diffs, and
-  syntax-highlighted code.
-- Operator approval menus for Sovra decision choices and policy verification.
+Bare interactive `kvist` opens Krona offline. It offers read-only project
+inspection, retained run views, local Blad document tabs, an opt-in navigator,
+and a trusted panel for an existing exact Sovra plan. Use `:bark` for the
+full command surface and return with `exit` or Ctrl+Q. See the
+[rollout](../docs/proposals/skott-kvist-mcp.md) for planned native actions.
 
 ### 2. Bark (`kvist shell`)
 
-Bark is the deterministic CLI shell. Invoking `kvist shell` (or executing any
-subcommand directly like `kvist status`) drives Bark. It provides:
+Bark is the deterministic shell started by `kvist shell` or `:bark`.
+Direct subcommands such as `kvist status` share Maerg's command implementation
+without opening a shell. Together these interfaces provide:
 
 - Scriptable, non-conversational command execution with zero model dependencies.
 - Reedline-based interactive shell with dynamic Tab completion for commands,

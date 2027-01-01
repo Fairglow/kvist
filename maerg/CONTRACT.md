@@ -58,8 +58,13 @@ surfaces below describe the same authority boundaries for operators and tools.
    - Tabs provide project and task status, retained run observation, Blad
      workflow-document views, Sovra and Forma inspection, and `navigator`
      conversation. The trusted panel can apply an existing exact paused-task
-     plan without starting a run or committing. Plan preparation, execution
-     controls and recovery remain available in Bark or the CLI.
+     plan without starting a run or committing.
+   - `:bark` transfers the foreground terminal to the normal Bark command
+     surface at the launch scope. Exiting Bark returns to the same workspace
+     if the checkout is unchanged. If Bark initializes a project at the
+     previously unmanaged launch scope, Krona reopens offline in that project.
+     The handoff does not retain approval or inference permission. Bark and
+     direct commands retain their own execution and recovery semantics.
    - Non-interactive invocation (`!isatty(1)`) outputs finite project status overview.
    - Terminal input and output are both required. Explicit `--json` or
      `--format` without a command also produces the finite overview (help
@@ -710,8 +715,8 @@ is unchanged. Links to generated source pages do not resolve in this view.
    - `architect`: Authoring of Forma proposals; no direct implementation authority.
    - `security-reviewer`: Read-only audit authority; approval verification.
 2. **Decoupled Credentials**:
-   - Model credentials, API keys, and private endpoint URLs reside strictly in
-     `providers.toml` (system `/etc/kvist/` or user `$XDG_CONFIG_HOME/kvist/`).
+   - Providers own authentication. `providers.toml` describes endpoints,
+     profiles, and credential references without storing model secrets.
    - Project repositories (`kvist.toml`) bind only abstract profile names,
      preventing credential leakage into VCS.
 3. **Cryptographic Policy Approval**:

@@ -11,6 +11,13 @@ and implementations are located within each component root:
 [`blad/`](../blad/README.md), [`sav/`](../sav/README.md), and
 [`galla/`](../galla/README.md).
 
+For current operation start with the [Krona quick start](../GUIDE.md#12-krona-the-default-workspace)
+and [private wire contract](krona-mcp.md). The
+[command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
+design applies to the proposals below: ship a model-independent operator route
+alongside each feature, preserve standalone use, and distinguish read-only
+model tools from guarded operator actions.
+
 ## Subsystems and Features
 
 Specifications for Kvist's core subsystems and active proposals (each document
@@ -85,4 +92,7 @@ structural, security, and compatibility decisions:
 | [0012](decisions/0012-pinned-rust-toolchains.md)                        | Pinned Rust toolchains provisioned on the host                               |
 | [0013](decisions/0013-per-language-offline-verification.md)             | Per-language offline verification topology                                   |
 | [0014](decisions/0014-readonly-rust-authoring-build-context.md)         | Read-only Rust authoring build context                                       |
+| [0015](decisions/0015-shared-runtime-and-run-inspection.md)    | Shared runtime and run inspection                                           |
+| [0016](decisions/0016-markdown-first-tui-and-blad-integration.md) | Markdown-first terminal output and shared Blad presentation              |
 | [0020](decisions/0020-native-offline-dependency-caches.md)              | Native offline dependency caches instead of routine dependency-source copies |
+| [0023](decisions/0023-krona-default-workspace.md)             | Krona as the terminal default; Bark remains explicit                         |

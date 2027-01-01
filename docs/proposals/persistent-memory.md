@@ -25,9 +25,9 @@ with:
 1. **A minimal, pure-Rust in-process BM25 search engine** weighting metadata
    (`id`, `title`, `tags`, `aliases`) higher than body text.
 2. **A `memory.*` MCP tool namespace** aligned with [Krona](skott-kvist-mcp.md):
-   read-only `memory.list`, `memory.search`, and `memory.get`, plus
-   host-confirmed `memory.prepare_write` and `memory.prepare_deprecate`
-   returning frozen `ActionDescriptor`s (never silent background writes).
+   read-only `memory.list`, `memory.search`, and `memory.get`. Separate
+   host-only write and deprecation preparation return frozen
+   `ActionDescriptor`s (never silent background writes).
 3. **An operator-invoked Memory Janitor (`kvist memory tidy`)** that uses
    deterministic Git diffs (`last_verified_commit` against `sources`) to flag
    stale notes and stage cleanup diffs for human review.
@@ -119,7 +119,7 @@ completely offline:
 
 ## 5. MCP Tool Surface (`memory.*`) and CLI Parity
 
-Aligned with [Krona's MCP namespaces](skott-kvist-mcp.md#mcp-surface-and-tool-schemas)
+Aligned with [Krona's MCP surface](skott-kvist-mcp.md#mcp-surface)
 and host-only mutation boundary:
 
 | MCP Tool | Kind | Deterministic CLI Equivalent |
@@ -127,14 +127,15 @@ and host-only mutation boundary:
 | `memory.list` | Read-only | `kvist memory list [--status <S>] [--tag <T>]` |
 | `memory.search` | Read-only | `kvist memory search <QUERY> [--tag <T>] [--limit <N>]` |
 | `memory.get` | Read-only | `kvist memory show <ID>` |
-| `memory.prepare_write` | Staging (`ActionDescriptor`) | `kvist memory apply <STAGE_ID> --approve <SHA256>` |
-| `memory.prepare_deprecate` | Staging (`ActionDescriptor`) | `kvist memory deprecate <ID> --reason "<R>" [--superseded-by <NEW_ID>]` |
 
-- `memory.prepare_write` and `memory.prepare_deprecate` validate schema,
+- Write and deprecation preparation are typed operator-only operations in
+  Krona and the deterministic command surface, not MCP tools. They validate schema,
   size bounds, relative `sources` paths, and secret-hygiene rules, then emit a
   frozen `ActionDescriptor` (rendered as a diff in Blad) for Krona's host
   confirmation panel. No model tool writes `.kvist/memory/` directly.
-- Every CLI command supports `--json` and renders human output via Blad.
+- Use `:bark` or direct invocation for the full command set, including
+  check, tidy and exact approval, without requiring a navigator.
+  Machine output remains structured; human views use Blad.
 
 ---
 
@@ -177,5 +178,5 @@ If accepted via [Forma](forma.md), deliver in three small slices:
    and deterministic read-only CLI (`kvist memory list|search|show|check`).
 2. **Slice 2:** Read-only `memory.list|search|get` MCP tools and immutable L0
    session index.
-3. **Slice 3:** Host-confirmed `memory.prepare_write|prepare_deprecate` and
+3. **Slice 3:** Exact CLI and host-confirmed write/deprecation workflows and
    operator-invoked `kvist memory tidy`.
