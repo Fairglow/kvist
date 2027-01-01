@@ -1,0 +1,34 @@
+# Krona private MCP interface
+
+Kvist uses MCP `2025-11-25` over a private stdio subprocess. Initialize,
+send `notifications/initialized`, then use `tools/list`, `tools/call` or
+`ping`. Each line is one UTF-8 JSON-RPC message; stdout is protocol only.
+Requests are limited to 4 KiB and responses to 256 KiB. The host bounds
+waiting and cancels/reaps its child on disconnect. The root is explicit
+and fixed for the connection. This is not an authorization credential or
+a supported third-party integration.
+
+Tool success is structured content with `schema_version: 1`, `data`, and
+an optional `next_cursor`. A list's cursor identifies the projection and
+offset; a changed projection requires restarting the list. Tools reject
+unknown fields, invalid selectors and stale cursors. JSON-RPC errors
+describe protocol faults; tool errors return `isError` with a stable code.
+
+| Tool | Inputs | `data` |
+| --- | --- | --- |
+| `kvist.status` | optional `component`, `limit`, `cursor` | project state and component summary page |
+| `kvist.task_get` | `component`, `task_id` | current task phase, state, requirements and dependencies |
+| `kvist.run_get` | `component` | retained component checkpoint and in-progress task count; does not assert a live worker |
+| `kvist.document_resolve` | `locator` | local document path and content digest; not the body |
+| `sovra.list` | `component`, optional `limit`, `cursor` | paused task summaries |
+| `sovra.get` | `component`, `task_id` | current paused task, without preparing a response |
+| `forma.list` | optional `component`, `limit`, `cursor` | open proposal summaries |
+| `forma.get` | `id` | proposal status, revision, digest and drift, without the body |
+
+Pages default to 12 rows and can contain at most 24. Use the exact
+component path shown by status, or `.` for the root component. Document
+locators include canonical root and component workflow Markdown, numeric ADR
+IDs (`docs/decisions/0016`), and Forma RFC IDs (`RFC-0001`). The local
+`:open` command reads only the same validated document set; the body is
+never advertised as a model tool. No tool stages, applies, launches, or
+confirms an operation. Bark and the CLI remain the deterministic path.

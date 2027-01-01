@@ -1,12 +1,51 @@
 # Krona: Kvist's conversational workspace
 
-**Status:** Proposal for human review, not accepted architecture or an
-implemented interface.
+**Status:** Delivery plan for the default Krona workspace. Project vision and
+architecture already designate Krona as the interactive default. This
+document is not a Forma acceptance or a compliance receipt.
+
+## Implementation review and rollout decision
+
+- **Ship a useful offline workspace as the default.** Bare `kvist` with
+  terminal input and output opens Krona even without a model or project.
+  Explicit output flags, help, and redirected invocations remain finite.
+  `kvist shell` remains Bark, including completion and recovery controls.
+  No model probe or project initialization happens at launch.
+- **Reuse the installed binary.** Maerg already links Skott. Embed the Skott
+  host in `kvist` and start the same resolved executable as the private MCP
+  child. Use MCP `2025-11-25`, with a separate Kvist response version.
+  Provider-facing tool names use underscores for transports that reject dots.
+- **Use existing records, not proposed ones.** Status and task inspection
+  follow the CLI projections. Observe a component's retained run state without
+  inventing a run ID or journal cursor if Maerg does not expose one. Keep real
+  decision and RFC identifiers. Failed reads must not look like empty inboxes.
+  `decision show` can register a numbered response and take a lock; it is
+  not a read primitive for MCP. The adapter reads the same decision facts
+  without creating shortcuts. The delivered wire subset is specified
+  [separately](../krona-mcp.md); the larger schemas below are future designs.
+- **Separate local display and model disclosure.** Blad renders transcript,
+  detail and document views. Summaries use narrow tables and bounded
+  Mermaid dependencies with a text equivalent. A stable document reference
+  can go to a model; the body is read separately for local display. Do not
+  probe or silently change providers; show the effective local native profile
+  and require the operator to enable inference for this window.
+- **Do not confuse a command example with authority.** Model-callable tools
+  offer inspection only. An exact decision application, when available, uses
+  a separate host-only path with no run or commit. Until a feature has an
+  existing guarded path and independent evidence, show the Bark/CLI handoff.
+  Do not invent auto-resume, release integrations, provider FIFO admission, or
+  review receipts. Leave the Sav and Skott task queues untouched.
+
+Delivery order: pin the launcher and MCP schema; connect the bounded native
+navigator and deterministic Blad workspace; then qualify guarded decisions
+and independent observation. Wizard persistence, owned reproduction workers,
+provider-wide admission, durable bookmarks, and full lifecycle coverage are
+separate improvements, not prerequisites to offline startup.
 
 ## Recommendation
 
-Make **Krona the primary interactive interface to Kvist**, delivered first as
-an opt-in pilot. Krona is a Kvist mode of the Skott TUI, not another terminal
+Make **Krona the primary interactive interface to Kvist**. Krona is a Kvist
+mode hosted by Skott, not another terminal
 application to maintain. The operator directs the whole project in plain
 language: ask questions, compare decisions, shape proposals, inspect
 documents, and manage work. An agent uses typed tools and presents their
@@ -18,7 +57,7 @@ history, sticky scope, help and settings, and keep the **headless CLI** for
 scripts, offline inspection and recovery. Bark keeps command output and run
 controls, not its own embedded Skott conversation or dedicated decision
 view. Do not fork the workflow engine or make MCP the only way to operate
-Kvist. At cutover, bare `kvist` on a
+Kvist. Bare `kvist` on a
 terminal opens Krona; `kvist shell` explicitly opens Bark. Explicit commands,
 `--help`, and noninteractive output neither launch Krona nor prompt for
 setup. The proposed selector grammar is in the
@@ -53,9 +92,8 @@ Skott owns presentation, Sav owns shared model/runtime mechanics, Maerg owns
 protected workflow authority, and Galla owns enforcement. It does not silently
 supersede [ADR 0016](../decisions/0016-markdown-first-tui-and-blad-integration.md)
 or the Markdown-first vision. CLI Markdown and report semantics remain;
-the new MCP surface returns typed JSON. Before the default changes,
-explicitly accept the affected project intent and a superseding interaction
-ADR.
+the new MCP surface returns typed JSON. [ADR 0023](../decisions/0023-krona-default-workspace.md)
+records the launcher decision without reversing ADR 0016's rendering policy.
 
 ## Architecture and transport
 
@@ -77,10 +115,10 @@ effects; existing protected task execution still goes through Galla.
 
 - **Skott host:** The operator explicitly opens Kvist mode for a local project
   and sees the pinned project/worktree identity throughout the session.
-  Use the existing `kvist` and `skott` binaries initially: the CLI can start
-  the Skott host with an explicitly resolved project and trusted executable
-  identity; the host starts a dedicated Kvist server entry, never the default
-  interactive entry again. No Rust dependency cycle or separate Krona crate
+  The `kvist` binary embeds the Skott library with an explicitly resolved
+  project. The host starts that same installed executable at a dedicated
+  server entry, never the default interactive entry again. No Rust
+  dependency cycle or separate Krona crate
   is needed. Skott starts the explicitly resolved Kvist executable directly,
   without a shell or executable discovery from project files. Use
   [MCP over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports):
@@ -806,7 +844,7 @@ operator process with the same host permissions.
 
 ## Delivery and decision gates
 
-1. **Read-only, opt-in.** Approve the affected intent first. Adapt a small set
+1. **Read-only default.** Adapt a small set
    of Maerg status, inbox, decision and run projections (`kvist.*`,
    `sovra.list`/`get`, and `forma.list`/`get`). This aligns with
    [Sovra Phase 1](decision-engine.md#delivery-and-bark-transition) and
@@ -849,9 +887,8 @@ operator process with the same host permissions.
    obsolete task, a failed release rehearsal and a provider outage. Qualify typed
    release adapters separately against a disposable target; do not make automated
    production deployment a prerequisite for the local workspace.
-5. **Make Krona primary.** Approve the interaction ADR and cut over only
-   after confirming offline triage, exact approval, progress, history,
-   terminal fallback and complete workflows in practice (incorporating
+5. **Qualify full workflow parity.** Confirm offline triage, exact approval,
+   progress, history, terminal fallback and complete workflows in practice (incorporating
    [Forma Phase 4](forma.md#8-delivery-and-verification) for
    guarded multi-component sequencing). Compare operator steps, time to
    actionable answer and model cost with Bark; define acceptable budgets
@@ -868,9 +905,8 @@ overflow/pinning, fallback shortcuts, focus isolation,
 no automatic actions after restart, terminal resize and disconnects in
 PTY tests. Test setup for fresh, partially initialized, and existing
 projects, with failed provider checks and declined permission; verify no
-hidden writes or network calls. Require independent security review of the
-model/host approval boundary and independent compliance evidence before
-default cutover.
+hidden writes or network calls. Require independent security review and
+compliance evidence before promoting a conversational effect path.
 
 On acceptance, update `VISION.md`, `ARCHITECTURE.md`, the interaction ADR
 and command design; amend `ROOT_CONTRACT.md` only for separately approved

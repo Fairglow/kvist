@@ -41,6 +41,9 @@ separate from model output in either mode.
   are unchanged.
 
 ### 3. MCP stdio Client Adapter
+- [Krona's private wire contract](../docs/krona-mcp.md) is owned by Maerg.
+  Skott hands only the allowlisted model-safe tools to Sav and keeps local
+  document reads, terminal input, and any action confirmation out of that list.
 - Connects to Maerg MCP server over stdio for `kvist.*`, `sovra.*`, and `forma.*` tools.
 - Consumes `ActionDescriptor` payloads for trusted host confirmations.
 

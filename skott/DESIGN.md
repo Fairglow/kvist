@@ -16,6 +16,13 @@ Skott realizes the Krona interactive conversational workspace, Bark deterministi
 
 ## Interactions and state
 
+Krona is a restricted Skott mode, separate from the standalone agent
+executor. The UI thread owns tabs, the composer and terminal state. A
+supervised worker owns query and inference calls; typed responses return to
+the host as data. The host renders the transcript and embedded detail views
+through Blad, keeps navigator tools on an explicit allowlist, and opens
+documents only in response to a local operator action.
+
 The Ratatui loop handles terminal input. When an in-flight tool executes, the composer remains responsive, allowing the operator to steer or cancel without blocking.
 
 ## Algorithms and decisions

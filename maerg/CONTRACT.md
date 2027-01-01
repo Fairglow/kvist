@@ -58,6 +58,11 @@ surfaces below describe the same authority boundaries for operators and tools.
    - Tabs provide simultaneous views for project status, task logs, Blad file
      viewing, Sovra decision resolution, and `navigator` conversational interactions.
    - Non-interactive invocation (`!isatty(1)`) outputs finite project status overview.
+   - Terminal input and output are both required. Explicit `--json` or
+     `--format` without a command also produces the finite overview (help
+     outside a project). No initialization, inference, or provider discovery is
+     required. The [private MCP contract](../docs/krona-mcp.md) describes
+     the read-only tools available to the navigator.
 
 2. **`kvist shell [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with

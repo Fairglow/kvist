@@ -1676,6 +1676,15 @@ identifies clauses with passing evidence, failed evidence, or no linked test.
 The report is not code coverage and tests are not proof. Independent compliance
 still compares `CONTRACT.md`, `IMPL.md`, and test evidence.
 
+### Krona launcher and MCP
+
+The CLI embeds the Skott host and supplies the current executable, a
+canonical project root if one exists, and a deferred local profile lookup.
+The private MCP command never opens a terminal. It pins the root directory
+identity and delegates each tool to existing read-only Maerg projections;
+there is no command parser or task-run dispatch in the tool table. Document
+bodies use a local-only, bounded reader and are not carried in tool results.
+
 ### Interactive shell design
 
 The shell hosts its editors over the exact `clap` command surface:

@@ -62,6 +62,14 @@ background daemon processes.
 
 ### REQ-KRONA-WORKSPACE
 
+Bare input/output terminal invocation MUST open Krona without requiring
+inference, project initialization, or a second installed binary. Redirected
+invocations, explicit output selection, and Bark MUST keep their existing
+output and command semantics. The private MCP process MUST serve only bounded
+queries for a pinned checkout. It MUST NOT register mutation, shell, approval,
+or generic file tools. Verify the launcher in a PTY and exercise the wire
+independently of a provider.
+
 The system MUST provide Krona as the primary multi-tab conversational workspace
 TUI when `kvist` is invoked on an interactive terminal.
 

@@ -14,6 +14,12 @@ Krona operators, headless automation scripts, and workspace reviewers requiring 
 
 ### RUN-REQ-KRONA-WORKSPACE
 
+The offline workspace MUST stay usable without a configured provider.
+Navigator inference MUST be explicitly enabled against a disclosed local
+native profile. Its system instructions MUST request concise Markdown,
+tables for comparisons, supported Mermaid for meaningful dependencies, and
+text equivalents. Model output MUST NOT bind UI actions or open a file.
+
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
 
