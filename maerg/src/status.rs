@@ -294,10 +294,15 @@ pub fn render_status_value(
         {
             continue;
         }
+        let context = crate::task_commands::TaskContext {
+            project_dir: inspection.project_dir.clone(),
+            component_dir: component_directory(inspection, &component.path),
+            component_path: component.path.clone(),
+        };
         let facts = queue
             .as_ref()
             .ok()
-            .map(|queue| queue_task_facts(queue, &run));
+            .map(|queue| queue_task_facts(&context, queue, &run));
         let (total, completed, ready_count, in_progress) =
             facts.as_ref().map_or((0, 0, 0, 0), |facts| {
                 (
@@ -511,6 +516,7 @@ pub(crate) struct QueueTaskFacts<'a> {
 
 /// Collects the compact task facts for one component queue.
 pub(crate) fn queue_task_facts<'a>(
+    context: &crate::task_commands::TaskContext,
     queue: &'a TaskQueue,
     run: &'a RunInspection,
 ) -> QueueTaskFacts<'a> {
@@ -521,10 +527,12 @@ pub(crate) fn queue_task_facts<'a>(
             .iter()
             .filter(|task| task.status == TaskStatus::Completed)
             .count(),
-        ready_count: visible
-            .iter()
-            .filter(|task| crate::task_commands::task_is_ready(task, &queue.tasks))
-            .count(),
+        // `ready_count` is the dispatchable count: the tasks a run
+        // would actually start, by the one predicate the drain
+        // uses. Dependency-ready tasks held by a contract/handoff
+        // hold or a blocking checkpoint are not counted, so status
+        // never advertises work execution would refuse.
+        ready_count: crate::task_commands::dispatchable_tasks(context, queue, run).len(),
         in_progress: visible
             .iter()
             .filter(|task| task.status == TaskStatus::InProgress)
@@ -539,22 +547,18 @@ pub(crate) fn queue_task_facts<'a>(
             .copied()
             .filter(|task| task.status == TaskStatus::AwaitingDecision)
             .collect(),
-        next: next_dispatch_task(queue, run),
+        next: next_dispatch_task(context, queue, run),
     }
 }
 
 pub(crate) fn next_dispatch_task<'a>(
+    context: &crate::task_commands::TaskContext,
     queue: &'a TaskQueue,
     run: &RunInspection,
 ) -> Option<&'a Task> {
-    dependency_ready(queue).find(|task| {
-        !run.contract_holds.contains_key(task.public_id())
-            && !run.handoff_holds.contains_key(task.public_id())
-            && !run
-                .checkpoint
-                .as_ref()
-                .is_some_and(CheckpointBlocker::blocks_run)
-    })
+    crate::task_commands::dispatchable_tasks(context, queue, run)
+        .into_iter()
+        .next()
 }
 
 /// Why execution is unavailable for a component. The `kind` is
@@ -906,7 +910,12 @@ fn render_detail_value(
         // exact next command. Level 1/2 carry only first lines;
         // the full reason is detail (and level 3) material.
         if let Ok(queue) = &queue {
-            let facts = queue_task_facts(queue, &run);
+            let context = crate::task_commands::TaskContext {
+                project_dir: inspection.project_dir.clone(),
+                component_dir: component_directory(inspection, &component.path),
+                component_path: component.path.clone(),
+            };
+            let facts = queue_task_facts(&context, queue, &run);
             let attention: Vec<serde_json::Value> = facts
                 .blocked
                 .iter()

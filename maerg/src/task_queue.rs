@@ -564,11 +564,12 @@ pub(crate) fn awaiting_decision_count(tasks: &[Task]) -> usize {
         .count()
 }
 
-/// Returns the IDs of every ready task in declared queue order: `pending` with
-/// every recorded dependency `completed`. The first element, when present, is
-/// exactly [`next_ready_task_id`]. This is the single ordering that the `tasks`
-/// listing numbers and that a bare positive integer passed to `task run`
-/// indexes, so the first listed task is always the next task.
+/// Returns the IDs of every dependency-ready task in declared queue order:
+/// `pending` with every recorded dependency `completed`. The first element,
+/// when present, is exactly [`next_ready_task_id`]. This is the pure
+/// dependency view only; the dispatchable view (`status`, `kvist tasks`, and
+/// the drain) additionally excludes tasks held by a contract/handoff hold or
+/// a blocking checkpoint, via `task_commands::dispatchable_task_ids`.
 pub fn ready_task_ids(tasks: &[Task]) -> Vec<String> {
     current_phases(tasks)
         .into_iter()

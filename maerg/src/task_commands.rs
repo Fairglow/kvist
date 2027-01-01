@@ -85,8 +85,10 @@ pub(crate) fn next_task_id(project_dir: &Path, component_path: &Path) -> Result<
     let queue = read_queue(&context.component_dir)?;
     inspect_execution_fence(&context, &queue)?;
     let inspection = inspect_run(&context, &queue, true);
-    Ok(crate::status::next_dispatch_task(&queue, &inspection)
-        .map(|task| task.public_id().to_owned()))
+    Ok(
+        crate::status::next_dispatch_task(&context, &queue, &inspection)
+            .map(|task| task.public_id().to_owned()),
+    )
 }
 
 /// Persists a legal task transition with prepared and committed audit records.
@@ -430,6 +432,48 @@ pub(crate) struct RunInspection {
     pub(crate) checkpoint: Option<CheckpointBlocker>,
     pub(crate) contract_holds: BTreeMap<String, String>,
     pub(crate) handoff_holds: BTreeMap<String, String>,
+}
+
+/// The single dispatchable predicate, shared by `status`,
+/// `kvist tasks`, and the drain. A task is dispatchable when a
+/// `task run` would actually start it: dependency-ready (project
+/// wide, so qualified cross-component dependencies count), no
+/// recovery state, and no contract or handoff hold, with no
+/// blocking checkpoint. Parked shelves are deliberately *not* a
+/// gate: a shelf is an optimisation, and an unreplayable shelf is
+/// discarded and restarted cleanly instead of holding the task
+/// back. `status` and execution must never tell different
+/// stories about this, so every surface reads through here.
+pub(crate) fn dispatchable_tasks<'a>(
+    context: &TaskContext,
+    queue: &'a TaskQueue,
+    run: &RunInspection,
+) -> Vec<&'a Task> {
+    crate::task_queue::current_phases(&queue.tasks)
+        .into_iter()
+        .filter(|task| {
+            task.recovery_state.is_none()
+                && task_is_ready_in_project(context, task, queue)
+                && !run.contract_holds.contains_key(task.public_id())
+                && !run.handoff_holds.contains_key(task.public_id())
+                && !run
+                    .checkpoint
+                    .as_ref()
+                    .is_some_and(CheckpointBlocker::blocks_run)
+        })
+        .collect()
+}
+
+/// Public IDs of the dispatchable tasks in queue order.
+pub(crate) fn dispatchable_task_ids(
+    context: &TaskContext,
+    queue: &TaskQueue,
+    run: &RunInspection,
+) -> Vec<String> {
+    dispatchable_tasks(context, queue, run)
+        .into_iter()
+        .map(|task| task.public_id().to_owned())
+        .collect()
 }
 
 pub(crate) fn inspect_run(
@@ -9237,9 +9281,16 @@ fn has_workspace_work(
     queue: &TaskQueue,
     deferred: &DeferredTasks,
 ) -> Result<bool> {
-    Ok(crate::task_queue::current_phases(&queue.tasks)
+    // The drain asks the same dispatchable question `status` does:
+    // dependency-ready, project wide, unheld, unblocked by a
+    // checkpoint. Parked shelves are not a gate (they are
+    // discarded and restarted cleanly when unusable), and
+    // pass-local deferrals still exclude their tasks so a deferred
+    // task cannot loop forever within one invocation.
+    let run = inspect_run(context, queue, true);
+    Ok(dispatchable_tasks(context, queue, &run)
         .into_iter()
-        .any(|task| task_is_ready(task, &queue.tasks) && !deferred.contains(&task.id))
+        .any(|task| !deferred.contains(&task.id))
         || continuous::needs_finalization(context, queue)?
         || checkpoint::shelves::needs_attention(context, queue)?)
 }
@@ -11511,6 +11562,81 @@ mod tests {
         assert!(contract.contains("named cases to `tests/contract.rs`"));
         assert!(!contract.contains("src/"));
         assert!(!contract.contains("include"));
+    }
+
+    #[test]
+    fn dispatchable_excludes_held_and_checkpoint_blocked_tasks() {
+        // The single predicate status, `kvist tasks`, and the drain
+        // share: dependency-ready tasks held by a contract/handoff
+        // hold, or blocked by a checkpoint, are not dispatchable.
+        // Parked shelves are not a gate at all, so nothing here
+        // models one: a shelf can never remove a task from this list.
+        use std::collections::BTreeMap;
+        use std::path::PathBuf;
+        let mut queue = crate::task_queue::TaskQueue {
+            schema_version: 1,
+            component: crate::task_queue::ComponentState {
+                requirements_revision: format!("sha256:{}", "a".repeat(64)),
+                contract_revision: format!("sha256:{}", "b".repeat(64)),
+                design_revision: format!("sha256:{}", "c".repeat(64)),
+                parent_contract: None,
+                revalidation: crate::task_queue::Revalidation {
+                    state: crate::task_queue::RevalidationState::Current,
+                    checked_at: crate::task_queue::Timestamp::default_instant(),
+                    stale_since: None,
+                    causes: Vec::new(),
+                },
+            },
+            tasks: vec![
+                task("done", TaskStatus::Completed, &[]),
+                task("free", TaskStatus::Pending, &[]),
+                task("held", TaskStatus::Pending, &["done"]),
+                task("waiting", TaskStatus::Pending, &["held"]),
+                task("recovered", TaskStatus::Pending, &[]),
+            ],
+        };
+        queue.tasks[4].recovery_state = Some(crate::task_queue::RecoveryState {
+            state: crate::task_queue::RecoveryStateKind::Fenced,
+            attempt_id: "attempt-0001".to_owned(),
+            reason: "fixture".to_owned(),
+        });
+        let context = TaskContext {
+            project_dir: PathBuf::from("/project"),
+            component_dir: PathBuf::from("/project/c"),
+            component_path: PathBuf::from("c"),
+        };
+        let held = super::RunInspection {
+            checkpoint: None,
+            contract_holds: [("held".to_owned(), "fixture".to_owned())].into(),
+            handoff_holds: BTreeMap::new(),
+        };
+        assert_eq!(
+            super::dispatchable_task_ids(&context, &queue, &held),
+            vec!["free".to_owned()],
+            "a held task, its dependent, and a recovery-fenced task are not dispatchable"
+        );
+        let blocked = super::RunInspection {
+            checkpoint: Some(super::CheckpointBlocker::Deferred),
+            contract_holds: BTreeMap::new(),
+            handoff_holds: BTreeMap::new(),
+        };
+        assert_eq!(
+            super::dispatchable_task_ids(&context, &queue, &blocked),
+            vec!["free".to_owned(), "held".to_owned()],
+            "a deferred (non-blocking) checkpoint leaves dispatchable tasks alone; \
+             `waiting` is still dependency-blocked on the pending `held`"
+        );
+        let fenced = super::RunInspection {
+            checkpoint: Some(super::CheckpointBlocker::Unavailable {
+                reason: "fixture".to_owned(),
+            }),
+            contract_holds: BTreeMap::new(),
+            handoff_holds: BTreeMap::new(),
+        };
+        assert!(
+            super::dispatchable_task_ids(&context, &queue, &fenced).is_empty(),
+            "a blocking checkpoint makes nothing dispatchable"
+        );
     }
 
     fn task(id: &str, status: TaskStatus, deps: &[&str]) -> Task {

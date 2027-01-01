@@ -470,7 +470,22 @@ fn task_listing(
     let component = component.display().to_string();
     let visible = task_queue::current_phases(tasks);
     let total = visible.len();
-    let ready_ids = task_queue::ready_task_ids(tasks);
+    // The ready list is the dispatchable list: the same predicate
+    // `status` and the drain use, so a row numbered here is a task
+    // `kvist task run` would actually start. Held or
+    // checkpoint-blocked dependency-ready tasks are listed only
+    // with `--all`.
+    let context = task_commands::TaskContext {
+        project_dir: directory
+            .ancestors()
+            .find(|ancestor| ancestor.join("kvist.toml").is_file())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| directory.to_path_buf()),
+        component_dir: directory.to_path_buf(),
+        component_path: component.clone().into(),
+    };
+    let run = task_commands::inspect_run(&context, &queue, true);
+    let ready_ids = task_commands::dispatchable_task_ids(&context, &queue, &run);
     let rows: Vec<_> = visible
         .into_iter()
         .filter(|task| {
