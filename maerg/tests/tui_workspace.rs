@@ -65,7 +65,7 @@ fn escape(master: &impl AsFd, levels: usize) {
 }
 
 #[test]
-fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
+fn standalone_bark_hosts_completion_reports_and_restorable_component_history() {
     let dir = tempfile::tempdir().unwrap();
     assert!(
         Command::new(env!("CARGO_BIN_EXE_kvist"))
@@ -87,7 +87,24 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
         );
     }
     let stub = dir.path().join("stub-skott");
-    std::fs::write(&stub, "#!/bin/sh\nif [ \"$1\" != --headless ]; then\n  printf 'Interactive fixture prompt\\n'\n  exit 0\nfi\nprintf '%s\\n' '{\"report\":\"# Agent report\\n\\n**Readable** output.\\n\\n| Key | Value |\\n|---|---|\\n| mode | test |\",\"decision_required\":false}'\nread answer || :\nprintf '%s\\n' '{\"message\":\"Accepted default\"}'\nprintf '\\033]52;c;inert\\007' >&2\n").unwrap();
+    std::fs::write(
+        &stub,
+        r#"#!/bin/sh
+if [ "$1" != --headless ]; then
+  printf 'Interactive fixture prompt\n'
+  exit 0
+fi
+printf '%s\n' \
+ '{"schema_version":1,"sequence":1,"event":{"type":"run_start","data":{"model":"fixture"}}}' \
+ '{"schema_version":1,"sequence":2,"event":{"type":"tool_call","data":{"name":"tool","description":"AGENT_TOOL_SENTINEL"}}}'
+read answer || :
+printf '%s\n' \
+ '{"schema_version":1,"sequence":3,"event":{"type":"finished","data":{"message":"AGENT_FINAL_SENTINEL"}}}' \
+ '{"schema_version":1,"sequence":4,"event":{"type":"run_summary","data":{"disposition":"completed"}}}'
+printf '\033]52;c;inert\007' >&2
+"#,
+    )
+    .unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
     let user_config = dir.path().join("user-config/kvist");
     std::fs::create_dir_all(&user_config).unwrap();
@@ -166,6 +183,7 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     let user_state = tempfile::tempdir().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_kvist"));
     command
+        .arg("bark")
         .current_dir(dir.path())
         .env_remove("KVIST_THEME")
         .env("KVIST_LOG", "debug")
@@ -232,30 +250,21 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     });
     write(&pty.master, b"kvist --json prompt \"fixture markdown\"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
-        let stored = transcript(&component);
-        stored.contains("decision_required: false") && stored.contains("**Readable** output.")
+        transcript(&component).contains(r#"kvist --json prompt "fixture markdown""#)
     });
-    // The prompt child is waiting on Kvist stdin. Switch views through the
-    // live menu without answering it, then use F4 to return to the command.
+    // Inspect the live Skott feed without answering the command.
     let before_skott = output.len();
-    // Root menu: Components, Role assignments, Models, Appearance,
-    // Output format, View (F3 cycle), History, Help — five downs
-    // reach View, then one down in the View submenu reaches
-    // "Skott only".
-    write(
-        &pty.master,
-        b"\x1bOQ\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r",
-    )
-    .unwrap();
+    write(&pty.master, b"\x1b[15~").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         pump(&pty.master, &mut output);
-        if String::from_utf8_lossy(&output[before_skott..]).contains("Skott setup required") {
+        if String::from_utf8_lossy(&output[before_skott..]).contains("AGENT_TOOL_SENTINEL") {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "Skott view did not open during the command"
+            "Skott agent output was unavailable during the command:\n{}",
+            String::from_utf8_lossy(&output[before_skott..])
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -413,12 +422,10 @@ fn bare_kvist_hosts_completion_reports_and_restorable_component_history() {
     }
     let stored = transcript(&component);
     assert!(stored.contains("task next ."), "{stored}");
-    assert!(
-        stored.contains("```yaml+markdown") && stored.contains("| Key | Value |"),
-        "{stored}"
-    );
+    assert!(stored.contains("```yaml+markdown"), "{stored}");
     assert!(!stored.contains('\x1b'), "{stored}");
-    assert!(stored.contains("Accepted default"));
+    assert!(!stored.contains("AGENT_TOOL_SENTINEL"));
+    assert!(!stored.contains("AGENT_FINAL_SENTINEL"));
     assert!(stored.contains("answer not retained"));
     assert!(
         output
