@@ -7,9 +7,14 @@ already-prepared Sovra plan, and a returning Bark handoff. The designs
 and remaining delivery gates below are not Forma acceptance or compliance
 evidence. [Forma RFC-0005](../../.kvist/proposals/RFC-0005/proposal.md)
 supersedes read-only navigator restrictions in earlier rollout designs.
-[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) proposes
-replacing in-turn command execution with durable host-owned handoffs and
-fresh navigator invocations at result boundaries. It is not shipped.
+[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) proposes replacing
+in-turn dispatch and foreground-only shell switching. The same Krona
+conversation would show request-level progress across navigator invocations,
+Bark would run the planned commands and show task detail, and Skott would
+host the interactive agent session and all reasoning and tool detail.
+The views would remain open and usable after commands finish. They and Blad
+document tabs would share [navigation, activity status, and one theme](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame).
+This is not shipped; RFC-0006 records the affected requirements and documentation.
 
 ## Implementation review and rollout decision
 
@@ -447,10 +452,8 @@ scrollbar characters are copied into the clipboard, polluting pasted snippets.
 To eliminate clipboard pollution and consolidate presentation with
 [Blad](blad-extended-viewer.md):
 
-- **Scrollbar removed by default:** Disable the right-edge vertical scrollbar
-  in the transcript panel by default (configurable in settings: `scrollbar = false`).
-  The right edge consists purely of natural whitespace, allowing seamless
-  multi-line terminal copy-paste.
+- **No right-edge scrollbar:** Keep the right margin clear so multiline
+  terminal copy-paste does not include UI glyphs.
 - **Consolidated window location indicator:** Adopt Blad's compact window
   location indicator in the bottom footer status bar:
   `[ 45.2%] L1-35/120 SCROLL` (displaying `TOP` when scrolled to the start,
@@ -467,7 +470,10 @@ produce intermediate deliberation tokens. While invaluable during active generat
 retaining full thinking blocks permanently in the transcript bloats the view and
 requires extensive vertical scrolling.
 
-Krona provides four thinking visibility modes, selectable via Menu or `:thinking <mode>`:
+The current Krona conversation can display thinking. Under
+[RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md#one-workspace-three-interactive-levels),
+agent thinking belongs to Skott's session view; the shared frame shows only
+activity. The proposed detail modes are:
 
 - **`Auto-compact` (Recommended default):** While reasoning is actively streaming,
   the thinking block renders live in an indented, muted block, providing immediate
@@ -508,23 +514,13 @@ both for security auditing and to learn Kvist's deterministic interfaces:
 
 #### Unified theme engine and visual consistency
 
-Visual fragmentation between components erodes trust. Skott (Krona host),
-Blad (document and tool viewer), and Bark (deterministic shell) share a single,
-unified theme engine:
-
-- **Unified palette:** Centralized theme definitions supporting ANSI 16-color
-  terminals and 24-bit TrueColor palettes (standard themes include `Dark`, `Light`,
-  `Terminal Default`, `High Contrast`, `Nord`, and `Solarized`).
-- **Shared visual geometry:**
-  - **Top:** Integrated interactive Tab Strip replacing the top border.
-  - **Left / Right:** Open margins without vertical box borders, preserving
-    clean multi-line text selection.
-  - **Bottom:** Unified status bar containing component focus, active mode,
-    window location indicator, and keyboard affordances.
-- **Centralized configuration:** Share user-level theme definitions and
-  preferences, with mode-specific overrides from the
-  [configuration design](unified-configuration-hierarchy.md). Do not reuse
-  Krona's document-tab shortcut `F2` for a settings menu.
+The [shared workspace frame](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame)
+is the target for visual consistency: tab strip at the top, open margins,
+and a compact status line common to Krona, Bark, Skott, and Blad. Resolve
+one theme through the existing [configuration hierarchy](unified-configuration-hierarchy.md);
+do not prioritize a view's own colors over the shared focus and activity
+roles. Commands, sessions, and documents retain their own controls and
+syntax where appropriate.
 
 #### Architectural assessment: Ratatui vs. Zellij
 
@@ -781,78 +777,19 @@ an agent or navigator awaits tool execution or model completion:
 
 ### Tab model and shortcuts
 
-| Key        | Target                                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `F1`       | Fixed **Kvist** tab: the only Krona conversation for this project's window. It cannot be closed or rebound. |
-| `F2`–`F11` | Ten direct-access slots for **Blad documents** and **Skott sessions**, including read-only run observers.   |
-| `F12`      | Fixed **Tabs** shortcut: open the searchable tab picker and manager, including tabs in overflow.            |
+Today `F1` is the Krona conversation, `F2`–`F11` select detail tabs, and
+`F12` opens the tab picker. Bark still takes the foreground on `Ctrl+B`.
+The [proposed common tab controller](../../.kvist/proposals/RFC-0006/proposal.md#shared-workspace-frame)
+keeps the slot model and picker across all embedded views. `Ctrl+B` would
+focus Bark in place; cycling and direct shortcuts work from every tab, not
+just the conversation. Use stable slots and overflow rather than moving or
+closing other views when focus changes.
 
-#### Integrated tab strip replacing the transcript border
-
-Skott replaces the static top transcript border line (`┌─────────┐`) with a live,
-interactive **Tab Strip** that provides instant visibility into concurrent tabs:
-
-```text
-┌ [F1] Krona: ✓ idle │ [F2] sav/DESIGN.md │ ▶ [F3] Run #14: ⚙ test_handshake ◀ │ [F4] Repro: ⏳ tool ┐
-```
-
-- **Active tab highlight:** The currently focused tab is prominently highlighted
-  (e.g. inverted colors, accent surface, and `▶ ... ◀` framing), distinguishing
-  it clearly from background tabs.
-- **Slot indicator & direct shortcut:** Each entry displays its shortcut badge
-  (`[F1]`, `[F2]`, etc., or `Alt+1`..`Alt+0`), showing the operator how to switch
-  to it at a glance.
-- **Tab kind and title:** Identifies the target (e.g., `Krona`, `RFC-0001` (Forma),
-  `sav/CONTRACT.md` (Blad), `Run #12` (Observer), `Repro` (Skott session)).
-- **Real-time activity status ("what it is busy doing"):**
-  - `✓ idle`: Session ready, awaiting operator input.
-  - `● thinking`: Model inference currently streaming or reasoning.
-  - `⏳ tool:<name>`: Tool call in progress (e.g. `⏳ tool:kvist.status`, `⏳ tool:cargo_test`).
-  - `⚙ task:<phase>`: Run observer tracking an active task attempt and phase.
-  - `⏸ input`: Blocked waiting for operator confirmation of an `ActionDescriptor`.
-  - `⚠️ decision`: Blocked on a paused decision requiring human triage.
-  - `💤 queued`: Awaiting provider request capacity.
-- **Overflow indicator:** When the number of open tabs exceeds the available
-  terminal columns, an overflow indicator (`[+3 more (F12)]`) appears at the
-  right edge, clickable or accessible via `F12`.
-- **Switching affordance:** The bottom status bar or tab strip margin displays
-  glanceable navigation hints:
-  `F1–F11 / Alt+1–0: switch • F12: tab manager • Ctrl+Tab: next • :tab <N>`.
-
-Use **stable slots with least-recently-used demotion**, not a constantly
-reordered keyboard row. Open into the lowest free slot. When full, opening
-or explicitly promoting a tab demotes the least-recently-focused slot to
-overflow, skipping pinned slots; an open that cannot evict a slot still
-appears in overflow and can take focus. Never close, cancel or reroute a tab
-to make room. Switching alone does not renumber other slots. Closing a tab
-frees its slot; it does not pull another tab into that slot silently. The picker
-opens on the current tab; Enter selects, and Esc returns without changing focus.
-It also supports pin/rebind and close. The picker works during runs and without a
-model. Function keys are the primary bindings, but terminal emulators or
-window managers sometimes intercept them (e.g. `F1` for terminal help or
-`F11` for fullscreen). Provide standard fallback bindings:
-
-- `Ctrl+Tab` / `Ctrl+Shift+Tab`: sequential next / previous tab switching.
-- `Alt+1` through `Alt+0`: direct slot access for slots 1 through 10
-  (aliasing `F1` through `F10`).
-- Deterministic composer commands: `:tabs` or `:pick` opens the tab manager
-  dialogue; `:tab <N>` switches directly to slot `N`.
-  Krona owns this keymap before routing to an embedded view; the standalone
-  Skott/Blad bindings and Bark's help/menu remain unchanged.
-
-“Open the design for this component” resolves a stable, project-scoped
-document reference through Maerg (`kvist.document_resolve`) and opens it in an
-embedded read-only **Blad** tab. Do not copy the full document into the model
-context just to display it. Skott's tab controller embeds Blad using the
-`blad.library/v1` viewer API: Skott owns the sub-viewport boundaries and passes
-terminal dimensions and scroll/search key events to Blad's viewer state, while
-Blad renders styled text and admitted Mermaid diagrams directly to the designated
-sub-region without spawning a separate terminal process or thread.
-Reuse the same tab for the same document/revision; distinguish a
-tracked current view refreshed on request from a frozen approval or evidence
-snapshot. Preserve scroll state on switching and show changed, missing or
-stale references. Do not auto-follow links, hand off to an editor, or open
-arbitrary paths/URLs on model output.
+“Open the design for this component” already resolves a scoped workflow
+document and opens it in Blad. The [proposed document route](../../.kvist/proposals/RFC-0006/proposal.md#open-documents-in-blad-tabs)
+adds Markdown, logs, source files, proposals and retained sessions from a
+Krona request or the shared picker, with the body rendered locally. A
+retained session is a document, not a live Skott session.
 
 “Start a Skott session to reproduce this issue” prepares a typed session
 descriptor with purpose, scope, backend/profile, resource and access limits,

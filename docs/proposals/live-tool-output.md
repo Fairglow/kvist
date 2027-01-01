@@ -11,6 +11,12 @@ run owner. Until an observer is qualified, use Bark or the direct CLI.
 Standalone Skott, native machine output, and opaque stderr/terminal
 streams keep their existing contracts.
 
+[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) proposes a
+strict presentation boundary: render agent tool activity only in Skott
+session views, with links from Bark rather than duplicate tool lines.
+Bark keeps command and task progress; Krona keeps request-level outcomes.
+The split is not shipped and does not change native streams or evidence.
+
 ## Current state (implemented)
 
 - Verification stages stream verbatim live output to stderr on a

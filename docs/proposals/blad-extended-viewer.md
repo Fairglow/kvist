@@ -19,6 +19,11 @@ frequently need to inspect non-Markdown project artifacts:
 These are local operator views, not navigator file or shell tools. Krona
 opens only validated references through its host. Standalone `blad`
 continues to accept operator-supplied files and streams without a project.
+[RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md#open-documents-in-blad-tabs)
+specifies the proposed Krona and picker entry points for source, logs,
+proposals and retained sessions. Blad renders host-provided content with
+the workspace theme; the host owns access, focus, tab navigation and activity
+status. Viewing a retained session does not reattach it.
 
 Instead of spawning external pagers (`less`), delegating to external terminal
 editors, or having Skott implement an ad-hoc viewer, **Blad is extended into
@@ -119,7 +124,7 @@ impl DocumentViewer {
 
 The host owns the overall terminal event loop, allocating sub-viewports to Blad
 and forwarding navigation keys while retaining global shortcuts (`F1`–`F12`,
-`Ctrl+Tab`, `:tabs`).
+`Ctrl+Tab`).
 
 ## Delivery and Verification
 
