@@ -1530,14 +1530,16 @@ pub(crate) fn guard_repair_evidence(component: &Path, contents: Option<&str>) ->
 
 fn guard_known_attempt_journals(component: &Path, queue: &TaskQueue) -> Result<()> {
     let unmatched = unmatched_attempt_journals(component, queue)?;
-    if unmatched.is_empty() {
+    let Some(first) = unmatched.first() else {
         return Ok(());
-    }
+    };
+    let relative = first.strip_prefix(component).unwrap_or(first);
     Err(KvistError::RepairFailed {
         reason: format!(
-            "{} unmatched retained attempt journal(s), including `{}`. Recovery will not discard unresolved evidence.",
+            "{} unmatched retained attempt journal(s), including `{}`. Recovery will not discard unresolved evidence.\nJournal path: `{}`.",
             unmatched.len(),
-            unmatched[0].display(),
+            relative.display(),
+            first.display(),
         ),
     })
 }
@@ -9186,8 +9188,13 @@ pub(crate) fn run_selection_multi(
             {
                 false
             } else {
-                match has_workspace_work(context, &queue, deferred_tasks) {
-                    Ok(ready) => ready,
+                match workspace_work(context, &queue, deferred_tasks) {
+                    Ok(WorkspaceWork::Ready) => true,
+                    Ok(WorkspaceWork::None) => false,
+                    Ok(WorkspaceWork::CheckoutHeld(reason)) => {
+                        report_workspace_skip(context, &reason, &mut skipped, &mut reports);
+                        false
+                    }
                     Err(error) => {
                         report_workspace_skip(context, &error, &mut skipped, &mut reports);
                         false
@@ -9230,7 +9237,10 @@ pub(crate) fn run_selection_multi(
                         }
                         continue;
                     }
-                    Err(error) if continuous::is_component_fence(&error) => {
+                    Err(error)
+                        if continuous::is_component_fence(&error)
+                            || matches!(error, KvistError::TaskCheckoutDirty { .. }) =>
+                    {
                         report_workspace_skip(context, &error, &mut skipped, &mut reports);
                     }
                     Err(error) if matches!(error, KvistError::TaskRunCancelled { .. }) => {
@@ -9383,23 +9393,40 @@ pub(crate) fn run_selection_multi(
     })
 }
 
-fn has_workspace_work(
+enum WorkspaceWork {
+    Ready,
+    CheckoutHeld(String),
+    None,
+}
+
+fn workspace_work(
     context: &TaskContext,
     queue: &TaskQueue,
     deferred: &DeferredTasks,
-) -> Result<bool> {
-    // The drain asks the same dispatchable question `status` does:
-    // dependency-ready, project wide, unheld, unblocked by a
-    // checkpoint. Parked shelves are not a gate (they are
-    // discarded and restarted cleanly when unusable), and
-    // pass-local deferrals still exclude their tasks so a deferred
-    // task cannot loop forever within one invocation.
-    let run = inspect_run(context, queue, true);
-    Ok(dispatchable_tasks(context, queue, &run)
+) -> Result<WorkspaceWork> {
+    let mut run = inspect_run(context, queue, true);
+    // Identify otherwise dispatchable work so a dirty checkout is reported
+    // as a hold, not as an empty queue.
+    let checkout_hold = match run.checkpoint.take() {
+        Some(CheckpointBlocker::DirtyPublishingCheckout { reason }) => Some(reason),
+        other => {
+            run.checkpoint = other;
+            None
+        }
+    };
+    let task_ready = dispatchable_tasks(context, queue, &run)
         .into_iter()
-        .any(|task| !deferred.contains(&task.id))
+        .any(|task| !deferred.contains(&task.id));
+    if task_ready && checkout_hold.is_none()
         || continuous::needs_finalization(context, queue)?
-        || checkpoint::shelves::needs_attention(context, queue)?)
+        || checkpoint::shelves::needs_attention(context, queue)?
+    {
+        Ok(WorkspaceWork::Ready)
+    } else if let Some(reason) = checkout_hold.filter(|_| task_ready) {
+        Ok(WorkspaceWork::CheckoutHeld(reason))
+    } else {
+        Ok(WorkspaceWork::None)
+    }
 }
 
 fn selection_needs_execution_policy(
@@ -9450,7 +9477,10 @@ fn selection_needs_execution_policy_multi(
             let component = project.resolve_component(Some(raw))?;
             let context = validate_continuous_context(&project.project_dir, &component)?;
             let queue = read_queue(&context.component_dir)?;
-            if has_workspace_work(&context, &queue, &DeferredTasks::default())? {
+            if matches!(
+                workspace_work(&context, &queue, &DeferredTasks::default())?,
+                WorkspaceWork::Ready
+            ) {
                 return Ok(true);
             }
         }
@@ -9464,7 +9494,10 @@ fn selection_needs_execution_policy_multi(
     for context in workspace_run_components(&project.project_dir)? {
         // The workspace scheduler reports unreadable queues and tries the other components.
         if let Ok(queue) = read_queue(&context.component_dir)
-            && has_workspace_work(&context, &queue, &deferred)?
+            && matches!(
+                workspace_work(&context, &queue, &deferred)?,
+                WorkspaceWork::Ready
+            )
         {
             return Ok(true);
         }
@@ -9638,7 +9671,7 @@ fn inspect_run_handoffs<'a>(
 
 fn report_workspace_skip(
     context: &TaskContext,
-    error: &KvistError,
+    error: &impl std::fmt::Display,
     skipped: &mut BTreeSet<PathBuf>,
     reports: &mut Vec<String>,
 ) {
