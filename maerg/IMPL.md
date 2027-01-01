@@ -210,16 +210,38 @@ callbacks, and rechecks identity, project discovery and emptiness before
 dispatching initialization. `src/krona/mcp.rs` uses bounded
 newline-framed messages, requires initialization before listing or calling
 the tools, and checks checkout identity before a project read. The
-projections in `queries.rs` validate selectors, distinguish unavailable
-state, use cursor-bound list pages, and keep document views separate from
-bounded regular-file pages. File reads reject parent traversal and symlinks
-and open within the pinned project directory. The conversational callback
-in `command.rs` parses public CLI arguments, checks path scope and exact
-approval inputs, then captures an invocation or stages it for terminal
-handoff. The command callback is not an MCP method.
+projections in `queries.rs` validate selectors, use cursor-bound list pages,
+and keep local document views separate from bounded model-facing file
+pages. Local reads reject parent traversal and symlinks. Session selectors
+check private record files and their native metadata before showing history.
 
-The targeted contract run passed 18 tests, including profile selection,
-Bark return, guarded previews, MCP paging and file scope, and acceptance
-of stale intent through the conversation (`../tests/maerg/krona.rs`).
-The two targeted Maerg unit tests passed. This fixture evidence does not
-establish behavior with a live model or acceptance of this implementation.
+`krona/command.rs` parses the public command tree and rechecks scope before
+dispatch. `bark/tui/workspace/embedded.rs` drives that dispatch independently
+of rendering and records a running disposition before starting a child.
+`bark/tui/workspace/actions.rs` also captures structured answers handled
+by the native parser itself, including `--version`. A non-success step
+settles the batch and skips its suffix. `krona/journal.rs` binds records to
+a scope and execution owner, rejects a missing index with retained records,
+and blocks admission after an unsettled or unknown effect. Records live
+under the project's private `.kvist/sessions/krona/` or the standalone
+XDG data route. A matching live interpretation may propose a new batch;
+the journal rejects already attempted argument digests for that request
+and bounds continuation. The supported mechanical binding extracts the
+recovery approval from a matching successful preview; the bound value
+does not enter the journal. Native input and exclusive-terminal requests
+stay in Bark.
+
+`workspace_feed.rs` carries bounded presentation events separately from
+protected evidence. Agent detail is displayed by the Skott view; native
+command and task progress remains in Bark. `agent/live.rs` sends bounded,
+redacted non-streamed reasoning to the live Skott feed; the protected
+journal records its length rather than the reasoning text. Protected
+session references can be recorded in the handoff without restoring
+authority on reopen.
+
+The 35 selected cases in `../tests/maerg/krona.rs` and
+`../tests/maerg/protected_authoring.rs` passed, including invalid binding
+admission, private standalone storage, a skipped suffix after native
+failure, post-dispatch recording failure, and reopening retained output
+in standalone Bark without agent details on screen. These are fixture
+observations, not component acceptance or live-provider evidence.

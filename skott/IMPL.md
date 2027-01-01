@@ -122,20 +122,23 @@ The targeted fixture results are not component acceptance.
 ### Krona workspace (scoped source-only observation)
 
 `src/krona/navigator.rs` exposes a fixed MCP read allowlist, a workspace
-tool, and, when the host provides it, a Kvist command tool. It bounds reads
-and commands per turn. Captured commands report observed status and
-output; commands needing foreground input are staged until the workspace
-releases the terminal. `Ctrl+V` toggles the display of invocation arguments.
-Output budgets and interrupted or unconfirmed outcomes are reported.
-`src/krona/mod.rs` prepares previews separately and arms only the focused
-preview. `continuity.rs` limits bookmarks to document and retained-run views.
+tool, and a terminal Kvist handoff proposal. The navigator does not call
+`WorkspaceHost`; the frame receives the proposal after the worker joins.
+`src/krona/native.rs` correlates live Bark results before starting fresh
+interpretation with the original request and bounded observations. The
+trusted, focus-bound approval path remains separate from handoff proposals.
 
-The previous targeted Skott run passed 19 tests, including rejection of unknown
-workspace actions and unrelated parameters, tab handling, and renderer
-fixtures. The Maerg PTY fixtures cover the readiness gate before the focused
-prompt, former command spellings reaching the agent as text, keyboard and
-agent exit, cancelling an in-flight turn, and deferral and revalidation of
-exact previews. The current targeted runs passed two Skott unit tests and
-18 Maerg contract tests, including command outcomes with invocation
-visibility off and on. This fixture evidence does not establish live-model
-behavior or component acceptance.
+`tabs.rs` separates view identity from its direct-key slot. Overflow tabs
+remain reachable through the picker and cycling; the fixed Krona tab
+cannot close. `terminal.rs` handles global input before dispatch to the
+focused pane. Local documents enter `DocumentViewer::from_source` through
+the host; opening one does not add its contents to the navigator context.
+`session_log.rs` resolves private retained transcripts by native session
+identifier and scope without opening a control endpoint. A retained
+transcript is potentially sensitive operational history, not an execution
+grant or protected evidence.
+
+The Maerg PTY fixtures exercise focus, cancellation, native input,
+retained inspection and reactive execution. The Blad embedding contract
+fixture checks host-owned text, syntax precedence and resolved theme
+settings. This is source and fixture evidence, not component acceptance.

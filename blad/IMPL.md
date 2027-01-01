@@ -52,3 +52,14 @@ Only source/test evidence was supplied. This is observation, not acceptance.
 Source evidence digest: sha256:59693603f6996846c3a32ad28a3c2e4cc50d6a80c781eb114103722344b0285d
 
 See the independent report for observations and evidence limitations.
+
+### Host-owned document sources (scoped source-only observation)
+
+`src/viewer.rs` accepts already-read text, a source name, an optional
+explicit format, and resolved rendering options. The source name detects
+syntax without opening the path. `src/viewport.rs` draws inside the
+supplied viewport. The viewer ignores function keys assigned by a host.
+The public contract fixture in `../tests/blad/contract.rs` checks
+syntax detection with a nonexistent path and explicit-format precedence
+with a supplied heading palette. It does not establish the parent
+workspace's source scope, activity delivery, or component acceptance.
