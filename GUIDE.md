@@ -48,8 +48,11 @@ kvist --help
 ### 1.2 Krona: the default workspace
 
 Run `kvist` in a terminal. Krona opens the nearest project without starting
-a model. Outside a project it shows how to open or initialize one without
-writing files. Use `:help` to see the current workspace commands:
+a model. Outside a project, `:init` previews the scaffold for the current
+empty directory. Ctrl+Y in the trusted setup panel confirms initialization
+and reopens Krona offline; Esc defers. For an existing codebase or partial
+initialization, use `kvist init` or `kvist doctor`. Use `:help` to see the
+current workspace commands:
 
 - `:status`, `:task COMPONENT TASK`, `:decisions COMPONENT`, and `:proposals`
   inspect the current state. `:watch COMPONENT` polls retained run state

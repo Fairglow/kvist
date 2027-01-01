@@ -27,6 +27,9 @@ separate from model output in either mode.
 - `:setup [PROFILE]` inspects and discloses a local profile. `:check` tests
   the selected endpoint with a fixed synthetic prompt, without tools or
   project data. It neither changes the binding nor enables chat.
+- `:init` shows a trusted scaffold preview only outside a project. A
+  focused confirmation initializes the displayed empty directory and
+  opens a fresh offline workspace; leaving the panel disarms it.
 - `:bookmark` saves the focused Blad document or retained-run view, replacing
   the last bookmark for this checkout. `:reopen` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither

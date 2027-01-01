@@ -377,7 +377,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         krona.see("TRUSTED DECISION");
         krona.send(b"\x1b[200~\x19\x1b[201~");
         krona.send(b"\x1bOP"); // F1 disarms the confirmation.
-        krona.see("Decision deferred");
+        krona.see("Approval deferred");
         krona.send(b"\x1bOQ\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
         krona.see("Deterministic decision plan");
         assert_eq!(

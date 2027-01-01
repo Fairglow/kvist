@@ -8,11 +8,15 @@ Skott realizes the Krona interactive conversational workspace, Bark deterministi
 
 ## Internal structure
 
-- `src/tui/`: Ratatui event loop, Tab Strip rendering, composer, and status bars.
-- `src/session/`: Tab manager, slot allocation (`F1`–`F11`), and LRU demotion.
-- `src/mcp_client/`: JSON-RPC stdio client connecting to Maerg.
-- `src/host_action/`: Host confirmation dialog and trusted CLI dispatcher.
-- `src/blad_tab/`: Embedded document controller consuming `blad.library/v1`.
+- `src/krona/`: Restricted Ratatui workspace with host-owned input,
+  composer, scheduling, and terminal state.
+- `src/krona/tabs.rs`: Slot allocation (`F1`–`F11`), LRU demotion, and
+  embedded Blad viewers.
+- `src/krona/mcp.rs` and `navigator.rs`: Private Maerg connection and Sav
+  model adapter. The adapter exposes an explicit read-only tool allowlist.
+- `src/krona/approval.rs`: Frozen host-only decision and initialization
+  capabilities. Arming is local to the focused tab and consumes the
+  capability on confirmation, not on model text or tool output.
 
 ## Interactions and state
 

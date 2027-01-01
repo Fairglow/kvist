@@ -12,12 +12,7 @@ use sav::registry::{RegistryPaths, ResolvedProfile};
 use crate::{KvistError, Result, cli::CommandOutput, context::ProjectContext};
 
 pub(crate) fn launch() -> Result<CommandOutput> {
-    let directory = crate::context::current_dir()?;
-    let project = match ProjectContext::find_root(&directory) {
-        Ok(path) => Some(resolve(&path, "resolve Krona project")?),
-        Err(KvistError::NotInProject { .. }) => None,
-        Err(error) => return Err(error),
-    };
+    let directory = resolve(&crate::context::current_dir()?, "resolve Krona directory")?;
     let executable = std::env::current_exe().map_err(|source| {
         io_error(
             Path::new("kvist"),
@@ -26,16 +21,28 @@ pub(crate) fn launch() -> Result<CommandOutput> {
         )
     })?;
     let executable = resolve(&executable, "resolve running Kvist executable")?;
+    while launch_at(&executable, &directory)? {}
+    Ok(CommandOutput::none())
+}
+
+fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
+    let project = match ProjectContext::find_root(directory) {
+        Ok(path) => Some(resolve(&path, "resolve Krona project")?),
+        Err(KvistError::NotInProject { .. }) => None,
+        Err(error) => return Err(error),
+    };
+    let launch_scope = Project::pin(directory)
+        .map_err(|source| io_error(directory, "pin Krona launch directory", source))?;
     let scope = project
         .as_deref()
         .map(Project::pin)
         .transpose()
-        .map_err(|source| io_error(&directory, "pin Krona project", source))?;
+        .map_err(|source| io_error(directory, "pin Krona project", source))?;
     let config_scope = scope.clone();
     let exit = skott::krona::run(
-        executable,
+        executable.to_owned(),
         project.clone(),
-        &directory,
+        directory,
         move |override_name| {
             let scope = config_scope.as_ref().ok_or_else(no_project)?;
             scope.current()?;
@@ -45,12 +52,13 @@ pub(crate) fn launch() -> Result<CommandOutput> {
             let scope = scope.as_ref().ok_or_else(no_project)?;
             prepare_decision(scope, component, plan)
         },
+        move || prepare_initialization(&launch_scope),
     )
-    .map_err(|source| io_error(&directory, "run Krona workspace", source))?;
+    .map_err(|source| io_error(directory, "run Krona workspace", source))?;
     if matches!(exit, skott::krona::Exit::Bark) {
-        crate::bark::run_shell_at(project.as_deref().unwrap_or(&directory), &directory)?;
+        crate::bark::run_shell_at(project.as_deref().unwrap_or(directory), directory)?;
     }
-    Ok(CommandOutput::none())
+    Ok(matches!(exit, skott::krona::Exit::Initialized))
 }
 
 pub(crate) fn serve(root: &Path, expected: Option<&str>) -> Result<CommandOutput> {
@@ -132,6 +140,58 @@ fn prepare_decision(
         scope.current()?;
         decisions::krona_apply(&scope.root, &component, &plan, &approval).map_err(io::Error::other)
     }))
+}
+
+fn prepare_initialization(scope: &Project) -> io::Result<skott::krona::PreparedInitialization> {
+    fn check_empty(scope: &Project) -> io::Result<()> {
+        scope.current()?;
+        match ProjectContext::find_root(&scope.root) {
+            Err(KvistError::NotInProject { .. }) => {}
+            Ok(_) => {
+                return Err(io::Error::other(
+                    "This directory is already in a Kvist project",
+                ));
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        }
+        if scope.root.read_dir()?.next().transpose()?.is_some() {
+            return Err(io::Error::other(
+                "Krona only initializes empty directories. Use `kvist init` or `kvist doctor` for existing or partial projects.",
+            ));
+        }
+        scope.current()
+    }
+
+    check_empty(scope)?;
+    let directory = scope
+        .root
+        .to_str()
+        .filter(|path| !path.chars().any(char::is_control))
+        .ok_or_else(|| {
+            io::Error::other("Cannot safely display the exact directory; use `kvist init`")
+        })?;
+    let paths = crate::artifacts::root_artifacts()
+        .iter()
+        .map(|artifact| format!("- `{}`\n", artifact.relative_path))
+        .collect::<String>();
+    let preview = format!(
+        "# Initialize an empty Kvist project\n\n**Directory:**\n\n{}\n\n**Scaffold paths:**\n\n{paths}\n\
+        This writes only the new project scaffold. It does not configure a model, start a run, or commit.",
+        blad::presentation::fenced(directory, "text"),
+    );
+    let scope = scope.clone();
+    Ok(skott::krona::PreparedInitialization::new(
+        preview,
+        move || {
+            check_empty(&scope)?;
+            match crate::init::initialize(&scope.root).map_err(io::Error::other)? {
+                crate::init::InitOutcome::Initialized { .. } => Ok(()),
+                _ => Err(io::Error::other(
+                    "Initialization no longer matched the empty-directory preview",
+                )),
+            }
+        },
+    ))
 }
 
 fn resolve(path: &Path, operation: &'static str) -> Result<PathBuf> {

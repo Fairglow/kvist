@@ -34,6 +34,12 @@ all capitals.
 8. **Role Orchestration**: Strict governance of the four bounded roles:
    `navigator`, `developer`, `architect`, and `security-reviewer`.
 
+Krona MUST allow greenfield initialization only after showing the exact
+directory and scaffold paths, and receiving explicit operator confirmation.
+The preview MUST do no writes. Dispatch MUST revalidate the pinned directory
+and its emptiness and reuse Maerg's no-clobber initializer. Nonempty and
+partially initialized directories retain the existing CLI paths.
+
 `maerg` owns project initialization, artifact validation, bounded tree
 discovery, status reporting, durable task queue transitions, and sandbox
 orchestration via `galla`. It does not directly manage low-level OS container

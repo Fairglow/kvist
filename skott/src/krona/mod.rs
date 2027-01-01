@@ -41,9 +41,10 @@ use sav::{CancellationToken, registry::ResolvedProfile};
 use serde_json::{Value, json};
 use tui_textarea::TextArea;
 
-pub use approval::PreparedDecision;
+pub use approval::{PreparedDecision, PreparedInitialization};
 
 use self::{
+    approval::{ActionResult, PreparedAction},
     mcp::Project,
     navigator::{Navigator, Notice},
     presentation::{detail, inline, title},
@@ -59,6 +60,7 @@ to allow the listed model to answer a question.
 
 | Command | What it does |
 | --- | --- |
+| `:init` | Preview the scaffold in an empty directory before initializing |
 | `:status [COMPONENT]` | Component status and blockers |
 | `:task COMPONENT TASK` | Task details and dependencies |
 | `:decisions [COMPONENT]` / `:decision COMPONENT TASK` | Paused work and decision context |
@@ -84,6 +86,7 @@ or a direct `kvist` command.
 
 type ProfileLookup = dyn Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync;
 type PreviewLookup = dyn Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync;
+type InitializationLookup = dyn Fn() -> io::Result<PreparedInitialization> + Send + Sync;
 
 /// How the terminal workspace finished.
 pub enum Exit {
@@ -91,6 +94,8 @@ pub enum Exit {
     Quit,
     /// Restore the terminal before the caller opens Bark at the same scope.
     Bark,
+    /// Restore the terminal before the caller reopens the initialized project.
+    Initialized,
 }
 
 /// Opens the Krona terminal workspace without starting inference.
@@ -101,6 +106,8 @@ pub enum Exit {
 /// configuration reads only; it runs on explicit setup, off the UI thread.
 /// `prepare_decision` reads an existing, authenticated preview and binds its
 /// guarded apply capability. Skott does not run it from a tool or model turn.
+/// `prepare_initialization` acts the same way for a new project. It must not
+/// write before the separate terminal confirmation.
 ///
 /// # Errors
 ///
@@ -113,6 +120,7 @@ pub fn run(
     directory: &Path,
     resolve_profile: impl Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync + 'static,
     prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
+    prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
 ) -> io::Result<Exit> {
     let project = project.map(Project::pin).transpose()?;
     enable_raw_mode()?;
@@ -127,6 +135,7 @@ pub fn run(
         directory,
         Arc::new(resolve_profile),
         Arc::new(prepare_decision),
+        Arc::new(prepare_initialization),
     );
     if app.root.is_some() {
         app.start_read(Read::tool("kvist.status", json!({})), 1, false);
@@ -175,6 +184,9 @@ fn event_loop(
 ) -> io::Result<Exit> {
     loop {
         app.receive();
+        if app.initialized {
+            return Ok(Exit::Initialized);
+        }
         terminal.draw(|frame| app.draw(frame))?;
         if event::poll(Duration::from_millis(40))? {
             let event = event::read()?;
@@ -345,7 +357,7 @@ struct Picker {
 struct Reviewing {
     tab: u64,
     arm: bool,
-    job: Job<PreparedDecision>,
+    job: Job<PreparedAction>,
 }
 
 struct Workspace {
@@ -354,6 +366,7 @@ struct Workspace {
     directory: PathBuf,
     resolver: Arc<ProfileLookup>,
     preview: Arc<PreviewLookup>,
+    initialize: Arc<InitializationLookup>,
     tabs: Tabs,
     views: BTreeMap<u64, View>,
     picker: Option<Picker>,
@@ -378,8 +391,10 @@ struct Workspace {
     notices: Option<Receiver<Notice>>,
     pending: Option<String>,
     reviewing: Option<Reviewing>,
-    approval: Option<(u64, PreparedDecision)>,
-    applying: Option<(u64, Job<PathBuf>)>,
+    approval: Option<(u64, PreparedAction)>,
+    approval_visible: bool,
+    applying: Option<(u64, Job<ActionResult>)>,
+    initialized: bool,
 }
 
 impl Workspace {
@@ -389,11 +404,12 @@ impl Workspace {
         directory: &Path,
         resolver: Arc<ProfileLookup>,
         preview: Arc<PreviewLookup>,
+        initialize: Arc<InitializationLookup>,
     ) -> Self {
         let transcript = VecDeque::from([if root.is_some() {
             "# Krona · Kvist workspace\n\nUse `:status`, `:help` or `:setup [PROFILE]`. No model is running.\n".to_owned()
         } else {
-            "# Krona · Kvist workspace\n\nNo Kvist project was found. Open Krona from a managed project, run `kvist init` to initialize this directory, or use `:bark`. Nothing has been written.\n\nUse `:help` for keys.\n".to_owned()
+            "# Krona · Kvist workspace\n\nNo Kvist project was found. Use `:init` to preview a scaffold in an empty directory, open Krona from an existing project, or use `:bark`. Nothing has been written.\n\nUse `:help` for keys.\n".to_owned()
         }]);
         Self {
             executable,
@@ -401,6 +417,7 @@ impl Workspace {
             directory: directory.to_owned(),
             resolver,
             preview,
+            initialize,
             tabs: Tabs::new(""),
             views: BTreeMap::new(),
             picker: None,
@@ -426,7 +443,9 @@ impl Workspace {
             pending: None,
             reviewing: None,
             approval: None,
+            approval_visible: false,
             applying: None,
+            initialized: false,
         }
     }
 
@@ -616,21 +635,43 @@ impl Workspace {
     }
 
     fn review(&mut self, component: String, plan: String) {
-        if self.root.is_none() || self.reviewing.is_some() || self.applying.is_some() {
-            self.message("An existing project and an idle decision panel are required");
+        if self.root.is_none() {
+            self.message("An existing project is required to review a decision");
+            return;
+        }
+        let key = format!("review:{}", json!([component, plan]));
+        let lookup = self.preview.clone();
+        self.prepare_action(key, "Exact decision preview", move || {
+            lookup(&component, &plan).map(PreparedAction::Decision)
+        });
+    }
+
+    fn initialize(&mut self) {
+        if self.root.is_some() {
+            self.message("This window already has a project. Inspect its state with :status.");
+            return;
+        }
+        let lookup = self.initialize.clone();
+        self.prepare_action("init".into(), "Project setup", move || {
+            lookup().map(PreparedAction::Initialization)
+        });
+    }
+
+    fn prepare_action(
+        &mut self,
+        key: String,
+        title: &str,
+        lookup: impl FnOnce() -> io::Result<PreparedAction> + Send + 'static,
+    ) {
+        if self.reviewing.is_some() || self.applying.is_some() {
+            self.message("Finish or defer the current preview first");
             return;
         }
         self.disarm();
-        let key = format!("review:{}", json!([component, plan]));
-        let Some(tab) = self.open(
-            key,
-            "Exact decision preview".into(),
-            "Reading the authenticated plan…",
-        ) else {
+        let Some(tab) = self.open(key, title.into(), "Preparing the exact preview…") else {
             return;
         };
-        let lookup = self.preview.clone();
-        match Job::spawn("krona-decision-preview", move |_| lookup(&component, &plan)) {
+        match Job::spawn("krona-action-preview", move |_| lookup()) {
             Ok(job) => {
                 self.reviewing = Some(Reviewing {
                     tab,
@@ -638,7 +679,7 @@ impl Workspace {
                     job,
                 })
             }
-            Err(error) => self.message(&format!("Unable to read the decision preview: {error}")),
+            Err(error) => self.message(&format!("Unable to prepare the preview: {error}")),
         }
     }
 
@@ -649,24 +690,33 @@ impl Workspace {
             reviewing.arm = false;
         }
         if armed {
-            self.status = "Decision deferred • use :review to open a fresh confirmation".into();
+            self.status = "Approval deferred • request a fresh preview to confirm".into();
         }
     }
 
     fn apply(&mut self) {
+        if !self.approval_visible {
+            return;
+        }
         let Some((tab, action)) = self.approval.take() else {
             return;
         };
         if self.tabs.focus != tab || self.picker.is_some() || self.applying.is_some() {
             return;
         }
-        match Job::spawn("krona-decision-apply", move |_| action.apply()) {
+        let decision = matches!(action, PreparedAction::Decision(_));
+        match Job::spawn("krona-action-apply", move |_| action.apply()) {
             Ok(job) => {
                 self.applying = Some((tab, job));
-                self.status = "Applying the exact decision • awaiting Maerg receipt".into();
+                self.status = if decision {
+                    "Applying the exact decision • awaiting Maerg receipt"
+                } else {
+                    "Initializing the selected directory • awaiting Maerg result"
+                }
+                .into();
             }
             Err(error) => self.message(&format!(
-                "Decision not dispatched: {error}. Reopen the preview to confirm again."
+                "Action not dispatched: {error}. Reopen the preview to confirm again."
             )),
         }
     }
@@ -681,14 +731,14 @@ impl Workspace {
             if let Some(view) = self.tabs.get_mut(tab) {
                 match result {
                     Ok(action) => {
-                        view.view = viewer(&action.markdown);
+                        view.view = viewer(action.markdown());
                         if arm {
                             self.approval = Some((tab, action));
                         }
                     }
                     Err(error) => {
                         view.view = viewer(&format!(
-                            "# Decision preview unavailable\n\n{}",
+                            "# Preview unavailable\n\n{}",
                             inline(&error.to_string())
                         ))
                     }
@@ -701,12 +751,16 @@ impl Workspace {
             let tab = *tab;
             self.applying = None;
             let report = match result {
-                Ok(receipt) => format!(
+                Ok(ActionResult::Initialized) => {
+                    self.initialized = true;
+                    return;
+                }
+                Ok(ActionResult::Decision(receipt)) => format!(
                     "# Decision recorded\n\nNo run or commit was started. Maerg receipt: {}.",
                     inline(&receipt.to_string_lossy())
                 ),
                 Err(error) => format!(
-                    "# Decision outcome not confirmed\n\n{}\n\nInspect the Maerg receipt and recovery fence in Bark or the CLI before retrying. Krona did not retry.",
+                    "# Action outcome not confirmed\n\n{}\n\nInspect project state and retained evidence in Bark or the CLI before retrying. Krona did not retry.",
                     inline(&error.to_string())
                 ),
             };
@@ -714,7 +768,7 @@ impl Workspace {
                 view.view = viewer(&report);
             }
             self.log(report);
-            self.status = "Decision dispatch returned • inspect its receipt".into();
+            self.status = "Action dispatch returned • inspect the outcome".into();
         }
         if let Some(result) = self.setup.as_mut().and_then(Job::result) {
             self.setup = None;
@@ -870,6 +924,7 @@ impl Workspace {
             ":help" if tail.is_empty() => {
                 self.open("help".into(), "Help".into(), HELP);
             }
+            ":init" if tail.is_empty() => self.initialize(),
             ":status" => {
                 self.open_read(Read::tool("kvist.status", optional_component(tail)), false)
             }
@@ -1003,7 +1058,7 @@ impl Workspace {
     fn leave(&mut self, exit: Exit) -> Option<Exit> {
         if self.applying.is_some() {
             self.message(
-                "Wait for Maerg to record the decision outcome; there is no automatic retry",
+                "Wait for Maerg to record the action outcome; there is no automatic retry",
             );
             None
         } else {
@@ -1289,15 +1344,22 @@ impl Workspace {
             }
             location = tab.view.location_summary();
         }
-        if self
+        self.approval_visible = false;
+        if let Some((_, approval)) = self
             .approval
             .as_ref()
-            .is_some_and(|(tab, _)| *tab == self.tabs.focus)
-            && self.picker.is_none()
+            .filter(|(tab, _)| *tab == self.tabs.focus && self.picker.is_none())
         {
+            self.approval_visible =
+                main.height >= 3 && usize::from(status.width) >= approval.footer().len();
+            let footer = if self.approval_visible {
+                approval.footer()
+            } else {
+                " Enlarge terminal to confirm "
+            };
             frame.render_widget(
                 Line::styled(
-                    " TRUSTED DECISION | Ctrl+Y apply exactly | Esc defer | No run or commit ",
+                    footer,
                     Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
                 ),
                 status,

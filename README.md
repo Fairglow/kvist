@@ -63,7 +63,8 @@ integration, authority limits, and qualification records.
 Run bare `kvist` in a terminal to open Krona. Use `:help` for its keys and
 commands. No model is required to browse status, decisions, proposals, or
 project documents. Blad renders answers and details as Markdown, including
-tables and Mermaid dependency diagrams where useful.
+tables and Mermaid dependency diagrams where useful. In an empty directory,
+`:init` previews the project scaffold before creating anything.
 
 To ask questions, use `:setup [PROFILE]` to inspect a local native model and
 `:enable` to allow inference for this window. The navigator can inspect

@@ -44,6 +44,12 @@ provisioning and persistent bindings, owned reproduction workers,
 provider-wide admission, and full lifecycle coverage are separate
 improvements, not prerequisites to offline startup.
 
+Greenfield setup can reuse `kvist init` without duplicating Maerg's artifact
+templates: `:init` previews the scaffold in Blad and arms a terminal-only
+confirmation for the exact empty directory. Existing codebase conversion
+and partial initialization recovery retain their canonical CLI handoffs;
+Krona must not silently choose a conversion policy.
+
 ## Recommendation
 
 Make **Krona the primary interactive interface to Kvist**. Krona is a Kvist

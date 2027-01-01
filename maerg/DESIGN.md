@@ -1678,6 +1678,14 @@ still compares `CONTRACT.md`, `IMPL.md`, and test evidence.
 
 ### Krona launcher and MCP
 
+For greenfield setup, a host-only preview snapshots the selected empty
+directory identity and lists paths from `root_artifacts()`. The one-shot
+apply closure rechecks identity, project discovery and emptiness before
+calling the normal initializer. The workspace restores the terminal and
+reopens at the resulting project scope, with no navigator grant. If the
+initializer fails or another writer changes the directory, there is no
+automatic retry or cleanup; the CLI can inspect the resulting state.
+
 The CLI embeds the Skott host and supplies the current executable, a
 canonical project root if one exists, and a deferred local profile lookup.
 The private MCP command never opens a terminal. It pins the root directory

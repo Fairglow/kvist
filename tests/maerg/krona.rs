@@ -424,6 +424,41 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
 }
 
 #[test]
+fn krona_initializes_only_the_confirmed_empty_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("No Kvist project was found");
+    ui.send(":init\r");
+    ui.see("TRUSTED SETUP");
+    ui.see("Scaffold paths");
+    ui.see("src/TODOS.yaml");
+    assert!(fs::read_dir(&root).unwrap().next().is_none());
+    ui.send(b"\x1bOP\x19");
+    ui.see("Approval deferred");
+    assert!(fs::read_dir(&root).unwrap().next().is_none());
+
+    ui.send(":init\r");
+    ui.see("TRUSTED SETUP");
+    let unrelated = root.join("operator-note");
+    fs::write(&unrelated, "keep this").unwrap();
+    ui.send(b"\x19");
+    ui.see("only initializes empty directories");
+    assert!(!root.join("kvist.toml").exists());
+    assert_eq!(fs::read_to_string(&unrelated).unwrap(), "keep this");
+    fs::remove_file(unrelated).unwrap();
+
+    ui.send(":init\r");
+    ui.see("TRUSTED SETUP");
+    ui.send(b"\x19");
+    ui.see("Project status");
+    ui.see("No model is running");
+    assert!(root.join("kvist.toml").is_file());
+    assert!(root.join("src/TODOS.yaml").is_file());
+}
+
+#[test]
 fn krona_observes_and_detaches_without_writing_project_state() {
     fn files(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
         fn collect(
