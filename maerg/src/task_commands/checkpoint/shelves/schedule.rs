@@ -450,18 +450,33 @@ fn discard_for_pass(
     deferred: &mut continuous::DeferredTasks,
     error: KvistError,
 ) -> Result<()> {
+    // A shelf is an optimisation, never a gate: a shelf that cannot
+    // be replayed or landed is discarded and the item restarts
+    // cleanly from the committed base. `discard` resets the
+    // unpublished phases to `pending` and removes the projection,
+    // so the next sweep starts fresh instead of retrying the same
+    // unusable snapshot. Only when the item has already been
+    // discarded once in this pass *and* still cannot proceed (the
+    // failure is no longer the shelf's) do we defer it, so a
+    // genuinely failing restart cannot loop forever.
     tracing::debug!(%error, task = %store.binding.item, "discarding unusable private work");
     let record = store.discover().unwrap_or_else(|error| {
         tracing::debug!(%error, "ignoring an invalid private snapshot");
         None
     });
+    let already_discarded = !discarded.insert(store.binding.item.clone());
     store.discard(record.as_ref(), phases)?;
-    if !discarded.insert(store.binding.item.clone()) {
+    if already_discarded {
         blad::diagnostic!(
-            "Could not finish `{}` in this pass: {error}",
+            "Shelf for `{}` was discarded and the clean restart still failed: {error}. Deferring until the next run.",
             store.binding.item
         );
         deferred.extend(phases.iter().cloned());
+    } else {
+        blad::diagnostic!(
+            "Discarded unusable shelf for `{}`; restarting cleanly from the committed base.",
+            store.binding.item
+        );
     }
     Ok(())
 }

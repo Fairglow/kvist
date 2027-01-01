@@ -8460,6 +8460,7 @@ pub enum ShelfAction {
     Diff,
     Expose,
     Discard,
+    DiscardStale,
 }
 
 /// Executes one shelf operation, returning its structured JSON
@@ -8474,7 +8475,7 @@ pub fn execute_shelf(
     let config = crate::config::load(project_dir)?;
     check_policy_approved(project_dir, &config)?;
     let (approval, secret) = load_authenticated_execution_approval(project_dir, &config)?;
-    let needs_item = !matches!(action, ShelfAction::List);
+    let needs_item = !matches!(action, ShelfAction::List | ShelfAction::DiscardStale);
     let item = if needs_item {
         Some(item.ok_or_else(|| {
             KvistError::ArgumentParsing(clap::Error::raw(
@@ -8566,6 +8567,50 @@ pub fn execute_shelf(
                 (Err(error), Ok(())) => Err(error),
                 (_, Err(error)) => Err(error),
             }
+        }
+        ShelfAction::DiscardStale => {
+            // Shelves are an optimisation, never a gate: every parked
+            // shelf whose base is not the current HEAD is discarded so
+            // its item restarts cleanly from the committed base.
+            // Shelves at the current HEAD stay: replaying them is the
+            // whole point of keeping them.
+            let (head, _) = checkpoint::head_branch(&context)?;
+            let shelves = checkpoint::shelves::list_shelves(&context, &secret)?;
+            let mut discarded = Vec::new();
+            let mut kept = Vec::new();
+            for shelf in shelves {
+                if shelf.state != "parked" || shelf.base == head {
+                    kept.push(shelf.item);
+                    continue;
+                }
+                let at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
+                let lock = TaskLock::for_shelf_operation(&context, "shelf-discard", &at)?;
+                let result = checkpoint::shelves::discard_shelf(
+                    &context,
+                    &approval,
+                    &secret,
+                    &lock,
+                    &shelf.item,
+                );
+                let released = lock.release();
+                match (result, released) {
+                    (Ok(_), Ok(())) => discarded.push(shelf.item),
+                    (Err(error), Ok(())) => return Err(error),
+                    (_, Err(error)) => return Err(error),
+                }
+            }
+            Ok(serde_json::json!({
+                "component": context.component_path.to_string_lossy(),
+                "discarded": discarded,
+                "kept": kept,
+                "rationale": format!(
+                    "Discarded {} stale shelf(es) not based on HEAD {}. Kept {} shelf(es) at the current HEAD. The queue and host files are unchanged; discarded items restart cleanly on the next run.",
+                    discarded.len(),
+                    &head[..head.len().min(12)],
+                    kept.len()
+                ),
+            })
+            .to_string())
         }
     }
 }

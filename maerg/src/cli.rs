@@ -1219,6 +1219,11 @@ pub enum ShelfCommand {
         #[arg(value_name = "ITEM")]
         item: String,
     },
+    /// Remove every parked shelf whose base is not the current
+    /// HEAD. Shelves are an optimisation, never a gate: a stale
+    /// shelf is discarded so its item restarts cleanly from the
+    /// committed base. The queue and host files are unchanged.
+    DiscardStale,
 }
 
 /// Task selection and state-transition operations.
@@ -2017,6 +2022,7 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 ShelfCommand::Diff { item } => (task_commands::ShelfAction::Diff, Some(item)),
                 ShelfCommand::Expose { item } => (task_commands::ShelfAction::Expose, Some(item)),
                 ShelfCommand::Discard { item } => (task_commands::ShelfAction::Discard, Some(item)),
+                ShelfCommand::DiscardStale => (task_commands::ShelfAction::DiscardStale, None),
             };
             let result = task_commands::execute_shelf(
                 &project.project_dir,
