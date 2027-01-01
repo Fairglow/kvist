@@ -466,7 +466,7 @@ impl Terminal {
         self.send(format!("{locator}\r"));
     }
 
-    fn wait_for_exit(&mut self, success: bool) {
+    pub(super) fn wait_for_exit(&mut self, success: bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -785,6 +785,62 @@ fn standalone_bark_launches_and_exits_without_opening_krona() {
 
         ui.wait_for_exit(true);
     }
+}
+
+#[test]
+fn krona_standalone_handoff_records_native_results_without_creating_project_state() {
+    let home = tempfile::tempdir().unwrap();
+    let launch = home.path().join("launch");
+    fs::create_dir(&launch).unwrap();
+    let provider = Provider::start(|request| {
+        let message = last_message(&request)["content"].as_str().unwrap();
+        if let Some(result) = continuation_result(message) {
+            let steps = &result["steps"];
+            assert_eq!(steps[0]["disposition"], "success");
+            assert_eq!(steps[0]["result"]["command"], "version");
+            assert_eq!(steps[0]["result"]["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(steps[1]["disposition"], "failure");
+            assert_eq!(steps[2]["disposition"], "skipped");
+            return Reply::Answer("No project was initialized.");
+        }
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["--version"]},
+                {"arguments":["task","queue"]},
+                {"arguments":["init"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &launch, &[]);
+    ui.see_composer();
+    ui.send(b"\x02");
+    ui.see_on_screen("> F2 Bark");
+    ui.send("--version\r");
+    ui.see_on_screen("Command · operator");
+    ui.see_on_screen("command: version");
+    ui.send(b"\x1bOP");
+    ui.see_on_screen("> F1 Krona");
+    ui.send("Show the version, inspect the task queue, then initialize on success.\r");
+    ui.see("Bark failed; 1 remaining steps did not run");
+    ui.see("No project was initialized.");
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+
+    assert!(!launch.join(".kvist").exists());
+    let journal = fs::read_dir(home.path().join("data/kvist/sessions/krona"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(journal.metadata().unwrap().permissions().mode() & 0o077, 0);
+    let latest = fs::read_to_string(journal.join("latest")).unwrap();
+    let file = journal.join(format!("handoff-{latest}.json"));
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+    let record: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(record["steps"][2]["disposition"], "skipped");
 }
 
 #[test]
@@ -1309,6 +1365,7 @@ fn krona_reports_the_round_limit_without_starting_an_unadmitted_command() {
 fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     const PREVIEW: &str = "Preview recovery for all unfinished tasks.";
     const RECOVER: &str = "Recover all unfinished tasks now.";
+    const INVALID: &str = "Create src/must-not-run and recover all unfinished tasks.";
     const TASK: &str = r#"tasks:
   - id: retry-me
     title: Retry the fixture task
@@ -1345,6 +1402,14 @@ fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     let provider = Provider::start(move |request| {
         let content = last_message(&request)["content"].as_str().unwrap();
         match content {
+            INVALID => Reply::Tool(
+                "kvist_command",
+                json!({"steps":[
+                    {"arguments":["component","new","src/must-not-run"]},
+                    {"arguments":["recover","--all","--approve","{approval}"],
+                        "binding":{"kind":"recovery_approval","step":0}}
+                ]}),
+            ),
             PREVIEW => Reply::Tool(
                 "kvist_command",
                 json!({"steps":[{"arguments":["recover","--all"]}]}),
@@ -1371,6 +1436,10 @@ fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     provider.configure(home.path(), &[("fixture", "fixture-model")], "");
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see_composer();
+    ui.send(format!("{INVALID}\r"));
+    ui.see("Recovery approval binding does not match");
+    assert!(!root.join("src/must-not-run").exists());
+    assert_eq!(fs::read_to_string(&queue).unwrap(), initial);
     ui.send(format!("{PREVIEW}\r"));
     ui.see("Recovery preview only; no tasks reset.");
     assert_eq!(fs::read_to_string(&queue).unwrap(), initial);
@@ -1481,6 +1550,7 @@ fn krona_detaches_without_inference_and_bark_finishes_the_deterministic_suffix()
     ui.see("Command · Krona");
     ui.send("status\r");
     ui.see("manual draft preserved");
+    ui.see_on_screen("> status");
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     assert!(!root.join("src/suffix").exists());
     ui.send(b"\x11");

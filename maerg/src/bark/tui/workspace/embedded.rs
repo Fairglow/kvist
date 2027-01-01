@@ -73,6 +73,15 @@ impl CommandCapture {
         });
     }
 
+    pub(super) fn observe_parser_response(&mut self, response: &Value, success: bool) {
+        self.append(&response.to_string());
+        self.outcome = Some(if success {
+            Disposition::Success
+        } else {
+            Disposition::Failure
+        });
+    }
+
     fn result(&self) -> Value {
         if self.omitted {
             return json!({"omitted": "Command result exceeds the workspace bound; inspect Bark"});

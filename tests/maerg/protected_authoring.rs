@@ -147,7 +147,18 @@ fn krona_protected_agent_progress_stays_in_its_own_view() {
     ui.send(b"\x02");
     ui.see("> F2 Bark");
     assert!(!ui.screen_contains(REASON) && !ui.screen_contains(TOOL_PATH));
-    drop(ui);
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+
+    let mut bark = Terminal::start(project.scratch.path(), &project.root, &["bark"]);
+    bark.see_on_screen("Command failed: task run");
+    assert!(
+        !bark.screen_contains(REASON)
+            && !bark.screen_contains(TOOL_PATH)
+            && !bark.screen_contains("1 tools")
+    );
+    bark.send(b"\x11");
+    bark.wait_for_exit(true);
     drop(stop);
     provider.join().unwrap();
 }
