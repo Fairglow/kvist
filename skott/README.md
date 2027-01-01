@@ -142,6 +142,7 @@ Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
   the navigator is working.
 - **Agent detail:** The navigator trace and Bark-supervised runs have
   separate Skott views. Inspect reasoning, tools, and metrics there.
+  In a read-only Skott view, `v` and `o` cycle thinking and tool visibility.
   Native policy governs interaction; use `Ctrl+K` for a separate free-form
   session. Bark shows exact command results, not agent internals.
 - **Operator control:** The host can apply an existing exact decision plan.

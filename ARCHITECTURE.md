@@ -218,10 +218,10 @@ and opaque live terminal/byte relays bypass the human projection.
 - **Diff Rendering:** Structured visual presentation of unified diffs with clear
   additions, deletions, and hunk context.
 - **Tool Inspection:** Krona interprets canonical JSON command results and
-  summarizes what matters. It shows the captured result only in verbose mode,
-  as highlighted YAML through Blad. Bark defaults to YAML. Stderr stays
-  diagnostic data, not a source of authority. Tool results may identify a deterministic CLI equivalent
-  only if its scope and effects match.
+  summarizes what matters. Exact results stay in Bark, which uses Blad and
+  defaults to YAML. Agent tool activity stays in Skott. Stderr stays diagnostic
+  data, not a source of authority. Tool results may identify a deterministic
+  CLI equivalent only if its scope and effects match.
 - **Scrollbar Policy:** Blad omits vertical scrollbars by default, ensuring that
   terminal selections and copy-paste buffers remain free of trailing column
   artifacts.
