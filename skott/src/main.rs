@@ -288,10 +288,19 @@ fn run() -> skott::Result<ExitCode> {
         if let Some(failure) = &summary.failure {
             blad::diagnostic!("{}", skott::error::terminal_text(failure));
         }
+        // A policy refusal is reported by the runtime as a terminal
+        // failure, not as a run error, so its documented exit code
+        // (3) must be recovered here: the failure text is exactly
+        // `Error::ToolPolicy`'s description. Every other terminal
+        // failure is generic (1); cancellation is 130.
         Ok(ExitCode::from(if summary.success() {
             0
         } else if summary.cancelled {
             130
+        } else if summary.failure.as_deref().is_some_and(|failure| {
+            failure.contains("is not permitted:") && failure.contains("policy")
+        }) {
+            3
         } else {
             1
         }))

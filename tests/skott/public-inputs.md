@@ -168,6 +168,44 @@ classes:
 | Interrupted | Ctrl-C / cancellation | 130 |
 | Success | Normal completion | 0 |
 
+### Deterministic fixtures for exit 3 and exit 130
+
+Exit 3 and exit 130 cannot be produced by a flag alone: they are
+only reachable through a live run, so each has a fixture provider
+that makes the trigger deterministic. Both fixtures run the public
+CLI headlessly against an isolated `skott.toml` (isolated `HOME`
+and `XDG_CONFIG_HOME`), with no real provider involved.
+
+**Exit 3 — tool policy denial.** Configure a deny rule and have the
+fixture provider answer with a streaming tool call for the denied
+tool:
+
+```toml
+[tool_policy]
+shell_deny_prefixes = ["rm -rf"]
+```
+
+The provider answers `GET /models` with a capacity body
+(`{"data":[{"id":"fixture","meta":{"n_ctx":4096}}]}`), then answers
+`POST /v1/chat/completions` with a single `data:` frame whose
+`choices[0].delta.tool_calls` contains one call:
+`{"index":0,"id":"call-denied","type":"function","function":
+{"name":"shell","arguments":"{\"command\": \"rm -rf /fixture\"}"}}`,
+followed by a `finish_reason: "tool_calls"` frame and `[DONE]`.
+Rendering that intent is refused by policy before any sandbox
+execution, so the headless run exits **3**. A file-tool variant
+uses a non-canonical path (for example `../escape`) as the
+`write_file` argument instead.
+
+**Exit 130 — interrupted.** The fixture provider answers the
+capacity probe as above, then accepts the completion request and
+holds it open without responding. The test waits until the child
+is blocked on the provider, then delivers `SIGINT` to the child
+process (`kill -INT <pid>`). The run's cancellation handler ends
+the run and the process exits **130**. No real Ctrl-C is needed;
+the signal is the documented trigger, and the test asserts the
+child was still running when the signal was delivered.
+
 `--list-models` prints a fenced `text` block (backtick fence, minimum
 three backticks) starting with `configured models:`. Native models
 print as:

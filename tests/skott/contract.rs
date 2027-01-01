@@ -961,3 +961,247 @@ fn contract_shared_runtime_attachment() {
         );
     }
 }
+
+#[test]
+fn contract_skott_exit_codes_and_list_models() {
+    // Public contract (CONTRACT.md#errors-and-failure-semantics,
+    // tests/public-inputs.md "Exit codes and --list-models"): every
+    // documented failure class has its own exit status, and
+    // --list-models prints canonical kebab-case provider names
+    // without contacting a provider. Exit 3 (tool policy denial) and
+    // exit 130 (interrupted) are only reachable through a live run:
+    // a fixture provider that emits a policy-denied `shell` tool
+    // call, and a SIGINT delivered to a headless run blocked on the
+    // provider. Both fixtures are documented in public-inputs.md.
+    use serde_json::{Value, json};
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().expect("disposable directory");
+    let work = root.path().join("work");
+    let logs = root.path().join("logs");
+    let home = root.path().join("home");
+    let xdg = root.path().join("xdg");
+    fs::create_dir(&work).expect("work");
+    fs::create_dir(&logs).expect("logs");
+    // The session journal refuses a non-private log directory.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).expect("private log dir");
+    fs::create_dir(&home).expect("home");
+    fs::create_dir(&xdg).expect("xdg");
+
+    let config = root.path().join("skott.toml");
+    let write_config = |endpoint: Option<std::net::SocketAddr>, deny: bool| {
+        let endpoint = endpoint
+            .map(|addr| addr.to_string())
+            .unwrap_or_else(|| "127.0.0.1:9".to_owned());
+        let policy = if deny {
+            "[tool_policy]\nshell_deny_prefixes = [\"rm -rf\"]\n"
+        } else {
+            ""
+        };
+        // Rust tooling is off: these fixtures exercise exit statuses,
+        // not toolchain resolution, and resolving a host toolchain
+        // would make every case slow and host-dependent.
+        fs::write(
+            &config,
+            format!(
+                "schema_version = 1\ndefault_provider = \"llama-server\"\n\n\
+                 [[models]]\nid = \"fixture\"\nprovider = \"llama-server\"\n\
+                 base_url = \"http://{endpoint}\"\nmodel = \"fixture\"\n\
+                 context_limit = 65536\n\n\
+                 [tool_profiles]\nrust = \"off\"\n{policy}"
+            ),
+        )
+        .expect("config fixture");
+    };
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_skott"))
+            .args(args)
+            .arg("--config")
+            .arg(&config)
+            .arg("--log-dir")
+            .arg(&logs)
+            .arg("--cwd")
+            .arg(&work)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .output()
+            .expect("run skott")
+    };
+
+    // --list-models: canonical kebab-case names, no provider contact.
+    write_config(None, false);
+    let output = run(&["--list-models"]);
+    assert_eq!(output.status.code(), Some(0), "list-models: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 list-models output");
+    assert!(
+        stdout.contains("configured models:"),
+        "missing header: {stdout}"
+    );
+    assert!(
+        stdout.contains("llama-server"),
+        "missing kebab-case provider name: {stdout}"
+    );
+    assert!(
+        !stdout.contains("llama_server"),
+        "snake_case provider name leaked: {stdout}"
+    );
+
+    // Usage / parse error: unknown flag -> exit 2.
+    let output = run(&["--no-such-flag"]);
+    assert_eq!(output.status.code(), Some(2), "unknown flag: {output:?}");
+
+    // Invalid effort -> exit 2.
+    let output = run(&[
+        "--headless",
+        "--effort",
+        "bogus",
+        "--max-run-secs",
+        "20",
+        "fixture prompt",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "invalid effort: {output:?}");
+
+    // Unknown model -> exit 2.
+    let output = run(&[
+        "--headless",
+        "--model",
+        "not-configured",
+        "--max-run-secs",
+        "20",
+        "fixture prompt",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "unknown model: {output:?}");
+
+    // Generic failure: headless run against a dead provider -> exit 1.
+    // The wall limit bounds the retry backoff so this stays a fixture.
+    let output = run(&["--headless", "--max-run-secs", "20", "fixture prompt"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "dead provider must be a generic failure: {output:?}"
+    );
+
+    // Tool policy denial: the fixture provider answers with a
+    // streaming tool call for `shell` with a command matching the
+    // configured deny prefix. Rendering the intent is refused by
+    // policy before any sandbox execution, so the run fails with
+    // exit 3.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");
+    let endpoint = listener.local_addr().expect("fixture address");
+    write_config(Some(endpoint), true);
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept capacity probe");
+        let (method, _) = fixture_request(&mut stream);
+        assert_eq!(method, "GET /models HTTP/1.1");
+        fixture_respond(
+            &mut stream,
+            "200 OK",
+            &json!({"data":[{"id":"fixture","meta":{"n_ctx":65536}}]}).to_string(),
+        );
+        let (mut stream, _) = listener.accept().expect("accept completion");
+        let (method, _) = fixture_request(&mut stream);
+        assert_eq!(method, "POST /v1/chat/completions HTTP/1.1");
+        fixture_respond(
+            &mut stream,
+            "200 OK",
+            &format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"choices": [{"delta": {"tool_calls": [{
+                    "index": 0,
+                    "id": "call-denied",
+                    "type": "function",
+                    "function": {
+                        "name": "shell",
+                        "arguments": "{\"command\": \"rm -rf /fixture\"}"
+                    }
+                }]}}]}),
+                json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+            ),
+        );
+    });
+    let output = run(&[
+        "--headless",
+        "--max-run-secs",
+        "20",
+        "run the fixture command",
+    ]);
+    server.join().expect("policy fixture thread");
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "policy-denied tool call must exit 3: {output:?}"
+    );
+
+    // Interrupted: the fixture provider accepts the capacity probe
+    // and then holds the completion request open; SIGINT delivered
+    // to the child while it waits must end the run with exit 130.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("interrupt listener");
+    let endpoint = listener.local_addr().expect("interrupt address");
+    write_config(Some(endpoint), false);
+    // The fixture thread sets `accepted` once it has read the
+    // completion request; only then is the child blocked on the
+    // provider, so only then is SIGINT meaningful.
+    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let accepted_thread = accepted.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept capacity probe");
+        let (method, _) = fixture_request(&mut stream);
+        assert_eq!(method, "GET /models HTTP/1.1");
+        fixture_respond(
+            &mut stream,
+            "200 OK",
+            &json!({"data":[{"id":"fixture","meta":{"n_ctx":65536}}]}).to_string(),
+        );
+        let (mut stream, _) = listener.accept().expect("accept completion");
+        let (method, _) = fixture_request(&mut stream);
+        assert_eq!(method, "POST /v1/chat/completions HTTP/1.1");
+        accepted_thread.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Hold the request open until the test signals the child.
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+        let mut buffer = [0u8; 1];
+        let _ = stream.read(&mut buffer);
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_skott"))
+        .args(["--headless", "--max-run-secs", "60", "--config"])
+        .arg(&config)
+        .arg("--log-dir")
+        .arg(&logs)
+        .arg("--cwd")
+        .arg(&work)
+        .arg("wait for the fixture")
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn skott");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !accepted.load(std::sync::atomic::Ordering::SeqCst) {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("child never reached the provider wait");
+        }
+        if let Some(status) = child.try_wait().expect("poll child") {
+            panic!("child exited before SIGINT: {status}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pid = child.id() as i32;
+    let signalled = Command::new("kill")
+        .args(["-INT", &pid.to_string()])
+        .status()
+        .expect("deliver SIGINT");
+    assert!(signalled.success(), "SIGINT delivery failed");
+    let status = child.wait().expect("wait for interrupted child");
+    server.join().expect("interrupt fixture thread");
+    assert_eq!(
+        status.code(),
+        Some(130),
+        "SIGINT during a run must exit 130, got {status}"
+    );
+}
