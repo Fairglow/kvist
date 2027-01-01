@@ -64,9 +64,15 @@ impl FixContext<'_> {
         // Mechanical fixes stage the owning component's `src/`
         // and `tests/` so a lint defect in a file outside this
         // attempt's write scope can still be repaired; ordinary
-        // fixes stay pinned to the attempt's approved scope.
+        // fixes stay pinned to the attempt's approved scope. The
+        // flat public-contract suite (`tests/<component>/` at the
+        // project root) is the write scope of every contract-test
+        // phase, so it is staged too: without it, `cargo fmt`
+        // staged only `src/`/`tests/` and reported no writable
+        // files, and a formatting-only failure in the suite
+        // blocked the task instead of being repaired.
         let roots: Vec<PathBuf> = if self.mechanical {
-            ["src", "tests"]
+            let mut roots: Vec<PathBuf> = ["src", "tests"]
                 .iter()
                 .filter_map(|sub| {
                     let root = source.component_dir.join(sub);
@@ -76,7 +82,18 @@ impl FixContext<'_> {
                             .unwrap_or_else(|_| PathBuf::from(sub))
                     })
                 })
-                .collect()
+                .collect();
+            if let Ok(Some(suite)) =
+                crate::contract_tests::root(source.project_dir, source.component_dir)
+                && suite.is_dir()
+                && let Ok(relative) = suite.strip_prefix(source.project_dir)
+            {
+                let relative = PathBuf::from(relative);
+                if !roots.contains(&relative) {
+                    roots.push(relative);
+                }
+            }
+            roots
         } else {
             self.write_scope
                 .iter()

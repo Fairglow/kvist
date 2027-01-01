@@ -494,4 +494,30 @@ mod tests {
             FailureClass::PreExisting
         );
     }
+
+    #[test]
+    fn formatting_failure_is_never_a_blocking_class() {
+        // `cargo fmt --check` is enforced by running `cargo fmt`,
+        // never by reporting it. Its diffs name only Rust sources,
+        // so classification must not turn a formatting-only failure
+        // into a `PreExisting`/`External` block before the
+        // mechanical fixer has its turn; it stays `Introduced` and
+        // the caller repairs it without a model.
+        let source = TaskSource {
+            project_dir: Path::new("/project"),
+            component_dir: Path::new("/project/skott"),
+        };
+        let known = KnownFailures::default();
+        let formatted = result(
+            "cargo fmt --check",
+            Some(1),
+            "Diff in /rust/project/tests/skott/contract.rs:1270:\n     let master = unsafe {\n-        fs::File::from_raw_fd(dup(pty.master.as_fd()).unwrap().into_raw_fd())\n+        fs::File::from_raw_fd(dup(pty.master.as_fd()).unwrap().into_raw_fd())\n     };\n",
+            "",
+        );
+        assert_eq!(
+            classify(&source, None, &formatted, &scope("tests/skott"), &known),
+            FailureClass::Introduced,
+            "a formatting-only failure must be repairable, not blocked"
+        );
+    }
 }

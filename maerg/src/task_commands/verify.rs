@@ -454,6 +454,13 @@ pub(crate) fn run_with_options(
         } else {
             stage
         };
+        // Formatting is enforced, not merely checked: a red
+        // `format` stage runs `cargo fmt` and rechecks even without
+        // `--fix`. Formatting is behaviour-preserving, so leaving it
+        // check-only would let an unformatted tree report red forever
+        // with no mechanical remedy. Every other stage still needs
+        // `--fix` to run its fixers.
+        let outcome_fix = fix || stage == "format";
         let mut outcome = run_stage(
             &config,
             &project_dir,
@@ -465,7 +472,7 @@ pub(crate) fn run_with_options(
             &mut cache,
             source,
             &cancellation,
-            fix,
+            outcome_fix,
             &contexts,
         )?;
         if cross_component && fix && !outcome.passed {
@@ -1143,6 +1150,18 @@ fn workspace_fix_roots(project_dir: &Path, contexts: &[TaskContext]) -> Vec<Path
             }
         }
     }
+    // The flat public-contract suites (`tests/<member>/contract.rs`)
+    // are the write scope of every contract-test phase, and
+    // `cargo fmt --check` covers them. They are fixer roots for the
+    // same reason the component `src/`/`tests/` are: formatting is
+    // enforced by fixing it, never by reporting it. (Clippy
+    // `--fix` never stages them; only the `cargo fmt` pass does,
+    // because its staging is prefix-based and the suites are the
+    // only Rust material under `tests/`.)
+    let suites = PathBuf::from("tests");
+    if project_dir.join(&suites).is_dir() && seen.insert(suites.clone()) {
+        roots.push(suites);
+    }
     roots.sort();
     roots
 }
@@ -1499,12 +1518,15 @@ mod tests {
     }
 
     #[test]
-    fn fix_roots_exclude_the_reserved_external_suite_directory() {
+    fn fix_roots_include_the_flat_contract_suites() {
         // `tests/<member>/` at the project root is the reserved home of
         // the blackbox external contract suites: a virtual workspace
-        // manifest (no `package` table) must not make the root `tests/`
-        // a writable fixer root, and a package-root's own `tests/`
-        // must not be confused with the reserved suite directory.
+        // manifest (no `package` table) must not make the root `src/`
+        // a fixer root, but the flat suites themselves are formatting
+        // fixer roots, because `cargo fmt --check` covers them and
+        // formatting is enforced by fixing it, never merely reported.
+        // Clippy `--fix` never stages them (it is package-scoped and
+        // stages only each member's own `src/`/`tests/`).
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         for member in ["a", "b"] {
@@ -1531,8 +1553,13 @@ mod tests {
         ];
         assert_eq!(
             workspace_fix_roots(root, &contexts),
-            vec![PathBuf::from("a/src"), PathBuf::from("b/src"),],
-            "a virtual workspace root owns no local src/tests; tests/ is the reserved suite directory"
+            vec![
+                PathBuf::from("a/src"),
+                PathBuf::from("b/src"),
+                PathBuf::from("tests"),
+            ],
+            "a virtual workspace root owns no local src/tests, but the flat \
+             contract suites under tests/ are formatting fixer roots"
         );
         // Adding a `package` table makes the root's own `src/`/`tests/`
         // local package material, still distinct from `tests/<member>/`.
@@ -1550,7 +1577,8 @@ mod tests {
                 PathBuf::from("src"),
                 PathBuf::from("tests"),
             ],
-            "only the root package's own tests/ is a fixer root, never tests/<member>/"
+            "the root package's own tests/ and the flat contract suites \
+             under tests/ are both formatting fixer roots"
         );
     }
 
