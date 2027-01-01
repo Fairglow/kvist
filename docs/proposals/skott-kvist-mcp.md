@@ -1,11 +1,12 @@
 # Krona: Kvist's conversational workspace
 
 **Status:** Krona is the interactive default. The implemented workspace
-covers conversational triage, a bounded native navigator, the greenfield setup
-preview, documents, retained run summaries, confirmation of an
+covers conversational triage, scoped file inspection, public Kvist command
+delegation, the greenfield setup preview, documents, retained run summaries, confirmation of an
 already-prepared Sovra plan, and a returning Bark handoff. The designs
 and remaining delivery gates below are not Forma acceptance or compliance
-evidence.
+evidence. [Forma RFC-0005](../../.kvist/proposals/RFC-0005/proposal.md)
+supersedes read-only navigator restrictions in earlier rollout designs.
 
 ## Implementation review and rollout decision
 
@@ -35,11 +36,12 @@ evidence.
   can go to a model; the body is read separately for local display. Disclose
   the selected profile before the readiness probe. Do not change providers
   during the conversation.
-- **Do not confuse a command example with authority.** Model-callable tools
-  offer inspection and typed requests for local views, previews or exit.
+- **Do not confuse a command example with authority.** The current operator
+  request authorizes needed public Kvist invocations through a separate
+  host broker. MCP stays read-only, and a preview is not an instruction to apply.
   An exact decision application uses
-  a separate host-only path with no run or commit. Until a feature has an
-  independently qualified native Krona path, show its Bark or CLI route.
+  a separate host-only path with no run or commit. Retain native command
+  prerequisites and report them as such.
   Do not invent auto-resume, release integrations, provider FIFO admission, or
   review receipts.
 
@@ -135,11 +137,11 @@ effects, and recovery. Use these complementary routes:
 | Run, verify, provision toolchains or dependencies, manage providers, and administer policy | Use Bark with existing prompts and guards. No inference is needed to reach the controls; the selected operation may itself require a provider, tool, or network approval. | Observe canonical run records first. Add owner-checked control and explicit effect/disclosure confirmation separately. |
 | Independent tools, interactive editors, opaque terminal output and machine interfaces (including CI and Git drivers) | Use the existing foreground handoff where supported or show the exact standalone command. Never parse a machine stream as instructions or make automation open a TUI. | Embed only documented library/views and typed integrations; preserve standalone arguments, bytes, bindings and exit status. |
 
-Coverage means **operator access**, not exposing every command, flag, or
-standalone program as an MCP tool. Private protocol entry points are not
-operator commands. Prefer a discoverable deterministic route first, then add
-high-value native views and exact actions without removing standalone Bark,
-direct invocation, or standalone Skott, Sav, Blad and Galla use.
+Every public Kvist command should also be reachable by a conversational
+request through the host broker, with native interactive input handed to
+the operator. Private protocol entry points and standalone programs are
+not conversational commands. Preserve independent direct and Bark access,
+and prefer native views where they add value.
 
 For each delivery slice, verify the deterministic path without a provider
 and, if a native view or action is added, check that it agrees on identity,
@@ -597,7 +599,8 @@ profiles and grants.
 ### Front-end agent role: Navigator
 
 Krona prefers Sav's **`navigator`** registry binding (`[roles.navigator]`),
-then `[roles.krona-fallback]`, then a sole eligible profile or a choice. It is not a protected
+then `[roles.krona-fallback]`, then a sole eligible or uniquely matched
+already-loaded profile before offering a choice. It is not a protected
 Maerg execution role and does not inherit `developer`, `architect`, or
 `security-reviewer` configuration. Future role management must keep that
 separation:
@@ -612,9 +615,9 @@ separation:
   the wheel and ultimate authority.
 - **Responsibilities:** Drives Krona's primary conversational workspace (`F1`).
   Explains project state, runs read-only queries (`kvist.*`, `sovra.*`,
-  `forma.*`), and helps compare options or draft ideas in chat. The
-  navigator can suggest a typed request; only the host prepares a durable
-  proposal, decision plan, or `ActionDescriptor` at the operator's direction.
+  `forma.*`), and helps compare options or draft ideas in chat. It invokes
+  the public Kvist command surface at the operator's direction through the
+  host broker. Kvist owns all project effects and durable evidence.
 - **Performance profile:** The navigator is optimized for low turn latency,
   streaming responsiveness, and concise synthesis (e.g. conversational models
   with fast time-to-first-token and reliable tool-calling). It does not require

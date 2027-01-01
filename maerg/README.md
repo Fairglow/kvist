@@ -64,11 +64,11 @@ component requirements, architecture realization, and internal design are in
 ### 1. Krona (`kvist`)
 
 Bare interactive `kvist` opens Krona after verifying a configured local
-agent. Its free-text prompt offers read-only project inspection, retained
-run views, local Blad document tabs, and a trusted panel for an existing
-exact Sovra plan. Use `Ctrl+B` for the
-full command surface and return with `exit` or Ctrl+Q. See the
-[rollout](../docs/proposals/skott-kvist-mcp.md) for planned native actions.
+agent, reusing a uniquely matched loaded model when no binding takes
+precedence. Ask Krona to inspect files or to perform a Kvist operation.
+An explicit request authorizes invocation, without a second Krona approval
+or a bypass of Maerg's safeguards. `Ctrl+V` toggles command arguments;
+`Ctrl+B` opens the same command surface in Bark without inference.
 
 ### 2. Bark (`kvist bark`)
 

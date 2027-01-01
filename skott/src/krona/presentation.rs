@@ -79,6 +79,7 @@ pub(super) fn title(tool: &str) -> &'static str {
         "kvist.task_get" => "Task details",
         "kvist.run_get" => "Run observation",
         "kvist.document_resolve" => "Document reference",
+        "kvist.file_read" => "Project file page",
         "sovra.list" => "Decision inbox",
         "sovra.get" => "Decision details",
         "forma.list" => "Open proposals",
@@ -109,6 +110,23 @@ fn equivalent(tool: &str, args: &Value) -> Option<String> {
 
 fn token(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+pub(super) fn command_line(arguments: &[String]) -> String {
+    std::iter::once("kvist".to_owned())
+        .chain(arguments.iter().map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/_.=-:".contains(&b))
+            {
+                arg.clone()
+            } else {
+                token(arg)
+            }
+        }))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(super) fn inline(text: &str) -> String {

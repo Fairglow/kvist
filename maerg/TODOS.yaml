@@ -10,6 +10,97 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "krona-command-delegation"
+    item: "krona-command-delegation"
+    title: "Dispatch operator-requested Kvist commands"
+    description: "Reuse a configured loaded model and expose scoped file reads and public Kvist dispatch without separate Krona confirmation."
+    context: "Forma RFC-0005; keep native policy and approval evidence authoritative."
+    purpose: "Make Kvist operations such as stale-component acceptance available in the conversation."
+    expected_outcome: "PTY and wire coverage for model selection, command outcomes, and pinned scope. Independent verification follows implementation."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-contract"
+    item: "krona-command-delegation"
+    title: "Verify the Krona command contract without source"
+    description: "Check stale intent acceptance, loaded model selection, and regular-file read scope via PTY and wire fixtures."
+    context: "Use the public Kvist command and documented wire shape."
+    purpose: "Verify actual Kvist effects independently of model narration."
+    expected_outcome: "Success, failure, and out-of-scope reads are distinguished."
+    kind: contract-test
+    status: pending
+    depends_on: ["krona-command-delegation"]
+    requirements: ["REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"]
+    regression_tests:
+      - "krona_mcp_reads_non_workflow_files_but_rejects_traversal_and_symlinks"
+      - "krona_reuses_the_unique_loaded_profile_without_asking"
+      - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-source"
+    item: "krona-command-delegation"
+    title: "Observe command dispatch and profile selection"
+    description: "Derive the relevant IMPL.md evidence without intent access."
+    context: "Use the launcher, process broker, wire implementation, and test evidence."
+    purpose: "Separate observed behavior from intended behavior."
+    expected_outcome: "The implementation record states actual scope, outcomes, and gaps."
+    kind: source-review
+    status: pending
+    depends_on: ["krona-command-delegation-contract"]
+    requirements: ["REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-security"
+    item: "krona-command-delegation"
+    title: "Audit Kvist command and project-read confinement"
+    description: "Independently examine path scope, argument admission, approval checks, and process and file boundaries."
+    context: "The command dispatcher is separate from the read-only wire path."
+    purpose: "Verify that conversational delegation does not confer arbitrary effects."
+    expected_outcome: "The audit records concrete boundary evidence and unresolved risks."
+    kind: security-audit
+    status: pending
+    depends_on: ["krona-command-delegation-source"]
+    requirements: ["REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-compliance"
+    item: "krona-command-delegation"
+    title: "Compare Krona dispatch evidence with Maerg intent"
+    description: "Use a source-blind comparison of the implementation record and independent verification."
+    context: "Relate the observed command and read boundaries to the accepted intent."
+    purpose: "Surface discrepancies for human arbitration."
+    expected_outcome: "A separate reviewer records findings and coverage limits."
+    kind: compliance-review
+    status: pending
+    depends_on: ["krona-command-delegation-security"]
+    requirements: ["REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "krona-agent-readiness"
     item: "krona-agent-first"
     title: "Gate the workspace on a usable navigator profile"

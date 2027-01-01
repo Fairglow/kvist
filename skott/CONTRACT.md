@@ -29,6 +29,11 @@ separate from model output in either mode.
   state, inspect a tool read, or preview an exact decision or an empty
   directory scaffold. Only focused operator confirmation applies a preview;
   leaving the panel disarms it.
+- Ask Krona to perform a Kvist operation in free text. The host runs
+  public Kvist commands only during a submitted turn, returning observed
+  outcomes without a second Krona approval. `Ctrl+V` toggles command
+  arguments on or off for the workspace (off initially); it never hides
+  whether a command succeeded, failed, or was interrupted.
 - `Ctrl+S` saves the focused Blad document or retained-run view, replacing
   the last bookmark for this checkout. `Ctrl+O` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
@@ -58,12 +63,14 @@ separate from model output in either mode.
 
 ### 3. MCP stdio Client Adapter
 - [Krona's private wire contract](../docs/krona-mcp.md) is owned by Maerg.
-  Skott hands only the allowlisted model-safe tools to Sav and keeps local
-  document reads, terminal input, and any action confirmation out of that list.
+  Skott hands the allowlisted query tools to Sav and keeps terminal input
+  and action confirmation out of that list. The host-supplied command
+  broker is separate from MCP.
 - The trusted host previews an existing exact Sovra plan through a separate
   local callback. A terminal confirmation consumes that capability once;
-  changing tabs, editing the composer, or deferring disarms it. No model tool can prepare or dispatch
-  a plan. Other action descriptor types remain planned.
+  changing tabs, editing the composer, or deferring disarms it. This does
+  not let the model confirm a preview or bypass native Maerg approval
+  evidence. Other action descriptor types remain planned.
 
 ## Required interfaces
 
@@ -105,8 +112,8 @@ are not evidence of native tool execution or effects.
 
 ## Security and authority
 
-- Model tool output cannot trigger a write or execution. Workflow effects
-  require the focused terminal-only capability. Bookmark writes are
+- Model text and tool results never dispatch commands. Only a typed request
+  through the host broker can invoke Kvist in a live user turn. Bookmark writes are
   explicit per-user UI preferences, not workflow effects.
 - Sandboxed task execution is mediated exclusively through Galla.
 

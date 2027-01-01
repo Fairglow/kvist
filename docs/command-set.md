@@ -284,8 +284,10 @@ acknowledgements, not task-policy approval.
 ### 4.5 The interactive TUI and Markdown-first output
 
 Bare `kvist` on a terminal opens Krona after verifying a native agent.
-The composer accepts free text, not commands. Press `Ctrl+B` to use the
-normal command surface and completion. Exit Bark to return to the same
+The composer accepts free text. Ask Krona to perform a public Kvist
+operation; your request authorizes the invocation, and native command
+prerequisites remain in force. `Ctrl+V` toggles invocation display.
+Press `Ctrl+B` for direct commands and completion. Exit Bark to return to the same
 workspace after rechecking the agent; pending approvals and model context
 are not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark
 and exits to the caller on close. Direct commands, pipes, and scripts

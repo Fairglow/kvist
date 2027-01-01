@@ -1,7 +1,7 @@
 //! Full-screen Markdown workspace. The line-oriented host remains independent.
 
 mod editor;
-mod process;
+pub(crate) mod process;
 mod render;
 pub(crate) mod storage;
 mod workspace;

@@ -1691,14 +1691,26 @@ canonical project root if one exists, and a pre-terminal agent selector.
 In an unmanaged directory the selector uses only the user registry. In a
 project it uses the usual registry precedence. Prefer the navigator and
 Krona fallback bindings in order; skip disabled, non-native, and already
-failed candidates. Present multiple remaining names in registry order,
-without entering raw mode, and allow cancellation. Check only a preferred,
-sole, or explicitly selected profile. Report malformed configuration rather
+failed candidates. With multiple remaining profiles, use Sav's loaded-model
+metadata GET, once per provider and endpoint, under a shared deadline.
+Use a unique exact model match (including Ollama's implicit `:latest`).
+Otherwise present choices in registry order before entering raw mode.
+Verify the selected profile with inference, not the entire candidate list.
+Report malformed configuration rather
 than hiding it behind a fallback. Only a verified profile reaches the UI.
 The private MCP command never opens a terminal. It pins the root directory
 identity and delegates each tool to existing read-only Maerg projections;
 there is no command parser or task-run dispatch in the tool table. Document
-bodies use a local-only, bounded reader and are not carried in tool results.
+views keep bodies local. Explicit regular-file reads use bounded byte pages,
+no-follow directory traversal and an offset; binary pages use hex.
+
+The separate conversational dispatcher validates argv with the public Clap
+tree, excludes internal commands, and binds the launch directory before
+each invocation. Reuse Bark's owned subprocess, drain bounded output, and
+close stdin. Never retry after dispatch. A command that needs a terminal
+hands off after leaving raw mode; do not feed model text to its prompts.
+Validate the scope again before returning. The model and operator see the
+observed exit or error, independently of generated narration.
 
 The operator-only Bark handoff calls the same shell entry as `kvist bark`
 with the pinned project and launch directory, after Skott restores the

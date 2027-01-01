@@ -62,13 +62,16 @@ integration, authority limits, and qualification records.
 
 Run bare `kvist` in a terminal. Krona checks a configured native model
 before opening: it prefers the navigator binding, then a configured fallback,
-then an existing profile (prompting when there are multiple choices). If no
-agent is ready, use `kvist agent setup`, `kvist bark`, or direct CLI commands.
+then a sole profile or a uniquely matched already-loaded model before
+prompting. If no agent is ready, use `kvist agent setup`, `kvist bark`, or
+direct CLI commands.
 The check sends no project information.
 
-Type a request and press Enter. Ask the agent to inspect project state, open
-a document, preview a scaffold or an existing Sovra plan, or quit. Only the
-operator can confirm a preview. Use `Ctrl+H` for keys, `Ctrl+B` for Bark, and
+Type a request and press Enter. Ask Krona to inspect files or to run Kvist
+operations, such as accepting changes for stale components. Your request
+authorizes the invocation; Kvist's native safeguards still apply. Krona
+doesn't edit project files itself. Use `Ctrl+V` to toggle command visibility,
+`Ctrl+H` for keys, `Ctrl+B` for Bark, and
 `Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt to quit. The
 [quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
 

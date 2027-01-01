@@ -30,6 +30,16 @@ cursor. A completed turn can request one bounded local UI operation.
 Document bodies and exact previews remain on the host. A tool request
 never dispatches the apply capability or invokes Bark.
 
+During a submitted turn, the separate command tool passes bounded argv
+to the Maerg host, serially. The navigator interprets the request's purpose;
+the host enforces the command grammar, path scope, and native approval
+inputs rather than evaluating model prose. The host reports when it actually starts a
+command, and its exit or dispatch error before model interpretation.
+The workspace uses a session-only visibility flag for argument display.
+The worker's cancellation token reaches the command supervisor. Interactive
+handoffs finish the turn, restore the terminal, and do not expose native
+prompt input to the model.
+
 For `Ctrl+B`, the UI loop restores raw mode, alternate screen and bracketed
 paste before invoking the embedder's foreground callback. Workspace state
 remains in memory. Disarm any preview and retire navigator work before
@@ -86,7 +96,8 @@ text are not recorded.
 
 ## Security and resource design
 
-No Krona model tool has execution or mutation authority. The trusted panel
+Only the host command broker may interpret typed argv as an invocation.
+Model prose, file contents, and tool results are never evaluated. The trusted panel
 consumes a host-owned, one-shot Maerg callback on a focused confirmation
 key. It never executes a `cli_invocation` supplied by an assistant.
 

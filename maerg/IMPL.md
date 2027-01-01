@@ -202,17 +202,24 @@ lines (`agent/progress.rs`, `agent/live.rs`), and `bark/response.rs`
 
 `src/lib.rs` dispatches the bare interactive terminal path to Krona.
 `src/krona/profile.rs` prefers enabled native profiles from the `navigator`
-and `krona-fallback` bindings, then offers remaining candidates.
+and `krona-fallback` bindings, can reuse a uniquely identified loaded
+configured model, and otherwise offers a choice among remaining profiles.
+An unusable or cancelled selection does not open the workspace.
 `src/krona/mod.rs` pins its launch and project directory, supplies preparation
 callbacks, and rechecks identity, project discovery and emptiness before
 dispatching initialization. `src/krona/mcp.rs` uses bounded
 newline-framed messages, requires initialization before listing or calling
 the tools, and checks checkout identity before a project read. The
 projections in `queries.rs` validate selectors, distinguish unavailable
-state, use cursor-bound list pages, and keep document body reads separate.
+state, use cursor-bound list pages, and keep document views separate from
+bounded regular-file pages. File reads reject parent traversal and symlinks
+and open within the pinned project directory. The conversational callback
+in `command.rs` parses public CLI arguments, checks path scope and exact
+approval inputs, then captures an invocation or stages it for terminal
+handoff. The command callback is not an MCP method.
 
-The targeted Maerg run passed 16 tests, including no-agent refusal, fallback
-and choice, Bark return and scope replacement, bounded read-only MCP, and
-focused setup and decision previews (`../tests/maerg/krona.rs`,
-`../tests/maerg/contract.rs`). This is local fixture evidence, not testing
-with a live model or component acceptance.
+The targeted contract run passed 18 tests, including profile selection,
+Bark return, guarded previews, MCP paging and file scope, and acceptance
+of stale intent through the conversation (`../tests/maerg/krona.rs`).
+The two targeted Maerg unit tests passed. This fixture evidence does not
+establish behavior with a live model or acceptance of this implementation.

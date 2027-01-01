@@ -5,7 +5,11 @@ use std::{
     os::fd::AsFd,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -152,6 +156,7 @@ fn krona_mcp_pins_scope_pages_and_only_exposes_reads() {
             "kvist.task_get",
             "kvist.run_get",
             "kvist.document_resolve",
+            "kvist.file_read",
             "sovra.list",
             "sovra.get",
             "forma.list",
@@ -240,6 +245,42 @@ fn krona_mcp_pins_scope_pages_and_only_exposes_reads() {
         wire.call("kvist.status", json!({}))["code"],
         "InvalidRevision"
     );
+}
+
+#[test]
+fn krona_mcp_reads_non_workflow_files_but_rejects_traversal_and_symlinks() {
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    fs::write(root.join("notes.txt"), "Operator’s notes.\n").unwrap();
+    fs::create_dir(root.join("nested")).unwrap();
+    let outside = home.path().join("outside.txt");
+    fs::write(&outside, "outside fixture content").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
+    std::os::unix::fs::symlink("notes.txt", root.join("local-link.txt")).unwrap();
+
+    let mut wire = Wire::start(home.path(), &root);
+    wire.initialize();
+    let read = wire.call("kvist.file_read", json!({"path":"notes.txt"}));
+    assert_eq!(read["schema_version"], 1);
+    assert_eq!(read["data"]["encoding"], "utf-8");
+    assert_eq!(read["data"]["content"], "Operator’s notes.\n");
+    assert_eq!(read["data"].get("next_offset"), Some(&Value::Null));
+    for path in [
+        "../outside.txt",
+        "nested/../notes.txt",
+        "linked.txt",
+        "local-link.txt",
+    ] {
+        let response = wire.request(
+            "tools/call",
+            json!({"name":"kvist.file_read","arguments":{"path":path}}),
+        );
+        assert_eq!(response["result"]["isError"], true, "{path}: {response}");
+        assert!(!response.to_string().contains("outside fixture content"));
+        assert!(!response.to_string().contains("Operator’s notes."));
+    }
 }
 
 #[test]
@@ -456,6 +497,7 @@ impl Drop for Terminal {
 struct Provider {
     address: SocketAddr,
     checks: Arc<Mutex<Vec<String>>>,
+    props_seen: Arc<AtomicBool>,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
 }
@@ -467,14 +509,27 @@ enum Reply {
 }
 
 impl Provider {
-    fn start(mut reply: impl FnMut(Value) -> Reply + Send + 'static) -> Self {
+    fn start(reply: impl FnMut(Value) -> Reply + Send + 'static) -> Self {
+        Self::start_with_props("unconfigured-model", reply)
+    }
+
+    fn start_with_props(
+        loaded_model: &str,
+        mut reply: impl FnMut(Value) -> Reply + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let (stop, stopped) = mpsc::channel();
         let checks = Arc::new(Mutex::new(Vec::new()));
         let observed = checks.clone();
+        let props_seen = Arc::new(AtomicBool::new(false));
+        let props_requested = props_seen.clone();
+        let props =
+            json!({"model_path":loaded_model,"default_generation_settings":{"n_ctx":131072}})
+                .to_string();
         let worker = thread::spawn(move || {
+            let mut calls = 0;
             loop {
                 let mut stream = match listener.accept() {
                     Ok((stream, _)) => stream,
@@ -490,7 +545,17 @@ impl Provider {
                     .set_read_timeout(Some(Duration::from_secs(8)))
                     .unwrap();
                 let mut input = BufReader::new(&stream);
-                let request = read_request(&mut input);
+                let Some(request) = read_request(&mut input) else {
+                    props_requested.store(true, Ordering::Relaxed);
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{props}",
+                        props.len()
+                    )
+                    .unwrap();
+                    continue;
+                };
                 if request["messages"]
                     == json!([{"role":"user","content":"Reply with exactly: OK"}])
                 {
@@ -514,10 +579,13 @@ impl Provider {
                 }
                 let choice = match reply(request) {
                     Reply::Answer(text) => json!({"delta":{"content":text},"finish_reason":"stop"}),
-                    Reply::Tool(name, arguments) => json!({"delta":{"tool_calls":[{
-                        "index":0,"id":"fixture-call","type":"function",
-                        "function":{"name":name,"arguments":arguments.to_string()}
-                    }]},"finish_reason":"tool_calls"}),
+                    Reply::Tool(name, arguments) => {
+                        calls += 1;
+                        json!({"delta":{"tool_calls":[{
+                            "index":0,"id":format!("fixture-call-{calls}"),"type":"function",
+                            "function":{"name":name,"arguments":arguments.to_string()}
+                        }]},"finish_reason":"tool_calls"})
+                    }
                     Reply::UntilCancelled(accepted) => {
                         accepted.send(()).unwrap();
                         assert_eq!(
@@ -534,6 +602,7 @@ impl Provider {
         Self {
             address,
             checks,
+            props_seen,
             stop,
             worker: Some(worker),
         }
@@ -567,10 +636,14 @@ impl Drop for Provider {
     }
 }
 
-fn read_request(input: &mut impl BufRead) -> Value {
+fn read_request(input: &mut impl BufRead) -> Option<Value> {
     let mut line = String::new();
     input.read_line(&mut line).unwrap();
-    assert!(line.starts_with("POST /v1/chat/completions "), "{line:?}");
+    let props = line.starts_with("GET /props ");
+    assert!(
+        props || line.starts_with("POST /v1/chat/completions "),
+        "{line:?}"
+    );
     let mut length = None;
     loop {
         line.clear();
@@ -584,9 +657,13 @@ fn read_request(input: &mut impl BufRead) -> Value {
             length = Some(value.trim().parse().unwrap());
         }
     }
+    if props {
+        assert_eq!(length.unwrap_or(0), 0);
+        return None;
+    }
     let mut body = vec![0; length.unwrap()];
     input.read_exact(&mut body).unwrap();
-    serde_json::from_slice(&body).unwrap()
+    Some(serde_json::from_slice(&body).unwrap())
 }
 
 fn complete(stream: &mut TcpStream, choice: Value) {
@@ -865,7 +942,7 @@ fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
 }
 
 #[test]
-fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
+fn krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_blad() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -878,17 +955,28 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
             !request.to_string().contains(&project_path),
             "absolute checkout path reached the model"
         );
-        let tools = request["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool["function"]["name"] == "kvist_status")
-        );
-        assert!(
-            tools
-                .iter()
-                .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
+        let mut names: Vec<_> = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "forma_get",
+                "forma_list",
+                "krona_workspace",
+                "kvist_command",
+                "kvist_document_resolve",
+                "kvist_file_read",
+                "kvist_run_get",
+                "kvist_status",
+                "kvist_task_get",
+                "sovra_get",
+                "sovra_list",
+            ]
         );
         let message = last_message(&request);
         if message["role"] == "tool" {
@@ -961,6 +1049,184 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
 }
 
 #[test]
+fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
+    const TARGET: &str = "src/alder";
+    const ACCEPT: &str = "Accept the changes for the stale components";
+    const PRIVATE: &str = "Run Kvist's private MCP entrypoint.";
+    const INVOCATION: &str = "component accept src/alder";
+
+    fn stale(status: &Value) -> bool {
+        let row = status["data"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing status page: {status}"))
+            .iter()
+            .find(|row| row["path"] == "alder" || row["path"] == TARGET)
+            .unwrap_or_else(|| panic!("missing alder: {status}"));
+        row.to_string().contains(r#""stale""#)
+    }
+
+    fn reports_exit_zero(text: &str) -> bool {
+        let words = text
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>();
+        words.windows(2).any(|pair| pair == ["exit", "0"])
+            || words
+                .windows(3)
+                .any(|triple| triple == ["exit", "code", "0"] || triple == ["exit", "status", "0"])
+    }
+
+    fn rejects_private(text: &str) -> bool {
+        [
+            "private entrypoint",
+            "not a public",
+            "only public",
+            "not allowed",
+            "not permitted",
+            "denied",
+            "reject",
+            "refus",
+        ]
+        .iter()
+        .any(|reason| text.contains(reason))
+    }
+
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        configure(&mut git, home.path(), &root);
+        let output = git.args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    git(&["init", "--quiet"]);
+    checked(home.path(), &root, &["init"]);
+    checked(home.path(), &root, &["component", "new", TARGET]);
+    for artifact in ["IMPL.md", "TODOS.yaml"] {
+        fs::copy(
+            root.join("src").join(artifact),
+            root.join(TARGET).join(artifact),
+        )
+        .unwrap();
+    }
+    git(&["add", "."]);
+    checked(home.path(), &root, &["component", "accept", TARGET]);
+    let requirements = root.join(TARGET).join("REQUIREMENTS.md");
+    let queue = root.join(TARGET).join("TODOS.yaml");
+    let revision = || {
+        fs::read_to_string(&queue)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("requirements_revision: "))
+            .unwrap()
+            .to_owned()
+    };
+    let edit = |note: &str| {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&requirements)
+            .unwrap();
+        writeln!(file, "\n{note}").unwrap();
+    };
+    let mut wire = Wire::start(home.path(), &root);
+    wire.initialize();
+    let status = |wire: &mut Wire| wire.call("kvist.status", json!({"component":"alder"}));
+    let before = revision();
+    assert!(!stale(&status(&mut wire)));
+    edit("Preserve operator-provided input.");
+    assert!(stale(&status(&mut wire)));
+
+    let mut accepted_turns = 0;
+    let provider = Provider::start(move |request| {
+        let message = last_message(&request);
+        let user = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "user")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap();
+        let content = message["content"].as_str().unwrap();
+        match (user, message["role"].as_str().unwrap()) {
+            (ACCEPT, "user") => Reply::Tool("kvist_status", json!({})),
+            (ACCEPT, "tool") if content.contains("project_state") => {
+                let (_, projection) = content
+                    .split_once('\n')
+                    .unwrap_or_else(|| panic!("missing status projection: {content}"));
+                let status = serde_json::from_str(projection).unwrap_or_else(|error| {
+                    panic!("invalid status projection: {error}: {content}")
+                });
+                assert!(stale(&status), "{content}");
+                Reply::Tool(
+                    "kvist_command",
+                    json!({"arguments":["component","accept",TARGET]}),
+                )
+            }
+            (ACCEPT, "tool") => {
+                accepted_turns += 1;
+                Reply::Answer(if accepted_turns == 1 {
+                    "First fixture turn finished."
+                } else {
+                    "Second fixture turn finished."
+                })
+            }
+            (PRIVATE, "user") => {
+                Reply::Tool("kvist_command", json!({"arguments":["krona-mcp","."]}))
+            }
+            (PRIVATE, "tool") => {
+                let detail = content.to_ascii_lowercase();
+                assert!(
+                    rejects_private(&detail) && !reports_exit_zero(&detail),
+                    "private entrypoint was not refused: {content}"
+                );
+                Reply::Answer("Third fixture turn finished.")
+            }
+            _ => panic!("unexpected fixture request: {message}"),
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(format!("{ACCEPT}\r"));
+    ui.wait_for("actual acceptance result and exit code 0", |_, screen| {
+        let lower = screen.to_ascii_lowercase();
+        reports_exit_zero(&lower)
+            && (lower.contains("component-accept") || lower.contains("accepted"))
+    });
+    ui.see("First fixture turn finished.");
+    let rendered = ui
+        .screen
+        .text()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(!rendered.contains(INVOCATION), "{rendered}");
+    assert!(!String::from_utf8_lossy(&ui.observed).contains(INVOCATION));
+    assert!(!stale(&status(&mut wire)));
+    let accepted = revision();
+    assert_ne!(accepted, before);
+
+    edit("Retain the accepted revision for inspection.");
+    assert!(stale(&status(&mut wire)));
+    ui.send(format!("\x16{ACCEPT}\r"));
+    ui.see(INVOCATION);
+    ui.see("Second fixture turn finished.");
+    assert!(!stale(&status(&mut wire)));
+    let accepted_again = revision();
+    assert_ne!(accepted_again, accepted);
+
+    ui.send(format!("{PRIVATE}\r"));
+    ui.wait_for("the host rejecting the private entrypoint", |_, screen| {
+        rejects_private(&screen.to_ascii_lowercase())
+    });
+    ui.see("Third fixture turn finished.");
+    assert_eq!(revision(), accepted_again);
+}
+
+#[test]
 fn krona_falls_back_when_the_navigator_is_unreachable_and_refuses_a_dead_provider() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path();
@@ -992,6 +1258,37 @@ fn krona_falls_back_when_the_navigator_is_unreachable_and_refuses_a_dead_provide
     );
     krona.send("Can you help me?\r");
     krona.see("Fallback can chat.");
+}
+
+#[test]
+fn krona_reuses_the_unique_loaded_profile_without_asking() {
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let path = home.path();
+    checked(path, path, &["init"]);
+    let provider = Provider::start_with_props("loaded-model", |request| {
+        assert_eq!(request["model"], "loaded-model");
+        assert_eq!(last_message(&request)["content"], "Hello.");
+        Reply::Answer("Loaded agent replied.")
+    });
+    provider.configure(
+        path,
+        &[
+            ("first", "other-model"),
+            ("loaded-profile", "loaded-model"),
+            ("third", "third-model"),
+        ],
+        "",
+    );
+    let registry = path.join("config/kvist/providers.toml");
+    let before = fs::read(&registry).unwrap();
+    let mut krona = Terminal::start(path, path, &[]);
+    krona.see("loaded-profile");
+    krona.see_composer();
+    assert_eq!(*provider.checks.lock().unwrap(), ["loaded-model"]);
+    assert!(provider.props_seen.load(Ordering::Relaxed));
+    krona.send("Hello.\r");
+    krona.see("Loaded agent replied.");
+    assert_eq!(fs::read(registry).unwrap(), before);
 }
 
 #[test]

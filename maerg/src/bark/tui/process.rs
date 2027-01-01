@@ -14,13 +14,13 @@ use nix::unistd::Pid;
 
 use crate::bark::response;
 
-pub(super) enum Output {
+pub(crate) enum Output {
     Text { stderr: bool, text: String },
     Error(io::Error),
     Eof,
 }
 
-pub(super) struct Running {
+pub(crate) struct Running {
     child: Child,
     pub(super) command_label: Option<String>,
     input: Option<SyncSender<String>>,
@@ -87,7 +87,7 @@ fn reader(
 }
 
 impl Running {
-    pub(super) fn spawn_with_feed(
+    pub(crate) fn spawn_with_feed(
         directory: &Path,
         arguments: &[String],
         feed: Option<&Path>,
@@ -189,7 +189,7 @@ impl Running {
         })
     }
 
-    pub(super) fn drain(&mut self) -> Vec<Output> {
+    pub(crate) fn drain(&mut self) -> Vec<Output> {
         let mut events = Vec::new();
         if let Some(output) = &self.output {
             for event in output.try_iter().take(64) {
@@ -210,7 +210,7 @@ impl Running {
         }
     }
 
-    pub(super) fn cancel(&mut self) -> io::Result<()> {
+    pub(crate) fn cancel(&mut self) -> io::Result<()> {
         if self.cancelled.is_none() {
             self.signal(Signal::SIGINT)?;
             self.cancelled = Some(Instant::now());
@@ -230,11 +230,11 @@ impl Running {
         })
     }
 
-    pub(super) fn close_input(&mut self) {
+    pub(crate) fn close_input(&mut self) {
         self.input.take();
     }
 
-    pub(super) fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.ended.is_none()
             && let Some(status) = self.child.try_wait()?
         {

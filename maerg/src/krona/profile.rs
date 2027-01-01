@@ -1,9 +1,13 @@
 use std::{
     io::{self, BufRead, Write},
     path::Path,
+    time::{Duration, Instant},
 };
 
-use sav::registry::{Registry, RegistryPaths, ResolvedProfile};
+use sav::{
+    CancellationToken, LocalModelProvider,
+    registry::{Registry, RegistryPaths, ResolvedProfile},
+};
 use skott::krona::NavigatorProfile;
 
 const GUIDANCE: &str = "Use `kvist agent list` to inspect profiles or `kvist agent setup` to configure a native model. For model-independent work use `kvist bark` or direct `kvist` commands.";
@@ -52,8 +56,12 @@ fn select_from(
         }
     }
 
+    let mut active = loaded_profile(&candidates)?;
     while !candidates.is_empty() {
-        let index = if candidates.len() == 1 {
+        let index = if let Some(index) = active.take() {
+            writeln!(output, "Reusing the already-loaded Krona model.")?;
+            index
+        } else if candidates.len() == 1 {
             0
         } else {
             writeln!(output, "Choose an agent for Krona:")?;
@@ -90,6 +98,61 @@ fn select_from(
         if let Some(profile) = check(candidates.remove(index), output)? {
             return Ok(Some(profile));
         }
+    }
+
+    fn loaded_profile(candidates: &[&ResolvedProfile]) -> io::Result<Option<usize>> {
+        if candidates.len() < 2 {
+            return Ok(None);
+        }
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let cancel = CancellationToken::new();
+        let mut endpoints = Vec::new();
+        let mut selected = None;
+        for (index, profile) in candidates.iter().enumerate() {
+            let native = profile.native().map_err(io::Error::other)?;
+            let key = (native.provider, native.base_url.as_str());
+            let loaded =
+                if let Some((_, found)) = endpoints.iter().find(|(endpoint, _)| *endpoint == key) {
+                    found
+                } else {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Ok(None);
+                    }
+                    let found = match native
+                        .transport_bounded(remaining.min(Duration::from_secs(1)), 1024 * 1024)
+                        .and_then(|transport| transport.loaded_model(&cancel))
+                    {
+                        Ok(found) => found,
+                        Err(error) => {
+                            tracing::debug!(%error, "Krona loaded-model discovery unavailable");
+                            None
+                        }
+                    };
+                    endpoints.push((key, found));
+                    &endpoints[endpoints.len() - 1].1
+                };
+            if sav::take_interrupted() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Krona active model discovery cancelled",
+                ));
+            }
+            if let Some(loaded) = loaded
+                && (loaded == &native.model
+                    || (native.provider == LocalModelProvider::Ollama
+                        && native
+                            .model
+                            .rsplit('/')
+                            .next()
+                            .is_some_and(|name| !name.contains([':', '@']))
+                        && loaded.strip_suffix(":latest") == Some(native.model.as_str())))
+                && selected.replace(index).is_some()
+            {
+                return Ok(None);
+            }
+        }
+        Ok(selected)
     }
 
     Err(io::Error::other(format!(

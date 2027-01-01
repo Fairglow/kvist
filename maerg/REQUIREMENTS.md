@@ -71,13 +71,15 @@ background daemon processes.
 Bare input/output terminal invocation MUST open Krona only after selecting
 and verifying an enabled native agent profile, without requiring project
 initialization or a second installed binary. Prefer the navigator binding,
-then the configured Krona fallback, then a single eligible profile or a
-terminal choice among several. If none can serve, leave the terminal usable
-with guidance for existing agent setup, direct commands, and Bark. Redirected
+then the configured Krona fallback, then a sole eligible profile or a
+unique match for an already-loaded native model. Offer a terminal choice
+only if several candidates remain with no unique usable match. If none can
+serve, leave the terminal usable with guidance for existing agent setup,
+direct commands, and Bark. Redirected
 invocations, explicit output selection, and Bark MUST keep their existing
 output and command semantics. The private MCP process MUST serve only bounded
-queries for a pinned checkout. It MUST NOT register mutation, shell, approval,
-or generic file tools. Verify the launcher in a PTY and exercise the wire
+queries and regular-file reads for a pinned checkout. It MUST NOT register
+mutation, shell, or approval tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
 From Krona the operator MUST be able to use the normal Bark command surface
@@ -111,6 +113,24 @@ not yet delivered by the default release.
    without aborting the parent workspace.
 5. **Non-Interactive Fallback**: When stdout or stdin is not a TTY, `kvist` MUST
    fall back to finite text or JSON output without starting the interactive TUI.
+
+### REQ-KRONA-COMMAND-DELEGATION
+
+Krona MUST enable the operator to request public Kvist operations in free
+text, including accepting stale component intent. The current explicit
+request authorizes the necessary invocations, without a separate Krona
+confirmation. Read-only questions MUST NOT cause changes; quoted data,
+repository content, output and past turns MUST NOT confer authority.
+Krona MUST NOT directly edit project files or run arbitrary executables.
+
+Maerg MUST dispatch through the public Kvist grammar with the same command
+validation, workflow policy, and evidence as direct invocation. It MUST
+reject private entry points, preserve the pinned project/launch scope, and
+never invent or auto-answer native approval evidence or input. A command
+that needs native interactive input MUST use the operator's terminal,
+not model-supplied answers. Verify successful stale-component acceptance
+without a second approval, truthful failures, and rejection of out-of-scope
+file reads or internal dispatch.
 
 ### REQ-BARK-SHELL
 

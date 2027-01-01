@@ -1,3 +1,4 @@
+mod command;
 mod mcp;
 mod profile;
 mod queries;
@@ -35,8 +36,25 @@ fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
         .map_err(|source| io_error(directory, "pin Krona project", source))?;
     let decision_scope = scope.clone();
     let init_scope = launch_scope.clone();
-    let exit = skott::krona::run_with_bark(
+    let command_scope = scope.clone().unwrap_or_else(|| launch_scope.clone());
+    let managed = scope.is_some();
+    let command_executable = executable.to_owned();
+    let host = skott::krona::KvistHost::with_commands(
         executable.to_owned(),
+        move |operator, arguments, cancel, started| {
+            command::dispatch(
+                &command_scope,
+                managed,
+                &command_executable,
+                operator,
+                arguments,
+                cancel,
+                started,
+            )
+        },
+    );
+    let exit = skott::krona::run_with_bark(
+        host,
         project,
         directory,
         || {

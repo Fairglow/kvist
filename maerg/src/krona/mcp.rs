@@ -47,7 +47,7 @@ pub(super) fn serve(
             ));
         }
         let response = match serde_json::from_slice(&bytes) {
-            Ok(request) => dispatch(root, &metadata, &mut state, request),
+            Ok(request) => dispatch(root, &directory, &metadata, &mut state, request),
             Err(_) => Some(fault(Value::Null, -32700, "Invalid JSON")),
         };
         if let Some(response) = response {
@@ -64,6 +64,7 @@ enum State {
 
 fn dispatch(
     root: &Path,
+    directory: &File,
     metadata: &std::fs::Metadata,
     state: &mut State,
     request: Value,
@@ -140,7 +141,7 @@ fn dispatch(
                 if !args.is_object() {
                     return Some(on_error(-32602, "Tool arguments must be an object"));
                 }
-                queries::call(root, name, args)
+                queries::call(root, directory, name, args)
             } else {
                 return Some(on_error(-32602, "Expected a tool name"));
             };

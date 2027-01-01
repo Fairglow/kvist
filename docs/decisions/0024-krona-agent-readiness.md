@@ -1,5 +1,9 @@
 # ADR 0024: Require an agent before opening Krona
 
+The readiness requirement still applies. [Forma RFC-0005](../../.kvist/proposals/RFC-0005/proposal.md)
+updates profile fallback and supersedes the read-only conversational scope
+described in this decision.
+
 ## Context
 
 [ADR 0023](0023-krona-default-workspace.md) made Krona the interactive default,

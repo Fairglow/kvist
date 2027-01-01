@@ -121,16 +121,21 @@ The targeted fixture results are not component acceptance.
 
 ### Krona workspace (scoped source-only observation)
 
-`src/krona/navigator.rs` maps a fixed allowlist of MCP reads, caps calls per
-prompt, and stages one validated workspace request for handling after a
-model turn. `src/krona/mod.rs` prepares previews separately, arms only the
-focused preview, and dispatches apply from the UI. `continuity.rs` limits
-bookmarks to document and retained-run views.
+`src/krona/navigator.rs` exposes a fixed MCP read allowlist, a workspace
+tool, and, when the host provides it, a Kvist command tool. It bounds reads
+and commands per turn. Captured commands report observed status and
+output; commands needing foreground input are staged until the workspace
+releases the terminal. `Ctrl+V` toggles the display of invocation arguments.
+Output budgets and interrupted or unconfirmed outcomes are reported.
+`src/krona/mod.rs` prepares previews separately and arms only the focused
+preview. `continuity.rs` limits bookmarks to document and retained-run views.
 
-The targeted Skott run passed 19 tests, including rejection of unknown
+The previous targeted Skott run passed 19 tests, including rejection of unknown
 workspace actions and unrelated parameters, tab handling, and renderer
 fixtures. The Maerg PTY fixtures cover the readiness gate before the focused
 prompt, former command spellings reaching the agent as text, keyboard and
 agent exit, cancelling an in-flight turn, and deferral and revalidation of
-exact previews. These results do not establish live-model behavior or
-component acceptance.
+exact previews. The current targeted runs passed two Skott unit tests and
+18 Maerg contract tests, including command outcomes with invocation
+visibility off and on. This fixture evidence does not establish live-model
+behavior or component acceptance.

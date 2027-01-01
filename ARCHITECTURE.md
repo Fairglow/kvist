@@ -101,7 +101,8 @@ see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
 
 - **`F1` (Project Workspace):** The fixed project conversation driven by the
   `navigator` role. It cannot be closed or unbound. It maintains overall
-  project context, status overviews, and guides decision resolution.
+  project context and status overviews, runs requested Kvist commands, and
+  explains their observed outcomes.
 - **`F2`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded
   instances of the Blad document viewer, active run observers, live reproduction
   sandboxes, or isolated sub-agent sessions.
@@ -113,12 +114,17 @@ see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
   from Forma present typed descriptors in Krona for explicit human confirmation.
 
 Krona requires a verified native agent before showing its free-text prompt
-([ADR 0024](docs/decisions/0024-krona-agent-readiness.md)). `Ctrl+B` temporarily
+([ADR 0024](docs/decisions/0024-krona-agent-readiness.md)). With no working
+explicit binding, a unique configured match for an already-loaded model
+avoids the profile chooser. `Ctrl+B` temporarily
 hands the terminal to the normal Bark shell, then returns to the same workspace
 at the pinned checkout after checking agent readiness again. Native
-views and actions reuse Maerg's typed state and guarded operations rather than
-calling the shell from a model. Public commands remain available directly and
-new features follow the [coverage design](docs/proposals/skott-kvist-mcp.md#command-and-feature-coverage).
+views and actions reuse Maerg's typed state and guarded operations. The
+conversational command broker invokes only the public Kvist parser and
+dispatcher, never a system shell. It is separate from the read-only MCP
+connection and does not add per-command confirmation. Scoped file reads,
+native approval gates, and operator-controlled command visibility are
+specified by the [Maerg contract](maerg/CONTRACT.md).
 
 ### Bark: Deterministic Command Shell
 

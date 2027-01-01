@@ -10,6 +10,95 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "krona-command-delegation"
+    item: "krona-command-delegation"
+    title: "Broker Kvist commands within a submitted turn"
+    description: "Route typed invocations to Maerg, report actual outcomes, and let the operator toggle argument visibility."
+    context: "Forma RFC-0005; keep the MCP query and native approval paths separate."
+    purpose: "Let the operator delegate Kvist work without re-entering commands or confirming every invocation."
+    expected_outcome: "A submitted request can dispatch Kvist only; results stay visible with command arguments hidden. Independent verification follows implementation."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-contract"
+    item: "krona-command-delegation"
+    title: "Verify conversational dispatch and visibility independently"
+    description: "Exercise command and result display through the public terminal and provider fixture without implementation access."
+    context: "Run the same request with command visibility off and on."
+    purpose: "Separate operator-visible outcomes from model text."
+    expected_outcome: "Actual command display is optional; failure and success reports are not."
+    kind: contract-test
+    status: pending
+    depends_on: ["krona-command-delegation"]
+    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    regression_tests:
+      - "krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_blad"
+      - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-source"
+    item: "krona-command-delegation"
+    title: "Observe the Krona command host boundary"
+    description: "Derive the relevant IMPL.md evidence from source and test evidence without intent."
+    context: "Observe dispatch, handoff, outcome reporting, and command visibility."
+    purpose: "Keep the implementation observation independent."
+    expected_outcome: "The record describes actual terminal and tool behavior."
+    kind: source-review
+    status: pending
+    depends_on: ["krona-command-delegation-contract"]
+    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-security"
+    item: "krona-command-delegation"
+    title: "Audit authority and cancellation across navigator turns"
+    description: "Independently inspect tool admission, actual results, terminal restoration, and handoff isolation."
+    context: "Treat model and document data as untrusted."
+    purpose: "Verify that command delegation stays within its intended authority."
+    expected_outcome: "The audit distinguishes observed safeguards from gaps."
+    kind: security-audit
+    status: pending
+    depends_on: ["krona-command-delegation-source"]
+    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "krona-command-delegation-compliance"
+    item: "krona-command-delegation"
+    title: "Compare Krona dispatch evidence with Skott intent"
+    description: "Compare the independent record and contract evidence against approved intent without source."
+    context: "Do not use model claims as execution evidence."
+    purpose: "Report discrepancies for operator arbitration."
+    expected_outcome: "An independent review records findings and limits."
+    kind: compliance-review
+    status: pending
+    depends_on: ["krona-command-delegation-security"]
+    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    timestamps:
+      created_at: "2027-01-01T16:50:22Z"
+      updated_at: "2027-01-01T16:50:22Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "krona-conversational-composer"
     item: "krona-agent-first"
     title: "Route the Krona composer exclusively to the agent"

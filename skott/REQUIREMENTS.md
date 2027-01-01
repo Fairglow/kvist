@@ -19,8 +19,9 @@ opens. Its readiness check MUST use a fixed synthetic prompt, no tools, and
 no project content. Once ready, the composer MUST accept free-text questions,
 not commands. Navigator responses MUST use concise Markdown, tables for
 comparisons, supported Mermaid for meaningful dependencies, and text
-equivalents. Only typed tools may request scoped views, guarded previews, or
-exit. Model output MUST NOT confirm an action or run a command.
+equivalents. Only typed tools may request scoped views, guarded previews,
+public Kvist dispatch, or exit. The model MUST NOT confirm native approvals
+or gain a shell or direct write capability.
 
 The composer MUST have a visible focused cursor and Skott-style prompt panel.
 The operator MUST be able to quit with Ctrl+Q, Ctrl+C, or Ctrl+D on an empty
@@ -66,6 +67,17 @@ or general workflow action descriptors have shipped:
   transport response as the UI. Where a command provides a
   rich Markdown rendering, Krona MUST prefer it over the generic
   projection.
+
+### RUN-REQ-KRONA-COMMAND-DELEGATION
+
+Krona MUST offer project-file reads and invocation of public Kvist commands
+needed for the current submitted request. It MUST NOT require a separate
+confirmation for invocation, start dispatch from an unsolicited event,
+replay a command automatically, or infer fresh consent from evidence or
+conversation history. It MUST report actual successes, failures, and
+uncertain outcomes even if the model does not reply. The operator MUST be
+able to toggle display of the actual command arguments independently from
+model reasoning. Verify this behavior in a terminal.
 
 ### RUN-REQ-BARK-INTEGRATION
 

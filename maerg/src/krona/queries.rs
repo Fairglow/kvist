@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::{forma, project_state, status, task_commands, task_queue};
 
 const DOC_BYTES: usize = 64 * 1024;
+const FILE_PAGE_BYTES: usize = 1024;
 const PAGE_DEFAULT: usize = 12;
 const PAGE_MAX: usize = 24;
 
@@ -109,6 +110,18 @@ pub(super) fn definitions() -> Vec<Value> {
             &[("locator", SELECTOR)],
             &["locator"],
         ),
+        json!({
+            "name": "kvist.file_read",
+            "description": "Read a regular project file by relative path, one bounded byte page at a time. Pass next_offset to continue.",
+            "annotations": {"readOnlyHint": true, "destructiveHint": false},
+            "inputSchema": {"type": "object", "properties": {
+                "path": {"type": "string", "minLength": 1, "maxLength": 512},
+                "offset": {"type": "integer", "minimum": 0}
+            }, "required": ["path"], "additionalProperties": false},
+            "outputSchema": {"type":"object", "properties":{
+                "schema_version":{"const":1}, "data":{"type":"object"}
+            }, "required":["schema_version","data"], "additionalProperties":false}
+        }),
         tool(
             "sovra.list",
             "List tasks awaiting a human decision, optionally scoped to a component.",
@@ -165,6 +178,14 @@ struct LocatorArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FileArgs {
+    path: String,
+    #[serde(default)]
+    offset: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProposalArgs {
     id: String,
 }
@@ -198,7 +219,7 @@ fn safe_relative(text: &str) -> Result<&Path> {
     Ok(Path::new(text))
 }
 
-pub(super) fn call(root: &Path, name: &str, value: Value) -> Result<Value> {
+pub(super) fn call(root: &Path, directory: &File, name: &str, value: Value) -> Result<Value> {
     match name {
         "kvist.status" | "sovra.list" | "forma.list" => {
             let parsed: PageArgs = args(value)?;
@@ -237,6 +258,7 @@ pub(super) fn call(root: &Path, name: &str, value: Value) -> Result<Value> {
             let (reference, _) = document(root, &locator)?;
             Ok(data(json!(reference)))
         }
+        "kvist.file_read" => file_page(directory, args(value)?),
         "forma.get" => {
             let ProposalArgs { id } = args(value)?;
             valid_selector(&id)?;
@@ -261,6 +283,63 @@ pub(super) fn call(root: &Path, name: &str, value: Value) -> Result<Value> {
         }
         _ => Err(missing("Tool is not available in Krona")),
     }
+}
+
+fn file_page(root: &File, args: FileArgs) -> Result<Value> {
+    let relative = safe_relative(&args.path)?;
+    if relative == Path::new(".") {
+        return Err(invalid("Specify a regular file within the project"));
+    }
+    let mut parts = relative.components().peekable();
+    let mut directory = root.try_clone().map_err(document_error)?;
+    let mut file = loop {
+        let part = parts.next().ok_or_else(unavailable)?.as_os_str();
+        if parts.peek().is_none() {
+            break open_regular(&directory, part)?;
+        }
+        directory = File::from(
+            openat(
+                &directory,
+                part,
+                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|error| document_error(error.into()))?,
+        );
+    };
+    let size = file.metadata().map_err(document_error)?.len();
+    if args.offset > size {
+        return Err(invalid("Byte offset is beyond the end of the file"));
+    }
+    file.seek(SeekFrom::Start(args.offset))
+        .map_err(document_error)?;
+    let mut bytes = Vec::new();
+    file.take(FILE_PAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(document_error)?;
+    let more = bytes.len() > FILE_PAGE_BYTES;
+    bytes.truncate(FILE_PAGE_BYTES);
+    if more
+        && let Err(error) = std::str::from_utf8(&bytes)
+        && error.error_len().is_none()
+    {
+        bytes.truncate(error.valid_up_to());
+    }
+    let next_offset = more.then(|| args.offset + bytes.len() as u64);
+    let (encoding, content) = match std::str::from_utf8(&bytes) {
+        Ok(text)
+            if !text
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')) =>
+        {
+            ("utf-8", text.to_owned())
+        }
+        _ => ("hex", hex::encode(&bytes)),
+    };
+    Ok(data(json!({
+        "path": args.path, "offset": args.offset, "encoding": encoding,
+        "content": content, "next_offset": next_offset
+    })))
 }
 
 fn data(data: Value) -> Value {
@@ -496,18 +575,7 @@ fn document(root: &Path, locator: &str) -> Result<(DocumentReference, String)> {
     let parent = full.parent().ok_or_else(unavailable)?;
     let filename = full.file_name().ok_or_else(unavailable)?;
     let directory = crate::file_io::open_directory_no_links(parent).map_err(document_error)?;
-    let file = File::from(
-        openat(
-            &directory,
-            filename,
-            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| document_error(error.into()))?,
-    );
-    if !file.metadata().map_err(document_error)?.is_file() {
-        return Err(unavailable());
-    }
+    let file = open_regular(&directory, filename)?;
     let mut text = String::new();
     file.take(DOC_BYTES as u64 + 1)
         .read_to_string(&mut text)
@@ -531,6 +599,22 @@ fn document(root: &Path, locator: &str) -> Result<(DocumentReference, String)> {
         },
         text,
     ))
+}
+
+fn open_regular(directory: &File, filename: &std::ffi::OsStr) -> Result<File> {
+    let file = File::from(
+        openat(
+            directory,
+            filename,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| document_error(error.into()))?,
+    );
+    if !file.metadata().map_err(document_error)?.is_file() {
+        return Err(unavailable());
+    }
+    Ok(file)
 }
 
 fn section(text: &str, anchor: &str) -> Result<String> {

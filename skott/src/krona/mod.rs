@@ -2,6 +2,7 @@
 
 mod approval;
 mod bookmark;
+mod commands;
 mod continuity;
 mod mcp;
 mod navigator;
@@ -35,6 +36,7 @@ use serde_json::{Value, json};
 use tui_textarea::TextArea;
 
 pub use approval::{PreparedDecision, PreparedInitialization};
+pub use commands::{CommandDispatch, KvistHost, TerminalCommand};
 
 use self::{
     approval::{ActionResult, PreparedAction},
@@ -88,12 +90,14 @@ pub enum Exit {
     Bark,
     /// Restore the terminal before the caller reopens the initialized project.
     Initialized,
+    /// Internal handoff to an explicitly requested native terminal command.
+    TerminalCommand,
 }
 
 /// Selects a verified agent before opening the Krona terminal workspace.
 ///
-/// `executable` is the caller's trusted absolute Kvist binary, not a project
-/// command. `project` is the canonical project directory, or `None` for
+/// `host` supplies the caller's trusted absolute Kvist binary and optional
+/// conversational dispatch capability. `project` is the canonical project directory, or `None` for
 /// general guidance outside a project. `select_profile` runs with the caller's
 /// terminal before the workspace is displayed. Return `Ok(None)` to cancel.
 /// `prepare_decision` reads an existing, authenticated preview and binds its
@@ -109,7 +113,7 @@ pub enum Exit {
 /// restoration or initial agent selection fails. Turn errors are displayed
 /// without disabling the terminal controls.
 pub fn run(
-    executable: PathBuf,
+    host: impl Into<KvistHost>,
     project: Option<PathBuf>,
     directory: &Path,
     select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
@@ -117,7 +121,7 @@ pub fn run(
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
 ) -> io::Result<Exit> {
     run_with_bark(
-        executable,
+        host,
         project,
         directory,
         select_profile,
@@ -140,7 +144,7 @@ pub fn run(
 ///
 /// Returns terminal errors as in [`run`], as well as errors from `open_bark`.
 pub fn run_with_bark(
-    executable: PathBuf,
+    host: impl Into<KvistHost>,
     project: Option<PathBuf>,
     directory: &Path,
     mut select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
@@ -154,7 +158,7 @@ pub fn run_with_bark(
         return Ok(Exit::Quit);
     };
     let mut app = Workspace::new(
-        executable,
+        host.into(),
         project,
         directory,
         profile,
@@ -166,18 +170,25 @@ pub fn run_with_bark(
     }
     loop {
         match run_terminal(&mut app)? {
-            Exit::Bark => {
+            exit @ (Exit::Bark | Exit::TerminalCommand) => {
                 app.release_to_bark();
-                if let Some(exit) = open_bark()? {
+                let resumed = if matches!(exit, Exit::Bark) {
+                    open_bark()?
+                } else {
+                    app.handoff_command()
+                };
+                if let Some(exit) = resumed {
                     return Ok(exit);
                 }
                 let Some(profile) = select_profile()? else {
                     return Ok(Exit::Quit);
                 };
                 app.profile = profile;
-                app.message(
-                    "Returned from Bark. Ask a question to start a fresh agent conversation.",
-                );
+                app.message(if matches!(exit, Exit::Bark) {
+                    "Returned from Bark. Ask a question to start a fresh agent conversation."
+                } else {
+                    "Returned to Krona with a fresh agent conversation."
+                });
             }
             exit => return Ok(exit),
         }
@@ -424,7 +435,7 @@ struct ToolRead {
 }
 
 struct Workspace {
-    executable: PathBuf,
+    host: KvistHost,
     root: Option<Project>,
     directory: PathBuf,
     preview: Arc<PreviewLookup>,
@@ -455,12 +466,14 @@ struct Workspace {
     approval: Option<(u64, PreparedAction)>,
     approval_visible: bool,
     applying: Option<(u64, Job<ActionResult>)>,
+    verbose_commands: bool,
+    terminal_command: Option<(Vec<String>, TerminalCommand)>,
     exit: Option<Exit>,
 }
 
 impl Workspace {
     fn new(
-        executable: PathBuf,
+        host: KvistHost,
         root: Option<Project>,
         directory: &Path,
         profile: NavigatorProfile,
@@ -468,12 +481,12 @@ impl Workspace {
         initialize: Arc<InitializationLookup>,
     ) -> Self {
         let transcript = VecDeque::from([if root.is_some() {
-            "# Krona · Kvist workspace\n\nAsk about this project, its tasks, or decisions. Press Ctrl+H for keys.\n".to_owned()
+            "# Krona · Kvist workspace\n\nAsk about this project or ask Krona to run a Kvist operation. Press Ctrl+H for keys.\n".to_owned()
         } else {
-            "# Krona · Kvist workspace\n\nNo Kvist project was found. Ask to preview a project scaffold, or ask a general question. Nothing has been written. Press Ctrl+H for keys.\n".to_owned()
+            "# Krona · Kvist workspace\n\nNo Kvist project was found. Ask to initialize a project, preview a scaffold, or ask a general question. Nothing has been written. Press Ctrl+H for keys.\n".to_owned()
         }]);
         Self {
-            executable,
+            host,
             root,
             directory: directory.to_owned(),
             preview,
@@ -504,6 +517,8 @@ impl Workspace {
             approval: None,
             approval_visible: false,
             applying: None,
+            verbose_commands: false,
+            terminal_command: None,
             exit: None,
         }
     }
@@ -563,7 +578,7 @@ impl Workspace {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let executable = self.executable.clone();
+        let executable = self.host.executable.clone();
         match Job::spawn("krona-reader", move |cancel| {
             read.load(&executable, &root, &cancel)
         }) {
@@ -621,14 +636,14 @@ impl Workspace {
             blad::presentation::fenced(&prompt, "text")
         ));
         self.status = "Agent working · Escape cancels".into();
-        let executable = self.executable.clone();
+        let host = self.host.clone();
         let previous = self.navigator.take();
         let (send, receive) = mpsc::channel();
         match Job::spawn("krona-navigator", move |cancel| {
             Navigator::ask(
                 previous,
                 &profile,
-                &executable,
+                &host,
                 root.as_ref(),
                 prompt,
                 &send,
@@ -872,7 +887,9 @@ impl Workspace {
                             self.message("Workspace request deferred. Ask again when ready.");
                         }
                     }
-                    if let Some(prompt) = self.pending.take() {
+                    if self.exit.is_none()
+                        && let Some(prompt) = self.pending.take()
+                    {
                         self.ask(prompt);
                     }
                 }
@@ -910,6 +927,8 @@ impl Workspace {
             }
             Notice::Text(text) => append_bounded(&mut self.draft_answer, &text),
             Notice::Reasoning(text) => append_bounded(&mut self.reasoning, &text),
+            Notice::CommandStarted(arguments) => self.command_started(&arguments),
+            Notice::CommandResult(text) => self.log(text),
             Notice::Tool { name, args, result } => {
                 match presentation::tool_read(name, &args, &result) {
                     Ok(markdown) => {

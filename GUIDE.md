@@ -50,23 +50,29 @@ kvist --help
 Run `kvist` in a terminal. Krona prefers the shared registry's
 `[roles.navigator]` binding, then an optional `[roles.krona-fallback]`
 binding (both use `profile = "NAME"`). If neither works, Krona checks a sole
-remaining enabled native profile or asks you to choose among several. It
+remaining native profile or reuses a uniquely matched already-loaded model
+before offering a choice. It
 discloses the profile and verifies it with a fixed synthetic prompt before
 opening the workspace. No project data is sent by this check. Use
 `kvist agent list` and `kvist agent setup` to inspect or configure profiles.
 For work without a model, use `kvist bark` or direct CLI commands.
 
 - Type a request and press Enter, e.g. “Show blockers for `src`”,
-  “Open `src/DESIGN.md`”, “Watch the retained run for `src`”, or “Show recent
-  tool reads”. The agent cannot run arbitrary commands.
+  “Read `src/DESIGN.md`”, or “Accept the changes for the stale components.”
+  Your request authorizes the Kvist commands needed to do it; Krona won't
+  ask you to approve each invocation. It reads project files but never
+  edits them directly or runs an arbitrary shell command. Kvist's own
+  policy, required approvals, and interactive input still apply.
+- Press `Ctrl+V` to show or hide actual command arguments for this workspace
+  (hidden by default). Krona reports outcomes in either mode.
 - `F1` is the conversation; `F2`–`F11` select detail tabs; `F12` opens the
   tab picker. PageUp and PageDown scroll; `Ctrl+S` bookmarks the current
   document or observer, and `Ctrl+O` reopens it. `Ctrl+H` shows all keys.
 - Ask for a scaffold preview in an empty directory, or for a preview of a
   paused-task resolution already prepared in Bark or the CLI. `Ctrl+Y` in
   the focused trusted panel confirms it. Esc, switching tabs, or editing the
-  prompt disarms it. Chat cannot approve. Use `kvist init` or `kvist doctor`
-  for existing or partial projects.
+  prompt disarms it. A preview is only a preview; a request to run a Kvist
+  command is distinct and must still satisfy its native requirements.
 - Escape cancels a turn. `Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt
   quits. You can also ask the agent to close the workspace.
 

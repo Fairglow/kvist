@@ -26,6 +26,7 @@ mapping; a model cannot request arbitrary RPC methods.
 | `kvist.task_get` | `component`, `task_id` | current task phase, state, requirements and dependencies |
 | `kvist.run_get` | `component` | retained component checkpoint and in-progress task count; does not assert a live worker |
 | `kvist.document_resolve` | `locator` | local document path and content digest; not the body |
+| `kvist.file_read` | project-relative `path`, optional byte `offset` | up to 1024 bytes from a regular file, with `encoding` (`utf-8` or `hex`), `content` and `next_offset` (`null` at EOF) |
 | `sovra.list` | optional `component`, `limit`, `cursor` | paused task summaries, with incomplete queues reported explicitly |
 | `sovra.get` | `component`, `task_id` | current paused task, without preparing a response |
 | `forma.list` | optional `component`, `limit`, `cursor` | open proposal summaries |
@@ -35,12 +36,23 @@ Pages default to 12 rows and can contain at most 24. Use the exact
 component path shown by status, or `.` for the root component. Document
 locators include canonical root and component workflow Markdown, numeric ADR
 IDs (`docs/decisions/0016`), and Forma RFC IDs (`RFC-0001`), optionally with
-a unique Markdown heading anchor. Asking the navigator to open a document
-requests a local view of the same validated document set; the body is
-never sent to the model. No MCP tool stages, applies, launches, or
+a unique Markdown heading anchor. Opening a document uses a local view;
+explicit file reads are separate and disclose the returned page to the
+configured navigator. File reads reject absolute paths, parent traversal,
+symlinks and non-regular files. No MCP tool stages, applies, launches, or
 confirms an operation. The terminal can preview a frozen Sovra plan through
 a distinct in-process Maerg interface; that interface and its exact apply
 capability are not MCP methods or model tools. Krona does not adopt pending
 decision transactions. Recovery and preparation remain operator paths.
 `Ctrl+B` opens the normal foreground shell from Krona and is not an MCP
 operation. Bark commands and output are not fed back into the navigator.
+
+The conversation's `kvist_command` tool is host-local, not part of MCP.
+It accepts `{"arguments": ["component", "accept", "src/example"]}` (no
+executable prefix or shell syntax). A current explicit request is authority
+to invoke the Kvist commands needed for that request. The host runs only
+public Kvist commands in the pinned scope, never a shell or direct edit.
+Captured commands get closed stdin; native interactive commands hand the
+terminal to the operator. Exact approval evidence cannot be sourced from
+model output or repository evidence. The host reports observed outcomes;
+`Ctrl+V` changes only whether it displays the invocation arguments.

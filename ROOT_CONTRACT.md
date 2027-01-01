@@ -26,8 +26,12 @@ constraint set injected into component work.
   multi-tab task supervision, Blad artifact viewing, and operator approvals.
   Bark provides non-conversational, model-independent command execution,
   completions, and direct scriptable control. Make public commands reachable
-  through Krona's operator path without exposing the command surface to
-  the model. Preserve standalone, headless, and direct command interfaces.
+  through Krona. A current explicit user request authorizes Krona to invoke
+  the public Kvist commands needed for that request, without another
+  Krona approval. Only Kvist may perform the requested project effects;
+  Krona may inspect project files but has no direct project write or
+  arbitrary executable tool. Preserve native approval evidence, execution
+  policy, sandboxing, and standalone, headless, and direct interfaces.
 - Use Blad wherever a component or its host presents output to an operator.
   Present structured results as Markdown in Krona and default to YAML in
   Bark. Use Markdown for otherwise untyped text and designated

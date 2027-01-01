@@ -16,9 +16,9 @@ use crate::tui::{panel_top_edge, theme::Theme};
 const HELP: &str = "\
 # Krona · Kvist workspace
 
-Type a request and press Enter. For example, ask about project status,
-open a workflow document, watch a retained run, or inspect a recent tool
-read. The agent can request a preview, but only you can confirm it.
+Type a request and press Enter. Ask Krona to inspect the project or to
+perform a Kvist operation, for example, accept changes for stale components.
+Kvist's native policy still applies. Asking for a preview never applies it.
 
 | Key | What it does |
 | --- | --- |
@@ -27,6 +27,7 @@ read. The agent can request a preview, but only you can confirm it.
 | Ctrl+R / Ctrl+N | Refresh the current detail or show the next page |
 | Ctrl+S / Ctrl+O | Save / reopen this checkout's document or observer bookmark |
 | Ctrl+T | Cycle thinking visibility |
+| Ctrl+V | Toggle display of Kvist command arguments |
 | PageUp / PageDown | Scroll the current view |
 | Esc | Cancel the current turn or defer a preview |
 | Ctrl+B | Open Bark for direct commands |
@@ -54,6 +55,12 @@ impl Workspace {
             WorkspaceRequest::PreviewInitialization {} => self.initialize(),
             WorkspaceRequest::ToolHistory {} => self.list_tool_reads(),
             WorkspaceRequest::ToolDetail { id } => self.open_tool_read(id),
+            WorkspaceRequest::TerminalCommand { arguments, command } => {
+                if let Some(exit) = self.leave(Exit::TerminalCommand) {
+                    self.terminal_command = Some((arguments, command));
+                    self.exit = Some(exit);
+                }
+            }
             WorkspaceRequest::Quit {} => self.exit = self.leave(Exit::Quit),
         }
     }
@@ -255,6 +262,14 @@ impl Workspace {
                     Thinking::Hidden => Thinking::Auto,
                 };
                 self.change = true;
+            }
+            KeyCode::Char('v') if ctrl && key.kind == KeyEventKind::Press => {
+                self.verbose_commands = !self.verbose_commands;
+                self.message(if self.verbose_commands {
+                    "Kvist command visibility on"
+                } else {
+                    "Kvist command visibility off"
+                });
             }
             KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
             KeyCode::Esc => {

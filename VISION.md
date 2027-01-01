@@ -36,8 +36,9 @@ Successful use produces:
 - **Human-Approved Architecture:** Product vision and system architecture
   approved by the human architect before component design or implementation.
 - **Krona Conversational Workspace (`kvist`):** A multi-tab terminal workspace
-  providing a dedicated project conversation guided by the `navigator` role,
-  alongside embedded document viewers, execution observers, and reproduction tabs.
+  providing a dedicated project conversation that drives Kvist commands
+  at the operator's request and explains their results, alongside embedded
+  document viewers, execution observers, and reproduction tabs.
 - **Bark Deterministic Shell (`kvist bark`):** A model-independent command
   shell providing command completion, offline inspection, settings management,
   and batch execution.
@@ -136,5 +137,5 @@ Bubblewrap for strict process and filesystem isolation.
 11. **Complete operator access without model dependence.** Krona requires an
     agent for conversation and offers the deterministic command surface through
     Bark. Bark, headless commands, and standalone tools
-    remain usable without Krona. Conversational convenience does not expand
-    agent authority.
+    remain usable without Krona. The user's request authorizes the Kvist
+    work it calls for, not autonomous decisions or arbitrary system access.

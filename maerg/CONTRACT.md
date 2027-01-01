@@ -57,8 +57,9 @@ surfaces below describe the same authority boundaries for operators and tools.
      configured native agent passes a bounded synthetic readiness check. The
      check may load the displayed model but sends no user prompt or project data.
      Krona prefers `[roles.navigator]`, then `[roles.krona-fallback]`, then
-     the sole remaining enabled native profile. With multiple remaining
-     profiles, select one before the workspace opens. If no profile is usable,
+     the sole remaining enabled native profile or the unique match for an
+     already-loaded model. If still ambiguous, select one before opening.
+     If no profile is usable,
      use `kvist agent list` or `kvist agent setup`, direct commands, or
      `kvist bark`. Selection does not modify the registry or bind a role.
    - Tabs provide project and task status, retained run observation, Blad
@@ -78,6 +79,17 @@ surfaces below describe the same authority boundaries for operators and tools.
      `--format` without a command also produces the finite overview (help
      outside a project). The [private MCP contract](../docs/krona-mcp.md) describes
      the read-only tools available to the navigator.
+   - A free-text request to perform an action (for example, “accept the
+     changes for the stale components”) authorizes the required public
+     Kvist invocations without a second Krona approval. Commands default
+     to the pinned project root, or the launch directory outside a
+     project. Command path arguments stay within that scope. A command's
+     own validation, sandbox policy, revision and approval evidence still
+     apply; a preview is not an approval. Native interactive input is
+     handled by the operator, never by the model. `Ctrl+V` toggles the
+     display of invoked arguments for the session; outcome reporting
+     remains on. No arbitrary shell, executable or project write tool is
+     available to the conversation.
 
 2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
    - Launches the deterministic, non-conversational shell environment with
