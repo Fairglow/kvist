@@ -7,6 +7,9 @@ already-prepared Sovra plan, and a returning Bark handoff. The designs
 and remaining delivery gates below are not Forma acceptance or compliance
 evidence. [Forma RFC-0005](../../.kvist/proposals/RFC-0005/proposal.md)
 supersedes read-only navigator restrictions in earlier rollout designs.
+[Forma RFC-0006](../../.kvist/proposals/RFC-0006/proposal.md) proposes
+replacing in-turn command execution with durable host-owned handoffs and
+fresh navigator invocations at result boundaries. It is not shipped.
 
 ## Implementation review and rollout decision
 

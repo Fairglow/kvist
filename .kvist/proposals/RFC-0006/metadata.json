@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "proposal_id": "RFC-0006",
+  "revision": 1,
+  "digest": "sha256:85a601de83b815d32780e8047b423a1922dd808fe34ff10533a937f92b357e23",
+  "content_sha256": "sha256:2655884825c515ce6a526855f254aeb0c2e753ef5ea0a6983f62a0232bd38679",
+  "title": "Krona hands off command execution and resumes on results",
+  "kind": "direction_change",
+  "target_components": [
+    "maerg",
+    "skott"
+  ],
+  "provenance": "user",
+  "status": "in_review",
+  "created_at": "2027-01-01T20:41:13Z",
+  "updated_at": "2027-01-01T20:41:25Z",
+  "baseline_revisions": {},
+  "review_receipts": [],
+  "linked_decisions": [],
+  "related_adrs": [],
+  "delivery_slices": []
+}
