@@ -2586,7 +2586,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-24T03:35:24Z"
+      updated_at: "2026-12-31T17:36:28Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3404,7 +3404,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-24T03:45:53Z"
+      updated_at: "2026-12-31T17:49:18Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3506,7 +3506,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-24T03:56:46Z"
+      updated_at: "2026-12-31T18:13:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3597,7 +3597,7 @@ tasks:
     purpose: "Independently verify Sav navigator profile resolution through its public interface."
     expected_outcome: "The navigator and developer resolve to their distinct configured models. Navigator receives the documented default effort and reserve when omitted; the developer result retains its supplied values."
     kind: contract-test
-    status: pending
+    status: completed
     depends_on:
       - "sav-navigator-role-implement-code"
     requirements:
@@ -3608,8 +3608,8 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-29T16:37:14Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:28:02Z"
+      completed_at: "2026-12-31T18:28:02Z"
     blocked_reason: null
     recovery_state: null
     disposition: reset
@@ -3621,15 +3621,15 @@ tasks:
     purpose: "Find correctness and maintainability issues in Sav navigator profile resolution."
     expected_outcome: "A source review records findings on shared profile parsing, role-specific settings, and unchanged role defaults and identifies any required follow-up."
     kind: source-review
-    status: pending
+    status: completed
     depends_on:
       - "sav-navigator-role-contract-tests"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:33:00Z"
+      completed_at: "2026-12-31T18:33:00Z"
     blocked_reason: null
     recovery_state: null
   - id: "sav-navigator-role-security-audit"
@@ -3640,15 +3640,15 @@ tasks:
     purpose: "Assess the applicable security boundaries for Sav navigator profile resolution."
     expected_outcome: "The audit records verified boundaries, concrete gaps, and any needed follow-up for Sav navigator profile resolution."
     kind: security-audit
-    status: pending
+    status: completed
     depends_on:
       - "sav-navigator-role-source-review"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
-      completed_at: null
+      updated_at: "2026-12-31T18:36:56Z"
+      completed_at: "2026-12-31T18:36:56Z"
     blocked_reason: null
     recovery_state: null
   - id: "sav-navigator-role-compliance-review"
@@ -3659,16 +3659,16 @@ tasks:
     purpose: "Establish how observed Sav navigator profile resolution corresponds to local intent."
     expected_outcome: "A source-blind comparison traces navigator model selection, reasoning settings, and reserve and records discrepancies for human arbitration."
     kind: compliance-review
-    status: pending
+    status: awaiting-decision
     depends_on:
       - "sav-navigator-role-security-audit"
     requirements:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-02T16:00:00Z"
+      updated_at: "2026-12-31T18:43:07Z"
       completed_at: null
-    blocked_reason: null
+    blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/sav/.kvist/attention/sav-navigator-role-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./sav/.kvist/continuous-reviews."
     recovery_state: null
   - id: "sav-runtime-routing-implement-code"
     item: "sav-runtime-routing"
