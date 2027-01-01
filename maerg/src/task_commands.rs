@@ -8789,6 +8789,16 @@ pub(crate) struct WorkspaceRunSummary {
     in_progress: usize,
     readiness: Option<RunReadiness>,
     decisions: Vec<PendingDecisionCount>,
+    /// Tasks deferred by this pass (component → task IDs), so the
+    /// terminal report names what it deferred instead of claiming
+    /// nothing is ready. Deferrals are pass-local; a fresh
+    /// `task run` retries them.
+    deferred: Vec<DeferredComponent>,
+    /// Parked shelves remaining after the pass, per component.
+    /// Shelves are an optimisation, never a gate, but their count
+    /// is visible so a drain that left work parked is not mistaken
+    /// for a clean finish.
+    parked_shelves: Vec<ParkedShelves>,
     guidance: String,
     /// Deferred whole-workspace integration check, when enabled and
     /// when work actually ran. Never gates task completion.
@@ -8804,6 +8814,18 @@ struct RunReadiness {
 
 #[derive(Serialize)]
 struct PendingDecisionCount {
+    component: String,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct DeferredComponent {
+    component: String,
+    tasks: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ParkedShelves {
     component: String,
     count: usize,
 }
@@ -9286,14 +9308,52 @@ pub(crate) fn run_selection_multi(
             );
         }
     };
+    let deferred_summary: Vec<DeferredComponent> = deferred
+        .iter()
+        .filter_map(|(component, tasks)| {
+            let ids = tasks.ids();
+            (!ids.is_empty()).then(|| DeferredComponent {
+                component: component.to_string_lossy().into_owned(),
+                tasks: ids,
+            })
+        })
+        .collect();
+    let parked_shelves: Vec<ParkedShelves> = workspace_run_components(&project.project_dir)
+        .map(|contexts| {
+            contexts
+                .into_iter()
+                .filter_map(|context| {
+                    let (_, secret) =
+                        load_authenticated_execution_approval(&project.project_dir, &config)
+                            .ok()?;
+                    checkpoint::shelves::list_shelves(&context, &secret)
+                        .ok()
+                        .filter(|shelves| !shelves.is_empty())
+                        .map(|shelves| ParkedShelves {
+                            component: context.component_path.to_string_lossy().into_owned(),
+                            count: shelves.len(),
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let exhaustion = if stopped_after_one {
-        "Stopped after one task, as requested (--stop-after-one). Rerun `kvist task run` to continue with the remaining ready work."
-    } else if deferred.values().any(|tasks| !tasks.is_empty()) {
-        "No more ready work for this pass; deferred tasks remain pending."
+        "Stopped after one task, as requested (--stop-after-one). Rerun `kvist task run` to continue with the remaining ready work.".to_owned()
+    } else if !deferred_summary.is_empty() {
+        // Deferrals are pass-local: the queue still shows these
+        // tasks as dispatchable, and a fresh run retries them. Say
+        // so, and name them, instead of claiming nothing is ready.
+        format!(
+            "This pass deferred {} task(s) and did not start them; they remain dispatchable. Rerun `kvist task run` to retry them.",
+            deferred_summary
+                .iter()
+                .map(|entry| entry.tasks.len())
+                .sum::<usize>()
+        )
     } else if skipped.is_empty() {
-        "No more ready tasks in eligible components."
+        "No more ready tasks in eligible components.".to_owned()
     } else {
-        "No more runnable tasks outside the components skipped above."
+        "No more runnable tasks outside the components skipped above.".to_owned()
     };
     if let Some(error) = first_failure {
         return Err(error);
@@ -9312,6 +9372,8 @@ pub(crate) fn run_selection_multi(
                 deferred_ready,
             }),
             decisions: components,
+            deferred: deferred_summary,
+            parked_shelves,
             guidance: format!(
                 "{exhaustion} Run `kvist status --unfinished` to inspect remaining work."
             ),
@@ -11484,13 +11546,13 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        ATTEMPT_SCHEMA_VERSION, KvistError, MAX_ATTEMPT_JOURNAL_BYTES, MAX_SCOPE_DEPTH,
-        MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, RunSelectionReport, TaskContext, TaskLock,
-        Timestamp, WorkspaceRunSummary, agent_outcome, append_encoded_attempt, append_json_attempt,
-        attempt_path, digest, digest_path_tree, is_rust_verification, next_attempt_id,
-        public_attempt_phase, read_attempt_journal, read_queue, resolve_task_spec,
-        resolve_task_specs, unresolved_attempt_error, verification_pause,
-        verification_source_scopes,
+        ATTEMPT_SCHEMA_VERSION, DeferredComponent, KvistError, MAX_ATTEMPT_JOURNAL_BYTES,
+        MAX_SCOPE_DEPTH, MAX_SCOPE_ENTRIES, MAX_SCOPE_FILE_BYTES, ParkedShelves,
+        RunSelectionReport, TaskContext, TaskLock, Timestamp, WorkspaceRunSummary, agent_outcome,
+        append_encoded_attempt, append_json_attempt, attempt_path, digest, digest_path_tree,
+        is_rust_verification, next_attempt_id, public_attempt_phase, read_attempt_journal,
+        read_queue, resolve_task_spec, resolve_task_specs, unresolved_attempt_error,
+        verification_pause, verification_source_scopes,
     };
     use crate::task_queue::{Task, TaskKind, TaskStatus, TaskTimestamps};
 
@@ -11557,6 +11619,14 @@ mod tests {
                 in_progress: 0,
                 readiness: None,
                 decisions: Vec::new(),
+                deferred: vec![DeferredComponent {
+                    component: "maerg".to_owned(),
+                    tasks: vec!["deferred-task".to_owned()],
+                }],
+                parked_shelves: vec![ParkedShelves {
+                    component: "maerg".to_owned(),
+                    count: 2,
+                }],
                 guidance: "Run `kvist status --unfinished` to inspect remaining work.".into(),
                 integration: None,
             }),

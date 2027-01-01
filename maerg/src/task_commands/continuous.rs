@@ -392,12 +392,21 @@ fn run_inner_with_selection(
     // Blocked tasks triage in batches, after the lock drops:
     // shared failure signatures are assessed once per cluster,
     // self-describing failures fail fast. Best-effort; a
-    // failure leaves blocked tasks untouched.
+    // failure leaves blocked tasks untouched. Triage may move a
+    // judgment-shaped cluster to awaiting-decision, so options
+    // are prepared again afterwards for anything it moved.
     if let Ok(notes) = triage::auto_triage(project_dir, component_path)
         && !notes.is_empty()
     {
         for note in notes {
             blad::diagnostic!("{note}");
+        }
+        if let Ok(notes) = decisions::auto_prepare(project_dir, component_path)
+            && !notes.is_empty()
+        {
+            for note in notes {
+                blad::diagnostic!("{note}");
+            }
         }
     }
     result
@@ -474,6 +483,19 @@ pub(super) struct DeferredTasks {
 }
 
 impl DeferredTasks {
+    /// Every task ID deferred in this pass, in sorted order, so the
+    /// terminal report can name what it deferred instead of
+    /// claiming nothing is ready.
+    pub(super) fn ids(&self) -> Vec<String> {
+        self.ordinary
+            .iter()
+            .chain(&self.refinement)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     pub(super) fn contains(&self, id: &str) -> bool {
         self.ordinary.contains(id) || self.refinement.contains(id)
     }

@@ -551,6 +551,39 @@ fn triage_cluster(
                 .join(", ")
         ));
     }
+    if verdict == TriageVerdict::Human {
+        // A judgment-shaped block is a decision, not a failure:
+        // move the cluster to awaiting-decision so options are
+        // generated and a human rules, instead of leaving the task
+        // blocked with a verdict nobody can act on. Review phases
+        // stay blocked: they are triage-only and never reopened.
+        let mut moved = Vec::new();
+        for task in group {
+            if task.kind.is_review() {
+                continue;
+            }
+            transition_task_status(
+                context,
+                task,
+                TaskStatus::AwaitingDecision,
+                Some(&record.reason),
+            )?;
+            moved.push(task.public_id().to_owned());
+        }
+        mark_applied(context, &record)?;
+        if moved.is_empty() {
+            return Ok(format!(
+                "blocked cluster `{}` triaged as human: review phases left blocked ({})",
+                signature, record.reason
+            ));
+        }
+        return Ok(format!(
+            "blocked cluster `{}` triaged as human: {} moved to awaiting-decision ({})",
+            signature,
+            moved.join(", "),
+            record.reason
+        ));
+    }
     // Non-actionable verdicts are applied (recorded) so the
     // same signature is never re-assessed.
     mark_applied(context, &record)?;
