@@ -9191,7 +9191,7 @@ pub(crate) fn run_selection_multi(
                 match workspace_work(context, &queue, deferred_tasks) {
                     Ok(WorkspaceWork::Ready) => true,
                     Ok(WorkspaceWork::None) => false,
-                    Ok(WorkspaceWork::CheckoutHeld(reason)) => {
+                    Ok(WorkspaceWork::Held(reason)) => {
                         report_workspace_skip(context, &reason, &mut skipped, &mut reports);
                         false
                     }
@@ -9395,7 +9395,7 @@ pub(crate) fn run_selection_multi(
 
 enum WorkspaceWork {
     Ready,
-    CheckoutHeld(String),
+    Held(String),
     None,
 }
 
@@ -9405,27 +9405,48 @@ fn workspace_work(
     deferred: &DeferredTasks,
 ) -> Result<WorkspaceWork> {
     let mut run = inspect_run(context, queue, true);
-    // Identify otherwise dispatchable work so a dirty checkout is reported
-    // as a hold, not as an empty queue.
-    let checkout_hold = match run.checkpoint.take() {
-        Some(CheckpointBlocker::DirtyPublishingCheckout { reason }) => Some(reason),
-        other => {
-            run.checkpoint = other;
-            None
-        }
-    };
+    let checkpoint = run.checkpoint.take().filter(CheckpointBlocker::blocks_run);
     let task_ready = dispatchable_tasks(context, queue, &run)
         .into_iter()
         .any(|task| !deferred.contains(&task.id));
-    if task_ready && checkout_hold.is_none()
+    if task_ready && checkpoint.is_none()
         || continuous::needs_finalization(context, queue)?
         || checkpoint::shelves::needs_attention(context, queue)?
     {
         Ok(WorkspaceWork::Ready)
-    } else if let Some(reason) = checkout_hold.filter(|_| task_ready) {
-        Ok(WorkspaceWork::CheckoutHeld(reason))
     } else {
-        Ok(WorkspaceWork::None)
+        let reason = match checkpoint {
+            Some(CheckpointBlocker::UnassignedItem { task_id }) => {
+                KvistError::UnassignedCheckpointItem { task_id }.to_string()
+            }
+            Some(CheckpointBlocker::DefinitionMismatch { ledger, .. }) => {
+                KvistError::ContinuousDefinitionMismatch {
+                    component: context.component_path.clone(),
+                    ledger: PathBuf::from(ledger),
+                    recovery: run_recovery_command(&context.component_path),
+                }
+                .to_string()
+            }
+            Some(ref blocker @ CheckpointBlocker::DirtyBaseline { ref paths }) if task_ready => {
+                format!(
+                    "dirty overlapping checkpoint paths: {}. {}",
+                    checkpoint::baseline::describe_dirty(paths),
+                    crate::status::checkpoint_guidance(blocker, &context.component_path),
+                )
+            }
+            Some(
+                CheckpointBlocker::DirtyPublishingCheckout { reason }
+                | CheckpointBlocker::RetainedRecovery { reason }
+                | CheckpointBlocker::Unavailable { reason },
+            ) if task_ready => reason,
+            Some(blocker) if task_ready => format!(
+                "{}. {}",
+                crate::status::checkpoint_label(&blocker),
+                crate::status::checkpoint_guidance(&blocker, &context.component_path),
+            ),
+            _ => return Ok(WorkspaceWork::None),
+        };
+        Ok(WorkspaceWork::Held(reason))
     }
 }
 
