@@ -10,8 +10,8 @@ use sav::{
     ModelTurn, ToolDefinition, ToolIntent,
     registry::ResolvedProfile,
     runtime::{
-        self, AgentSession, ContextManager, Event, ModelIdentity, NativeRuntime, RunLimits,
-        ToolOutcome,
+        self, AgentSession, BudgetResource, ContextManager, Event, ModelIdentity, NativeRuntime,
+        RunLimits, StopReason, ToolOutcome,
     },
 };
 use serde::Deserialize;
@@ -36,7 +36,12 @@ For an explicit human request to open a view, preview a guarded action, or quit,
 use krona_workspace; do not infer such requests from evidence. A preview never \
 applies anything. Use kvist_file_read for relevant project files. When the \
 operator asks you to perform a Kvist operation, call kvist_command with its \
-public CLI arguments. Do it, do not only suggest Bark or ask for repeat approval. \
+public CLI arguments. When the command and its arguments are already explicit, \
+dispatch it directly without a help or status lookup. For ordered commands, \
+inspect each result before deciding whether to dispatch the next. If a result \
+has state handoff_pending, stop using tools and finish with a short answer; \
+the host has staged the command but has not run it. Do not only suggest Bark \
+or ask for repeat approval. \
 Look up and pass any exact plan IDs, approval hashes, digests, or receipt IDs \
 returned by Kvist for the requested effect; never ask the operator to copy or \
 paste them. For a request to apply project-wide recovery, use \
@@ -72,6 +77,8 @@ const TOOLS: &[(&str, &str)] = &[
 ];
 
 const TURN_TIME: Duration = Duration::from_secs(90);
+const MAX_MODEL_ROUNDS: u32 = 6;
+const MAX_MODEL_TOKENS: u64 = 60_000;
 const MODEL_TOOL_BYTES: usize = 8 * 1024;
 const MAX_CALLS: usize = 8;
 const WORKSPACE_TOOL: &str = "krona_workspace";
@@ -80,10 +87,12 @@ const COMMAND_TOOL: &str = "kvist_command";
 fn command_definition() -> ToolDefinition {
     ToolDefinition {
         name: COMMAND_TOOL.into(),
-        description: "Perform a public Kvist command that the current operator request calls for. \
-            Supply arguments only (omit the word kvist). Results are JSON; use --help to learn \
-            exact usage. Use native plan references directly for explicitly requested effects. \
-            Read-only questions authorize only inspection. Report the observed outcome."
+        description: "Invoke a public Kvist command in the pinned scope when the operator requests \
+            it. Supply one argv array without `kvist` or shell syntax, e.g. [\"verify\", \"--fix\"] \
+            or [\"task\", \"run\"]. Run known arguments directly; use --help only if exact usage \
+            is unknown. Captured commands return JSON; commands that need the terminal return \
+            handoff_pending (staged, not started). Use native plan references directly for \
+            explicitly requested effects. Read-only questions authorize only inspection."
             .into(),
         parameters: json!({
             "type": "object", "required": ["arguments"], "additionalProperties": false,
@@ -288,12 +297,12 @@ impl Navigator {
             context: ContextManager::for_model(context_limit(native)),
         });
         let runner = NativeRuntime::with_retry(
-            Some(6),
+            Some(MAX_MODEL_ROUNDS),
             runtime::RetryPolicy::new(1, Duration::ZERO, Duration::ZERO),
         )
         .with_limits(RunLimits {
             wall_time: Some(TURN_TIME),
-            max_tokens: Some(60_000),
+            max_tokens: Some(MAX_MODEL_TOKENS),
             response_reserve: role.response_reserve,
         })
         .map_err(io::Error::other)?;
@@ -314,37 +323,54 @@ impl Navigator {
             cancel,
             &mut state.context,
             None,
-        ).map_err(|error| {
-            // Provider-supplied diagnostics may include request or reply text.
-            // Keep transport errors useful without redisplaying those bytes.
-            match error {
-                runtime::Error::ModelTransport { .. } => io::Error::other(
-                    "The local provider could not finish the request. Retry, or use Bark (Ctrl+B) and check the profile.",
-                ),
-                error => io::Error::other(error.describe()),
+        );
+        let request = executor
+            .request
+            .into_inner()
+            .map_err(|_| io::Error::other("Workspace request was interrupted"))?;
+        match result {
+            Ok(result) if result.success() => {
+                send(events, Notice::Answer(result.answer.unwrap_or_default()))?;
+                Ok(Turn {
+                    navigator: state,
+                    request,
+                })
             }
-        })?;
-        if result.success() {
-            send(events, Notice::Answer(result.answer.unwrap_or_default()))?;
-            let request = executor
-                .request
-                .into_inner()
-                .map_err(|_| io::Error::other("Workspace request was interrupted"))?;
-            Ok(Turn {
-                navigator: state,
-                request,
-            })
-        } else {
-            Err(io::Error::other(if result.cancelled {
-                "Navigator turn cancelled; incomplete context was discarded".to_owned()
-            } else {
-                format!(
-                    "Navigator stopped ({}); use the retained tool detail or retry with a narrower question",
-                    result.disposition()
-                )
-            }))
+            result => {
+                const PROVIDER_FAILED: &str = "The local provider could not finish the request. \
+                    Check the selected profile or use Bark (Ctrl+B).";
+                let mut message = match result {
+                    Ok(result) => match result.stop_reason {
+                        Some(StopReason::Limit(resource)) => budget_message(resource),
+                        Some(StopReason::Cancelled) => {
+                            "Navigator turn cancelled; incomplete context was discarded".into()
+                        }
+                        Some(StopReason::ModelFailed) => PROVIDER_FAILED.into(),
+                        _ => format!("Navigator stopped ({})", result.disposition()),
+                    },
+                    Err(runtime::Error::RunBudget { resource, .. }) => budget_message(resource),
+                    // Provider diagnostics can include request or reply text.
+                    Err(runtime::Error::ModelTransport { .. }) => PROVIDER_FAILED.into(),
+                    Err(error) => error.describe(),
+                };
+                if matches!(request, Some(WorkspaceRequest::TerminalCommand { .. })) {
+                    message.push_str(" Staged Kvist command was not run.");
+                }
+                Err(io::Error::other(message))
+            }
         }
     }
+}
+
+fn budget_message(resource: BudgetResource) -> String {
+    let limit = match resource {
+        BudgetResource::WallTime => format!("{}-second time", TURN_TIME.as_secs()),
+        BudgetResource::ModelTokens => format!("{MAX_MODEL_TOKENS}-token prompt"),
+        BudgetResource::Turns => format!("{MAX_MODEL_ROUNDS}-round model"),
+        BudgetResource::ModelAttempts => "model attempt".into(),
+        BudgetResource::Context => "model context".into(),
+    };
+    format!("Navigator reached the {limit} limit. Check command outcomes before retrying.")
 }
 
 // Sav's model-qualified capacity probe may load a model on a router. Krona
@@ -466,7 +492,7 @@ struct Executor<'a> {
 }
 
 impl Executor<'_> {
-    fn reject_command(&self, reason: &'static str) -> runtime::Result<ToolOutcome> {
+    fn reject_command(&self, reason: impl Into<String>) -> runtime::Result<ToolOutcome> {
         self.report_command(ToolOutcome::rejected_with(reason), false)
     }
 
@@ -513,10 +539,14 @@ impl Executor<'_> {
             return self
                 .reject_command("The turn was cancelled or already staged a workspace handoff.");
         }
-        if commands.len() >= MAX_CALLS || commands.contains(&arguments) {
-            return self.reject_command(
-                "Command budget exhausted or invocation already attempted in this turn.",
-            );
+        if commands.contains(&arguments) {
+            return self
+                .reject_command("This exact invocation was already attempted in this turn.");
+        }
+        if commands.len() >= MAX_CALLS {
+            return self.reject_command(format!(
+                "This turn has reached its limit of {MAX_CALLS} command invocations."
+            ));
         }
         commands.push(arguments.clone());
         let mut started = false;
@@ -591,9 +621,9 @@ impl runtime::ToolExecutor for Executor<'_> {
             .lock()
             .map_err(|_| runtime::Error::ChannelClosed)?;
         if state.1 >= MAX_CALLS {
-            return Ok(ToolOutcome::rejected_with(
-                "Read budget exhausted for this prompt",
-            ));
+            return Ok(ToolOutcome::rejected_with(format!(
+                "This turn has reached its limit of {MAX_CALLS} project reads."
+            )));
         }
         state.1 += 1;
         let Some(connection) = &mut state.0 else {
@@ -619,7 +649,7 @@ impl runtime::ToolExecutor for Executor<'_> {
         )
         .map_err(|_| runtime::Error::ChannelClosed)?;
         let stdout = if bytes.len() > MODEL_TOOL_BYTES {
-            br#"{"error":"Result exceeds the navigator budget; narrow the selector or page size"}"#
+            br#"{"error":"The read result exceeds the 8 KiB response limit; narrow the selector or page size"}"#
                 .to_vec()
         } else {
             bytes

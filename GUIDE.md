@@ -68,6 +68,14 @@ For work without a model, use `kvist bark` or direct CLI commands.
 - Krona reads JSON and summarizes relevant results. Press `Ctrl+V` to turn
   on verbose display of arguments and YAML results for subsequent commands.
   Verbose mode starts off; Krona reports observed outcomes in either mode.
+- Each submitted request has a navigator limit of 90 seconds, six model
+  rounds, and 60,000 cumulative prompt tokens, including repeated input and
+  reserved output. The 90 seconds currently include time spent waiting for
+  captured commands such as `kvist verify --fix`. If Krona stops, inspect
+  observed outcomes before retrying. A staged terminal command has not run;
+  it starts only after the navigator finishes the turn. Use Bark (`Ctrl+B`)
+  or the direct CLI for long commands that should not depend on inference.
+  Krona does not save the conversation when you exit.
 - `F1` is the conversation; `F2`–`F11` select detail tabs; `F12` opens the
   tab picker. PageUp and PageDown scroll; `Ctrl+S` bookmarks the current
   document or observer, and `Ctrl+O` reopens it. `Ctrl+H` shows all keys.

@@ -126,8 +126,8 @@ impl Workspace {
 pub(super) fn encode_response(outcome: &mut ToolOutcome) -> io::Result<Value> {
     const OUTPUT_LIMIT: usize = 8 * 1024;
     const STDERR_LIMIT: usize = 3 * 1024;
-    const OMITTED: &str =
-        "Kvist output exceeds the response budget; inspect state with a narrower command.";
+    const OMITTED: &str = "Kvist output exceeded the response size limit. The observed \
+        exit status still applies; inspect current state if more detail is needed.";
 
     let mut response = json!({});
     if outcome.stdout.len() > OUTPUT_LIMIT || outcome.output_limit_exceeded {

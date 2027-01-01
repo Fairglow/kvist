@@ -88,31 +88,40 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![
         tool(
             "kvist.status",
-            "Inspect project status and component counts.",
+            "Find component paths, stale or unavailable queues, and task counts. Use for \
+             project triage or to resolve an unknown component; pass component to narrow \
+             the lookup and follow next_cursor only if more rows are needed.",
             &page,
             &[],
         ),
         tool(
             "kvist.task_get",
-            "Inspect a current task phase and its dependencies.",
+            "Inspect the current phase, state, requirements, and dependencies of a known \
+             task. Use the exact component path and task ID to explain what is ready or \
+             blocking that task.",
             &[component, task],
             &["component", "task_id"],
         ),
         tool(
             "kvist.run_get",
-            "Inspect a component's retained checkpoint and task activity; this does not establish worker liveness.",
+            "Inspect retained task activity and checkpoint evidence for one component. \
+             Use to reconcile observed progress after a run or interruption; retained \
+             evidence does not establish worker liveness.",
             &[component],
             &["component"],
         ),
         tool(
             "kvist.document_resolve",
-            "Validate a local workflow document locator without returning its contents.",
+            "Resolve a workflow document or section locator to its path and revision. \
+             Use to check a reference without returning document text or opening a view.",
             &[("locator", SELECTOR)],
             &["locator"],
         ),
         json!({
             "name": "kvist.file_read",
-            "description": "Read a regular project file by relative path, one bounded byte page at a time. Pass next_offset to continue.",
+            "description": "Read evidence from a regular project file by relative path when its \
+                contents are needed to answer. Returns one bounded byte page; pass next_offset \
+                only if more bytes are relevant. Does not open a view or change the file.",
             "annotations": {"readOnlyHint": true, "destructiveHint": false},
             "inputSchema": {"type": "object", "properties": {
                 "path": {"type": "string", "minLength": 1, "maxLength": 512},
@@ -124,25 +133,30 @@ pub(super) fn definitions() -> Vec<Value> {
         }),
         tool(
             "sovra.list",
-            "List tasks awaiting a human decision, optionally scoped to a component.",
+            "Find tasks awaiting a human decision. Use for decision triage when the task \
+             is not yet known; pass component to narrow the result and check whether \
+             unavailable queues make the listing incomplete.",
             &page,
             &[],
         ),
         tool(
             "sovra.get",
-            "Inspect a paused task without preparing or resolving it.",
+            "Inspect a known paused task by exact component and task ID to explain why \
+             it needs a decision. Does not prepare, choose, or apply a resolution.",
             &[component, task],
             &["component", "task_id"],
         ),
         tool(
             "forma.list",
-            "List open architectural proposals.",
+            "Find open architectural proposals and their RFC IDs. Use for proposal \
+             triage or to locate an unknown RFC; pass component to narrow the list.",
             &page,
             &[],
         ),
         tool(
             "forma.get",
-            "Inspect proposal governance state by RFC ID, without opening the body.",
+            "Inspect a known RFC's governance state, revision, and drift. Use to check \
+             its current status without reading the proposal body or changing its state.",
             &[("id", SELECTOR)],
             &["id"],
         ),

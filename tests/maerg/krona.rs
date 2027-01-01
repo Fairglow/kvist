@@ -1231,6 +1231,37 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
 }
 
 #[test]
+fn krona_reports_the_round_limit_and_that_a_staged_command_did_not_run() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let mut rounds = 0;
+    let provider = Provider::start(move |_| {
+        rounds += 1;
+        match rounds {
+            1..=5 => Reply::Tool(
+                "kvist_file_read",
+                json!({"path":"VISION.md","offset": rounds - 1}),
+            ),
+            6 => Reply::Tool("kvist_command", json!({"arguments":["task","run"]})),
+            _ => panic!("navigator asked the provider after reaching its round limit"),
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Look at the project vision, then run kvist task run.\r");
+    ui.see("Navigator reached the 6-round model limit");
+    ui.see("Staged Kvist command was not run.");
+    assert_eq!(
+        *provider.checks.lock().unwrap(),
+        ["fixture-model"],
+        "Krona should not hand off the terminal and reopen"
+    );
+}
+
+#[test]
 fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     const PREVIEW: &str = "Preview recovery for all unfinished tasks.";
     const RECOVER: &str = "Recover all unfinished tasks now.";
