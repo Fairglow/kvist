@@ -370,19 +370,21 @@ impl Terminal {
     pub(super) fn see(&mut self, marker: &str) {
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
+            let screen = self.screen.text();
             if self
                 .observed
                 .windows(marker.len())
                 .any(|bytes| bytes == marker.as_bytes())
-                || self.screen.text().contains(marker)
+                || screen.contains(marker)
+                || screen
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains(marker)
             {
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "missing {marker:?}: {}",
-                self.screen.text()
-            );
+            assert!(Instant::now() < deadline, "missing {marker:?}: {screen}");
             let mut fds = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
             if poll(&mut fds, 100u16).unwrap() > 0 {
                 let mut buf = [0; 16 * 1024];
@@ -418,6 +420,10 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     krona.see("No Kvist project was found");
     assert!(!path.join(".kvist").exists());
     krona.send(":help\r");
+    krona.see("What it does");
+    krona.send(b"\x1b[24~");
+    krona.see("Filter:");
+    krona.send(b"\r");
     krona.see("What it does");
     krona.send(":bark\r");
     krona.see("Tab / Shift+Tab complete");
@@ -547,7 +553,7 @@ fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
 
 #[test]
 fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
-    use std::{net::TcpListener, thread};
+    use std::{net::TcpListener, sync::mpsc, thread};
 
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
@@ -574,8 +580,9 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     ui.see("Profile ready");
     assert!(listener.accept().unwrap_err().kind() == std::io::ErrorKind::WouldBlock);
     let project_path = root.to_string_lossy().into_owned();
+    let (accepted, request_in_flight) = mpsc::channel();
     let provider = thread::spawn(move || {
-        for turn in 0..4 {
+        for turn in 0..5 {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -652,6 +659,16 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
                     .iter()
                     .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
             );
+            if turn == 4 {
+                accepted.send(()).unwrap();
+                let mut byte = [0];
+                assert_eq!(
+                    input.read(&mut byte).unwrap(),
+                    0,
+                    "cancel should close the provider connection"
+                );
+                break;
+            }
             let choice = if turn == 2 {
                 let instructions = request["messages"][0]["content"].as_str().unwrap();
                 for expected in ["Blad", "pipe tables", "mermaid", "text equivalent"] {
@@ -686,7 +703,19 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     ui.see("Navigator enabled");
     ui.send("How is the project doing?\r");
     ui.see("Ready to inspect");
-    provider.join().unwrap();
-    ui.send(":tool\r");
+    ui.send(":tools\r");
+    ui.see("Recent navigator reads");
+    ui.send(":tool 1\r");
+    ui.see("No parameters");
     ui.see("Equivalent CLI");
+
+    ui.send("Keep the provider busy.\r");
+    request_in_flight
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    ui.send(":watch .\r");
+    ui.see("Read-only observation");
+    ui.send(":cancel\r");
+    ui.see("cancelled");
+    provider.join().unwrap();
 }

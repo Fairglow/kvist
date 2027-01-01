@@ -1693,6 +1693,14 @@ identity and delegates each tool to existing read-only Maerg projections;
 there is no command parser or task-run dispatch in the tool table. Document
 bodies use a local-only, bounded reader and are not carried in tool results.
 
+Exact paused-task approval is a separate in-process callback. Preview
+loads the existing secret, authenticated plan, and exact Markdown,
+rejecting drift, an active journal, or an applied receipt before arming a
+one-shot capability. Apply uses the canonical transaction under its task
+lock but disables journal recovery. The only success indication is the
+durable Maerg receipt; a failed or lost dispatch requires inspection, not
+automatic redispatch.
+
 ### Interactive shell design
 
 The shell hosts its editors over the exact `clap` command surface:
@@ -1854,9 +1862,8 @@ All keyboard hints/help derive from one local binding description.
 
 #### Sovra decision workspace
 
-In this design Sovra is a private Bark view. The
-[Krona-facing proposal](../docs/proposals/decision-engine.md) is not part of
-this design. Maerg retains queue, decision, lock and
+This section describes Bark's Sovra view, not the separate Krona exact
+plan panel described above. Maerg retains queue, decision, lock and
 scheduling authority. Blad renders the background; a separate instance of
 Skott's conversation UI handles decision advice, not ordinary workspace
 tools or active-task steering. Do not start a second terminal session or add

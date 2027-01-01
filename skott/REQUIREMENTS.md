@@ -28,7 +28,9 @@ re-query current evidence; no chat, inference permission, worker ownership,
 or approval state may be saved or restored.
 
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
-MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
+MUST operate a slot-based multi-tab layout spanning slots `F1` through
+`F11`. This is the full workspace target, not a claim that owned workers
+or general workflow action descriptors have shipped:
 
 - Slot `F1` MUST host the persistent project conversation driven by the `navigator` role,
   maintaining project context, blocker triaging, and status overviews; it MUST NOT be
@@ -48,10 +50,10 @@ MUST operate a slot-based multi-tab layout spanning slots `F1` through `F11`:
   renders it with tables and Mermaid diagrams where the data supports
   them (component states, task progress, queue tables, run outcomes).
   The three CLI formats (`json`, `yaml`, `markdown`/`md`) are known to
-  Krona: JSON and YAML are lossless encodings of one canonical value
-  and Markdown is its human rendering — Krona uses the Markdown
-  rendering and the `yaml+markdown` projection (JSON with Markdown
-  prose fields), never the raw encodings. Where a command provides a
+  Krona: JSON and YAML are lossless encodings of one canonical value.
+  Krona uses the Markdown rendering. Exact quoted evidence in a trusted
+  preview may contain JSON or YAML as source, rather than exposing the
+  transport response as the UI. Where a command provides a
   rich Markdown rendering, Krona MUST prefer it over the generic
   projection.
 

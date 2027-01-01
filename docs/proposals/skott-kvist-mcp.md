@@ -1,8 +1,11 @@
 # Krona: Kvist's conversational workspace
 
-**Status:** Delivery plan for the default Krona workspace. Project vision and
-architecture already designate Krona as the interactive default. This
-document is not a Forma acceptance or a compliance receipt.
+**Status:** Krona is the interactive default. The implemented workspace
+covers offline triage, a bounded native navigator, the greenfield setup
+preview, documents, retained run summaries, and confirmation of an
+already-prepared Sovra plan. The rest of this document describes the
+target design and its remaining delivery gates; it is not a Forma
+acceptance or a compliance receipt.
 
 ## Implementation review and rollout decision
 
@@ -50,6 +53,30 @@ confirmation for the exact empty directory. Existing codebase conversion
 and partial initialization recovery retain their canonical CLI handoffs;
 Krona must not silently choose a conversion policy.
 
+### Open implementation and qualification gates
+
+| Gap | Required before expanding Krona |
+| --- | --- |
+| Model and role administration | Keep `sav setup` for provisioning. Define and qualify a navigator-only binding update that does not change protected-role configuration. A synthetic check does not establish production tool-calling quality or provider admission limits. |
+| Live attempts and independent workers | Surface Maerg's canonical run identity, ordered events and confirmed owner before offering attach, control, or cancellation. Specify per-provider admission and durable worker ownership before starting reproduction sessions. A `:watch` tab is a detachable retained-state view, not a worker. |
+| Conversational changes | Introduce and qualify typed staging, exact approval, and durable reconciliation for each additional Sovra and Forma effect. Keep execution, recovery, and release actions in Bark/CLI until their independently audited guards are in place. |
+| UX and rollout qualification | Compare the three Bark pilot journeys against an actual idle and busy native provider. Deterministic loopback fixtures cover read isolation, interleaving and cancellation; they do not measure real-model reliability, latency or cost. Revisit richer reasoning and tool views after that comparison. |
+
+The delivered exact Sovra control is for plans already prepared through
+Maerg. Krona never generates their revisions, grants execution, retries a
+lost dispatch, or adopts an unfinished decision transaction. Source-only
+observations and local fixture results are not a compliance or security
+qualification receipt.
+
+The targeted contract fixtures cover terminal launch and Bark handoff,
+private frames and read-only scope, anchored documents, unavailable queues,
+provider consent, a tool round trip, Blad table display, observation during
+a stalled turn, cancellation, bookmark scope, and focused setup and exact
+decision confirmation. The decision case checks paste and tab disarming,
+drift, duplicate refusal, and receipt state. The CLI decision regression
+and Bark completion cases remain separate. These results do not establish
+the performance targets or the broader workflow acceptance gates below.
+
 ## Recommendation
 
 Make **Krona the primary interactive interface to Kvist**. Krona is a Kvist
@@ -86,14 +113,14 @@ and **Forma** (shape) are apt names for workflow subsystems, not new peer
 components. Name the user-facing actions in plain language: “Decisions” and
 “Proposals”.
 
-## What exists today
+## Reused subsystems and their boundaries
 
 | Surface                                                                                                                                                                      | Reuse                                                                                                                                                                             | Do not assume                                                                                                                                                                                           |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Maerg and Bark](../../maerg/CONTRACT.md#markdown-first-output-and-the-interactive-tui)                                                                                      | Typed inspection and decision plans, exact approval, protected execution, checkpoints, and recovery. Bark also has command completion, component history, and live task controls. | The embedded Skott pane already supports independent free-form work alongside protected execution, or all Bark maintenance disappears with a chat front end.                                            |
-| [Skott](../../skott/CONTRACT.md#behavioral-guarantees), [Sav](../decisions/0015-shared-runtime-and-run-inspection.md), and [Blad](../../blad/docs/USAGE.md#mermaid-diagrams) | Skott's native conversation and terminal UI, Sav's model registry and journal/observer split, and Blad's Markdown and admitted Mermaid subset.                                    | Skott already has this restricted MCP mode, concurrently active session tabs, or runnable checkpoints. Current history replay is diagnostic display, not execution resume.                              |
+| [Skott](../../skott/CONTRACT.md#behavioral-guarantees), [Sav](../decisions/0015-shared-runtime-and-run-inspection.md), and [Blad](../../blad/docs/USAGE.md#mermaid-diagrams) | Skott's restricted Krona mode, Sav's model registry and journal/observer split, and Blad's Markdown and admitted Mermaid subset. | Concurrent owned worker tabs and runnable conversation checkpoints are not implemented. Replay is diagnostic display, not execution resume. |
 | [Galla](../../galla/CONTRACT.md#provided-interfaces)                                                                                                                         | Independently enforces approved filesystem/process boundaries. Its external-agent session reserves payload stdio for ACP and permits a narrow optional inference relay.           | That ACP lane is a general MCP tunnel, that a sandbox should be nested, or that Galla can authorize workflow changes.                                                                                   |
-| [Sovra](decision-engine.md) and [Forma](forma.md)                                                                                                                            | Existing Maerg decision and new-work plan machinery.                                                                                                                              | The planned Bark decision view, dedicated MCP namespaces, and full proposal lifecycle are not shipped. The conversational decision flow replaces the planned Bark-specific UI, not the decision engine. |
+| [Sovra](decision-engine.md) and [Forma](forma.md) | Existing Maerg decision and new-work plan machinery, with bounded read projections in Krona. | Read tools do not stage plans or accept proposals. The exact plan panel is not general conversational decision coverage. |
 
 This complements [ADR 0015](../decisions/0015-shared-runtime-and-run-inspection.md):
 Skott owns presentation, Sav owns shared model/runtime mechanics, Maerg owns
@@ -401,20 +428,21 @@ Krona provides four thinking visibility modes, selectable via Menu or `:thinking
 Operators need to understand what tools the navigator or workspace agents invoke,
 both for security auditing and to learn Kvist's deterministic interfaces:
 
-- **Extended viewer integration:** Tool invocations can be inspected inline or
-  opened in an embedded read-only [Blad tab](blad-extended-viewer.md). Structured
-  tool parameters and return values are rendered with syntax-highlighted JSON, and
-  file patch/diff payloads are rendered with unified diff highlighting.
-- **Deterministic CLI equivalency:** Every tool call display explicitly shows the
-  corresponding deterministic CLI command line. For example, a `kvist.task_get`
+- **Extended viewer integration:** `:tools` lists recent completed reads and
+  `:tool [READ-ID]` opens parameters and results in a read-only Blad tab.
+  Structured values use the Markdown projection, not raw JSON/YAML. Future
+  action previews should preserve diff highlighting where applicable.
+- **Deterministic CLI equivalency:** Show the corresponding CLI command when
+  it has the same effect boundary. A command that takes a write lock or
+  registers a shortcut is not equivalent to a read. A `kvist.task_get`
   invocation displays:
   ```text
   ⚙ Tool: kvist.task_get(component="sav", task_id="acp-auth")
-  ↳ Equivalent CLI: kvist task show acp-auth -c sav
+  ↳ Equivalent CLI: kvist status sav acp-auth
   ```
   This demystifies model actions and educates the operator on the equivalent
   scriptable commands.
-- **Display modes:** Toggleable via Menu (`:tool-view <mode>`): `compact` (single-line
+- **Future display modes:** Toggleable via Menu (`:tool-view <mode>`): `compact` (single-line
   summary), `detailed` (full parameters/results inline), `in-tab` (opens detailed
   view in a Blad tab), or `hidden`.
 
@@ -514,9 +542,11 @@ profiles and grants.
 
 ### Front-end agent role: Navigator
 
-Formalize **`navigator`** as the fourth standard agent role in Kvist, alongside
-`developer`, `architect`, and `security-reviewer`. It is configured in `kvist.toml`
-under `[agent.roles.navigator]`:
+Krona resolves **`navigator`** as a Sav registry binding (`[roles.navigator]`)
+or takes the operator's `:setup PROFILE` override. It is not a protected
+Maerg execution role and does not inherit `developer`, `architect`, or
+`security-reviewer` configuration. Future role management must keep that
+separation:
 
 - **Role and naming:** The navigator acts as the project guide, conversational
   concierge, and front-end instructor. While hospitality metaphors (concierge,
@@ -537,10 +567,11 @@ under `[agent.roles.navigator]`:
   with fast time-to-first-token and reliable tool-calling). It does not require
   the heavy offline compute profiles or sandbox capabilities reserved for deep
   code implementation (`developer`) or formal verification (`architect`).
-- **Configuration and inspection:**
-  `kvist agent role set navigator <MODEL> [--thinking-effort <EFFORT>]`
-  Inspect effective role bindings via `kvist agent role list`. Navigator prompt
-  and tool contexts remain strictly isolated from sandboxed task executions.
+- **Configuration and inspection:** Provision a native profile with `sav setup`
+  or an existing registry definition. Inspect the effective endpoint, model and
+  config source with `:setup`; `:check` tests only the fixed synthetic prompt.
+  `:enable` makes a separate window-only grant. Navigator prompts and tool
+  contexts remain strictly isolated from sandboxed task executions.
 
 ### Consolidated configuration hierarchy and XDG layout
 

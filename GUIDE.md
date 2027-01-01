@@ -64,6 +64,9 @@ current workspace commands:
 - `:bookmark` saves the focused document or retained-run view. `:reopen`
   reads its current state in the same checkout. A bookmark never saves
   conversation history, inference permission, or a pending approval.
+- `:tools` and `:tool READ-ID` show recent navigator reads and their inputs
+  and results. The equivalent CLI is included only for an actual read
+  counterpart, not a command that could change state.
 - `:setup` displays the profile referenced by Sav's `[roles.navigator]`
   binding. `:setup PROFILE` picks a named native profile instead. Krona
   uses the shared Sav registry (including the project's declared
@@ -74,9 +77,9 @@ current workspace commands:
   permission. Model failure does not disable offline inspection.
 - Prepare a paused-task resolution in Bark or the CLI. Then enter
   `:review COMPONENT PLAN-ID` in Krona. The trusted panel shows the full
-  preview; Ctrl+Y applies it without a run or commit. Esc or switching
-  tabs disarms it. Reopen the preview for a fresh confirmation. Chat text
-  cannot approve it.
+  preview; Ctrl+Y applies it without a run or commit. Esc, switching
+  tabs, or editing the composer disarms it. Reopen the preview for a
+  fresh confirmation. Chat text cannot approve it.
 
 ### 1.3 Bark: the deterministic shell
 

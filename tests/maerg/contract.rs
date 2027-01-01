@@ -376,6 +376,12 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x1b[200~\x19\x1b[201~");
+        krona.see("Approval deferred");
+        assert_eq!(read_queue(), paused_queue, "paste must not approve");
+        assert!(!receipt.exists());
+
+        krona.send(&review);
+        krona.see("TRUSTED DECISION");
         krona.send(b"\x1bOP"); // F1 disarms the confirmation.
         krona.see("Approval deferred");
         krona.send(b"\x1bOQ\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
@@ -383,16 +389,32 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         assert_eq!(
             read_queue(),
             paused_queue,
-            "pasting or returning to a previously focused panel must not approve"
+            "returning to a previously focused panel must not approve"
         );
         assert!(!receipt.exists());
+
+        krona.send(&review);
+        krona.see("TRUSTED DECISION");
+        let design = project.join("src/DESIGN.md");
+        let original = fs::read(&design).unwrap();
+        fs::write(&design, [original.as_slice(), b"\n"].concat()).unwrap();
+        krona.send(b"\x19");
+        krona.see("Action outcome not confirmed");
+        assert_eq!(read_queue(), paused_queue, "drifted plan changed the queue");
+        assert!(!receipt.exists());
+        fs::write(design, original).unwrap();
+
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x19");
         krona.see("Decision recorded");
-        let receipt: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
-        assert_eq!(receipt["execution_accepted"], false);
-        assert_eq!(receipt["git_published"], false);
+        let receipt_bytes = fs::read(&receipt).unwrap();
+        let record: Value = serde_json::from_slice(&receipt_bytes).unwrap();
+        assert_eq!(record["execution_accepted"], false);
+        assert_eq!(record["git_published"], false);
+        krona.send(&review);
+        krona.see("already has an applied receipt");
+        assert_eq!(fs::read(receipt).unwrap(), receipt_bytes);
         let head_after = run("git", &["rev-parse", "--verify", "HEAD"]);
         assert_eq!(git_head.status, head_after.status);
         assert_eq!(git_head.stdout, head_after.stdout);

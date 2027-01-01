@@ -189,7 +189,7 @@ surfaces below describe the same authority boundaries for operators and tools.
   dispatch or queue transitions. Status, doctor, and workspace entry display
   known blockers without preventing inspection or repair. A noncanonical
   Cargo source may require a separate offline check under the approved policy
-  at dispatch. In Krona, Bark, or a terminal invocation with terminal input
+  at dispatch. In Bark or a direct CLI invocation with terminal input
   and output, a run with work to dispatch offers one explicit, default-no
   confirmation for a missing or stale execution approval. Consent persists
   only the displayed project/worktree policy revision and resumes the same
@@ -477,17 +477,18 @@ This does not add either file to authoring build inputs or expose peers' intent.
    ```toml
    schema_version = 1
 
-   [profiles.claude-sonnet.backend]
-   kind = "native"
-   provider = "anthropic"
-   model = "claude-3-7-sonnet-20250219"
-
    [profiles.local-qwen-coder.backend]
    kind = "native"
    provider = "ollama"
    base_url = "http://127.0.0.1:11434"
    model = "qwen2.5-coder:32b"
+
+   [roles.navigator]
+   profile = "local-qwen-coder"
    ```
+
+   Krona uses this Sav role binding or the named `:setup` override. It
+   refuses non-native profiles and never inherits an execution role.
 
 2. **`config.toml`** (System `/etc/kvist/config.toml` or User `$XDG_CONFIG_HOME/kvist/config.toml`):
 
@@ -497,10 +498,9 @@ This does not add either file to authoring build inputs or expose peers' intent.
    editor = "hx"
 
    [defaults.roles]
-   navigator = "claude-sonnet"
    developer = "local-qwen-coder"
-   architect = "claude-sonnet"
-   security-reviewer = "claude-sonnet"
+   architect = "local-qwen-coder"
+   security-reviewer = "local-qwen-coder"
    ```
 
 3. **`kvist.toml`** (Project Root):
@@ -508,10 +508,6 @@ This does not add either file to authoring build inputs or expose peers' intent.
    ```toml
    schema_version = 1
    component_root = "src"
-
-   [agent.roles.navigator]
-   profile = "claude-sonnet"
-   thinking_effort = "medium"
 
    [agent.roles.developer]
    profile = "local-qwen-coder"

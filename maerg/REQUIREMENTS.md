@@ -76,8 +76,17 @@ queries for a pinned checkout. It MUST NOT register mutation, shell, approval,
 or generic file tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
+The shipped Krona decision panel MAY apply an existing authenticated
+paused-task plan only after focused terminal confirmation. It MUST
+revalidate the approval, plan inputs, and transaction state under Maerg's
+canonical guards, record the normal receipt, and neither start a run nor
+commit. It MUST NOT adopt an interrupted transaction or retry an uncertain
+dispatch. Verify plan drift and disarming as well as successful application.
+
 The system MUST provide Krona as the primary multi-tab conversational workspace
-TUI when `kvist` is invoked on an interactive terminal.
+TUI when `kvist` is invoked on an interactive terminal. The following
+requirements describe the full workspace target, including capabilities
+not yet delivered by the default release.
 
 1. **Multi-Tab Architecture**: Krona MUST support multiple concurrent tabs,
    including project status, task queues, active sandboxed task execution,
@@ -386,6 +395,9 @@ The system MUST route runtime state dynamically based on operational scope:
      syntax caches.
 3. **No Directory Pollution**: Standalone invocations MUST NOT create `.kvist/`
    directories in arbitrary working directories.
+4. **Private UI bookmarks**: A user-requested location bookmark MAY live
+   under `$XDG_STATE_HOME/kvist/krona/` even for a project. It is a per-user
+   UI preference, not active session metadata, a transcript, or run state.
 
 ### REQ-BOUNDED-ROLES
 
@@ -899,7 +911,7 @@ retain authored work for reverification without another model edit.
 
 | Requirement ID                    | Architectural Driver   | Realization / Subsystem                       | Verification Suite                      |
 | :-------------------------------- | :--------------------- | :-------------------------------------------- | :-------------------------------------- |
-| `REQ-KRONA-WORKSPACE`             | Interactive UX         | Krona TUI (`src/krona/`)                      | `tests/maerg/krona_test.rs`             |
+| `REQ-KRONA-WORKSPACE`             | Interactive UX         | Krona TUI (`src/krona/`)                      | `tests/maerg/krona.rs`                  |
 | `REQ-BARK-SHELL`                  | Deterministic CLI      | Bark Shell (`src/bark/`)                      | `tests/maerg/bark_test.rs`              |
 | `REQ-SOVRA-DECISION-ENGINE`       | Decision Subsystem     | Sovra (`src/sovra/`)                          | `tests/maerg/sovra_test.rs`             |
 | `REQ-FORMA-PROPOSAL-LIFECYCLE`    | RFC Governance         | Forma (`src/forma/`)                          | `tests/maerg/forma_test.rs`             |

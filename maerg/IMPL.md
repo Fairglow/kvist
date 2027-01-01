@@ -197,3 +197,19 @@ pre-verification build, vendored-language verification, and the generic
 approved test command. Diagnostics no longer carry hand-added leading blank
 lines (`agent/progress.rs`, `agent/live.rs`), and `bark/response.rs`
 `document` no longer pads shell responses with two blank lines.
+
+### Krona launch and inspection (scoped source-only observation)
+
+`src/lib.rs` dispatches the default interactive terminal path to Krona.
+`src/krona/mod.rs` pins its launch and project directory, supplies preparation
+callbacks, and rechecks the directory identity, project discovery and
+emptiness before dispatching initialization. `src/krona/mcp.rs` uses bounded
+newline-framed messages, requires initialization before listing or calling
+the tools, and checks checkout identity before a project read. The
+projections in `queries.rs` validate selectors, distinguish unavailable
+state, use cursor-bound list pages, and keep document body reads separate.
+
+`../tests/maerg/krona.rs` asserts the closed read-tool list, stale cursor and
+checkout refusal, unavailable queues, nonfollowing document reads,
+protocol frame handling, and the empty-directory setup boundary. This
+observation did not execute the tests or certify the component.

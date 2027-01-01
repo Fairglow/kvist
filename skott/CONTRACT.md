@@ -20,13 +20,20 @@ consumes deterministic batch output instead. Host confirmation remains
 separate from model output in either mode.
 
 ### 1. Krona Workspace Surface (`skott.krona/v1`)
-- Multi-tab layout supporting slots `F1` (Navigator conversation) through `F11` (Blad documents, observers, repro sessions) and `F12` (Tab manager).
+- Multi-tab layout supporting slots `F1` (Navigator conversation) through
+  `F11` (Blad documents, inspectors, retained run views) and `F12`
+  (`:tabs` or `:pick` tab manager). Owned reproduction sessions are planned.
+- `:open` reads approved project workflow documents; `:watch` observes
+  retained state without acquiring run ownership. `:cancel` can interrupt
+  the current read or model turn, not a Maerg task run.
 - Interactive Tab Strip replacing top transcript border.
 - Non-blocking composer allowing command interleaving and steering during in-flight tool execution.
 - Thinking visibility modes: `auto-compact`, `collapsed`, `expanded`, and `hidden`.
 - `:setup [PROFILE]` inspects and discloses a local profile. `:check` tests
   the selected endpoint with a fixed synthetic prompt, without tools or
-  project data. It neither changes the binding nor enables chat.
+  project data. `:enable` grants the disclosed native loopback profile
+  permission to answer questions for the window; `:disable` revokes it.
+  Neither setup nor the check enables chat or changes the saved binding.
 - `:init` shows a trusted scaffold preview only outside a project. A
   focused confirmation initializes the displayed empty directory and
   opens a fresh offline workspace; leaving the panel disarms it.
@@ -34,6 +41,9 @@ separate from model output in either mode.
   the last bookmark for this checkout. `:reopen` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
   operation saves or restores chat, profile grants, or pending actions.
+- `:tools` lists a bounded in-memory history of completed navigator reads.
+  `:tool [READ-ID]` opens a read's inputs and result in Blad. Equivalent
+  CLI commands are shown only where their effect matches the read.
 - **Markdown-only output:** every command and tool result is rendered
   as Markdown through Blad — tables and Mermaid diagrams where the
   data supports them. Krona never surfaces raw JSON or YAML: it
@@ -56,7 +66,7 @@ separate from model output in either mode.
   document reads, terminal input, and any action confirmation out of that list.
 - The trusted host previews an existing exact Sovra plan through a separate
   local callback. A terminal confirmation consumes that capability once;
-  changing tabs or deferring disarms it. No model tool can prepare or dispatch
+  changing tabs, editing the composer, or deferring disarms it. No model tool can prepare or dispatch
   a plan. Other action descriptor types remain planned.
 
 ## Required interfaces
@@ -67,15 +77,17 @@ separate from model output in either mode.
 
 ## Data and schemas
 
-- `ActionDescriptor`: Schema-validated mutation descriptor emitted by Sovra/Forma.
+- `ActionDescriptor` (planned): Schema-validated mutation descriptor emitted by Sovra/Forma.
 - `TabDescriptor`: Active tab metadata (`slot`, `kind`, `title`, `activity`, `pinned`).
-- `SessionState`: Persistent bookmark and layout state.
+- Bookmark: Versioned read-only locator; no persisted layout or authority.
 
 ## Behavioral guarantees
 
 1. **Non-blocking input:** Composer remains interactive while tools or model reasoning are active.
 2. **Copy-paste cleanliness:** Viewports omit vertical scrollbars, reporting window location in status line.
-3. **Multi-tab background execution:** Inactive tabs continue background execution up to provider concurrency limits.
+3. **Background inspection:** Changing tabs does not cancel the current
+   unprivileged navigator turn or detach a read-only observer. Worker
+   lifecycle and provider-wide admission are not part of this release.
 
 ### External host prompt sessions
 
@@ -97,7 +109,9 @@ are not evidence of native tool execution or effects.
 
 ## Security and authority
 
-- Model tool outputs cannot trigger file mutations or process execution directly; all mutations require host confirmation of an `ActionDescriptor`.
+- Model tool output cannot trigger a write or execution. Workflow effects
+  require the focused terminal-only capability. Bookmark writes are
+  explicit per-user UI preferences, not workflow effects.
 - Sandboxed task execution is mediated exclusively through Galla.
 
 ## Compatibility and verification

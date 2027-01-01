@@ -6,6 +6,19 @@ pub(super) fn markdown(value: &Value) -> io::Result<String> {
     blad::presentation::markdown_document(value, &[])
 }
 
+pub(super) fn tool_read(tool: &str, args: &Value, result: &Value) -> io::Result<String> {
+    let parameters = if args.as_object().is_some_and(|args| args.is_empty()) {
+        "No parameters; used the tool defaults.".to_owned()
+    } else {
+        markdown(args)?
+    };
+    Ok(format!(
+        "# Tool read: {}\n\n## Parameters\n\n{parameters}\n\n{}",
+        inline(tool),
+        detail(tool, args, result)?
+    ))
+}
+
 pub(super) fn detail(tool: &str, args: &Value, payload: &Value) -> io::Result<String> {
     let mut body = format!("# {}\n\n", title(tool));
     if let Some(command) = equivalent(tool, args) {

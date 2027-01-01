@@ -13,6 +13,12 @@ an optional `next_cursor`. A list's cursor identifies the projection and
 offset; a changed projection requires restarting the list. Tools reject
 unknown fields, invalid selectors and stale cursors. JSON-RPC errors
 describe protocol faults; tool errors return `isError` with a stable code.
+The codes are `InvalidArguments`, `NotFound`, `EvidenceUnavailable`,
+`InvalidRevision` (checkout replaced), and `StaleCursor`. `tools/list`
+publishes each closed input schema and the version-one output envelope
+schema. Sav receives the same allowlisted names with dots replaced by
+underscores (for example, `kvist_document_resolve`). The host fixes that
+mapping; a model cannot request arbitrary RPC methods.
 
 | Tool | Inputs | `data` |
 | --- | --- | --- |

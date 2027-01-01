@@ -118,3 +118,18 @@ provider was invoked.
 The full Skott suite also ran. Its native control-socket location test and
 the workspace-sandbox test (via Galla's log-routing contract test) failed.
 The targeted fixture results are not component acceptance.
+
+### Krona workspace (scoped source-only observation)
+
+`src/krona/mod.rs` pins an optional project and starts a status read when
+one is present. Questions need setup and enable, are limited to 4 KiB, and
+at most one can wait behind the active turn. `navigator.rs` uses an explicit
+eight-tool allowlist, bounded turn and read budgets, and separate terminal
+notices for the model's reads. `approval.rs` holds one-shot initialization
+and decision capabilities. Dispatch checks that the trusted panel is
+visible and still on its originating tab.
+
+`../tests/maerg/krona.rs` contains assertions for stale and confirmed
+initialization, read-only observation, explicit provider use, tool display,
+and cancellation. `src/krona/tabs.rs` contains slot/overflow assertions.
+This observation did not execute the tests or certify the component.

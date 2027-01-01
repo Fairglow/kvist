@@ -8,8 +8,8 @@ Skott realizes the Krona interactive conversational workspace, Bark deterministi
 
 ## Internal structure
 
-- `src/krona/`: Restricted Ratatui workspace with host-owned input,
-  composer, scheduling, and terminal state.
+- `src/krona/`: Restricted Ratatui workspace with host-owned scheduling.
+  `terminal.rs` owns input, composer routing, and frame layout.
 - `src/krona/tabs.rs`: Slot allocation (`F1`–`F11`), LRU demotion, and
   embedded Blad viewers.
 - `src/krona/mcp.rs` and `navigator.rs`: Private Maerg connection and Sav
@@ -42,7 +42,7 @@ The Ratatui loop handles terminal input. When an in-flight tool executes, the co
 
 ## Algorithms and decisions
 
-The transcript classifies output at complete block boundaries; a JSON
+The standalone Skott transcript classifies output at complete block boundaries; a JSON
 outcome spanning stream fragments is not parsed as separate paragraphs.
 Blad projects it to YAML with `reason` opted into Markdown. The retained
 source block re-renders on resize, including Mermaid diagrams.
@@ -76,7 +76,9 @@ text are not recorded.
 
 ## Security and resource design
 
-No model tool has direct execution privileges. The operator confirmation panel requires physical human keystroke input before executing `cli_invocation`.
+No Krona model tool has execution or mutation authority. The trusted panel
+consumes a host-owned, one-shot Maerg callback on a focused confirmation
+key. It never executes a `cli_invocation` supplied by an assistant.
 
 ## Verification strategy
 
