@@ -73,6 +73,21 @@ pub fn render(f: &mut ratatui::Frame, app: &App) {
 /// Draws the standalone Skott interface in a viewport of a host frame.
 /// Only a focused, editable pane should own the terminal cursor.
 pub fn render_in(f: &mut ratatui::Frame, app: &App, area: Rect, cursor: bool) {
+    render_view(f, app, area, cursor, None);
+}
+
+/// Draw an observed agent in a host's frame, with no input editor or cursor.
+pub fn render_observed_in(f: &mut ratatui::Frame, app: &App, area: Rect, reason: &str) {
+    render_view(f, app, area, false, Some(reason));
+}
+
+fn render_view(
+    f: &mut ratatui::Frame,
+    app: &App,
+    area: Rect,
+    cursor: bool,
+    observed: Option<&str>,
+) {
     if area.is_empty() {
         return;
     }
@@ -96,7 +111,7 @@ pub fn render_in(f: &mut ratatui::Frame, app: &App, area: Rect, cursor: bool) {
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(INPUT_ROWS),
+        Constraint::Length(if observed.is_some() { 1 } else { INPUT_ROWS }),
     ]);
     let areas = vertical.split(area);
     // A four-constraint layout yields exactly four areas; `first_chunk`
@@ -136,7 +151,14 @@ pub fn render_in(f: &mut ratatui::Frame, app: &App, area: Rect, cursor: bool) {
         }
         (false, Overlay::None) => render_transcript(f, app, transcript_area),
     }
-    render_input(f, app, input_area, cursor);
+    if let Some(reason) = observed {
+        f.render_widget(
+            Paragraph::new(reason).style(Style::default().fg(app.theme.dim)),
+            input_area,
+        );
+    } else {
+        render_input(f, app, input_area, cursor);
+    }
 }
 
 /// The live stats bar: working speed, average throughput, and context

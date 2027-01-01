@@ -60,17 +60,15 @@ impl Workspace {
         self.draw_overlay(frame, area)
     }
 
-    fn draw_kvist(&mut self, frame: &mut Frame<'_>, area: Rect) -> io::Result<()> {
+    pub(super) fn draw_kvist(&mut self, frame: &mut Frame<'_>, area: Rect) -> io::Result<()> {
         let (base, accent) = super::super::render::chrome(self.theme);
         let raised = render::panel(self.theme);
         let selected = render::selection(self.theme);
         let border = render::border(self.theme);
         frame.render_widget(Block::default().style(base), area);
-        let turn = self.task_skott.turn_line();
         let parts = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Length(u16::from(turn.is_some())),
             Constraint::Min(1),
             Constraint::Length(3),
         ])
@@ -138,25 +136,21 @@ impl Workspace {
             Paragraph::new(sanitize(&stats)).style(raised.patch(render::secondary(self.theme))),
             parts[1],
         );
-        if let Some(turn) = turn {
-            frame.render_widget(
-                Paragraph::new(sanitize(&turn)).style(raised.fg(accent)),
-                parts[2],
-            );
-        }
-        let body = parts[3];
+        let body = parts[2];
         let width = body.width.saturating_sub(2).max(1);
         if width != self.width {
             self.width = width;
             self.dirty = true;
         }
         self.render_kvist_body(frame, body, base, border, accent)?;
-        let footer = parts[4];
-        let label = if self.running.is_some() {
-            "answer> "
+        let footer = parts[3];
+        let answering = self.running.is_some() && (!self.embedded || self.needs_input);
+        let editor = if answering {
+            &self.input
         } else {
-            "> "
+            self.parked_input.as_ref().unwrap_or(&self.input)
         };
+        let label = if answering { "answer> " } else { "> " };
         let input = Block::default()
             .borders(Borders::TOP)
             .title(" Command ")
@@ -164,15 +158,15 @@ impl Workspace {
             .border_style(border);
         let input_area = input.inner(footer);
         frame.render_widget(input, footer);
-        let display = if self.running.is_some() && self.mask_answers {
-            "*".repeat(self.input.text[..self.input.cursor].graphemes(true).count())
+        let display = if answering && self.mask_answers {
+            "*".repeat(editor.text[..editor.cursor].graphemes(true).count())
         } else {
-            self.input.text.replace(['\n', '\r', '\t'], " ")
+            editor.text.replace(['\n', '\r', '\t'], " ")
         };
-        let cursor = if self.running.is_some() && self.mask_answers {
+        let cursor = if answering && self.mask_answers {
             display.len()
         } else {
-            self.input.cursor
+            editor.cursor
         };
         let available = usize::from(input_area.width)
             .saturating_sub(label.len())
@@ -195,7 +189,10 @@ impl Workspace {
                 ..input_area
             },
         );
-        if self.overlay.is_none() && !self.skott_focused() && !input_area.is_empty() {
+        if self.overlay.is_none()
+            && (self.embedded || !self.skott_focused())
+            && !input_area.is_empty()
+        {
             frame.set_cursor_position((
                 input_area
                     .x
@@ -246,7 +243,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn draw_overlay(&mut self, frame: &mut Frame<'_>, area: Rect) -> io::Result<()> {
+    pub(super) fn draw_overlay(&mut self, frame: &mut Frame<'_>, area: Rect) -> io::Result<()> {
         let raised = render::panel(self.theme);
         let selected = render::selection(self.theme);
         let border = render::border(self.theme);
@@ -416,6 +413,9 @@ impl Workspace {
                 .scroll((0, self.horizontal)),
             inner,
         );
+        if self.embedded {
+            return Ok(());
+        }
         let segments = self.transcript.latest() as f64 + 1.0;
         let lines = self.rendered.lines.len().max(self.viewport) as f64;
         let position = (self.segment as f64 + self.scroll as f64 / lines) / segments;

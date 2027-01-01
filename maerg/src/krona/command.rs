@@ -1,30 +1,18 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus},
-    thread,
-    time::Duration,
 };
-
-use clap::{ArgMatches, CommandFactory, FromArgMatches, error::ErrorKind};
-use sav::{CancellationToken, runtime::ToolOutcome};
-use skott::krona::{CommandDispatch, Exit, TerminalCommand};
 
 use super::{Project, project_at};
-use crate::{
-    bark::tui::process::{Output, Running},
-    cli::{self, Cli},
-};
+use crate::cli::{self, Cli};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, error::ErrorKind};
 
-pub(super) fn dispatch(
+pub(crate) fn prepare(
     directory: &Project,
     managed: bool,
-    executable: &Path,
     operator: &str,
     arguments: &[String],
-    cancel: &CancellationToken,
-    started: &mut dyn FnMut(),
-) -> io::Result<CommandDispatch> {
+) -> io::Result<Option<Cli>> {
     let mut parser = Cli::command();
     let cli = match parser.try_get_matches_from_mut(
         std::iter::once("kvist").chain(arguments.iter().map(String::as_str)),
@@ -90,46 +78,11 @@ pub(super) fn dispatch(
             scoped_path(&directory.root, Path::new(&repo_url))?;
         }
     }
-    if cancel.is_cancelled() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "Kvist invocation cancelled",
-        ));
-    }
     check_scope(directory, managed)?;
-    if needs_terminal(command) {
-        let directory = directory.clone();
-        let executable = executable.to_owned();
-        let arguments = arguments.to_owned();
-        return Ok(CommandDispatch::Foreground(TerminalCommand::new(
-            move |started| {
-                check_scope(&directory, managed)?;
-                let mut child = Command::new(executable)
-                    .args(&arguments)
-                    .current_dir(&directory.root)
-                    .env_remove(crate::bark::response::SHELL_RESPONSE)
-                    .env_remove(crate::workspace_feed::ENV)
-                    .spawn()?;
-                started();
-                let status = child.wait()?;
-                sav::take_interrupted();
-                directory.current()?;
-                let root = project_at(&directory.root).map_err(io::Error::other)?;
-                if !managed && root.is_some() {
-                    return Ok(Some(Exit::Initialized));
-                }
-                check_scope(&directory, managed)?;
-                if !status.success() {
-                    return Err(io::Error::other(format!("Kvist {status}")));
-                }
-                Ok(None)
-            },
-        )));
-    }
-    capture(&directory.root, arguments, cancel, started).map(CommandDispatch::Completed)
+    Ok(cli)
 }
 
-fn check_scope(directory: &Project, managed: bool) -> io::Result<()> {
+pub(crate) fn check_scope(directory: &Project, managed: bool) -> io::Result<()> {
     directory.current()?;
     let root = project_at(&directory.root).map_err(io::Error::other)?;
     if root.as_deref() != managed.then_some(directory.root.as_path()) {
@@ -217,76 +170,6 @@ fn scoped_path(root: &Path, path: &Path) -> io::Result<()> {
         }
     }
     Err(outside())
-}
-
-fn needs_terminal(command: Option<&cli::Command>) -> bool {
-    matches!(
-        command,
-        Some(
-            cli::Command::Shell { .. }
-                | cli::Command::Init { .. }
-                | cli::Command::Convert { .. }
-                | cli::Command::Agent {
-                    command: cli::AgentCommand::Setup { .. }
-                }
-                | cli::Command::Prompt { editor: true, .. }
-                | cli::Command::Prompt { task: Some(_), .. }
-                | cli::Command::Prompt {
-                    allow_host_execution: true,
-                    ..
-                }
-                | cli::Command::Run(_)
-                | cli::Command::Task {
-                    command: cli::TaskCommand::Run(_)
-                }
-        )
-    )
-}
-
-fn capture(
-    directory: &Path,
-    arguments: &[String],
-    cancel: &CancellationToken,
-    started: &mut dyn FnMut(),
-) -> io::Result<ToolOutcome> {
-    let mut child = Running::spawn_with_feed(directory, arguments, None, None)?;
-    started();
-    child.close_input();
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let status: ExitStatus = loop {
-        if cancel.is_cancelled() {
-            child.cancel()?;
-        }
-        for output in child.drain() {
-            match output {
-                Output::Text {
-                    stderr: false,
-                    text,
-                } => append(&mut stdout, &text, 8193),
-                Output::Text { stderr: true, text } => append(&mut stderr, &text, 3073),
-                Output::Error(error) => return Err(error),
-                Output::Eof => {}
-            }
-        }
-        if let Some(status) = child.poll()? {
-            break status;
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    Ok(ToolOutcome {
-        exited: true,
-        status: status.code(),
-        stdout,
-        stderr,
-        timed_out: false,
-        output_limit_exceeded: false,
-        cancelled: cancel.is_cancelled(),
-    })
-}
-
-fn append(stream: &mut Vec<u8>, text: &str, limit: usize) {
-    stream.extend_from_slice(&text.as_bytes()[..text.len().min(limit - stream.len())]);
 }
 
 #[cfg(test)]

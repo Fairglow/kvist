@@ -6,4 +6,4 @@ mod render;
 pub(crate) mod storage;
 mod workspace;
 
-pub(crate) use workspace::{available, run};
+pub(crate) use workspace::{BarkSession, available, run};

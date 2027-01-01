@@ -10,7 +10,9 @@ use serde_json::json;
 use tui_textarea::{CursorRenderMode, TextArea};
 
 use super::navigator::WorkspaceRequest;
-use super::{Exit, Picker, Read, Thinking, Workspace, inline, presentation, tabs::viewer};
+use super::{
+    Exit, NativeView, Picker, Read, Thinking, Workspace, inline, presentation, tabs::viewer,
+};
 use crate::tui::{panel_top_edge, theme::Theme};
 
 const HELP: &str = "\
@@ -22,15 +24,17 @@ Kvist's native policy still applies. Asking for a preview never applies it.
 
 | Key | What it does |
 | --- | --- |
-| F1–F11 / F12 | Switch tabs / open the tab picker |
+| F1–F11 / F12 | Switch tabs / find tabs or open a document |
+| Ctrl+Tab / Alt+1…0 | Cycle tabs / select a slot |
 | Ctrl+W / Ctrl+P / Ctrl+G | Close, pin, or promote the current tab |
 | Ctrl+R / Ctrl+N | Refresh the current detail or show the next page |
 | Ctrl+S / Ctrl+O | Save / reopen this checkout's document or observer bookmark |
-| Ctrl+T | Cycle thinking visibility |
-| Ctrl+V | Toggle verbose Kvist commands (arguments and YAML results) |
 | PageUp / PageDown | Scroll the current view |
 | Esc | Cancel the current turn or defer a preview |
-| Ctrl+B | Open Bark for direct commands |
+| Ctrl+B | Focus Bark for commands, task progress, and exact results |
+| Ctrl+K | Open the separate free-form Skott session |
+| Ctrl+X | Stop the current Bark handoff and its remaining work |
+| / or ? | Find text in the focused document |
 | Ctrl+Q / Ctrl+C / Ctrl+D | Quit (Ctrl+D only when the prompt is empty) |
 ";
 
@@ -45,7 +49,7 @@ impl Workspace {
     pub(super) fn workspace_request(&mut self, request: WorkspaceRequest) {
         match request {
             WorkspaceRequest::OpenDocument { locator } => {
-                self.open_read(Read::Document(locator), false)
+                self.open_local_document(&locator, false);
             }
             WorkspaceRequest::Watch { component } => self.open_read(
                 Read::tool("kvist.run_get", json!({"component":component})),
@@ -87,7 +91,7 @@ impl Workspace {
                 let body = format!(
                     "# Recent navigator reads\n\nAsk to inspect a read by its ID.\n\n{table}"
                 );
-                if let Some(id) = self.open("tools".into(), "Recent reads".into(), &body)
+                if let Some(id) = self.open("tools".into(), "Skott · Navigator reads".into(), &body)
                     && let Some(tab) = self.tabs.get_mut(id)
                 {
                     tab.view = viewer(&body);
@@ -106,7 +110,7 @@ impl Workspace {
             self.message("No retained tool read matches; ask for recent reads");
             return;
         };
-        let title = format!("Read {} · {}", read.id, read.name);
+        let title = format!("Skott · Read {} · {}", read.id, read.name);
         let body = read.markdown.clone();
         if let Some(id) = self.open("tool".into(), title.clone(), &body)
             && let Some(tab) = self.tabs.get_mut(id)
@@ -131,6 +135,7 @@ impl Workspace {
         self.picker = Some(Picker {
             filter: String::new(),
             selected: 0,
+            document: false,
         });
         let selected = self
             .pick_ids()
@@ -147,12 +152,51 @@ impl Workspace {
             return Vec::new();
         };
         let filter = picker.filter.to_lowercase();
-        self.tabs
+        let mut ids: Vec<_> = self
+            .tabs
             .contents
             .iter()
             .filter(|tab| tab.title.to_lowercase().contains(&filter))
             .map(|tab| tab.id)
-            .collect()
+            .collect();
+        if self.native.is_some() && "open document".contains(&filter) {
+            ids.push(0);
+        }
+        ids
+    }
+
+    fn native_view(&self) -> Option<NativeView> {
+        self.tabs
+            .contents
+            .iter()
+            .find(|tab| tab.id == self.tabs.focus)
+            .and_then(|tab| match tab.key.as_str() {
+                "native:bark" => Some(NativeView::Bark),
+                "native:skott" => Some(NativeView::Skott),
+                key => key
+                    .strip_prefix("native:command-agent:")
+                    .and_then(|id| id.parse().ok())
+                    .map(NativeView::CommandAgent),
+            })
+    }
+
+    fn navigator_focused(&self) -> bool {
+        self.tabs
+            .contents
+            .iter()
+            .any(|tab| tab.id == self.tabs.focus && tab.key == "native:navigator")
+    }
+
+    fn send_native(&mut self, view: NativeView, event: Event) -> Option<Exit> {
+        let result = self.native.as_mut()?.event(view, event);
+        match result {
+            Ok(true) => self.leave(Exit::TerminalCommand),
+            Ok(false) => None,
+            Err(error) => {
+                self.message(&format!("Native view input: {error}"));
+                None
+            }
+        }
     }
 
     pub(super) fn event(&mut self, event: Event) -> Option<Exit> {
@@ -161,15 +205,34 @@ impl Workspace {
         let exit = self.handle_event(event);
         let started_turn = !working && self.generation.is_some();
         if (self.tabs.focus != previous && !started_turn) || self.picker.is_some() {
+            let pending_request = self.allow_workspace_request;
             self.disarm();
+            if self.native.is_some() && self.generation.is_some() {
+                self.allow_workspace_request = pending_request;
+            }
         }
         exit
     }
 
     fn handle_event(&mut self, event: Event) -> Option<Exit> {
         if let Event::Paste(text) = event {
-            if self.picker.is_none() {
-                self.disarm();
+            self.disarm();
+            if let Some(picker) = &mut self.picker {
+                let free = (if picker.document { 1024usize } else { 160 })
+                    .saturating_sub(picker.filter.len());
+                let text = text.chars().filter(|c| !c.is_control()).collect::<String>();
+                picker
+                    .filter
+                    .push_str(&text[..text.floor_char_boundary(free.min(text.len()))]);
+                picker.selected = 0;
+                return None;
+            }
+            if self.picker.is_none()
+                && let Some(view) = self.native_view()
+            {
+                return self.send_native(view, Event::Paste(text));
+            }
+            if self.picker.is_none() && self.tabs.focus == 1 {
                 let free = 4096usize.saturating_sub(
                     self.editor.lines().iter().map(String::len).sum::<usize>()
                         + self.editor.lines().len().saturating_sub(1),
@@ -186,6 +249,29 @@ impl Workspace {
             }
             return None;
         }
+        if let Event::Mouse(_) = event
+            && self.picker.is_none()
+        {
+            if self.navigator_focused()
+                && let Event::Mouse(mouse) = event
+                && matches!(
+                    mouse.kind,
+                    crossterm::event::MouseEventKind::ScrollUp
+                        | crossterm::event::MouseEventKind::ScrollDown
+                )
+                && let Some(app) = &mut self.navigator_view
+            {
+                app.observer_scroll(mouse.kind == crossterm::event::MouseEventKind::ScrollUp);
+                return None;
+            }
+            if let Some(view) = self.native_view() {
+                return self.send_native(view, event);
+            }
+            if let Some(tab) = self.tabs.get_mut(self.tabs.focus) {
+                tab.view.handle_event(&event);
+            }
+            return None;
+        }
         let Event::Key(key) = event else {
             return None;
         };
@@ -195,15 +281,38 @@ impl Workspace {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
-                KeyCode::Char('q' | 'c') => return self.leave(Exit::Quit),
-                KeyCode::Char('d') => {
+                KeyCode::Char('q') => return self.leave(Exit::Quit),
+                KeyCode::Char('c') if self.native_view().is_none() => {
+                    return self.leave(Exit::Quit);
+                }
+                KeyCode::Char('d') if self.tabs.focus == 1 => {
                     return if self.editor.is_empty() {
                         self.leave(Exit::Quit)
                     } else {
                         None
                     };
                 }
-                KeyCode::Char('b') => return self.leave(Exit::Bark),
+                KeyCode::Char('b') => {
+                    if self.native.is_none() {
+                        return self.leave(Exit::Bark);
+                    }
+                    self.picker = None;
+                    self.open("native:bark".into(), "Bark".into(), "");
+                    return None;
+                }
+                KeyCode::Char('k') if self.native.is_some() => {
+                    self.picker = None;
+                    self.open("native:skott".into(), "Skott".into(), "");
+                    return None;
+                }
+                KeyCode::Char('x') if let Some(host) = &mut self.native => {
+                    match host.stop() {
+                        Ok(true) => self.message("Bark will stop the remaining handoff work."),
+                        Ok(false) => self.message("There is no active Bark handoff to stop."),
+                        Err(error) => self.message(&format!("Cannot stop Bark handoff: {error}")),
+                    }
+                    return None;
+                }
                 _ => {}
             }
         }
@@ -211,9 +320,16 @@ impl Workspace {
             self.apply();
             return None;
         }
-        if self.picker.is_some() {
+        let direct_navigation = matches!(key.code, KeyCode::F(1..=11))
+            || (ctrl && matches!(key.code, KeyCode::Tab | KeyCode::BackTab))
+            || (key.modifiers.contains(KeyModifiers::ALT)
+                && matches!(key.code, KeyCode::Char('0'..='9')));
+        if self.picker.is_some() && !direct_navigation {
             self.pick_key(key);
             return None;
+        }
+        if direct_navigation {
+            self.picker = None;
         }
         match key.code {
             KeyCode::F(12) => self.show_picker(),
@@ -229,7 +345,7 @@ impl Workspace {
                 self.open("help".into(), "Help".into(), HELP);
             }
             KeyCode::Char('r') if ctrl => self.refresh(false),
-            KeyCode::Char('n') if ctrl => self.refresh(true),
+            KeyCode::Char('n') if ctrl && self.native_view().is_none() => self.refresh(true),
             KeyCode::Char('s') if ctrl => self.bookmark(false),
             KeyCode::Char('o') if ctrl => self.bookmark(true),
             KeyCode::Char('w') if ctrl => {
@@ -243,6 +359,7 @@ impl Workspace {
                         active.job.cancel.cancel();
                     }
                     self.views.remove(&id);
+                    self.local_documents.remove(&id);
                     self.tabs.close(id);
                 }
             }
@@ -254,7 +371,7 @@ impl Workspace {
                 }
             }
             KeyCode::Char('g') if ctrl => self.tabs.promote(),
-            KeyCode::Char('t') if ctrl => {
+            KeyCode::Char('t') if ctrl && self.native.is_none() => {
                 self.thinking = match self.thinking {
                     Thinking::Auto => Thinking::Collapsed,
                     Thinking::Collapsed => Thinking::Expanded,
@@ -263,13 +380,30 @@ impl Workspace {
                 };
                 self.change = true;
             }
-            KeyCode::Char('v') if ctrl && key.kind == KeyEventKind::Press => {
+            KeyCode::Char('v')
+                if ctrl && key.kind == KeyEventKind::Press && self.native.is_none() =>
+            {
                 self.verbose_commands = !self.verbose_commands;
                 self.message(if self.verbose_commands {
                     "Verbose Kvist commands on (YAML)"
                 } else {
                     "Verbose Kvist commands off"
                 });
+            }
+            _ if self.native_view().is_some() => {
+                if let Some(view) = self.native_view() {
+                    return self.send_native(view, Event::Key(key));
+                }
+            }
+            _ if self.navigator_focused() => {
+                if let Some(app) = &mut self.navigator_view {
+                    app.observer_key(key);
+                }
+            }
+            _ if self.tabs.focus != 1 && self.native.is_some() => {
+                if let Some(tab) = self.tabs.get_mut(self.tabs.focus) {
+                    tab.view.handle_event(&Event::Key(key));
+                }
             }
             KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
             KeyCode::Esc => {
@@ -320,6 +454,26 @@ impl Workspace {
         let Some(picker) = &mut self.picker else {
             return;
         };
+        if picker.document {
+            match key.code {
+                KeyCode::Enter => {
+                    let locator = picker.filter.trim().to_owned();
+                    self.picker = None;
+                    if !locator.is_empty() {
+                        self.open_local_document(&locator, false);
+                    }
+                }
+                KeyCode::Esc | KeyCode::F(12) => self.picker = None,
+                KeyCode::Backspace => {
+                    picker.filter.pop();
+                }
+                KeyCode::Char(ch) if !ch.is_control() && picker.filter.len() < 1024 => {
+                    picker.filter.push(ch);
+                }
+                _ => {}
+            }
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::F(12) => self.picker = None,
             KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
@@ -328,6 +482,11 @@ impl Workspace {
             }
             KeyCode::Enter => {
                 if let Some(id) = ids.get(picker.selected) {
+                    if *id == 0 {
+                        picker.document = true;
+                        picker.filter.clear();
+                        return;
+                    }
                     self.tabs.select(*id);
                 }
                 self.picker = None;
@@ -336,7 +495,11 @@ impl Workspace {
                 picker.filter.pop();
                 picker.selected = 0;
             }
-            KeyCode::Char(c) if !c.is_control() && picker.filter.len() < 160 => {
+            KeyCode::Char(c)
+                if !c.is_control()
+                    && picker.filter.len() + c.len_utf8()
+                        <= if picker.document { 1024 } else { 160 } =>
+            {
                 picker.filter.push(c);
                 picker.selected = 0;
             }
@@ -345,19 +508,52 @@ impl Workspace {
     }
 
     pub(super) fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
-        let theme = Theme::default();
-        let [header, main, status, prompt_edge, composer] = Layout::vertical([
+        let display = self.native.as_ref().map(|host| host.display());
+        let theme = display
+            .as_ref()
+            .map_or_else(Theme::default, Theme::embedded);
+        let search = self
+            .tabs
+            .get_mut(self.tabs.focus)
+            .and_then(|tab| tab.view.search_status())
+            .filter(|_| self.picker.is_none() && self.tabs.focus != 1);
+        let composer_focused = self.tabs.focus == 1 && self.picker.is_none();
+        let [header, main, local, status, prompt_edge, composer] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
+            Constraint::Length(u16::from(search.is_some())),
             Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(self.editor.lines().len().clamp(1, 3) as u16),
+            Constraint::Length(u16::from(composer_focused)),
+            Constraint::Length(if composer_focused {
+                self.editor.lines().len().clamp(1, 3) as u16
+            } else {
+                0
+            }),
         ])
         .areas(frame.area());
         frame.render_widget(Block::default().style(theme.menu_plain), frame.area());
         let width = usize::from(header.width);
-        let mut row = vec![Span::styled(" Krona ", theme.title)];
-        let mut used = 7;
+        let focused = self
+            .tabs
+            .contents
+            .iter()
+            .find(|tab| tab.id == self.tabs.focus);
+        let hint = if width >= 8 { " F12" } else { "" };
+        let label = focused.map_or_else(
+            || "> Krona".into(),
+            |tab| {
+                tab.slot.map_or_else(
+                    || format!("> {}", tab.title),
+                    |slot| format!("> F{slot} {}", tab.title),
+                )
+            },
+        );
+        let label = short(&label, width.saturating_sub(hint.len()).min(24));
+        let mut used = unicode_width::UnicodeWidthStr::width(label.as_str()) + hint.len();
+        let mut row = vec![
+            Span::styled(label, theme.menu_selected),
+            Span::styled(hint, theme.title),
+        ];
         let mut tabs: Vec<_> = self
             .tabs
             .contents
@@ -367,6 +563,9 @@ impl Workspace {
         tabs.sort_by_key(|(slot, _)| *slot);
         let mut hidden = self.tabs.contents.len() - tabs.len();
         for (slot, tab) in tabs {
+            if tab.id == self.tabs.focus {
+                continue;
+            }
             let label = format!(
                 " F{slot} {}{} ",
                 short(&tab.title, 18),
@@ -391,11 +590,9 @@ impl Workspace {
                 },
             ));
         }
-        row.push(Span::raw(if hidden > 0 {
-            format!(" +{hidden} F12")
-        } else {
-            " F12 Tabs".into()
-        }));
+        if hidden > 0 {
+            row.push(Span::raw(format!(" +{hidden}")));
+        }
         frame.render_widget(Line::from(row), header);
         if self.follow && self.change {
             self.update_transcript();
@@ -417,6 +614,16 @@ impl Workspace {
                 .enumerate()
                 .skip(page_start)
                 .filter_map(|(index, id)| {
+                    if *id == 0 {
+                        return Some(format!(
+                            "- {} Open document\n",
+                            if picker.selected == index {
+                                "**→**"
+                            } else {
+                                " "
+                            }
+                        ));
+                    }
                     let tab = self.tabs.contents.iter().find(|tab| tab.id == *id)?;
                     let slot = tab
                         .slot
@@ -434,12 +641,48 @@ impl Workspace {
                     ))
                 })
                 .collect::<String>();
-            let report = format!(
-                "# Tabs\n\nFilter: {} · Up/Down, Enter, Esc\n\n{entries}",
-                inline(&picker.filter)
+            let report = if picker.document {
+                format!(
+                    "# Open document\n\nPath, RFC ID, or `session:ID` · Enter opens · Esc returns\n\n{}",
+                    inline(&picker.filter)
+                )
+            } else {
+                format!(
+                    "# Tabs\n\nFilter: {} · Up/Down, Enter, Esc\n\n{entries}",
+                    inline(&picker.filter)
+                )
+            };
+            let mut picker = viewer(&report);
+            if let Some(display) = &display {
+                picker.set_render_options(display.clone());
+            }
+            picker.render(viewport, frame.buffer_mut());
+        } else if self.navigator_focused()
+            && let Some(app) = &mut self.navigator_view
+        {
+            app.use_host_theme(theme.clone());
+            if app.width != main.width || app.height != main.height {
+                app.resize(main.width, main.height);
+            }
+            crate::tui::render_observed_in(
+                frame,
+                app,
+                main,
+                "Read-only navigator trace. F1 directs the conversation.",
             );
-            viewer(&report).render(viewport, frame.buffer_mut());
+        } else if let Some(view) = self.native_view()
+            && let Some(host) = &mut self.native
+        {
+            if let Err(error) = host.draw(view, frame, main) {
+                frame.render_widget(
+                    Paragraph::new(format!("Native view unavailable: {error}")),
+                    main,
+                );
+            }
         } else if let Some(tab) = self.tabs.get_mut(self.tabs.focus) {
+            if let Some(display) = display {
+                tab.view.set_render_options(display);
+            }
             tab.view.render(viewport, frame.buffer_mut());
             if tab.id == 1 && self.jump_bottom {
                 tab.view.handle_event(&Event::Key(KeyEvent::new(
@@ -450,6 +693,12 @@ impl Workspace {
                 self.jump_bottom = false;
             }
             location = tab.view.location_summary();
+        }
+        if let Some(search) = search {
+            frame.render_widget(
+                Paragraph::new(search).style(Style::default().fg(theme.accent)),
+                local,
+            );
         }
         self.approval_visible = false;
         if let Some((_, approval)) = self
@@ -472,14 +721,57 @@ impl Workspace {
                 status,
             );
         } else {
+            let scope = self
+                .root
+                .as_ref()
+                .map_or(self.directory.as_path(), |project| project.path.as_path());
+            let name = scope
+                .file_name()
+                .unwrap_or(scope.as_os_str())
+                .to_string_lossy();
+            let activity = self
+                .native
+                .as_ref()
+                .map(|host| host.activity())
+                .unwrap_or_default();
+            let work = if activity.input_needed {
+                activity.task.map_or_else(
+                    || "Input needed: Bark (Ctrl+B)".into(),
+                    |task| format!("Input needed: Bark (Ctrl+B) · {task}"),
+                )
+            } else if activity.busy {
+                activity
+                    .task
+                    .unwrap_or_else(|| "Bark command active".into())
+            } else {
+                self.status.clone()
+            };
+            let agent = match (self.generation.is_some(), activity.agent_active) {
+                (true, true) => " · 2 agents active (F12)",
+                (true, false) => " · Navigator active",
+                (false, true) => " · Agent active: Skott (F12)",
+                (false, false) if activity.command_agent.is_some() => {
+                    " · Agent idle (recorded view available)"
+                }
+                (false, false) => "",
+            };
             frame.render_widget(
                 Paragraph::new(short(
-                    &format!(" {} · {}  {location}", self.profile.0.name, self.status),
+                    &format!(" {work}{agent} · {name}  {location}"),
                     usize::from(status.width),
                 ))
-                .style(Style::default().fg(theme.stats)),
+                .style(Style::default().fg(if activity.input_needed {
+                    theme.warn
+                } else if activity.busy {
+                    theme.accent
+                } else {
+                    theme.stats
+                })),
                 status,
             );
+        }
+        if !composer_focused {
+            return;
         }
         let input = if composer.width > 2 {
             let [prompt, input] =
@@ -522,7 +814,8 @@ impl Workspace {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n\n");
-        if self.thinking != Thinking::Hidden && !self.reasoning.is_empty() {
+        if self.native.is_none() && self.thinking != Thinking::Hidden && !self.reasoning.is_empty()
+        {
             body.push_str("\n\n**Provider reasoning**\n\n");
             if self.thinking == Thinking::Expanded
                 || (self.thinking == Thinking::Auto && self.draft_answer.is_empty())

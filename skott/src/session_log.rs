@@ -6,8 +6,8 @@
 //! is an unknown effect and must not be automatically replayed.
 
 use std::fs::File;
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -152,6 +152,10 @@ fn argument_shape(args: &Value) -> Value {
 }
 
 pub(crate) fn private_directory(path: &Path) -> io::Result<(PathBuf, File)> {
+    session_directory(path, true)
+}
+
+fn session_directory(path: &Path, create: bool) -> io::Result<(PathBuf, File)> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -172,7 +176,7 @@ pub(crate) fn private_directory(path: &Path) -> io::Result<(PathBuf, File)> {
         let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
         let fd = match openat(&dir, name, flags, Mode::empty()) {
             Ok(fd) => fd,
-            Err(nix::errno::Errno::ENOENT) => {
+            Err(nix::errno::Errno::ENOENT) if create => {
                 match mkdirat(&dir, name, Mode::S_IRWXU) {
                     Ok(()) => dir.sync_all()?,
                     Err(nix::errno::Errno::EEXIST) => {}
@@ -184,13 +188,81 @@ pub(crate) fn private_directory(path: &Path) -> io::Result<(PathBuf, File)> {
         };
         dir = File::from(fd);
     }
-    if dir.metadata()?.permissions().mode() & 0o077 != 0 {
+    let metadata = dir.metadata()?;
+    if metadata.permissions().mode() & 0o077 != 0
+        || metadata.uid() != nix::unistd::geteuid().as_raw()
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "log directory must be private (chmod 700), and all directory components must be non-links",
         ));
     }
     Ok((absolute, dir))
+}
+
+/// Opens the private retained transcript for one exact session in the
+/// workspace's default session store. This is a read-only report, not a live
+/// attachment; it never creates the store or opens a control endpoint.
+///
+/// # Errors
+///
+/// Rejects invalid IDs, missing or non-private files, and mismatched scope
+/// or session provenance. The caller owns the display byte limit.
+pub fn retained_transcript(scope: &Path, id: &str) -> io::Result<File> {
+    if id.is_empty()
+        || id.len() > 200
+        || !id
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a Skott session ID",
+        ));
+    }
+    let (_, directory) = session_directory(&scope.join(DEFAULT_LOG_DIR), false)?;
+    let open = |ext| -> io::Result<File> {
+        let name = format!("session-{id}.{ext}");
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let file = File::from(openat(&directory, name.as_str(), flags, Mode::empty())?);
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.mode() & 0o077 != 0
+            || metadata.uid() != nix::unistd::geteuid().as_raw()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Skott session is not a private regular record",
+            ));
+        }
+        Ok(file)
+    };
+    let mut line = String::new();
+    BufReader::new(open("jsonl")?)
+        .take(16 * 1024)
+        .read_line(&mut line)?;
+    let event: Value = serde_json::from_str(&line)?;
+    let event_body = &event["event"];
+    let directory = event_body["metadata"]["working_directory"]
+        .as_str()
+        .map(Path::new);
+    if event["schema_version"] != 1
+        || event_body["type"] != "session_start"
+        || event_body["session_id"] != id
+        || event_body["canonical_evidence"] != false
+        || !directory.is_some_and(|path| {
+            path == scope
+                || path.starts_with(scope)
+                    && path.components().all(|part| part != Component::ParentDir)
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Skott record has no matching workspace provenance",
+        ));
+    }
+    open("log")
 }
 
 #[derive(Serialize)]

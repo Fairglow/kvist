@@ -215,7 +215,12 @@ impl Running {
             self.signal(Signal::SIGINT)?;
             self.cancelled = Some(Instant::now());
         }
+
         Ok(())
+    }
+
+    pub(super) fn was_cancelled(&self) -> bool {
+        self.cancelled.is_some()
     }
 
     pub(super) fn answer(&mut self, text: &str) -> io::Result<()> {

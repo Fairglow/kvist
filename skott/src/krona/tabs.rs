@@ -24,7 +24,7 @@ impl Tabs {
                 id: 1,
                 slot: Some(1),
                 key: "navigator".into(),
-                title: "Navigator".into(),
+                title: "Krona".into(),
                 view: viewer(welcome),
                 pinned: true,
                 focused: 0,

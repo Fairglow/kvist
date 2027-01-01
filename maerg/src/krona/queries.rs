@@ -530,6 +530,131 @@ pub(super) fn read_document(root: &Path, value: &Value) -> Result<Value> {
     Ok(json!({"reference":reference, "markdown":markdown}))
 }
 
+pub(crate) fn open_local(root: &Path, locator: &str) -> io::Result<skott::krona::LocalDocument> {
+    let query = |error: QueryError| io::Error::other(error.message);
+    valid_selector(locator).map_err(query)?;
+    let (locator, frozen) = if let Some((locator, commit)) = locator.rsplit_once("@sha256:") {
+        if commit.len() != 64 || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(io::Error::other(
+                "Expected a 64-digit document SHA-256 revision",
+            ));
+        }
+        (locator, Some(commit))
+    } else {
+        (locator, None)
+    };
+    let (identity, name, text, format) = if let Some(id) = locator.strip_prefix("session:") {
+        let id = id.strip_prefix("session-").unwrap_or(id);
+        let text = display_text(skott::session_log::retained_transcript(root, id)?)?;
+        (
+            format!("session:{id}"),
+            PathBuf::from(format!("Recorded Skott history · session-{id}.log")),
+            text,
+            Some(blad::InputFormat::parse("log").map_err(io::Error::other)?),
+        )
+    } else if locator.starts_with("RFC-") && !locator.contains('/') {
+        let (id, anchor) = locator
+            .split_once('#')
+            .map_or((locator, None), |(id, anchor)| (id, Some(anchor)));
+        let proposal = forma::get_proposal(root, id).map_err(io::Error::other)?;
+        let text = proposal.content_markdown;
+        if text.len() > DOC_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "Proposal exceeds the 64 KiB workspace viewport source limit",
+            ));
+        }
+        validate_display_text(&text)?;
+        let path = Path::new(&proposal.proposal_dir).join("proposal.md");
+        resolve_local_text(path, text, anchor, frozen)?
+    } else if locator.split('#').next().is_some_and(|path| {
+        path.strip_prefix("docs/decisions/")
+            .is_some_and(|id| id.len() == 4 && id.bytes().all(|ch| ch.is_ascii_digit()))
+    }) {
+        let (target, anchor) = locator
+            .split_once('#')
+            .map_or((locator, None), |(target, anchor)| (target, Some(anchor)));
+        let (reference, text) = document(root, target).map_err(query)?;
+        validate_display_text(&text)?;
+        resolve_local_text(reference.canonical_path, text, anchor, frozen)?
+    } else {
+        let (target, anchor) = locator
+            .split_once('#')
+            .map_or((locator, None), |(target, anchor)| (target, Some(anchor)));
+        let path = safe_relative(target).map_err(query)?;
+        let full = root.join(path);
+        let parent = full
+            .parent()
+            .ok_or_else(|| io::Error::other("Expected an in-scope file"))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::other("Expected an in-scope file"))?;
+        let directory = crate::file_io::open_directory_no_links(parent)?;
+        let text = display_text(open_regular(&directory, name).map_err(query)?)?;
+        resolve_local_text(path.to_owned(), text, anchor, frozen)?
+    };
+    Ok(skott::krona::LocalDocument {
+        identity,
+        name,
+        text,
+        format,
+    })
+}
+
+fn resolve_local_text(
+    path: PathBuf,
+    text: String,
+    anchor: Option<&str>,
+    frozen: Option<&str>,
+) -> io::Result<(String, PathBuf, String, Option<blad::InputFormat>)> {
+    let mut identity = path.display().to_string();
+    if let Some(revision) = frozen {
+        if !revision.eq_ignore_ascii_case(&super::journal::digest(text.as_bytes())) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Requested document revision is not available",
+            ));
+        }
+        identity.push_str(&format!("@sha256:{}", revision.to_ascii_lowercase()));
+    }
+    let text = if let Some(anchor) = anchor {
+        identity.push('#');
+        identity.push_str(anchor);
+        section(&text, anchor).map_err(|error| io::Error::other(error.message))?
+    } else {
+        text
+    };
+    Ok((identity, path, text, None))
+}
+
+fn display_text(file: File) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    file.take(DOC_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > DOC_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "Document exceeds the 64 KiB workspace viewport source limit; use standalone Blad",
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Document is not UTF-8 text"))?;
+    validate_display_text(&text)?;
+    Ok(text)
+}
+
+fn validate_display_text(text: &str) -> io::Result<()> {
+    if text
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\r' | '\n'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Binary or terminal-control content cannot be displayed",
+        ));
+    }
+    Ok(())
+}
+
 fn document(root: &Path, locator: &str) -> Result<(DocumentReference, String)> {
     let (target, anchor) = match locator.split_once('#') {
         Some((target, anchor))

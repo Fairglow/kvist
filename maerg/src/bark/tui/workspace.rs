@@ -2,6 +2,7 @@
 
 mod actions;
 mod bindings;
+mod embedded;
 #[cfg(test)]
 mod menu_tests;
 mod menus;
@@ -13,10 +14,13 @@ mod skott_view;
 mod task_progress;
 mod view;
 
-use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    io::{self, IsTerminal},
+};
 
 use crossterm::{
     event::{
@@ -44,6 +48,7 @@ use crate::bark::{
 use crate::config::CommitFrequency;
 use crate::skott_embedded::{ActivePane, EmbeddedSkott};
 use crate::{KvistError, Result};
+pub(crate) use embedded::BarkSession;
 use skott_view::{TaskView, idle_app};
 use task_progress::RunProgress;
 
@@ -123,6 +128,14 @@ pub(super) struct Workspace {
     pane: ActivePane,
     split_skott_focus: bool,
     skott_area: ratatui::layout::Rect,
+    embedded: bool,
+    exclusive: Option<Vec<String>>,
+    delegated: Option<embedded::CommandCapture>,
+    task_skott_id: u64,
+    archived_skott: VecDeque<(u64, TaskView)>,
+    input_feed: Option<crate::workspace_feed::Reader>,
+    needs_input: bool,
+    parked_input: Option<super::editor::Input>,
 }
 
 pub(crate) fn available() -> bool {
@@ -248,7 +261,7 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
                 if event::poll(Duration::from_millis(50))? {
                     match event::read()? {
                         Event::Key(key) if key.kind != KeyEventKind::Release => {
-                            if let Err(error) = workspace.key(key, &mut terminal) {
+                            if let Err(error) = workspace.key(key, Some(&mut terminal)) {
                                 workspace.record_error(&error.to_string())?;
                             }
                         }
@@ -365,8 +378,15 @@ pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
 
 impl Workspace {
     fn new(project: &Path) -> io::Result<Self> {
+        Self::new_in(project, None)
+    }
+
+    fn new_in(project: &Path, storage: Option<PathBuf>) -> io::Result<Self> {
         let project = project.canonicalize()?;
-        let transcript = Transcript::open(&project)?;
+        let transcript = match storage {
+            Some(directory) => Transcript::open_directory(directory)?,
+            None => Transcript::open(&project)?,
+        };
         let segment = transcript.latest();
         let source = transcript.read(segment)?;
         let history = transcript.history()?;
@@ -425,6 +445,14 @@ impl Workspace {
             pane: ActivePane::Kvist,
             split_skott_focus: false,
             skott_area: ratatui::layout::Rect::ZERO,
+            embedded: false,
+            exclusive: None,
+            delegated: None,
+            task_skott_id: 0,
+            archived_skott: VecDeque::new(),
+            input_feed: None,
+            needs_input: false,
+            parked_input: None,
         };
         workspace.refresh();
         workspace.append(&format!(
@@ -701,6 +729,19 @@ impl Workspace {
             skott.pump();
         }
         let more_feed = self.pump_task_view()?;
+        if let Some(feed) = &mut self.input_feed {
+            let (events, _) = feed.drain()?;
+            for event in events {
+                if event["type"] == "workspace_input"
+                    && let Some(needed) = event["data"].as_bool()
+                {
+                    if self.needs_input && !needed {
+                        self.input.set("");
+                    }
+                    self.needs_input = needed;
+                }
+            }
+        }
 
         let Some(run) = &mut self.running else {
             return Ok(());
@@ -714,6 +755,7 @@ impl Workspace {
         }
         let events = run.drain();
         let status = run.poll()?;
+        let cancelled = run.was_cancelled();
         let mut batch = String::new();
         let mut capture_error = None;
         for event in events {
@@ -722,6 +764,9 @@ impl Workspace {
             }
             match event {
                 Output::Text { stderr, text } => {
+                    if !stderr && let Some(capture) = &mut self.delegated {
+                        capture.append(&text);
+                    }
                     let index = usize::from(stderr);
                     match self.streams[index].push(&text) {
                         Ok(markdown) => batch.push_str(&markdown),
@@ -759,11 +804,21 @@ impl Workspace {
             if more_feed || self.pump_task_view()? {
                 return Ok(());
             }
-            if let Some(stats) = self.task_skott.finish(None) {
-                self.append(&stats)?;
-            }
+            self.task_skott.finish(None);
             self.task_skott.feed.take();
+            self.input_feed = None;
+            self.needs_input = false;
+            if self.delegated.is_none()
+                && let Some(draft) = self.parked_input.take()
+            {
+                self.input = draft;
+            } else if self.delegated.is_some() {
+                self.input.set("");
+            }
             self.last_failed = self.capture_failed || !status.success();
+            if let Some(capture) = &mut self.delegated {
+                capture.observe(status, cancelled, self.capture_failed);
+            }
             let label = self
                 .running
                 .as_ref()
@@ -796,7 +851,8 @@ impl Workspace {
             if !self.capture_failed {
                 self.notice.clear();
             }
-            if self.overlay.is_none()
+            if self.delegated.is_none()
+                && self.overlay.is_none()
                 && let Some(overlay) = self.recover_preview_confirm(label.as_deref())
             {
                 self.overlay = Some(overlay);
@@ -814,7 +870,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn key(&mut self, key: KeyEvent, terminal: &mut Screen) -> io::Result<()> {
+    fn key(&mut self, key: KeyEvent, terminal: Option<&mut Screen>) -> io::Result<()> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && key.code == KeyCode::Char('q') {
             self.request_quit();

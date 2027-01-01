@@ -96,6 +96,7 @@ pub struct DocumentViewer {
     scroll_offset: usize,
     scroll_x: usize,
     last_viewport: Option<(u16, u16)>,
+    search: crate::search::Search,
 }
 
 impl DocumentViewer {
@@ -136,6 +137,7 @@ impl DocumentViewer {
             scroll_offset: 0,
             scroll_x: 0,
             last_viewport: None,
+            search: crate::search::Search::default(),
         }
     }
 
@@ -170,6 +172,12 @@ impl DocumentViewer {
                 Err(_) => self.fallback_document(columns),
             }
             self.last_viewport = Some(geometry);
+            if self.search.active()
+                && !self.search.editing
+                && let Some(document) = &self.document
+            {
+                self.search.update(&document.lines, self.scroll_offset);
+            }
         }
         let Some(document) = &self.document else {
             return;
@@ -178,7 +186,14 @@ impl DocumentViewer {
         let visible = visible_rows(rows);
         self.scroll_offset = self.scroll_offset.min(total.saturating_sub(visible));
         self.scroll_x = self.scroll_x.min(document.max_x());
-        paint(document, self.scroll_offset, self.scroll_x, viewport, buf);
+        paint(
+            document,
+            self.scroll_offset,
+            self.scroll_x,
+            viewport,
+            buf,
+            &self.search,
+        );
     }
 
     /// Route one forwarded keyboard or mouse event from the host loop.
@@ -195,14 +210,21 @@ impl DocumentViewer {
 
     /// Change the host-resolved settings without resetting position or search.
     pub fn set_render_options(&mut self, options: RenderOptions) {
-        self.render_options = options;
-        self.document = None;
+        if self.render_options != options {
+            self.render_options = options;
+            self.document = None;
+        }
     }
 
     /// Refresh the bytes of the same source, preserving its viewport position.
     pub fn replace_text(&mut self, content: String) {
         self.content = content;
         self.document = None;
+    }
+
+    /// Local search prompt or match position for the host to display alongside this view.
+    pub fn search_status(&self) -> Option<String> {
+        self.search.active().then(|| self.search.footer())
     }
 
     /// The window location indicator: `[ <percentage>%] L<start>-<end>/<total> <STATUS>`.
@@ -300,13 +322,46 @@ impl DocumentViewer {
             return EventOutcome::Ignored;
         };
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.search.editing {
+            match key.code {
+                KeyCode::Esc => self.search = crate::search::Search::default(),
+                KeyCode::Backspace => {
+                    self.search.query.pop();
+                }
+                KeyCode::Char('r') if control => self.search.regex = !self.search.regex,
+                KeyCode::Enter => {
+                    self.search.editing = false;
+                    self.search.update(&document.lines, self.scroll_offset);
+                    self.go_to_match();
+                }
+                KeyCode::Char(ch) if !control && !ch.is_control() => {
+                    self.search.push(ch);
+                }
+                _ => return EventOutcome::Ignored,
+            }
+            return EventOutcome::Handled;
+        }
         let page = visible_rows(self.last_viewport.map_or(0, |(_, rows)| rows));
         let total = document.lines.len();
         match key.code {
+            KeyCode::Char(ch @ ('/' | '?')) => {
+                self.search.begin(ch == '?');
+                EventOutcome::Handled
+            }
+            KeyCode::Char('n' | 'N') | KeyCode::Enter if self.search.active() => {
+                self.search.advance(key.code == KeyCode::Char('N'));
+                self.go_to_match();
+                EventOutcome::Handled
+            }
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') if self.search.active() => {
+                self.search = crate::search::Search::default();
+                EventOutcome::Handled
+            }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);
                 EventOutcome::Handled
             }
+
             KeyCode::Down | KeyCode::Char('j') => {
                 if self.scroll_offset < total.saturating_sub(page) {
                     self.scroll_offset += 1;
@@ -343,6 +398,18 @@ impl DocumentViewer {
             }
             KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => EventOutcome::ExitRequested,
             _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn go_to_match(&mut self) {
+        if let Some(found) = self.search.current() {
+            self.scroll_offset = found.row.min(self.max_scroll());
+            if let Some(document) = &self.document
+                && (found.start < self.scroll_x
+                    || found.end > self.scroll_x + document.content_width)
+            {
+                self.scroll_x = found.start.min(document.max_x());
+            }
         }
     }
 
@@ -413,20 +480,43 @@ fn wrapped(document: &Document, limit: usize) -> Document {
 /// viewport rectangle. Every cell of each rendered row is written, so the
 /// rightmost cell terminates in whitespace and no scrollbar glyph can
 /// survive (R-007); cells outside the rectangle are never addressed.
-fn paint(document: &Document, y: usize, x: usize, viewport: Viewport, buf: &mut Buffer) {
+fn paint(
+    document: &Document,
+    y: usize,
+    x: usize,
+    viewport: Viewport,
+    buf: &mut Buffer,
+    search: &crate::search::Search,
+) {
     let columns = usize::from(viewport.width);
     let rows = usize::from(viewport.height);
+    let mut match_index = search.matches.partition_point(|span| span.row < y);
     for index in 0..rows {
         let ansi = document
             .lines
             .get(y + index)
             .map_or_else(String::new, |line| {
-                let width = document.content_width;
+                let ranges =
+                    crate::viewport::row_ranges(&search.matches, &mut match_index, y + index);
+                let selected = search
+                    .current()
+                    .filter(|found| found.row == y + index)
+                    .map(|span| span.start..span.end)
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let content = line.clip_with_overlays(
+                    x,
+                    document.content_width,
+                    &ranges,
+                    &document.search,
+                    &selected,
+                    &document.selection,
+                );
                 if document.gutter > 0 {
                     let number = format!("{:>width$} ", y + index + 1, width = document.gutter - 1);
-                    format!("{number}{}", line.clip(x, width))
+                    format!("{number}{content}")
                 } else {
-                    line.clip(x, width)
+                    content
                 }
             });
         let line = TerminalLine::new(&ansi);

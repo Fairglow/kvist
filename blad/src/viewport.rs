@@ -19,8 +19,8 @@ pub(crate) struct Document {
     pub is_markdown: bool,
     max_width: usize,
     chrome: String,
-    search: String,
-    selection: String,
+    pub(crate) search: String,
+    pub(crate) selection: String,
 }
 
 impl Document {
@@ -267,7 +267,7 @@ fn compose(document: &Document, frame: &Frame<'_>) -> Vec<String> {
     rows
 }
 
-fn row_ranges(
+pub(crate) fn row_ranges(
     spans: &[crate::render_writer::LinkSpan],
     index: &mut usize,
     row: usize,

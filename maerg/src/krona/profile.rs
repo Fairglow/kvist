@@ -212,3 +212,17 @@ fn registry(root: Option<&Path>) -> io::Result<Registry> {
     }
     paths.load().map_err(io::Error::other)
 }
+
+pub(crate) fn selected(root: Option<&Path>, name: &str) -> io::Result<ResolvedProfile> {
+    let profile = registry(root)?.resolve(name).map_err(|_| {
+        io::Error::other(format!(
+            "The selected Krona profile is no longer configured. {GUIDANCE}"
+        ))
+    })?;
+    if !profile.profile.enabled || profile.native().is_err() {
+        return Err(io::Error::other(format!(
+            "The selected Krona profile is no longer enabled and native. {GUIDANCE}"
+        )));
+    }
+    Ok(profile)
+}

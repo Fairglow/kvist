@@ -77,6 +77,24 @@ impl Default for InterruptibleStdin {
 
 impl Read for InterruptibleStdin {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let observed = std::env::var_os(crate::workspace_feed::ENV).is_some();
+        if observed {
+            crate::workspace_feed::boundary(
+                serde_json::json!({"type":"workspace_input","data":true}),
+            );
+        }
+        let result = self.read_interruptibly(buf);
+        if observed {
+            crate::workspace_feed::boundary(
+                serde_json::json!({"type":"workspace_input","data":false}),
+            );
+        }
+        result
+    }
+}
+
+impl InterruptibleStdin {
+    fn read_interruptibly(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             if self.aborted || (self.check_interrupt)() {
                 self.aborted = true;

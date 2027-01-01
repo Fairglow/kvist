@@ -597,6 +597,7 @@ impl App {
                 {
                     end += 1;
                 }
+
                 let width = self
                     .content_width()
                     .saturating_sub(Span::raw(REASONING_EDGE_FIRST).width())
@@ -611,6 +612,13 @@ impl App {
             }
         }
         self.lines = next;
+    }
+
+    /// Apply the theme of a containing workspace without persisting settings.
+    pub fn use_host_theme(&mut self, theme: Theme) {
+        if self.theme != theme {
+            self.apply_theme(theme);
+        }
     }
 
     /// Opens the theme-picker overlay, highlighting the current theme. The
@@ -2508,6 +2516,7 @@ impl App {
                     .saturating_sub(usize::from(amount))
                     .min(bottom);
             }
+
             _ => {
                 if self.show_help {
                     self.help_scroll = self.help_scroll.saturating_sub(self.help_visible_rows());
@@ -2516,6 +2525,28 @@ impl App {
                     self.scroll_back(amount);
                 }
             }
+        }
+    }
+
+    /// Scroll a read-only session without forwarding input to its editor.
+    pub fn observer_scroll(&mut self, up: bool) {
+        if up {
+            self.scroll_up(3);
+        } else {
+            self.scroll_down(3);
+        }
+    }
+
+    /// Route navigation to an observed session without permitting commands.
+    pub fn observer_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.scroll_up(1),
+            KeyCode::Down => self.scroll_down(1),
+            KeyCode::PageUp => self.scroll_up(self.height.saturating_sub(3).max(1)),
+            KeyCode::PageDown => self.scroll_down(self.height.saturating_sub(3).max(1)),
+            KeyCode::Home => self.scroll_up(u16::MAX),
+            KeyCode::End => self.scroll_down(u16::MAX),
+            _ => {}
         }
     }
 

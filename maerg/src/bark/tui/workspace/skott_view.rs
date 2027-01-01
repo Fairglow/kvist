@@ -36,6 +36,7 @@ pub(super) struct TaskView {
     control_id: u64,
     stats: Option<TaskStats>,
     decision_stage: Option<String>,
+    pub(super) model_active: bool,
 }
 
 struct TaskStats {
@@ -115,11 +116,16 @@ impl Default for TaskView {
             control_id: 0,
             stats: None,
             decision_stage: None,
+            model_active: false,
         }
     }
 }
 
 impl TaskView {
+    pub(super) fn accepts_guidance(&self) -> bool {
+        self.control.is_some()
+    }
+
     pub(super) fn start_decision(&mut self) {
         self.stats = Some(TaskStats::new("decision support".into()));
         self.set_decision_stage("Checking decision inputs");
@@ -133,7 +139,8 @@ impl TaskView {
         self.app.push_event(Event::Note(stage.to_owned()));
     }
 
-    pub(super) fn turn_line(&self) -> Option<String> {
+    #[cfg(test)]
+    fn turn_line(&self) -> Option<String> {
         let s = self.stats.as_ref()?;
         if let Some(stage) = &self.decision_stage {
             return Some(format!(
@@ -175,25 +182,29 @@ impl TaskView {
 
     pub(super) fn finish(&mut self, elapsed: Option<f64>) -> Option<String> {
         self.control = None;
+        self.model_active = false;
         let stats = self.stats.take()?;
         let (label, stats_label) = if self.decision_stage.take().is_some() {
             ("Decision command", "Decision statistics")
         } else {
             ("Task run", "Task statistics")
         };
-        self.app
-            .push_event(Event::Note(format!("{label} ended. F7: free-form Skott.")));
+        self.app.push_event(Event::Note(format!(
+            "{label} ended. This session is read-only."
+        )));
         self.app.running = false;
         self.app.running_since = None;
-        self.app.status = format!("{label} ended (F7: free-form)");
+        self.app.status = format!("{label} ended");
         let elapsed = elapsed.unwrap_or_else(|| stats.started.elapsed().as_secs_f64());
-        Some(format!(
+        let report = format!(
             "\n\n**{stats_label} — {}:** {} turns | {} | {:.1}s\n\n",
             crate::presentation::literal(&stats.id),
             stats.turns,
             stats.counts(),
             elapsed
-        ))
+        );
+        self.app.push_event(Event::Note(report.clone()));
+        Some(report)
     }
 
     pub(super) fn observe(&mut self, event: Value) -> Option<String> {
@@ -230,6 +241,7 @@ impl TaskView {
             }
             "workspace_end" => {
                 self.control = None;
+                self.model_active = false;
                 let status = data.as_str().unwrap_or("ended");
                 self.app
                     .push_event(Event::Note(format!("Model run: {status}")));
@@ -264,6 +276,9 @@ impl TaskView {
                 };
             }
             "model_request" => {
+                self.model_active = true;
+                self.app.running = true;
+                self.app.running_since.get_or_insert_with(Instant::now);
                 s.attempts = s.attempts.saturating_add(1);
                 if !s.explicit_turns {
                     s.turns = s.turns.saturating_add(1);
@@ -452,7 +467,19 @@ impl TaskView {
 }
 
 impl Workspace {
-    fn free_app(&mut self) -> &mut App {
+    pub(super) fn new_task_agent(&mut self) {
+        let previous = std::mem::take(&mut self.task_skott);
+        if self.embedded && self.task_skott_id != 0 {
+            self.archived_skott
+                .push_back((self.task_skott_id, previous));
+            if self.archived_skott.len() > 8 {
+                self.archived_skott.pop_front();
+            }
+        }
+        self.task_skott_id = self.task_skott_id.saturating_add(1);
+    }
+
+    pub(super) fn free_app(&mut self) -> &mut App {
         self.skott
             .as_mut()
             .map_or(&mut self.free_skott, |session| &mut session.app)
@@ -467,7 +494,13 @@ impl Workspace {
     }
 
     pub(super) fn prepare_skott_view(&mut self) {
-        if self.task_skott.shown || !self.free_app().models.is_empty() || self.skott.is_some() {
+        if !self.task_skott.shown {
+            self.prepare_free_agent();
+        }
+    }
+
+    pub(super) fn prepare_free_agent(&mut self) {
+        if !self.free_app().models.is_empty() || self.skott.is_some() {
             return;
         }
         match self.skott_config() {
@@ -576,34 +609,45 @@ impl Workspace {
     }
 
     pub(super) fn skott_key(&mut self, key: KeyEvent) -> io::Result<()> {
-        let action = self.skott_app().on_key(key);
-        self.skott_app()
-            .emit_pending_osc_52()
-            .map_err(io::Error::other)?;
+        self.agent_key(self.task_skott.shown, key)
+    }
+
+    fn agent_app(&mut self, task: bool) -> &mut App {
+        if task {
+            &mut self.task_skott.app
+        } else {
+            self.free_app()
+        }
+    }
+
+    pub(super) fn agent_key(&mut self, task: bool, key: KeyEvent) -> io::Result<()> {
+        let app = self.agent_app(task);
+        let action = app.on_key(key);
+        app.emit_pending_osc_52().map_err(io::Error::other)?;
         match action {
             KeyAction::Submit => {
-                let Some(text) = self.skott_app().take_pending_prompt() else {
+                let Some(text) = self.agent_app(task).take_pending_prompt() else {
                     return Ok(());
                 };
-                let result = if self.task_skott.shown {
+                let result = if task {
                     if self.running.is_some() {
                         self.task_skott.guide(&text)
                     } else {
                         Err(io::Error::other(
-                            "this task has ended; press F7 for free-form Skott",
+                            "this task has ended and no longer accepts input",
                         ))
                     }
                 } else {
                     self.send_free_prompt(&text, false)
                 };
                 if let Err(error) = result {
-                    let app = self.skott_app();
+                    let app = self.agent_app(task);
                     app.status = "input not sent".into();
                     app.editor.insert_str(&text);
                     app.push_event(Event::Note(error.to_string()));
                 }
             }
-            KeyAction::Cancel if self.task_skott.shown => {
+            KeyAction::Cancel if task => {
                 if let Some(run) = &mut self.running {
                     run.cancel()?;
                 }
@@ -613,21 +657,21 @@ impl Workspace {
                     skott.cancel();
                 }
             }
-            KeyAction::NewSession if self.task_skott.shown => {
+            KeyAction::NewSession if task => {
                 self.task_skott.app.push_event(Event::Note("This pane belongs to Kvist’s task runner; F7 returns to free-form Skott after it stops.".into()));
             }
             KeyAction::NewSession => {
                 let (model, effort) = (self.free_app().model.clone(), self.free_app().effort);
                 self.skott.take();
                 self.free_skott = idle_app();
-                self.prepare_skott_view();
+                self.prepare_free_agent();
                 if model.is_some() {
                     self.free_skott.model = model;
                     self.free_skott.effort = effort;
                 }
             }
             KeyAction::Quit => {
-                self.skott_app().should_quit = false;
+                self.agent_app(task).should_quit = false;
                 self.select_pane(ActivePane::Kvist);
             }
             KeyAction::Idle => {}
@@ -642,8 +686,15 @@ impl Workspace {
         match feed.drain() {
             Ok((events, more)) => {
                 for event in events {
-                    if let Some(stats) = self.task_skott.observe(event) {
-                        self.append(&stats)?;
+                    if event["type"] == "workspace_input"
+                        && let Some(needed) = event["data"].as_bool()
+                    {
+                        if self.needs_input && !needed {
+                            self.input.set("");
+                        }
+                        self.needs_input = needed;
+                    } else {
+                        self.task_skott.observe(event);
                     }
                 }
 
@@ -651,7 +702,9 @@ impl Workspace {
             }
             Err(error) => {
                 self.task_skott.feed.take();
-                self.record_error(&format!("Skott presentation feed: {error}"))?;
+                self.task_skott.app.push_event(Event::Note(format!(
+                    "Skott presentation feed unavailable: {error}"
+                )));
                 Ok(false)
             }
         }

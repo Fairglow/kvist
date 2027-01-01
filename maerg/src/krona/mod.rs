@@ -1,7 +1,8 @@
-mod command;
+pub(crate) mod command;
+pub(crate) mod journal;
 mod mcp;
-mod profile;
-mod queries;
+pub(crate) mod profile;
+pub(crate) mod queries;
 
 use std::{
     io::{self, IsTerminal},
@@ -38,23 +39,9 @@ fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
     let init_scope = launch_scope.clone();
     let command_scope = scope.clone().unwrap_or_else(|| launch_scope.clone());
     let managed = scope.is_some();
-    let command_executable = executable.to_owned();
-    let host = skott::krona::KvistHost::with_commands(
+    let host = crate::bark::tui::BarkSession::new(command_scope, launch_scope.clone(), managed);
+    let exit = skott::krona::run_workspace(
         executable.to_owned(),
-        move |operator, arguments, cancel, started| {
-            command::dispatch(
-                &command_scope,
-                managed,
-                &command_executable,
-                operator,
-                arguments,
-                cancel,
-                started,
-            )
-        },
-    );
-    let exit = skott::krona::run_with_bark(
-        host,
         project,
         directory,
         || {
@@ -74,45 +61,18 @@ fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
             prepare_decision(scope, component, plan)
         },
         move || prepare_initialization(&init_scope),
-        || bark_handoff(&launch_scope, scope.as_ref()),
+        Box::new(host),
     )
     .map_err(|source| io_error(directory, "run Krona workspace", source))?;
     Ok(matches!(exit, skott::krona::Exit::Initialized))
 }
 
-fn project_at(directory: &Path) -> Result<Option<PathBuf>> {
+pub(crate) fn project_at(directory: &Path) -> Result<Option<PathBuf>> {
     match ProjectContext::find_root(directory) {
         Ok(path) => resolve(&path, "resolve Krona project").map(Some),
         Err(KvistError::NotInProject { .. }) => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-fn bark_handoff(
-    launch: &Project,
-    scope: Option<&Project>,
-) -> io::Result<Option<skott::krona::Exit>> {
-    let scope_changed = || {
-        launch.current()?;
-        let discovered = project_at(&launch.root).map_err(io::Error::other)?;
-        if let Some(scope) = scope {
-            scope.current()?;
-            if discovered.as_deref() != Some(scope.root.as_path()) {
-                return Err(io::Error::other(
-                    "The pinned project scope changed; reopen Krona",
-                ));
-            }
-            Ok(false)
-        } else {
-            Ok(discovered.is_some())
-        }
-    };
-    if scope_changed()? {
-        return Ok(Some(skott::krona::Exit::Initialized));
-    }
-    let project = scope.unwrap_or(launch);
-    crate::bark::run_shell_at(&project.root, &launch.root).map_err(io::Error::other)?;
-    Ok(scope_changed()?.then_some(skott::krona::Exit::Initialized))
 }
 
 pub(crate) fn serve(root: &Path, expected: Option<&str>) -> Result<CommandOutput> {
@@ -143,13 +103,13 @@ fn no_project() -> io::Error {
 }
 
 #[derive(Clone)]
-struct Project {
-    root: PathBuf,
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
     identity: (u64, u64),
 }
 
 impl Project {
-    fn pin(root: &Path) -> io::Result<Self> {
+    pub(crate) fn pin(root: &Path) -> io::Result<Self> {
         let metadata = crate::file_io::open_directory_no_links(root)?.metadata()?;
         Ok(Self {
             root: root.to_owned(),
@@ -157,8 +117,13 @@ impl Project {
         })
     }
 
-    fn current(&self) -> io::Result<()> {
-        if Self::pin(&self.root)?.identity == self.identity {
+    pub(crate) fn current(&self) -> io::Result<()> {
+        let current = match Self::pin(&self.root) {
+            Ok(current) => Some(current),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if current.is_some_and(|project| project.identity == self.identity) {
             Ok(())
         } else {
             Err(io::Error::other(

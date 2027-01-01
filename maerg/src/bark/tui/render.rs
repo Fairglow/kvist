@@ -148,6 +148,21 @@ pub(super) fn markdown(
     host: crate::bark::Theme,
     preference: crate::bark::response::OutputPreference,
 ) -> io::Result<Text<'static>> {
+    let mut renderer = blad::MarkdownRenderer::with_options(display_options(host, preference));
+    renderer.set_width(Some(usize::from(width.max(1))));
+    let mut bytes = Vec::new();
+    renderer.render_markdown(source, &mut bytes)?;
+    let mut styled = Styled::default();
+    let mut parser = vte::Parser::new();
+    parser.advance(&mut styled, &bytes);
+    styled.flush();
+    Ok(Text::from(styled.lines))
+}
+
+pub(super) fn display_options(
+    host: crate::bark::Theme,
+    preference: crate::bark::response::OutputPreference,
+) -> blad::RenderOptions {
     let (base, _) = chrome(host);
     let theme = match base.bg {
         Some(Color::Indexed(7 | 15)) => blad::Theme::Light,
@@ -165,28 +180,17 @@ pub(super) fn markdown(
     palette.code_background = background;
     palette.table_background = background;
     palette.quote_background = background;
-    let renderer = {
-        let mut renderer = blad::MarkdownRenderer::with_options(blad::RenderOptions {
-            theme,
-            palette: Some(palette),
-            yaml_markdown_fields: crate::bark::response::markdown_fields(),
-            // The YAML multi-line Markdown projection is the
-            // operator's stored preference; the transcript's
-            // already-stored fences re-render under the current
-            // toggle, so a change takes effect on the next frame.
-            yaml_markdown_multiline: preference.yaml_markdown_multiline,
-            ..Default::default()
-        });
-        renderer.set_width(Some(usize::from(width.max(1))));
-        renderer
-    };
-    let mut bytes = Vec::new();
-    renderer.render_markdown(source, &mut bytes)?;
-    let mut styled = Styled::default();
-    let mut parser = vte::Parser::new();
-    parser.advance(&mut styled, &bytes);
-    styled.flush();
-    Ok(Text::from(styled.lines))
+    blad::RenderOptions {
+        theme,
+        palette: Some(palette),
+        yaml_markdown_fields: crate::bark::response::markdown_fields(),
+        // The YAML multi-line Markdown projection is the
+        // operator's stored preference; the transcript's
+        // already-stored fences re-render under the current
+        // toggle, so a change takes effect on the next frame.
+        yaml_markdown_multiline: preference.yaml_markdown_multiline,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

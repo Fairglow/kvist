@@ -10,7 +10,7 @@ impl Workspace {
         self.append_prepared(&self.preference.document(&value, &self.redactions)?)
     }
 
-    pub(super) fn submit(&mut self, terminal: &mut Screen) -> io::Result<()> {
+    pub(super) fn submit(&mut self, terminal: Option<&mut Screen>) -> io::Result<()> {
         if let Some(run) = &mut self.running {
             run.answer(&self.input.text)?;
             self.input.set("");
@@ -38,7 +38,7 @@ impl Workspace {
             self.transcript.save_history(&self.history)?;
         }
         self.append(&format!(
-            "\n\n---\n\n## Command\n\n{}\n\n",
+            "\n\n---\n\n## Command · operator\n\n{}\n\n",
             presentation::fence(&line, "text")
         ))?;
         self.notice.clear();
@@ -54,7 +54,11 @@ impl Workspace {
         self.dispatch(arguments, terminal)
     }
 
-    fn dispatch(&mut self, arguments: Vec<String>, terminal: &mut Screen) -> io::Result<()> {
+    pub(super) fn dispatch(
+        &mut self,
+        arguments: Vec<String>,
+        terminal: Option<&mut Screen>,
+    ) -> io::Result<()> {
         use bark::commands::UtilityCommand;
 
         let parsed = match bark::parse_arguments(&arguments) {
@@ -93,7 +97,13 @@ impl Workspace {
                 ));
             }
             _ if bark::launches_terminal(command.as_ref(), json) => {
-                return self.foreground(&arguments, terminal);
+                if let Some(terminal) = terminal {
+                    return self.foreground(&arguments, terminal);
+                }
+                self.exclusive = Some(arguments);
+                self.notice =
+                    "This command needs the foreground terminal. Enter to continue.".into();
+                return Ok(());
             }
             _ => {}
         }
@@ -163,7 +173,7 @@ impl Workspace {
         ) {
             let feed = crate::workspace_feed::Reader::new()?;
             self.start_command(arguments, Some(feed.path()))?;
-            self.task_skott = super::TaskView::default();
+            self.new_task_agent();
             self.task_skott.feed = Some(feed);
             self.task_skott.shown = true;
             self.task_skott.start_decision();
@@ -227,7 +237,7 @@ impl Workspace {
         );
         let feed = crate::workspace_feed::Reader::new()?;
         self.start_command(arguments, Some(feed.path()))?;
-        self.task_skott = super::TaskView::default();
+        self.new_task_agent();
         self.task_skott.feed = Some(feed);
         self.task_skott.shown = true;
         self.task_progress = progress;
@@ -255,6 +265,17 @@ impl Workspace {
     fn start_command(&mut self, arguments: Vec<String>, feed: Option<&Path>) -> io::Result<()> {
         self.ensure_can_start_command()?;
         self.capture_failed = false;
+        self.needs_input = false;
+        self.input_feed = if self.embedded && feed.is_none() {
+            Some(crate::workspace_feed::Reader::new()?)
+        } else {
+            None
+        };
+        let feed = feed.or_else(|| {
+            self.input_feed
+                .as_ref()
+                .map(crate::workspace_feed::Reader::path)
+        });
         self.follow = true;
         // The stream resolves the format per command: an explicit
         // `--format` in the typed line wins for that command only,
@@ -284,8 +305,14 @@ impl Workspace {
             feed,
             self.authored_prompt.take(),
         )?);
-        self.notice =
-            "Running; Ctrl+C cancels. Input answers the command (answers are not retained).".into();
+        if self.embedded && self.parked_input.is_none() {
+            self.parked_input = Some(std::mem::take(&mut self.input));
+        }
+        self.notice = if self.embedded {
+            "Running; Ctrl+C cancels.".into()
+        } else {
+            "Running; Ctrl+C cancels. Input answers the command (answers are not retained).".into()
+        };
         Ok(())
     }
 

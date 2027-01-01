@@ -98,6 +98,40 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// Resolve embedded Skott styles from the workspace's Blad palette.
+    pub fn embedded(display: &blad::RenderOptions) -> Self {
+        let mut theme = match display.theme {
+            blad::Theme::Light => Self::light(),
+            blad::Theme::Dark => Self::dark(),
+            blad::Theme::Terminal => Self::terminal(),
+        };
+        let Some(palette) = &display.palette else {
+            return theme;
+        };
+        let color = |color| match color {
+            blad::Color::Ansi(index) => Color::Indexed(index),
+            blad::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
+        };
+        theme.title = theme.title.fg(color(palette.heading));
+        theme.menu_selected = theme.menu_selected.fg(color(palette.heading));
+        theme.dim = color(palette.muted);
+        theme.stats = theme.dim;
+        theme.accent = color(palette.chrome);
+        theme.info = color(palette.link);
+        theme.warn = color(palette.alerts[3]);
+        theme.err = color(palette.alerts[4]);
+        if let Some(background) = palette.code_background {
+            theme.panel_bg = color(background);
+            theme.menu_plain = theme.menu_plain.bg(theme.panel_bg);
+        }
+        theme.markdown.link = theme.markdown.link.fg(theme.info);
+        theme.markdown.heading = theme
+            .markdown
+            .heading
+            .map(|style| style.fg(color(palette.heading)));
+        theme
+    }
+
     /// Looks a built-in selector up; `None` when the name is not one of the
     /// built-ins. Use [`file::load`] to also search a themes directory.
     pub fn by_name(name: &str) -> Option<Self> {

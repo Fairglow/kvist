@@ -170,7 +170,7 @@ impl Palette {
 }
 
 /// Complete deterministic renderer configuration.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RenderOptions {
     /// Panel appearance and default semantic palette.
     pub theme: Theme,

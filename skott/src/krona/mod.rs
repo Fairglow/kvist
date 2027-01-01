@@ -5,10 +5,12 @@ mod bookmark;
 mod commands;
 mod continuity;
 mod mcp;
+mod native;
 mod navigator;
 mod presentation;
 mod tabs;
 mod terminal;
+mod workspace_host;
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -37,6 +39,10 @@ use tui_textarea::TextArea;
 
 pub use approval::{PreparedDecision, PreparedInitialization};
 pub use commands::{CommandDispatch, KvistHost, TerminalCommand};
+pub use workspace_host::{
+    Activity, Boundary, Handoff, HandoffResult, HandoffStep, LocalDocument, NativeView,
+    ResultBinding, WorkspaceHost,
+};
 
 use self::{
     approval::{ActionResult, PreparedAction},
@@ -152,24 +158,102 @@ pub fn run_with_bark(
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
     mut open_bark: impl FnMut() -> io::Result<Option<Exit>>,
 ) -> io::Result<Exit> {
+    run_host(
+        host.into(),
+        project,
+        directory,
+        &mut select_profile,
+        Arc::new(prepare_decision),
+        Arc::new(prepare_initialization),
+        &mut open_bark,
+        None,
+    )
+}
+
+/// Open Krona with shared native Bark and Skott views.
+///
+/// # Errors
+///
+/// Reports terminal setup, native host, and workspace restoration failures.
+pub fn run_workspace(
+    executable: PathBuf,
+    project: Option<PathBuf>,
+    directory: &Path,
+    mut select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
+    prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
+    prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
+    native: Box<dyn WorkspaceHost>,
+) -> io::Result<Exit> {
+    run_host(
+        executable.into(),
+        project,
+        directory,
+        &mut select_profile,
+        Arc::new(prepare_decision),
+        Arc::new(prepare_initialization),
+        &mut || Ok(Some(Exit::Bark)),
+        Some(native),
+    )
+}
+
+fn run_host(
+    host: KvistHost,
+    project: Option<PathBuf>,
+    directory: &Path,
+    select_profile: &mut dyn FnMut() -> io::Result<Option<NavigatorProfile>>,
+    prepare_decision: Arc<PreviewLookup>,
+    prepare_initialization: Arc<InitializationLookup>,
+    open_bark: &mut dyn FnMut() -> io::Result<Option<Exit>>,
+    native: Option<Box<dyn WorkspaceHost>>,
+) -> io::Result<Exit> {
     sav::install_handler();
     let project = project.map(Project::pin).transpose()?;
     let Some(profile) = select_profile()? else {
         return Ok(Exit::Quit);
     };
     let mut app = Workspace::new(
-        host.into(),
+        host,
         project,
         directory,
         profile,
-        Arc::new(prepare_decision),
-        Arc::new(prepare_initialization),
+        prepare_decision,
+        prepare_initialization,
     );
+    app.native = native;
+    if let Some(native) = &app.native {
+        match native.history() {
+            Ok(history) => app.transcript.extend(history),
+            Err(error) => app.message(&format!("Workspace history unavailable: {error}")),
+        }
+    }
     if app.root.is_some() {
         app.start_read(Read::tool("kvist.status", json!({})), 1, false);
     }
     loop {
-        match run_terminal(&mut app)? {
+        let result = run_terminal(&mut app);
+        if app.native.is_some() {
+            if matches!(result, Ok(Exit::TerminalCommand)) {
+                let resumed = app
+                    .native
+                    .as_mut()
+                    .map(|host| host.foreground())
+                    .transpose();
+                match resumed {
+                    Ok(Some(Some(exit))) => return Ok(exit),
+                    Ok(_) => continue,
+                    Err(error) => {
+                        app.message(&format!("Native terminal operation: {error}"));
+                        continue;
+                    }
+                }
+            }
+            app.release_to_bark();
+            if let Some(native) = &mut app.native {
+                native.detach()?;
+            }
+            return result;
+        }
+        match result? {
             exit @ (Exit::Bark | Exit::TerminalCommand) => {
                 app.release_to_bark();
                 let resumed = if matches!(exit, Exit::Bark) {
@@ -420,6 +504,7 @@ enum Thinking {
 struct Picker {
     filter: String,
     selected: usize,
+    document: bool,
 }
 struct Reviewing {
     tab: u64,
@@ -468,6 +553,15 @@ struct Workspace {
     applying: Option<(u64, Job<ActionResult>)>,
     verbose_commands: bool,
     terminal_command: Option<(Vec<String>, TerminalCommand)>,
+    native: Option<Box<dyn WorkspaceHost>>,
+    local_documents: BTreeMap<u64, String>,
+    handoff: Option<(String, String)>,
+    current_request: Option<String>,
+    interpreting: Option<String>,
+    continuation: Option<(String, String, String)>,
+    navigator_view: Option<crate::tui::app::App>,
+    last_command_agent: Option<u64>,
+    history_dirty: bool,
     exit: Option<Exit>,
 }
 
@@ -519,6 +613,15 @@ impl Workspace {
             applying: None,
             verbose_commands: false,
             terminal_command: None,
+            native: None,
+            local_documents: BTreeMap::new(),
+            handoff: None,
+            current_request: None,
+            interpreting: None,
+            continuation: None,
+            navigator_view: None,
+            last_command_agent: None,
+            history_dirty: false,
             exit: None,
         }
     }
@@ -532,6 +635,7 @@ impl Workspace {
             }
         }
         self.change = true;
+        self.history_dirty = true;
     }
 
     fn message(&mut self, text: &str) {
@@ -588,6 +692,10 @@ impl Workspace {
     }
 
     fn refresh(&mut self, next: bool) {
+        if !next && let Some(locator) = self.local_documents.get(&self.tabs.focus).cloned() {
+            self.open_local_document(&locator, true);
+            return;
+        }
         if self.reading.is_some() {
             self.message("An inspection is already in progress");
             return;
@@ -627,20 +735,61 @@ impl Workspace {
             }
             return;
         }
-        let root = self.root.clone();
-        let profile = self.profile.0.clone();
         self.tabs.select(1);
         self.follow = true;
         self.log(format!(
             "### You\n\n{}\n",
             blad::presentation::fenced(&prompt, "text")
         ));
-        self.status = "Agent working · Escape cancels".into();
+        let read_only = self
+            .native
+            .as_ref()
+            .is_some_and(|host| host.activity().busy);
+        let request = (!read_only).then(|| prompt.clone());
+        self.start_navigator(prompt, request, None);
+    }
+
+    fn start_navigator(
+        &mut self,
+        prompt: String,
+        request: Option<String>,
+        boundary: Option<String>,
+    ) {
+        self.status = "Navigator working · Escape cancels this turn".into();
+        let root = self.root.clone();
+        let selected = self
+            .native
+            .as_ref()
+            .map(|host| host.selected_profile(&self.profile.0.name))
+            .transpose();
+        let selected = match selected {
+            Ok(selected) => selected,
+            Err(error) => {
+                self.message(&format!("Navigator unavailable: {error}"));
+                return;
+            }
+        };
+        let profile = selected.unwrap_or_else(|| self.profile.0.clone());
+        let revalidate = profile != self.profile.0;
         let host = self.host.clone();
-        let previous = self.navigator.take();
+        let reactive = self.native.is_some();
+        let can_handoff = reactive && request.is_some();
+        let prompt = match (&self.native, &boundary) {
+            (Some(host), None) => host.model_text(&prompt),
+            _ => prompt,
+        };
+        let previous = self
+            .navigator
+            .take()
+            .filter(|_| boundary.is_none() && !revalidate && (!reactive || can_handoff));
+        self.current_request = request;
+        self.interpreting = boundary;
         let (send, receive) = mpsc::channel();
         match Job::spawn("krona-navigator", move |cancel| {
-            Navigator::ask(
+            if revalidate {
+                navigator::check(&profile, &cancel)?;
+            }
+            Navigator::invoke(
                 previous,
                 &profile,
                 &host,
@@ -648,9 +797,14 @@ impl Workspace {
                 prompt,
                 &send,
                 &cancel,
+                reactive,
+                can_handoff,
             )
         }) {
             Ok(job) => {
+                if reactive {
+                    self.show_navigator_session();
+                }
                 self.generation = Some(job);
                 self.allow_workspace_request = true;
                 self.notices = Some(receive);
@@ -681,6 +835,7 @@ impl Workspace {
         self.pending = None;
         self.notices = None;
         self.generation = None;
+        self.current_request = None;
         self.draft_answer.clear();
         self.reasoning.clear();
         self.change = true;
@@ -867,6 +1022,7 @@ impl Workspace {
             }
         }
         if let Some(result) = finished {
+            let boundary = self.interpreting.take();
             let cancelled = self
                 .generation
                 .as_ref()
@@ -876,9 +1032,44 @@ impl Workspace {
             self.reasoning.clear();
             self.change = true;
             match result {
-                Ok(Turn { navigator, request }) if !cancelled => {
-                    self.navigator = Some(navigator);
+                Ok(Turn {
+                    navigator,
+                    request,
+                    handoff,
+                    profile,
+                }) if !cancelled => {
+                    self.profile = NavigatorProfile(profile);
+                    self.navigator = (self.native.is_none()
+                        || (handoff.is_none() && self.current_request.is_some()))
+                    .then_some(navigator);
                     self.status = "Agent ready".into();
+                    let operator = self.current_request.take();
+                    let interpreted = match (boundary.as_deref(), self.native.as_mut()) {
+                        (Some(id), Some(native)) => native.interpreted(id),
+                        _ => Ok(()),
+                    };
+                    let admission_allowed = interpreted.is_ok();
+                    if let Err(error) = interpreted {
+                        self.message(&format!(
+                            "Bark interpretation could not be recorded: {error}"
+                        ));
+                    }
+                    if let (Some(handoff), Some(operator), Some(native)) =
+                        (handoff, operator, self.native.as_mut())
+                        && admission_allowed
+                    {
+                        match native.admit(&operator, boundary.as_deref(), handoff) {
+                            Ok(id) => {
+                                self.handoff = Some((id, operator));
+                                self.message(
+                                    "Bark accepted the request. Ctrl+B opens the command session.",
+                                );
+                            }
+                            Err(error) => {
+                                self.message(&format!("Bark did not start the request: {error}"))
+                            }
+                        }
+                    }
                     let allowed = std::mem::take(&mut self.allow_workspace_request);
                     if let Some(request) = request {
                         if allowed {
@@ -887,17 +1078,26 @@ impl Workspace {
                             self.message("Workspace request deferred. Ask again when ready.");
                         }
                     }
-                    if self.exit.is_none()
-                        && let Some(prompt) = self.pending.take()
-                    {
-                        self.ask(prompt);
-                    }
                 }
                 Ok(_) => self.message("Navigator turn cancelled"),
                 Err(error) => {
+                    if let Some(app) = &mut self.navigator_view {
+                        app.push_event(sav::runtime::Event::Failed(error.to_string()));
+                    }
                     self.pending = None;
                     self.message(&error.to_string());
                 }
+            }
+        }
+        self.receive_native();
+        if self.native.as_ref().is_some_and(|host| host.initialized()) {
+            self.exit = Some(Exit::Initialized);
+        }
+        if self.generation.is_none() && self.exit.is_none() {
+            if let Some((input, request, boundary)) = self.continuation.take() {
+                self.start_navigator(input, Some(request), Some(boundary));
+            } else if let Some(prompt) = self.pending.take() {
+                self.ask(prompt);
             }
         }
         self.receive_continuity();
@@ -925,8 +1125,24 @@ impl Workspace {
                 self.draft_answer.clear();
                 self.reasoning.clear();
             }
-            Notice::Text(text) => append_bounded(&mut self.draft_answer, &text),
-            Notice::Reasoning(text) => append_bounded(&mut self.reasoning, &text),
+            Notice::Text(text) => {
+                append_bounded(&mut self.draft_answer, &text);
+                if let Some(app) = &mut self.navigator_view {
+                    app.push_event(sav::runtime::Event::Text(text));
+                }
+            }
+            Notice::Reasoning(text) => {
+                if let Some(app) = &mut self.navigator_view {
+                    app.push_event(sav::runtime::Event::Reasoning(text));
+                } else {
+                    append_bounded(&mut self.reasoning, &text);
+                }
+            }
+            Notice::Session(event) => {
+                if let Some(app) = &mut self.navigator_view {
+                    app.push_event(*event);
+                }
+            }
             Notice::CommandStarted(arguments) => self.command_started(&arguments),
             Notice::CommandResult { status, response } => self.command_result(&status, &response),
             Notice::Tool { name, args, result } => {
@@ -934,6 +1150,9 @@ impl Workspace {
                     Ok(markdown) => {
                         let id = self.next_tool_read;
                         self.next_tool_read += 1;
+                        if let Some(app) = &mut self.navigator_view {
+                            app.push_event(sav::runtime::Event::Note(markdown.clone()));
+                        }
                         self.tool_reads.push_back(ToolRead {
                             id,
                             name,
@@ -943,17 +1162,23 @@ impl Workspace {
                         if self.tool_reads.len() > 12 {
                             self.tool_reads.pop_front();
                         }
-                        self.log(format!(
-                            "**Read {id}:** {} · ask to inspect this read for details\n",
-                            inline(name)
-                        ));
+                        if self.native.is_none() {
+                            self.log(format!(
+                                "**Read {id}:** {} · ask to inspect this read for details\n",
+                                inline(name)
+                            ));
+                        }
                     }
                     Err(error) => self.message(&format!("Cannot display tool detail: {error}")),
                 }
             }
             Notice::Answer(answer) => {
                 let mut answer_text = String::new();
-                if self.thinking == Thinking::Expanded && !self.reasoning.is_empty() {
+                if let Some(app) = &mut self.navigator_view {
+                    app.push_event(sav::runtime::Event::Finished {
+                        message: answer.clone(),
+                    });
+                } else if self.thinking == Thinking::Expanded && !self.reasoning.is_empty() {
                     answer_text.push_str(&format!(
                         "**Provider reasoning**\n\n{}\n",
                         blad::presentation::fenced(&self.reasoning, "text")

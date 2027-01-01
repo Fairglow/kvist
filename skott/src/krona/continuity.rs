@@ -21,6 +21,8 @@ impl Workspace {
         }
         let target = if reopen {
             None
+        } else if let Some(locator) = self.local_documents.get(&self.tabs.focus) {
+            Some(bookmark::Target::Document(locator.clone()))
         } else {
             let Some(view) = self.views.get(&self.tabs.focus) else {
                 self.message("Select a document or retained-run view to bookmark");
@@ -56,7 +58,7 @@ impl Workspace {
             match result {
                 Ok(BookmarkResult::Saved) => self.message("Workspace bookmark saved"),
                 Ok(BookmarkResult::Reopen(bookmark::Target::Document(locator))) => {
-                    self.open_read(Read::Document(locator), false);
+                    self.open_local_document(&locator, false);
                 }
                 Ok(BookmarkResult::Reopen(bookmark::Target::Observer(component))) => {
                     self.open_read(

@@ -287,13 +287,12 @@ impl StreamManager {
     }
 
     /// Builds the content rows of the result stage (pure, so the output can
-    /// be asserted without a terminal). Agent output rows are rendered on the
-    /// theme's agent surface (true black by default in the dark theme) and
-    /// padded to the box's inner width so the surface is a full-width bar.
+    /// be asserted without a terminal). Retained agent observations are not
+    /// part of a Bark command result.
     pub fn result_stage_rows(
         &self,
         result: &std::result::Result<cli::CommandOutput, crate::KvistError>,
-        target: &FeedbackTarget<'_>,
+        _target: &FeedbackTarget<'_>,
     ) -> Vec<String> {
         let limit = self.row_limit();
         let mut rows: Vec<String> = Vec::new();
@@ -304,40 +303,6 @@ impl StreamManager {
                 for line in trimmed.lines() {
                     let padded = super::style::pad_right(line, limit);
                     rows.push(self.theme.agent_result(&padded));
-                }
-                if let Some(feedback) = self.find_latest_agent_feedback(target) {
-                    rows.push(String::new());
-                    rows.push("Agent Feedback:".to_owned());
-                    if let (Some(in_tok), Some(out_tok)) =
-                        (feedback.tokens_input, feedback.tokens_output)
-                    {
-                        let total = in_tok + out_tok;
-                        rows.push(format!(
-                            "• Tokens: {in_tok} input · {out_tok} output ({total} total)"
-                        ));
-                    }
-                    if feedback.turns > 0 || feedback.tool_calls > 0 {
-                        rows.push(format!(
-                            "• Activity: {} turn(s), {} tool call(s)",
-                            feedback.turns, feedback.tool_calls
-                        ));
-                    }
-                    if let Some(reasoning) = &feedback.reasoning {
-                        // `truncate` is character-based, so multi-byte text
-                        // never panics on a byte boundary.
-                        let snippet = crate::bark::truncate(reasoning, 80);
-                        rows.push(format!("• Reasoning: \"{snippet}\""));
-                    }
-                    if let Some(traj) = &feedback.trajectory_path
-                        && let Ok(rel) = traj.strip_prefix(&self.project_root)
-                    {
-                        rows.push(format!("• Trajectory: ./{rel}", rel = rel.display()));
-                    }
-                    if let Some(log) = &feedback.log_path
-                        && let Ok(rel) = log.strip_prefix(&self.project_root)
-                    {
-                        rows.push(format!("• Full log: ./{rel}", rel = rel.display()));
-                    }
                 }
             }
             Err(error) => {
@@ -459,45 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn result_stage_rows_truncates_multibyte_reasoning_on_a_char_boundary() {
-        let dir = tempdir().unwrap();
-        let runs_dir = dir.path().join(".kvist").join("runs");
-        fs::create_dir_all(&runs_dir).unwrap();
-        // A 100-character multi-byte reasoning snippet: truncation must stay
-        // on a character boundary and mark the cut.
-        let reasoning = "é".repeat(100);
-        let journal = format!(
-            r#"{{"event":"session_start","session_id":"s1","task_id":"task-mb","timestamp":1}}
-{{"event":"model_reasoning","turn":1,"reasoning":"{reasoning}"}}
-{{"event":"session_finish","session_id":"s1","task_id":"task-mb","total_turns":1,"total_tokens":10,"success":true}}
-"#
-        );
-        fs::write(
-            runs_dir.join("task-mb_2026-09-11T22-00-00Z.trajectory.jsonl"),
-            journal,
-        )
-        .unwrap();
-
-        let manager = StreamManager::new(dir.path(), Theme::plain());
-        let rows = manager.result_stage_rows(
-            &Ok(cli::CommandOutput::message("done")),
-            &FeedbackTarget::Latest,
-        );
-        let reasoning_row = rows
-            .iter()
-            .find(|row| row.starts_with("• Reasoning:"))
-            .expect("reasoning row present");
-        let snippet = reasoning_row
-            .trim_start_matches("• Reasoning: \"")
-            .trim_end_matches("\"");
-        assert!(snippet.ends_with("..."));
-        // 77 visible characters plus the ellipsis, all valid UTF-8.
-        assert_eq!(snippet.chars().count(), 80);
-        assert!(snippet.chars().all(|c| c == 'é' || c == '.'));
-    }
-
-    #[test]
-    fn result_stage_rows_include_the_feedback_block_with_links() {
+    fn result_stage_rows_do_not_reprint_retained_agent_activity() {
         let dir = tempdir().unwrap();
         let kvist_dir = dir.path().join(".kvist");
         let runs_dir = kvist_dir.join("runs");
@@ -517,17 +444,7 @@ mod tests {
             &Ok(cli::CommandOutput::message("done")),
             &FeedbackTarget::Task("task-fb"),
         );
-        assert!(rows.contains(&"Agent Feedback:".to_owned()));
-        assert!(rows.contains(&"• Tokens: 12 input · 8 output (20 total)".to_owned()));
-        assert!(rows.contains(&"• Activity: 1 turn(s), 1 tool call(s)".to_owned()));
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with("• Trajectory: ./.kvist/runs/"))
-        );
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with("• Full log: ./.kvist/logs/"))
-        );
+        assert_eq!(rows.join("\n").trim(), "done");
     }
 
     #[test]

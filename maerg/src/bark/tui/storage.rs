@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub(super) const SEGMENT_BYTES: usize = 1_048_576;
 pub(super) const DOCUMENT_BYTES: usize = 16_777_216;
 
-pub(super) fn private_directory(path: &Path) -> io::Result<()> {
+pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
     let mut current = PathBuf::new();
     for component in path.components() {
         if matches!(component, std::path::Component::ParentDir) {
@@ -133,7 +133,10 @@ impl Drop for Transcript {
 
 impl Transcript {
     pub(super) fn open(scope: &Path) -> io::Result<Self> {
-        let directory = scope.join(".kvist/transcript");
+        Self::open_directory(scope.join(".kvist/transcript"))
+    }
+
+    pub(super) fn open_directory(directory: PathBuf) -> io::Result<Self> {
         private_directory(&directory)?;
         let lock = open_private(&directory.join(".writer"), true)?;
         lock.try_lock().map_err(|error| {

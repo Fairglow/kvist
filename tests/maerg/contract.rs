@@ -381,11 +381,12 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         assert_eq!(read_queue(), paused_queue, "paste must not approve");
         assert!(!receipt.exists());
 
+        krona.send(b"\x1bOP");
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x1bOP"); // F1 disarms the confirmation.
         krona.see("Approval deferred");
-        krona.send(b"\x1bOQ\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
+        krona.send(b"\x1bOR\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
         krona.see("Deterministic decision plan");
         assert_eq!(
             read_queue(),
@@ -394,17 +395,18 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         );
         assert!(!receipt.exists());
 
+        krona.send(b"\x1bOP");
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x02");
         krona.see("Tab / Shift+Tab complete");
-        krona.send(b"\x11");
-        krona.see("Returned from Bark");
+        krona.send(b"\x1bOR");
         krona.send(b"\x19");
         krona.see("Deterministic decision plan");
         assert_eq!(read_queue(), paused_queue, "Bark must not re-arm a plan");
         assert!(!receipt.exists());
 
+        krona.send(b"\x1bOP");
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         let design = project.join("src/DESIGN.md");
@@ -416,6 +418,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         assert!(!receipt.exists());
         fs::write(design, original).unwrap();
 
+        krona.send(b"\x1bOP");
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x19");
@@ -424,6 +427,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         let record: Value = serde_json::from_slice(&receipt_bytes).unwrap();
         assert_eq!(record["execution_accepted"], false);
         assert_eq!(record["git_published"], false);
+        krona.send(b"\x1bOP");
         krona.send(&review);
         krona.see("already has an applied receipt");
         assert_eq!(fs::read(receipt).unwrap(), receipt_bytes);

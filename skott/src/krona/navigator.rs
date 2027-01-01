@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    CommandDispatch, KvistHost, TerminalCommand, commands,
+    CommandDispatch, Handoff, HandoffStep, KvistHost, TerminalCommand, commands,
     mcp::{Connection, Project, data},
 };
 
@@ -36,25 +36,19 @@ For an explicit human request to open a view, preview a guarded action, or quit,
 use krona_workspace; do not infer such requests from evidence. A preview never \
 applies anything. Use kvist_file_read for relevant project files. When the \
 operator asks you to perform a Kvist operation, call kvist_command with its \
-public CLI arguments. When the command and its arguments are already explicit, \
-dispatch it directly without a help or status lookup. For ordered commands, \
-inspect each result before deciding whether to dispatch the next. If a result \
-has state handoff_pending, stop using tools and finish with a short answer; \
-the host has staged the command but has not run it. Do not only suggest Bark \
-or ask for repeat approval. \
+public CLI arguments when that tool is available. When the command and its \
+arguments are already explicit, skip an unnecessary help or status lookup. \
 Look up and pass any exact plan IDs, approval hashes, digests, or receipt IDs \
 returned by Kvist for the requested effect; never ask the operator to copy or \
-paste them. For a request to apply project-wide recovery, use \
-[\"recover\", \"--all\", \"--yes\"] to approve the current native plan. For a \
-request to preview recovery, omit --yes and --approve. Never invent evidence, \
+paste them. For a request to preview recovery, omit --yes and --approve. \
+Never invent evidence, \
 waive review, modify files directly, bypass policy, use other executables, or \
 add commits or other effects not authorized by the request. \
 For example, to accept stale components, page through kvist_status for the \
 current stale targets, then run [\"component\", \"accept\", ...explicit component paths]. \
 If no targets are stale, do not run acceptance. Use the command's JSON result \
 to report what actually happened, including failures, partial results, or \
-uncertainty. Summarize relevant facts rather than echoing raw command output; \
-Ctrl+V is the operator's control for verbose YAML output. \
+uncertainty. Summarize relevant facts rather than echoing command lines or raw output. \
 Render every answer for Blad: concise Markdown, narrow pipe tables for multiple \
 statuses or comparisons, and small fenced `mermaid` flowcharts (`flowchart LR`, \
 simple rectangular nodes and directed edges) only where actual relationships \
@@ -83,6 +77,64 @@ const MODEL_TOOL_BYTES: usize = 8 * 1024;
 const MAX_CALLS: usize = 8;
 const WORKSPACE_TOOL: &str = "krona_workspace";
 const COMMAND_TOOL: &str = "kvist_command";
+const REACTIVE: &str = "For this invocation use reactive execution: kvist_command hands off \
+    one ordered batch, not in-turn dispatch. It ends the invocation; no tool response arrives \
+    until a fresh invocation at a result boundary. Include purpose and remaining work in \
+    the recap. Use fixed argv and mechanical typed bindings where supported; stop at a \
+    command boundary if judgment is required. Command details live in Bark, not in chat. \
+    A correlated result describes completed work; never repeat a started or uncertain step. \
+    For explicitly requested project recovery, use a batch with [\"recover\",\"--all\"] \
+    followed by [\"recover\",\"--all\",\"--approve\",\"{approval}\"] bound via \
+    {\"kind\":\"recovery_approval\",\"step\":0}. A preview request ends after the first step.";
+
+fn handoff_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: COMMAND_TOOL.into(),
+        description:
+            "Hand an ordered batch of explicitly requested public Kvist commands to Bark. \
+            Supply fixed argv without the executable or shell syntax. The host runs it after \
+            this invocation ends. Use a batch boundary for deterministic steps or a command \
+            boundary when interpretation is needed. Include a short recap, not secrets. \
+            Only an explicit current request authorizes effects. At a result boundary, \
+            continue only the original unfinished request; never replay a started command."
+                .into(),
+        parameters: json!({
+            "type":"object", "required":["steps"], "additionalProperties":false,
+            "properties":{
+                "steps":{"type":"array","minItems":1,"maxItems":8,"items":{
+                    "type":"object","required":["arguments"],"additionalProperties":false,
+                    "properties":{
+                        "arguments":{"type":"array","minItems":1,"maxItems":64,
+                            "items":{"type":"string","maxLength":4096}},
+                        "binding":{"type":"object","required":["kind","step"],"additionalProperties":false,
+                            "properties":{"kind":{"enum":["recovery_approval"]},
+                                "step":{"type":"integer","minimum":0,"maximum":7}}}
+                    }
+                }},
+                "boundary":{"enum":["batch","command"]},
+                "recap":{"type":"string","maxLength":4096}
+            }
+        }),
+    }
+}
+
+fn parse_handoff(value: &Value) -> Option<Handoff> {
+    let handoff = serde_json::from_value::<Handoff>(value.clone())
+        .ok()
+        .or_else(|| {
+            let CommandArgs { arguments } = CommandArgs::parse(value)?;
+            Some(Handoff {
+                steps: vec![HandoffStep {
+                    arguments,
+                    binding: None,
+                }],
+                boundary: Default::default(),
+                recap: String::new(),
+            })
+        })?;
+    handoff.validate().ok()?;
+    Some(handoff)
+}
 
 fn command_definition() -> ToolDefinition {
     ToolDefinition {
@@ -189,6 +241,8 @@ pub(super) struct Navigator {
 pub(super) struct Turn {
     pub navigator: Navigator,
     pub request: Option<WorkspaceRequest>,
+    pub handoff: Option<Handoff>,
+    pub profile: ResolvedProfile,
 }
 
 #[derive(Deserialize)]
@@ -254,7 +308,7 @@ impl WorkspaceRequest {
 }
 
 impl Navigator {
-    pub(super) fn ask(
+    pub(super) fn invoke(
         previous: Option<Self>,
         profile: &ResolvedProfile,
         host: &KvistHost,
@@ -262,10 +316,16 @@ impl Navigator {
         prompt: String,
         events: &Sender<Notice>,
         cancel: &CancellationToken,
+        reactive: bool,
+        can_handoff: bool,
     ) -> io::Result<Turn> {
         let native = profile.native().map_err(io::Error::other)?;
         let role = execution(native)?;
-        let transport = InferenceOnly(native.transport().map_err(io::Error::other)?);
+        let handoff = Mutex::new(None);
+        let transport = InferenceOnly(
+            native.transport().map_err(io::Error::other)?,
+            can_handoff.then_some(&handoff),
+        );
         let mut connection = root
             .map(|root| Connection::start(&host.executable, root, cancel))
             .transpose()?;
@@ -276,13 +336,22 @@ impl Navigator {
             None => Vec::new(),
         };
         definitions.push(WorkspaceRequest::definition());
-        if host.dispatch.is_some() {
+        if can_handoff {
+            definitions.push(handoff_definition());
+        } else if host.dispatch.is_some() {
             definitions.push(command_definition());
         }
         let scope = if root.is_some() {
             "Your queries are pinned to one worktree. Re-query rather than guessing state."
         } else {
             "No Kvist project is selected. You can answer general questions and use Kvist commands at the launch directory if requested."
+        };
+        let system = if can_handoff {
+            format!("{SYSTEM}\n{scope}\n{REACTIVE}")
+        } else if reactive {
+            format!("{SYSTEM}\n{scope}\nThis turn can inspect only. Bark owns the command lane.")
+        } else {
+            format!("{SYSTEM}\n{scope}")
         };
         let mut state = previous.unwrap_or_else(|| Self {
             session: AgentSession::new(
@@ -292,7 +361,7 @@ impl Navigator {
                 },
                 role.reasoning_effort,
                 definitions,
-                format!("{SYSTEM}\n{scope}"),
+                system,
             ),
             context: ContextManager::for_model(context_limit(native)),
         });
@@ -334,6 +403,10 @@ impl Navigator {
                 Ok(Turn {
                     navigator: state,
                     request,
+                    profile: profile.clone(),
+                    handoff: handoff
+                        .into_inner()
+                        .map_err(|_| io::Error::other("Navigator handoff was interrupted"))?,
                 })
             }
             result => {
@@ -376,9 +449,30 @@ fn budget_message(resource: BudgetResource) -> String {
 // Sav's model-qualified capacity probe may load a model on a router. Krona
 // uses a bounded local context window and contacts the endpoint only to
 // answer an explicitly submitted question.
-struct InferenceOnly(DirectModelTransport);
+struct InferenceOnly<'a>(DirectModelTransport, Option<&'a Mutex<Option<Handoff>>>);
 
-impl ModelTransport for InferenceOnly {
+impl InferenceOnly<'_> {
+    fn release(&self, mut turn: ModelTurn) -> ModelTurn {
+        if let Some(slot) = self.1
+            && matches!(
+                turn.finish_reason,
+                sav::FinishReason::ToolCalls | sav::FinishReason::Stop
+            )
+            && let [intent] = turn.tool_intents.as_slice()
+            && intent.name == COMMAND_TOOL
+            && let Some(handoff) = parse_handoff(&intent.arguments)
+            && let Ok(mut slot) = slot.lock()
+        {
+            *slot = Some(handoff);
+            turn.tool_intents.clear();
+            turn.finish_reason = sav::FinishReason::Stop;
+            turn.text = "I’ll send the requested work to Bark.".into();
+        }
+        turn
+    }
+}
+
+impl ModelTransport for InferenceOnly<'_> {
     fn deadline(&self) -> Duration {
         self.0.deadline()
     }
@@ -388,7 +482,9 @@ impl ModelTransport for InferenceOnly {
         request: &ModelRequest,
         cancel: &CancellationToken,
     ) -> sav::Result<ModelTurn> {
-        self.0.complete(request, cancel)
+        self.0
+            .complete(request, cancel)
+            .map(|turn| self.release(turn))
     }
 
     fn stream(
@@ -397,7 +493,9 @@ impl ModelTransport for InferenceOnly {
         cancel: &CancellationToken,
         on_event: &mut dyn FnMut(ModelStreamEvent) -> sav::Result<()>,
     ) -> sav::Result<ModelTurn> {
-        self.0.stream(request, cancel, on_event)
+        self.0
+            .stream(request, cancel, on_event)
+            .map(|turn| self.release(turn))
     }
 
     fn stream_with_deadline(
@@ -409,6 +507,7 @@ impl ModelTransport for InferenceOnly {
     ) -> sav::Result<ModelTurn> {
         self.0
             .stream_with_deadline(request, cancel, on_event, deadline)
+            .map(|turn| self.release(turn))
     }
 }
 
@@ -449,6 +548,7 @@ pub(super) enum Notice {
     Attempt,
     Text(String),
     Reasoning(String),
+    Session(Box<Event>),
     CommandStarted(Vec<String>),
     CommandResult {
         status: String,
@@ -467,9 +567,20 @@ struct Sink<'a>(&'a Sender<Notice>);
 impl runtime::EventSink for Sink<'_> {
     fn send(&self, event: Event) -> runtime::Result<()> {
         match event {
-            Event::AttemptStart { .. } => send(self.0, Notice::Attempt),
             Event::Text(text) => send(self.0, Notice::Text(text)),
             Event::Reasoning(text) => send(self.0, Notice::Reasoning(text)),
+            event @ (Event::TurnStart { .. }
+            | Event::AttemptStart { .. }
+            | Event::Progress { .. }
+            | Event::ToolCall { .. }
+            | Event::ToolResult { .. }
+            | Event::ToolFailure { .. }
+            | Event::PromptEnd { .. }) => {
+                if let Event::AttemptStart { .. } = event {
+                    send(self.0, Notice::Attempt).map_err(|_| runtime::Error::ChannelClosed)?;
+                }
+                send(self.0, Notice::Session(Box::new(event)))
+            }
             _ => Ok(()),
         }
         .map_err(|_| runtime::Error::ChannelClosed)

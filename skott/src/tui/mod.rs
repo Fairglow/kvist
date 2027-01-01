@@ -7,7 +7,7 @@ mod startup;
 pub mod theme;
 
 pub(crate) use render::panel_top_edge;
-pub use render::render_in;
+pub use render::{render_in, render_observed_in};
 pub use theme::file as theme_files;
 pub use theme::{THEME_NAMES, Theme};
 

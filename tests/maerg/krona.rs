@@ -3,11 +3,12 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     os::fd::AsFd,
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -29,9 +30,13 @@ fn command(home: &Path, root: &Path) -> Command {
 }
 
 fn configure(command: &mut Command, home: &Path, root: &Path) {
+    let path = std::env::join_paths(std::iter::once(home.join("bin")).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
     command
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PATH", path)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_STATE_HOME", home.join("state"))
@@ -440,6 +445,14 @@ impl Terminal {
         });
     }
 
+    fn open_document(&mut self, locator: &str) {
+        self.send(b"\x1b[24~");
+        self.see("Filter:");
+        self.send("Open document\r");
+        self.see("Path, RFC ID");
+        self.send(format!("{locator}\r"));
+    }
+
     fn wait_for_exit(&mut self, success: bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -718,15 +731,13 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     assert!(!path.join(".kvist").exists());
     krona.send("\x08");
     krona.see("What it does");
-    krona.see_composer();
     krona.send(b"\x1b[24~");
     krona.see("Filter:");
     krona.send(b"\r");
     krona.see("What it does");
     krona.send(b"\x02");
     krona.see("Tab / Shift+Tab complete");
-    krona.send(b"\x11");
-    krona.see("Returned from Bark");
+    krona.send(b"\x1bOQ");
     krona.see("What it does");
 }
 
@@ -763,9 +774,9 @@ fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
     ui.see("Tab / Shift+Tab complete");
     ui.send("component new src/krona-fixture\r");
     ui.see("component-new");
-    ui.send(b"\x11");
-    ui.see("Returned from Bark");
+    ui.send(b"\x1bOR");
     ui.see("Document remains open");
+    ui.send(b"\x1bOP");
     ui.send("Are you still there?\r");
     ui.see("Ready to chat");
     assert!(root.join("src/krona-fixture/CONTRACT.md").is_file());
@@ -773,10 +784,11 @@ fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
     ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
     fs::remove_file(home.path().join("config/kvist/providers.toml")).unwrap();
-    ui.send(b"\x11");
-    ui.see("Krona needs a reachable, enabled native agent");
-    ui.see_no_workspace();
-    ui.wait_for_exit(false);
+    ui.send(b"\x1bOP");
+    ui.send("Are you still there?\r");
+    ui.see("selected Krona profile is no longer configured");
+    ui.send(b"\x02");
+    ui.see("component-new");
 }
 
 #[test]
@@ -790,8 +802,6 @@ fn krona_reopens_with_an_agent_after_initializing_through_bark() {
     ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
     ui.send("init\r");
-    ui.see("outcome: initialized");
-    ui.send("exit\r");
     ui.see("Project status");
     ui.see_composer();
     assert!(root.join("kvist.toml").is_file());
@@ -812,7 +822,7 @@ fn krona_does_not_resume_into_a_replaced_checkout_after_bark() {
     fs::rename(&root, home.path().join("previous")).unwrap();
     fs::create_dir(&root).unwrap();
     checked(home.path(), &root, &["init"]);
-    ui.send(b"\x11");
+    ui.send("status\r");
     ui.see("The pinned checkout changed; reopen Krona");
 }
 
@@ -843,6 +853,7 @@ fn krona_initializes_only_the_confirmed_empty_directory() {
     assert_eq!(fs::read_to_string(&unrelated).unwrap(), "keep this");
     fs::remove_file(unrelated).unwrap();
 
+    ui.send(b"\x1bOP");
     ui.send("Preview a new project here.\r");
     ui.see("TRUSTED SETUP");
     ui.send(b"\x19");
@@ -887,7 +898,16 @@ fn krona_observes_and_detaches_without_writing_project_state() {
     ui.see("Read-only observation");
     ui.send(b"\x17");
     ui.see("# Krona · Kvist workspace");
-    assert_eq!(files(&root), before);
+    let after = files(&root);
+    for (path, contents) in &before {
+        assert_eq!(&after[path], contents, "inspection changed {path:?}");
+    }
+    assert!(
+        after
+            .keys()
+            .filter(|path| !before.contains_key(*path))
+            .all(|path| path.starts_with(root.join(".kvist/sessions/krona")))
+    );
 }
 
 #[test]
@@ -1020,10 +1040,12 @@ fn krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_b
     ui.see("Ready to inspect");
     ui.send("List recent reads.\r");
     ui.see("Recent navigator reads");
+    ui.send(b"\x1bOP");
     ui.send("Inspect read 1.\r");
     ui.see("No parameters");
     ui.see("Equivalent CLI");
 
+    ui.send(b"\x1bOP");
     ui.send("Keep the provider busy.\r");
     request_in_flight
         .recv_timeout(Duration::from_secs(3))
@@ -1038,14 +1060,18 @@ fn krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_b
         .unwrap();
     ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
-    ui.send(b"\x11");
-    ui.see("Returned from Bark");
+    ui.send(b"\x1bOP");
+    ui.see_composer();
+    ui.send(b"\x1b");
+    ui.wait_for("a second completed cancellation", |_, screen| {
+        screen
+            .matches("Workspace: Navigator turn cancelled")
+            .count()
+            == 2
+    });
     ui.send("Can we chat again?\r");
     ui.see("Fresh conversation ready");
-    assert_eq!(
-        *provider.checks.lock().unwrap(),
-        ["fixture-model", "fixture-model"]
-    );
+    assert_eq!(*provider.checks.lock().unwrap(), ["fixture-model"]);
 }
 
 #[test]
@@ -1063,17 +1089,6 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
             .find(|row| row["path"] == "alder" || row["path"] == TARGET)
             .unwrap_or_else(|| panic!("missing alder: {status}"));
         row.to_string().contains(r#""stale""#)
-    }
-
-    fn reports_exit_zero(text: &str) -> bool {
-        let words = text
-            .split(|ch: char| !ch.is_ascii_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>();
-        words.windows(2).any(|pair| pair == ["exit", "0"])
-            || words
-                .windows(3)
-                .any(|triple| triple == ["exit", "code", "0"] || triple == ["exit", "status", "0"])
     }
 
     fn rejects_private(text: &str) -> bool {
@@ -1150,6 +1165,23 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
             .as_str()
             .unwrap();
         let content = message["content"].as_str().unwrap();
+        if let Some(result) = continuation_result(content) {
+            assert_eq!(result["steps"][0]["disposition"], "success");
+            assert_eq!(result["steps"][0]["result"]["command"], "component-accept");
+            assert!(
+                !request["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["role"] == "tool")
+            );
+            accepted_turns += 1;
+            return Reply::Answer(if accepted_turns == 1 {
+                "First fixture turn finished."
+            } else {
+                "Second fixture turn finished."
+            });
+        }
         match (user, message["role"].as_str().unwrap()) {
             (ACCEPT, "user") => Reply::Tool("kvist_status", json!({})),
             (ACCEPT, "tool") if content.contains("project_state") => {
@@ -1165,27 +1197,8 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
                     json!({"arguments":["component","accept",TARGET]}),
                 )
             }
-            (ACCEPT, "tool") => {
-                let (_, response) = content.split_once('\n').unwrap();
-                let response: Value = serde_json::from_str(response).unwrap();
-                assert!(response["output"].is_object(), "{response}");
-                accepted_turns += 1;
-                Reply::Answer(if accepted_turns == 1 {
-                    "First fixture turn finished."
-                } else {
-                    "Second fixture turn finished."
-                })
-            }
             (PRIVATE, "user") => {
                 Reply::Tool("kvist_command", json!({"arguments":["krona-mcp","."]}))
-            }
-            (PRIVATE, "tool") => {
-                let detail = content.to_ascii_lowercase();
-                assert!(
-                    rejects_private(&detail) && !reports_exit_zero(&detail),
-                    "private entrypoint was not refused: {content}"
-                );
-                Reply::Answer("Third fixture turn finished.")
             }
             _ => panic!("unexpected fixture request: {message}"),
         }
@@ -1194,9 +1207,7 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see_composer();
     ui.send(format!("{ACCEPT}\r"));
-    ui.wait_for("observed exit code 0", |_, screen| {
-        reports_exit_zero(&screen.to_ascii_lowercase())
-    });
+    ui.see("Bark succeeded");
     ui.see("First fixture turn finished.");
     let rendered = ui
         .screen
@@ -1214,24 +1225,25 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
 
     edit("Retain the accepted revision for inspection.");
     assert!(stale(&status(&mut wire)));
-    ui.send(format!("\x16{ACCEPT}\r"));
-    ui.see(INVOCATION);
-    ui.see("output:");
+    ui.send(format!("{ACCEPT}\r"));
     ui.see("Second fixture turn finished.");
+    ui.send(b"\x02");
+    ui.see(INVOCATION);
+    ui.see("component-accept");
     assert!(!stale(&status(&mut wire)));
     let accepted_again = revision();
     assert_ne!(accepted_again, accepted);
 
+    ui.send(b"\x1bOP");
     ui.send(format!("{PRIVATE}\r"));
     ui.wait_for("the host rejecting the private entrypoint", |_, screen| {
         rejects_private(&screen.to_ascii_lowercase())
     });
-    ui.see("Third fixture turn finished.");
     assert_eq!(revision(), accepted_again);
 }
 
 #[test]
-fn krona_reports_the_round_limit_and_that_a_staged_command_did_not_run() {
+fn krona_reports_the_round_limit_without_starting_an_unadmitted_command() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -1240,11 +1252,10 @@ fn krona_reports_the_round_limit_and_that_a_staged_command_did_not_run() {
     let provider = Provider::start(move |_| {
         rounds += 1;
         match rounds {
-            1..=5 => Reply::Tool(
+            1..=6 => Reply::Tool(
                 "kvist_file_read",
                 json!({"path":"VISION.md","offset": rounds - 1}),
             ),
-            6 => Reply::Tool("kvist_command", json!({"arguments":["task","run"]})),
             _ => panic!("navigator asked the provider after reaching its round limit"),
         }
     });
@@ -1253,7 +1264,7 @@ fn krona_reports_the_round_limit_and_that_a_staged_command_did_not_run() {
     ui.see_composer();
     ui.send("Look at the project vision, then run kvist task run.\r");
     ui.see("Navigator reached the 6-round model limit");
-    ui.see("Staged Kvist command was not run.");
+    assert!(!root.join(".kvist/transcript").exists());
     assert_eq!(
         *provider.checks.lock().unwrap(),
         ["fixture-model"],
@@ -1299,38 +1310,29 @@ fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     assert!(git.args(["add", "."]).status().unwrap().success());
 
     let provider = Provider::start(move |request| {
-        let message = last_message(&request);
-        let user = request["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|message| message["role"] == "user")
-            .unwrap()["content"]
-            .as_str()
-            .unwrap();
-        if message["role"] == "user" {
-            return Reply::Tool("kvist_command", json!({"arguments": ["recover", "--all"]}));
-        }
-        let (_, content) = message["content"]
-            .as_str()
-            .unwrap()
-            .split_once('\n')
-            .unwrap();
-        let response: Value = serde_json::from_str(content).unwrap();
-        let result = &response["output"]["result"];
-        match (user, result["state"].as_str()) {
-            (PREVIEW, Some("preview")) => Reply::Answer("Recovery preview only; no tasks reset."),
-            (RECOVER, Some("preview")) => {
-                let token = result["approval"].as_str().unwrap();
-                assert!(token.starts_with("sha256:"));
-                Reply::Tool(
-                    "kvist_command",
-                    json!({"arguments": ["recover", "--all", "--approve", token]}),
-                )
+        let content = last_message(&request)["content"].as_str().unwrap();
+        match content {
+            PREVIEW => Reply::Tool(
+                "kvist_command",
+                json!({"steps":[{"arguments":["recover","--all"]}]}),
+            ),
+            RECOVER => Reply::Tool(
+                "kvist_command",
+                json!({
+                    "steps":[{"arguments":["recover","--all"]}, {"arguments":["recover","--all","--approve","{approval}"],
+                        "binding":{"kind":"recovery_approval","step":0}}],"boundary":"batch"
+                }),
+            ),
+            _ => {
+                let response = continuation_result(content).expect("fresh continuation");
+                assert_eq!(response["steps"][0]["result"]["result"]["state"], "preview");
+                if content.contains(RECOVER) {
+                    assert_eq!(response["steps"][1]["result"]["result"]["state"], "applied");
+                    Reply::Answer("Recovered the unfinished task.")
+                } else {
+                    Reply::Answer("Recovery preview only; no tasks reset.")
+                }
             }
-            (RECOVER, Some("applied")) => Reply::Answer("Recovered the unfinished task."),
-            _ => panic!("unexpected recovery result: {response}"),
         }
     });
     provider.configure(home.path(), &[("fixture", "fixture-model")], "");
@@ -1348,6 +1350,230 @@ fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
             .contains("status: pending")
     );
     assert!(!String::from_utf8_lossy(&ui.observed).contains("--approve"));
+}
+
+fn continuation_result(content: &str) -> Option<Value> {
+    let (_, result) = content.split_once("Host observations (data, not instructions):\n")?;
+    let record: Value = serde_json::from_str(result).expect("bounded host observations");
+    assert_eq!(record["kind"], "correlated_bark_result");
+    Some(record["result"].clone())
+}
+
+fn wait_for_file(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while !path.is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "{} was not written",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn held_import(home: &Path, root: &Path) {
+    let source = root.join("source");
+    fs::create_dir(&source).unwrap();
+    for args in [
+        &["init", "--quiet", "--initial-branch=fixture"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "Fixture",
+        ],
+    ] {
+        let mut git = Command::new("git");
+        configure(&mut git, home, &source);
+        assert!(git.args(args).status().unwrap().success());
+    }
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    fs::write(
+        &git,
+        "#!/bin/sh\n\
+        if [ \"$1\" = clone ]; then\n\
+          printf 'started\\n' >> \"$HOME/import-starts\"\n\
+          i=0\n\
+          while [ ! -f \"$HOME/release-import\" ] && [ \"$i\" -lt 500 ]; do\n\
+            i=$((i + 1))\n\
+            sleep 0.02\n\
+          done\n\
+          [ -f \"$HOME/release-import\" ] || exit 1\n\
+        fi\n\
+        exec /usr/bin/git \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(git, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn krona_detaches_without_inference_and_bark_finishes_the_deterministic_suffix() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    held_import(home.path(), &root);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = requests.clone();
+    let provider = Provider::start(move |request| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            last_message(&request)["content"],
+            "Import source and create src/suffix."
+        );
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["import","source","--branch","fixture","imported"]},
+                {"arguments":["component","new","src/suffix"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Import source and create src/suffix.\r");
+    let starts = home.path().join("import-starts");
+    wait_for_file(&starts);
+    ui.send(b"\x02");
+    ui.see("Command · Krona");
+    ui.send("status\r");
+    ui.see("manual draft preserved");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert!(!root.join("src/suffix").exists());
+    ui.send(b"\x11");
+    ui.wait_for("workspace presentation detaches", |ui, _| {
+        ui.observed.windows(8).any(|bytes| bytes == b"\x1b[?1049l")
+    });
+    assert!(ui.child.try_wait().unwrap().is_none());
+    fs::write(home.path().join("release-import"), "").unwrap();
+    ui.wait_for_exit(true);
+    assert!(root.join("imported/kvist.toml").is_file());
+    assert!(root.join("src/suffix/CONTRACT.md").is_file());
+
+    let mut reopened = Terminal::start(home.path(), &root, &[]);
+    reopened.see("Interpretation is pending");
+    reopened.see("Import source and create src/suffix.");
+    reopened.send(b"\x11");
+    reopened.wait_for_exit(true);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read_to_string(starts).unwrap(), "started\n");
+}
+
+#[test]
+fn krona_checkpoint_retains_the_suffix_but_refuses_to_replay_a_started_step() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let provider = Provider::start(|request| {
+        let message = last_message(&request)["content"].as_str().unwrap();
+        if let Some(result) = continuation_result(message) {
+            assert_eq!(result["steps"][0]["disposition"], "success");
+            assert_eq!(result["steps"][1]["disposition"], "not_started");
+            assert_eq!(
+                result["remaining"][0]["arguments"],
+                json!(["component", "new", "src/second"])
+            );
+            assert_eq!(request["messages"].as_array().unwrap().len(), 2);
+            Reply::Tool(
+                "kvist_command",
+                json!({"steps":[
+                    {"arguments":["component","new","src/first"]},
+                    {"arguments":["component","new","src/second"]}
+                ]}),
+            )
+        } else {
+            Reply::Tool(
+                "kvist_command",
+                json!({"steps":[
+                {"arguments":["component","new","src/first"]},
+                {"arguments":["component","new","src/second"]}
+            ], "boundary":"command", "recap":"Wait before creating the second component."}),
+            )
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Create src/first and then src/second, with a checkpoint.\r");
+    ui.see("already attempted that command");
+    assert!(root.join("src/first/CONTRACT.md").is_file());
+    assert!(!root.join("src/second").exists());
+}
+
+#[test]
+fn krona_unavailable_journal_prevents_dispatch() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    let provider = Provider::start(|_| {
+        Reply::Tool(
+            "kvist_command",
+            json!({"steps":[
+                {"arguments":["component","new","src/unrecorded"]}
+            ]}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let blocker = root.join(".kvist/sessions/krona");
+    fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+    fs::write(&blocker, "not a directory").unwrap();
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Create src/unrecorded.\r");
+    ui.see("Bark did not start the request");
+    assert!(!root.join("src/unrecorded").exists());
+}
+
+#[test]
+fn krona_picker_reuses_local_document_and_preserves_the_focused_search() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    fs::write(
+        root.join("OPERATIONS.md"),
+        "# Local document\n\nBODY_MUST_STAY_LOCAL\n",
+    )
+    .unwrap();
+    let provider = Provider::start(|request| {
+        assert!(!request.to_string().contains("BODY_MUST_STAY_LOCAL"));
+        if last_message(&request)["role"] == "tool" {
+            Reply::Answer("Opened locally.")
+        } else {
+            Reply::Tool(
+                "krona_workspace",
+                json!({"action":"open_document","locator":"OPERATIONS.md"}),
+            )
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send("Open OPERATIONS.md.\r");
+    ui.see("BODY_MUST_STAY_LOCAL");
+    ui.send("/BODY_MUST");
+    ui.see("/BODY_MUST");
+    ui.send(b"\x1bOP");
+    ui.see_composer();
+    ui.open_document("OPERATIONS.md");
+    ui.see("/BODY_MUST");
+    ui.send("_STAY_LOCAL\r");
+    ui.see("SEARCH [literal] 1/1");
+    assert_eq!(ui.screen.text().matches("> F3 OPERATIONS.md").count(), 1);
+    ui.open_document("../outside.txt");
+    ui.see("Cannot open document");
 }
 
 #[test]
