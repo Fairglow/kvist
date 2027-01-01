@@ -13,7 +13,8 @@ Skott realizes the Krona interactive conversational workspace, Bark deterministi
 - `src/krona/tabs.rs`: Slot allocation (`F1`–`F11`), LRU demotion, and
   embedded Blad viewers.
 - `src/krona/mcp.rs` and `navigator.rs`: Private Maerg connection and Sav
-  model adapter. The adapter exposes an explicit read-only tool allowlist.
+  model adapter. The adapter exposes an explicit read-only MCP tool
+  allowlist and a separate typed workspace request.
 - `src/krona/approval.rs`: Frozen host-only decision and initialization
   capabilities. Arming is local to the focused tab and consumes the
   capability on confirmation, not on model text or tool output.
@@ -24,19 +25,21 @@ Krona is a restricted Skott mode, separate from the standalone agent
 executor. The UI thread owns tabs, the composer and terminal state. A
 supervised worker owns query and inference calls; typed responses return to
 the host as data. The host renders the transcript and embedded detail views
-through Blad, keeps navigator tools on an explicit allowlist, and opens
-documents only in response to a local operator action.
+through Blad and reuses Skott's prompt panel edge, theme and terminal
+cursor. A completed turn can request one bounded local UI operation.
+Document bodies and exact previews remain on the host. A tool request
+never dispatches the apply capability or invokes Bark.
 
-For `:bark`, the UI loop restores raw mode, alternate screen and bracketed
+For `Ctrl+B`, the UI loop restores raw mode, alternate screen and bracketed
 paste before invoking the embedder's foreground callback. Workspace state
-remains in memory. Disarm any preview and retire navigator work and the
-resolved profile before handing off. On return build a new terminal
-renderer and preserve snapshot tabs, without merging Bark output into
-chat. Do not hand off while an exact action is being applied.
+remains in memory. Disarm any preview and retire navigator work before
+handing off. On return require a newly verified profile, build a new
+terminal renderer and preserve snapshot tabs, without merging Bark output
+into chat. Do not hand off while an exact action is being applied.
 
-The check worker uses a short Sav transport deadline and a synthetic,
-tool-free request after profile disclosure. Its success only establishes
-that this provider returned a usable response to that request.
+The profile gate uses a short Sav transport deadline and a synthetic,
+tool-free request after profile disclosure. Success permits opening the
+composer but does not guarantee future network or provider availability.
 
 The optional bookmark owns one versioned locator under the private
 per-user XDG state directory, outside the checkout. Writes use a

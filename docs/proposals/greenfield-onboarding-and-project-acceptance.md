@@ -9,7 +9,7 @@ ergonomics.
 **Available now:** Bare `kvist` opens an offline workspace. `:init` previews
 the normal scaffold for a strictly empty directory and requires separate
 confirmation. Existing codebases and partial setup keep the `convert`,
-`reverse-discover`, `doctor`, and `repair` routes in `:bark` or the direct CLI.
+`reverse-discover`, `doctor`, and `repair` routes in Bark or the direct CLI.
 Rust-specific scaffolding flags, project acceptance, and guided Forma
 adoption below are targets, not current commands.
 
@@ -70,7 +70,7 @@ invocations never launch Krona. Local scaffolding, review-exception handling,
 validation and acceptance must not require a configured LLM. Selected
 model-backed steps such as advisory review or reverse discovery retain
 their own prerequisites. Ship a deterministic command route in each slice
-so the operator can also complete it from `:bark`, standalone Bark or scripts.
+so the operator can also complete it from Bark or scripts.
 
 ---
 
@@ -210,7 +210,7 @@ Before the first `developer` sandbox runs:
      compliance review) traced to `REQUIREMENTS.md` locators.
    - Operator confirms → Maerg records the tasks through the active queue backend.
 3. **Execution & RFC Closure:**
-   - Operator runs `kvist task run core` in `:bark` or directly. Native
+   - Operator runs `kvist task run core` in Bark or directly. Native
      launch and live observation depend on Krona's separately qualified
      run ownership and control routes.
    - Once all slices of `RFC-0001` are completed and verified, operator closes

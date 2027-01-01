@@ -135,13 +135,14 @@ Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
   role. Triages project state, inspects component queues, and presents Sovra decisions.
 - **`F2`–`F11` (Dynamic Embedded Tabs):** Blad documents, read details, and
   retained run observations. A retained view does not own or control a worker.
-- **Non-Blocking Composer:** Local inspection stays available while the
-  navigator is working; inference is opt-in.
+- **Non-Blocking Composer:** Krona opens only with a verified native agent.
+  The composer sends free text; keyboard controls remain available while
+  the navigator is working.
 - **Thinking Visibility:** Reasoning display is selectable across `auto-compact`,
   `collapsed`, `expanded`, and `hidden` modes.
 - **Operator control:** The host can apply an existing exact decision plan.
-  `:bark` opens the full deterministic shell and returns to the same tabs
-  on exit. Neither capability is a navigator tool.
+  `Ctrl+B` opens the full deterministic shell and returns to the same tabs
+  after rechecking agent readiness. Neither capability is a navigator tool.
 
 Krona's private XDG bookmark retains only a document or observer selector.
 Owned reproduction sessions, native live run controls and Forma effect

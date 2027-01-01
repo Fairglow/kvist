@@ -184,10 +184,9 @@ On a shared machine (e.g. workstation with local GPUs):
 2. **Administrator:** Writes `/etc/kvist/providers.toml` defining provider `llama-server` and profiles `qwen38-27b` and `tiel-coder-35b`.
 3. **Users (Alice, Bob, etc.):** Run `kvist`, `skott`, or `blad`.
    - Without running any setup, Alice's project `kvist.toml` references `profile = "qwen38-27b"`.
-   - The runtime finds the profile in `/etc/kvist/providers.toml` locally.
-     Opening Krona does not connect or probe. `:setup [PROFILE]` discloses
-     the binding, `:check` optionally tests it, and `:enable` separately
-     grants inference for the current window.
+   - In the proposed hierarchy the runtime finds the profile in
+     `/etc/kvist/providers.toml`. Krona's startup gate discloses the selected
+     profile and sends a bounded, tool-free readiness check before opening.
    - A private provider continues to manage its authentication; Alice can
      add a user-level profile definition without putting the secret in Kvist.
 
@@ -195,8 +194,8 @@ On a shared machine (e.g. workstation with local GPUs):
 
 - **`blad`:** Requires no project files, no initialized state, and no network. Run `blad /etc/hosts` or `blad diff.patch`. Reads theme from `$XDG_CONFIG_HOME/kvist/config.toml` if present; otherwise renders using built-in terminal defaults.
 - **`skott`:** Run `skott --cwd /some/directory`. Loads models from user or system `providers.toml`. If none are configured, offers the wizard and writes the selected provider to `$XDG_CONFIG_HOME/kvist/providers.toml`.
-- **`kvist`:** Bare terminal launch opens Krona offline, even outside a
-  project. In the current workspace, `:bark` exposes settings and the
+- **`kvist`:** Bare terminal launch opens Krona with a verified native agent,
+  even outside a project. In the workspace, `Ctrl+B` exposes settings and the
   normal Maerg commands; provider provisioning can use standalone
   `sav setup`. Future settings panels must reuse those owners, keep the
   navigator binding independent of protected roles, and preserve

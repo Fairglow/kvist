@@ -1,4 +1,5 @@
 mod mcp;
+mod profile;
 mod queries;
 
 use std::{
@@ -6,8 +7,6 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
-
-use sav::registry::{RegistryPaths, ResolvedProfile};
 
 use crate::{KvistError, Result, cli::CommandOutput, context::ProjectContext};
 
@@ -34,17 +33,23 @@ fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
         .map(Project::pin)
         .transpose()
         .map_err(|source| io_error(directory, "pin Krona project", source))?;
-    let config_scope = scope.clone();
     let decision_scope = scope.clone();
     let init_scope = launch_scope.clone();
     let exit = skott::krona::run_with_bark(
         executable.to_owned(),
         project,
         directory,
-        move |override_name| {
-            let scope = config_scope.as_ref().ok_or_else(no_project)?;
-            scope.current()?;
-            navigator_profile(&scope.root, override_name)
+        || {
+            launch_scope.current()?;
+            if let Some(scope) = &scope {
+                scope.current()?;
+            }
+            let profile = profile::select(scope.as_ref().map(|scope| scope.root.as_path()))?;
+            launch_scope.current()?;
+            if let Some(scope) = &scope {
+                scope.current()?;
+            }
+            Ok(profile)
         },
         move |component, plan| {
             let scope = decision_scope.as_ref().ok_or_else(no_project)?;
@@ -236,37 +241,4 @@ fn io_error(path: &Path, operation: &'static str, source: io::Error) -> KvistErr
         path: path.to_owned(),
         source,
     }
-}
-
-fn navigator_profile(root: &Path, override_name: Option<&str>) -> io::Result<ResolvedProfile> {
-    let mut paths = RegistryPaths::for_project(root);
-    // Maerg's optional registry declaration pins an additional source. The
-    // navigator binding itself lives in Sav; never reuse an execution role.
-    for file in [root.join(".kvist/config.toml"), root.join("kvist.toml")] {
-        let text = match crate::file_io::read_text_bounded(&file, 64 * 1024) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        let table = text.parse::<toml::Table>().map_err(|_| {
-            io::Error::other("Cannot read the project registry declaration: invalid TOML")
-        })?;
-        if let Some(registry) = table.get("agent").and_then(|agent| agent.get("registry"))
-            && let Some(path) = registry.get("path")
-        {
-            let path = path
-                .as_str()
-                .ok_or_else(|| io::Error::other("agent.registry.path must be a string"))?;
-            paths.explicit = file.parent().map(|base| base.join(path));
-            break;
-        }
-    }
-    let registry = paths.load().map_err(io::Error::other)?;
-    let profile = match override_name {
-        Some(name) => registry.resolve(name),
-        None => registry.resolve_role("navigator"),
-    }
-    .map_err(io::Error::other)?;
-    profile.native().map_err(io::Error::other)?;
-    Ok(profile)
 }

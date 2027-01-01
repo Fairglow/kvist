@@ -35,12 +35,12 @@ Pages default to 12 rows and can contain at most 24. Use the exact
 component path shown by status, or `.` for the root component. Document
 locators include canonical root and component workflow Markdown, numeric ADR
 IDs (`docs/decisions/0016`), and Forma RFC IDs (`RFC-0001`), optionally with
-a unique Markdown heading anchor. The local
-`:open` command reads only the same validated document set; the body is
-never advertised as a model tool. No tool stages, applies, launches, or
-confirms an operation. The terminal can request a frozen Sovra plan through
+a unique Markdown heading anchor. Asking the navigator to open a document
+requests a local view of the same validated document set; the body is
+never sent to the model. No MCP tool stages, applies, launches, or
+confirms an operation. The terminal can preview a frozen Sovra plan through
 a distinct in-process Maerg interface; that interface and its exact apply
 capability are not MCP methods or model tools. Krona does not adopt pending
 decision transactions. Recovery and preparation remain operator paths.
-`:bark` opens the normal foreground shell from Krona and is not an MCP
+`Ctrl+B` opens the normal foreground shell from Krona and is not an MCP
 operation. Bark commands and output are not fed back into the navigator.

@@ -200,16 +200,19 @@ lines (`agent/progress.rs`, `agent/live.rs`), and `bark/response.rs`
 
 ### Krona launch and inspection (scoped source-only observation)
 
-`src/lib.rs` dispatches the default interactive terminal path to Krona.
+`src/lib.rs` dispatches the bare interactive terminal path to Krona.
+`src/krona/profile.rs` prefers enabled native profiles from the `navigator`
+and `krona-fallback` bindings, then offers remaining candidates.
 `src/krona/mod.rs` pins its launch and project directory, supplies preparation
-callbacks, and rechecks the directory identity, project discovery and
-emptiness before dispatching initialization. `src/krona/mcp.rs` uses bounded
+callbacks, and rechecks identity, project discovery and emptiness before
+dispatching initialization. `src/krona/mcp.rs` uses bounded
 newline-framed messages, requires initialization before listing or calling
 the tools, and checks checkout identity before a project read. The
 projections in `queries.rs` validate selectors, distinguish unavailable
 state, use cursor-bound list pages, and keep document body reads separate.
 
-`../tests/maerg/krona.rs` asserts the closed read-tool list, stale cursor and
-checkout refusal, unavailable queues, nonfollowing document reads,
-protocol frame handling, and the empty-directory setup boundary. This
-observation did not execute the tests or certify the component.
+The targeted Maerg run passed 16 tests, including no-agent refusal, fallback
+and choice, Bark return and scope replacement, bounded read-only MCP, and
+focused setup and decision previews (`../tests/maerg/krona.rs`,
+`../tests/maerg/contract.rs`). This is local fixture evidence, not testing
+with a live model or component acceptance.

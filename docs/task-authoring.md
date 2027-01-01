@@ -35,7 +35,7 @@ implementation.
 
 ## From an idea to ready work
 
-Run these commands directly, or enter `:bark` from Krona and omit the
+Run these commands directly, or press `Ctrl+B` from Krona and omit the
 `kvist` prefix. The planner still uses the configured architect, not
 Krona's navigator.
 

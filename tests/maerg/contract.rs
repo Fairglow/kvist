@@ -115,6 +115,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
 
     let scratch = tempfile::tempdir_in(".").unwrap();
     let home = scratch.path().canonicalize().unwrap();
+    let _provider = apply_in_krona.then(|| krona::workspace_provider(&home));
     let project = home.join("project");
     fs::create_dir(&project).unwrap();
     let run = |program: &str, args: &[&str]| {
@@ -372,7 +373,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         let plan_id = current_plan["plan_id"].as_str().unwrap();
         let receipt = project.join(format!("src/.kvist/decisions/{plan_id}.applied.json"));
         let git_head = run("git", &["rev-parse", "--verify", "HEAD"]);
-        let review = format!(":review src {plan_id}\r");
+        let review = format!("Preview the decision plan {plan_id}\r");
         krona.send(&review);
         krona.see("TRUSTED DECISION");
         krona.send(b"\x1b[200~\x19\x1b[201~");
@@ -395,7 +396,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
 
         krona.send(&review);
         krona.see("TRUSTED DECISION");
-        krona.send(":bark\r");
+        krona.send(b"\x02");
         krona.see("Tab / Shift+Tab complete");
         krona.send(b"\x11");
         krona.see("Returned from Bark");

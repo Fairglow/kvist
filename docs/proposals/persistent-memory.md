@@ -133,7 +133,7 @@ and host-only mutation boundary:
   size bounds, relative `sources` paths, and secret-hygiene rules, then emit a
   frozen `ActionDescriptor` (rendered as a diff in Blad) for Krona's host
   confirmation panel. No model tool writes `.kvist/memory/` directly.
-- Use `:bark` or direct invocation for the full command set, including
+- Use Bark or direct invocation for the full command set, including
   check, tidy and exact approval, without requiring a navigator.
   Machine output remains structured; human views use Blad.
 

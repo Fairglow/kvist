@@ -12,7 +12,7 @@ this user continuity record into project/task state or restore it as a
 worker, approval, or saved model grant.
 
 Launching Krona offline does not create project state. Explicitly entering
-`:bark` uses Bark's existing history and transcript paths, including in an
+`Ctrl+B` uses Bark's existing history and transcript paths, including in an
 unmanaged directory, until standalone storage is migrated.
 
 ## Motivation and Scope
@@ -79,7 +79,7 @@ When running inside an initialized or recognized Kvist project:
   - Structured conversation sessions and Markdown transcript segments (see
     [Markdown Transcripts](skott-markdown-transcripts.md)).
   - Bark history is separate from conversation prompts and operator-only
-    input. `:bark` does not copy commands, output, or approvals into Krona.
+    input. The Bark handoff does not copy commands, output, or approvals into Krona.
 
 **VCS separation under `.kvist/`:** All *runtime* directories under
 `<project_root>/.kvist/` (`config.toml`, `logs/`, `sessions/`, `transcripts/`,

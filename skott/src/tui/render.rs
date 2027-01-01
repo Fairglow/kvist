@@ -16,6 +16,7 @@ use ratatui::layout::{Alignment, Constraint, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use unicode_width::UnicodeWidthStr;
 
 use super::app::{
     App, MENU_CANCEL_INDEX, MENU_HOTKEYS, MENU_ITEMS, MENU_THINKING_INDEX, MENU_TOOL_INDEX,
@@ -49,14 +50,14 @@ fn full_width_line(line: &Line<'static>, bg: ratatui::style::Color, width: usize
 /// ratatui draws a left-aligned title over the border's opening cells, erasing
 /// the edge's start; keeping the title span in its native style preserves the
 /// per-panel title styling (muted transcript title, bold overlay titles).
-fn panel_top_edge(
+pub(crate) fn panel_top_edge(
     title: String,
     title_style: Style,
     border_style: Style,
     width: usize,
 ) -> Line<'static> {
     let lead = "──";
-    let rest = width.saturating_sub(lead.chars().count() + title.len());
+    let rest = width.saturating_sub(lead.chars().count() + title.width());
     Line::from(vec![
         Span::styled(lead, border_style),
         Span::styled(title, title_style),

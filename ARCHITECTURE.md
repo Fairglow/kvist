@@ -112,9 +112,10 @@ see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
 - **Action Confirmation Panel:** Staged resolutions from Sovra or delivery slices
   from Forma present typed descriptors in Krona for explicit human confirmation.
 
-`:` shortcuts are not a replacement command grammar. `:bark` temporarily
+Krona requires a verified native agent before showing its free-text prompt
+([ADR 0024](docs/decisions/0024-krona-agent-readiness.md)). `Ctrl+B` temporarily
 hands the terminal to the normal Bark shell, then returns to the same workspace
-at the pinned checkout without restoring approval or inference grants. Native
+at the pinned checkout after checking agent readiness again. Native
 views and actions reuse Maerg's typed state and guarded operations rather than
 calling the shell from a model. Public commands remain available directly and
 new features follow the [coverage design](docs/proposals/skott-kvist-mcp.md#command-and-feature-coverage).
@@ -307,7 +308,7 @@ When executing inside a recognized project workspace:
   - `locks/`: Non-blocking file locks (`run.lock`, `component.lock`).
 - **Transcripts (`.kvist/transcripts/`):**
   - Segmented Markdown transcripts (`segment-001.md`).
-  - Separate command and conversation history; no import from `:bark` into chat.
+  - Separate command and conversation history; no import from Bark into chat.
 
 Runtime state under `.kvist/` (`config.toml`, `logs/`, `sessions/`,
 `transcripts/`, caches, scratch, and vendored artifacts) is gitignored;

@@ -60,18 +60,16 @@ integration, authority limits, and qualification records.
 
 ### Krona (`kvist`)
 
-Run bare `kvist` in a terminal to open Krona. Use `:help` for its keys and
-commands. No model is required to browse status, decisions, proposals, or
-project documents. Blad renders answers and details as Markdown, including
-tables and Mermaid dependency diagrams where useful. In an empty directory,
-`:init` previews the project scaffold before creating anything.
+Run bare `kvist` in a terminal. Krona checks a configured native model
+before opening: it prefers the navigator binding, then a configured fallback,
+then an existing profile (prompting when there are multiple choices). If no
+agent is ready, use `kvist agent setup`, `kvist bark`, or direct CLI commands.
+The check sends no project information.
 
-To ask questions, use `:setup [PROFILE]` to inspect a local native model and
-`:enable` to allow inference for this window. The navigator can inspect
-project state but cannot act. An existing exact Sovra plan can be reviewed
-and applied in a separate operator panel. Use `:bark` for the full command
-set, including completion, execution, and recovery. Exit Bark to return to
-the same Krona tabs; inference stays off until enabled again. The
+Type a request and press Enter. Ask the agent to inspect project state, open
+a document, preview a scaffold or an existing Sovra plan, or quit. Only the
+operator can confirm a preview. Use `Ctrl+H` for keys, `Ctrl+B` for Bark, and
+`Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt to quit. The
 [quick start](GUIDE.md#12-krona-the-default-workspace) covers keys and setup.
 
 ### Bark (`kvist bark`)
@@ -187,7 +185,7 @@ describes the target layout for project and standalone data:
 
 Krona starts without writing project state. Its tabs and chat are in memory,
 and an explicit bookmark writes only a checkout-scoped locator under private
-XDG state. The `:bark` handoff uses Bark's existing history and storage.
+XDG state. The `Ctrl+B` handoff uses Bark's existing history and storage.
 
 ## Development Lifecycle
 

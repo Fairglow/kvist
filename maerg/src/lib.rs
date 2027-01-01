@@ -91,7 +91,7 @@ pub fn run() -> Result<cli::CommandOutput> {
                 && io::stdin().is_terminal()
                 && io::stdout().is_terminal() =>
         {
-            krona::launch().map_err(response_error)
+            krona::launch()
         }
         Ok(cli) => {
             // `--format` is accepted for Bark to parse and honour at

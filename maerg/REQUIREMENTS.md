@@ -68,8 +68,12 @@ background daemon processes.
 
 ### REQ-KRONA-WORKSPACE
 
-Bare input/output terminal invocation MUST open Krona without requiring
-inference, project initialization, or a second installed binary. Redirected
+Bare input/output terminal invocation MUST open Krona only after selecting
+and verifying an enabled native agent profile, without requiring project
+initialization or a second installed binary. Prefer the navigator binding,
+then the configured Krona fallback, then a single eligible profile or a
+terminal choice among several. If none can serve, leave the terminal usable
+with guidance for existing agent setup, direct commands, and Bark. Redirected
 invocations, explicit output selection, and Bark MUST keep their existing
 output and command semantics. The private MCP process MUST serve only bounded
 queries for a pinned checkout. It MUST NOT register mutation, shell, approval,
@@ -77,9 +81,10 @@ or generic file tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
 From Krona the operator MUST be able to use the normal Bark command surface
-without a model and return to the same workspace. The handoff MUST NOT
-reuse a pending approval, grant model access, or silently adopt a replaced
-checkout. Verify command execution and return through the terminal.
+without a model and return to the same workspace if agent readiness is
+re-established. The handoff MUST NOT reuse a pending approval, chat context,
+queued input, or silently adopt a replaced checkout. Verify command execution
+and return through the terminal.
 
 The shipped Krona decision panel MAY apply an existing authenticated
 paused-task plan only after focused terminal confirmation. It MUST

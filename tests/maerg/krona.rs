@@ -1,9 +1,12 @@
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
     os::fd::AsFd,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -269,6 +272,7 @@ struct Screen {
     cells: [[char; 124]; 32],
     row: usize,
     col: usize,
+    cursor_visible: bool,
 }
 
 impl Default for Screen {
@@ -277,6 +281,7 @@ impl Default for Screen {
             cells: [[' '; 124]; 32],
             row: 0,
             col: 0,
+            cursor_visible: true,
         }
     }
 }
@@ -315,6 +320,7 @@ impl vte::Perform for Screen {
             'D' => self.col = self.col.saturating_sub(first),
             'G' => self.col = first - 1,
             'J' if first == 2 => self.cells.fill([' '; 124]),
+            'h' | 'l' if modes == b"?" && first == 25 => self.cursor_visible = command == 'h',
             'h' | 'l' if modes == b"?" && first == 1049 => *self = Self::default(),
             _ => {}
         }
@@ -368,11 +374,8 @@ impl Terminal {
     }
 
     pub(super) fn see(&mut self, marker: &str) {
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            let screen = self.screen.text();
-            if self
-                .observed
+        self.wait_for(marker, |ui, screen| {
+            ui.observed
                 .windows(marker.len())
                 .any(|bytes| bytes == marker.as_bytes())
                 || screen.contains(marker)
@@ -381,7 +384,48 @@ impl Terminal {
                     .collect::<Vec<_>>()
                     .join(" ")
                     .contains(marker)
-            {
+        });
+    }
+
+    fn see_composer(&mut self) {
+        self.wait_for("the focused agent prompt", |ui, _| {
+            let screen = &ui.screen;
+            screen.cursor_visible
+                && screen.col == 2
+                && screen
+                    .cells
+                    .get(screen.row)
+                    .is_some_and(|row| row.starts_with(&['>', ' ']))
+        });
+    }
+
+    fn wait_for_exit(&mut self, success: bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert_eq!(status.success(), success, "kvist exited with {status}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "Kvist did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn see_no_workspace(&self) {
+        assert!(
+            !self
+                .observed
+                .windows(8)
+                .any(|bytes| bytes == b"\x1b[?1049h"),
+            "Krona opened the alternate screen"
+        );
+    }
+
+    fn wait_for(&mut self, marker: &str, ready: impl Fn(&Self, &str) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            let screen = self.screen.text();
+            if ready(self, &screen) {
                 return;
             }
             assert!(Instant::now() < deadline, "missing {marker:?}: {screen}");
@@ -409,6 +453,174 @@ impl Drop for Terminal {
     }
 }
 
+struct Provider {
+    address: SocketAddr,
+    checks: Arc<Mutex<Vec<String>>>,
+    stop: mpsc::Sender<()>,
+    worker: Option<JoinHandle<()>>,
+}
+
+enum Reply {
+    Answer(&'static str),
+    Tool(&'static str, Value),
+    UntilCancelled(mpsc::Sender<()>),
+}
+
+impl Provider {
+    fn start(mut reply: impl FnMut(Value) -> Reply + Send + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, stopped) = mpsc::channel();
+        let checks = Arc::new(Mutex::new(Vec::new()));
+        let observed = checks.clone();
+        let worker = thread::spawn(move || {
+            loop {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stopped.recv_timeout(Duration::from_millis(10)).is_ok() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(error) => panic!("fixture provider accept: {error}"),
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(8)))
+                    .unwrap();
+                let mut input = BufReader::new(&stream);
+                let request = read_request(&mut input);
+                if request["messages"]
+                    == json!([{"role":"user","content":"Reply with exactly: OK"}])
+                {
+                    assert_eq!(request["stream"], true);
+                    assert!(
+                        request
+                            .get("tools")
+                            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
+                    );
+                    let model = request["model"].as_str().unwrap();
+                    observed.lock().unwrap().push(model.to_owned());
+                    if model == "unavailable-model" {
+                        write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                    } else {
+                        complete(
+                            &mut stream,
+                            json!({"delta":{"content":"OK"},"finish_reason":"stop"}),
+                        );
+                    }
+                    continue;
+                }
+                let choice = match reply(request) {
+                    Reply::Answer(text) => json!({"delta":{"content":text},"finish_reason":"stop"}),
+                    Reply::Tool(name, arguments) => json!({"delta":{"tool_calls":[{
+                        "index":0,"id":"fixture-call","type":"function",
+                        "function":{"name":name,"arguments":arguments.to_string()}
+                    }]},"finish_reason":"tool_calls"}),
+                    Reply::UntilCancelled(accepted) => {
+                        accepted.send(()).unwrap();
+                        assert_eq!(
+                            input.read(&mut [0]).unwrap(),
+                            0,
+                            "cancel must close the connection"
+                        );
+                        continue;
+                    }
+                };
+                complete(&mut stream, choice);
+            }
+        });
+        Self {
+            address,
+            checks,
+            stop,
+            worker: Some(worker),
+        }
+    }
+
+    fn configure(&self, home: &Path, profiles: &[(&str, &str)], roles: &str) {
+        let config = home.join("config/kvist");
+        fs::create_dir_all(&config).unwrap();
+        let mut registry = String::from("schema_version = 1\n");
+        for (profile, model) in profiles {
+            registry.push_str(&format!(
+                "[profiles.{profile}.backend]\nkind = 'native'\nprovider = 'llama-server'\n\
+                 base_url = 'http://{}'\nmodel = '{model}'\n",
+                self.address,
+            ));
+        }
+        registry.push_str(roles);
+        fs::write(config.join("providers.toml"), registry).unwrap();
+    }
+}
+
+impl Drop for Provider {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take()
+            && let Err(error) = worker.join()
+            && !thread::panicking()
+        {
+            std::panic::resume_unwind(error);
+        }
+    }
+}
+
+fn read_request(input: &mut impl BufRead) -> Value {
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap();
+    assert!(line.starts_with("POST /v1/chat/completions "), "{line:?}");
+    let mut length = None;
+    loop {
+        line.clear();
+        assert_ne!(input.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = Some(value.trim().parse().unwrap());
+        }
+    }
+    let mut body = vec![0; length.unwrap()];
+    input.read_exact(&mut body).unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+fn complete(stream: &mut TcpStream, choice: Value) {
+    let body = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[choice]}));
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+fn last_message(request: &Value) -> &Value {
+    request["messages"].as_array().unwrap().last().unwrap()
+}
+
+pub(super) fn workspace_provider(home: &Path) -> impl Drop + use<> {
+    let provider = Provider::start(|request| {
+        let message = last_message(&request);
+        if message["role"] == "tool" {
+            return Reply::Answer("Request sent to Krona.");
+        }
+        let prompt = message["content"].as_str().unwrap();
+        let args = match prompt {
+            "Open the project vision." => json!({"action":"open_document","locator":"VISION.md"}),
+            "Watch the root component." => json!({"action":"watch","component":"."}),
+            "Preview a new project here." => json!({"action":"preview_initialization"}),
+            "Please close this workspace." => json!({"action":"quit"}),
+            _ => match prompt.strip_prefix("Preview the decision plan ") {
+                Some(plan) => json!({"action":"preview_decision","component":"src","plan":plan}),
+                None => return Reply::Answer("Ready to chat."),
+            },
+        };
+        Reply::Tool("krona_workspace", args)
+    });
+    provider.configure(home, &[("fixture", "fixture-model")], "");
+    provider
+}
+
 #[test]
 fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     let home = tempfile::tempdir().unwrap();
@@ -416,16 +628,25 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     assert_eq!(checked(path, path, &[])["command"], "help");
     let mut redirected = Terminal::start(path, path, &["--json"]);
     redirected.see(r#""command":"help""#);
+    let mut missing = Terminal::start(path, path, &[]);
+    missing.see("Krona needs a reachable, enabled native agent");
+    missing.see("kvist agent setup");
+    missing.see("kvist bark");
+    missing.see_no_workspace();
+    missing.wait_for_exit(false);
+    let _provider = workspace_provider(path);
     let mut krona = Terminal::start(path, path, &[]);
     krona.see("No Kvist project was found");
+    krona.see_composer();
     assert!(!path.join(".kvist").exists());
-    krona.send(":help\r");
+    krona.send("\x08");
     krona.see("What it does");
+    krona.see_composer();
     krona.send(b"\x1b[24~");
     krona.see("Filter:");
     krona.send(b"\r");
     krona.see("What it does");
-    krona.send(":bark\r");
+    krona.send(b"\x02");
     krona.see("Tab / Shift+Tab complete");
     krona.send(b"\x11");
     krona.see("Returned from Bark");
@@ -441,15 +662,7 @@ fn standalone_bark_launches_and_exits_without_opening_krona() {
         ui.see("Tab / Shift+Tab complete");
         ui.send(quit);
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            if let Some(status) = ui.child.try_wait().unwrap() {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "kvist {name} did not exit");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        assert!(status.success(), "kvist {name} exited with {status}");
+        ui.wait_for_exit(true);
     }
 }
 
@@ -464,36 +677,46 @@ fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
         "# Fixture vision\n\nDocument remains open across the handoff.\n",
     )
     .unwrap();
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":open VISION.md\r");
+    ui.send("Open the project vision.\r");
     ui.see("Document remains open");
-    ui.send(":bark\r");
+    ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
     ui.send("component new src/krona-fixture\r");
     ui.see("component-new");
     ui.send(b"\x11");
     ui.see("Returned from Bark");
     ui.see("Document remains open");
-    ui.send(":status krona-fixture\r");
-    ui.see("Project status");
+    ui.send("Are you still there?\r");
+    ui.see("Ready to chat");
     assert!(root.join("src/krona-fixture/CONTRACT.md").is_file());
+
+    ui.send(b"\x02");
+    ui.see("Tab / Shift+Tab complete");
+    fs::remove_file(home.path().join("config/kvist/providers.toml")).unwrap();
+    ui.send(b"\x11");
+    ui.see("Krona needs a reachable, enabled native agent");
+    ui.see_no_workspace();
+    ui.wait_for_exit(false);
 }
 
 #[test]
-fn krona_reopens_offline_after_initializing_through_bark() {
+fn krona_reopens_with_an_agent_after_initializing_through_bark() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("No Kvist project was found");
-    ui.send(":bark\r");
+    ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
     ui.send("init\r");
     ui.see("outcome: initialized");
     ui.send("exit\r");
     ui.see("Project status");
-    ui.see("No model is running");
+    ui.see_composer();
     assert!(root.join("kvist.toml").is_file());
     assert!(root.join("src/TODOS.yaml").is_file());
 }
@@ -504,9 +727,10 @@ fn krona_does_not_resume_into_a_replaced_checkout_after_bark() {
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
     checked(home.path(), &root, &["init"]);
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":bark\r");
+    ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
     fs::rename(&root, home.path().join("previous")).unwrap();
     fs::create_dir(&root).unwrap();
@@ -520,9 +744,10 @@ fn krona_initializes_only_the_confirmed_empty_directory() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("No Kvist project was found");
-    ui.send(":init\r");
+    ui.send("Preview a new project here.\r");
     ui.see("TRUSTED SETUP");
     ui.see("Scaffold paths");
     ui.see("src/TODOS.yaml");
@@ -531,7 +756,7 @@ fn krona_initializes_only_the_confirmed_empty_directory() {
     ui.see("Approval deferred");
     assert!(fs::read_dir(&root).unwrap().next().is_none());
 
-    ui.send(":init\r");
+    ui.send("Preview a new project here.\r");
     ui.see("TRUSTED SETUP");
     let unrelated = root.join("operator-note");
     fs::write(&unrelated, "keep this").unwrap();
@@ -541,11 +766,11 @@ fn krona_initializes_only_the_confirmed_empty_directory() {
     assert_eq!(fs::read_to_string(&unrelated).unwrap(), "keep this");
     fs::remove_file(unrelated).unwrap();
 
-    ui.send(":init\r");
+    ui.send("Preview a new project here.\r");
     ui.see("TRUSTED SETUP");
     ui.send(b"\x19");
     ui.see("Project status");
-    ui.see("No model is running");
+    ui.see_composer();
     assert!(root.join("kvist.toml").is_file());
     assert!(root.join("src/TODOS.yaml").is_file());
 }
@@ -577,12 +802,13 @@ fn krona_observes_and_detaches_without_writing_project_state() {
     fs::create_dir(&root).unwrap();
     checked(home.path(), &root, &["init"]);
     let before = files(&root);
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":watch .\r");
+    ui.send("Watch the root component.\r");
     ui.see("not-confirmed");
     ui.see("Read-only observation");
-    ui.send(":close\r");
+    ui.send(b"\x17");
     ui.see("# Krona · Kvist workspace");
     assert_eq!(files(&root), before);
 }
@@ -598,11 +824,12 @@ fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
     let document = root.join("VISION.md");
     let old_text = "# Fixture vision\n\nOriginal bookmark evidence.\n";
     fs::write(&document, old_text).unwrap();
+    let _provider = workspace_provider(home.path());
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":open VISION.md\r");
+    ui.send("Open the project vision.\r");
     ui.see("Original bookmark evidence");
-    ui.send(":bookmark\r");
+    ui.send(b"\x13");
     ui.see("Workspace bookmark saved");
     drop(ui);
 
@@ -624,7 +851,7 @@ fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
     .unwrap();
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":reopen\r");
+    ui.send(b"\x0f");
     ui.see("Updated bookmark evidence");
     drop(ui);
 
@@ -633,165 +860,79 @@ fn krona_bookmark_reopens_the_current_document_only_in_the_same_checkout() {
     checked(home.path(), &root, &["init"]);
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see("Project status");
-    ui.send(":reopen\r");
+    ui.send(b"\x0f");
     ui.see("No workspace bookmark for this checkout");
 }
 
 #[test]
 fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
-    use std::{net::TcpListener, sync::mpsc, thread};
-
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
     checked(home.path(), &root, &["init"]);
-    let config = home.path().join("config/kvist");
-    fs::create_dir_all(&config).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    fs::write(
-        config.join("providers.toml"),
-        format!(
-            "schema_version = 1\n[profiles.fixture.backend]\nkind = 'native'\n\
-        provider = 'llama-server'\nbase_url = 'http://{}'\nmodel = 'fixture-model'\n\
-        [roles.navigator]\nprofile = 'fixture'\n",
-            listener.local_addr().unwrap(),
-        ),
-    )
-    .unwrap();
-    let mut ui = Terminal::start(home.path(), &root, &[]);
-    ui.see("Project status");
-    assert!(listener.accept().unwrap_err().kind() == std::io::ErrorKind::WouldBlock);
-    ui.send(":setup\r");
-    ui.see("Profile ready");
-    assert!(listener.accept().unwrap_err().kind() == std::io::ErrorKind::WouldBlock);
     let project_path = root.to_string_lossy().into_owned();
     let (accepted, request_in_flight) = mpsc::channel();
-    let provider = thread::spawn(move || {
-        for turn in 0..6 {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && Instant::now() < deadline =>
-                    {
-                        thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(error) => panic!("waiting for model turn {turn}: {error}"),
-                }
+    let provider = Provider::start(move |request| {
+        assert_eq!(request["model"], "fixture-model");
+        assert!(
+            !request.to_string().contains(&project_path),
+            "absolute checkout path reached the model"
+        );
+        let tools = request["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 9);
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["function"]["name"] == "kvist_status")
+        );
+        assert!(
+            tools
+                .iter()
+                .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
+        );
+        let message = last_message(&request);
+        if message["role"] == "tool" {
+            return if message["content"]
+                .as_str()
+                .unwrap()
+                .contains("project_state")
+            {
+                Reply::Answer(
+                    "| Item | State |\n| --- | --- |\n| Fixture row | Ready to inspect |\n",
+                )
+            } else {
+                Reply::Answer("Request sent.")
             };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut input = BufReader::new(&stream);
-            let mut line = String::new();
-            input.read_line(&mut line).unwrap();
-            assert!(
-                line.starts_with("POST /v1/chat/completions "),
-                "unexpected model request: {line}"
-            );
-            let mut length = None;
-            loop {
-                line.clear();
-                assert_ne!(input.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some((name, value)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    length = Some(value.trim().parse().unwrap());
-                }
-            }
-            let mut body = vec![0; length.unwrap()];
-            input.read_exact(&mut body).unwrap();
-            let request: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(request["model"], "fixture-model");
-            assert!(
-                !String::from_utf8_lossy(&body).contains(&project_path),
-                "absolute checkout path reached the model"
-            );
-            if turn < 2 {
-                assert_eq!(
-                    request["messages"],
-                    json!([{"role":"user","content":"Reply with exactly: OK"}])
-                );
-                assert!(
-                    request
-                        .get("tools")
-                        .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
-                );
-                if turn == 0 {
-                    let body =
-                        json!({"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]})
-                            .to_string();
-                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-                } else {
-                    write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-                }
-                continue;
-            }
-            let tools = request["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 8);
-            assert!(
-                tools
-                    .iter()
-                    .any(|tool| tool["function"]["name"] == "kvist_status")
-            );
-            assert!(
-                tools
-                    .iter()
-                    .all(|tool| !tool["function"]["name"].as_str().unwrap().contains("apply"))
-            );
-            if turn >= 4 {
-                accepted.send(()).unwrap();
-                let mut byte = [0];
-                assert_eq!(
-                    input.read(&mut byte).unwrap(),
-                    0,
-                    "cancel should close the provider connection"
-                );
-                continue;
-            }
-            let choice = if turn == 2 {
+        }
+        match message["content"].as_str().unwrap() {
+            ":status" => {
                 let instructions = request["messages"][0]["content"].as_str().unwrap();
                 for expected in ["Blad", "pipe tables", "mermaid", "text equivalent"] {
                     assert!(instructions.contains(expected), "{instructions}");
                 }
-                json!({"delta":{"tool_calls":[{"index":0,"id":"fixture-call","type":"function",
-                    "function":{"name":"kvist_status","arguments":"{}"}}]},"finish_reason":"tool_calls"})
-            } else {
-                assert!(
-                    request["messages"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|message| message["role"] == "tool"
-                            && message["content"]
-                                .as_str()
-                                .is_some_and(|result| result.contains("project_state")))
-                );
-                json!({"delta":{"content":"| Item | State |\n| --- | --- |\n| Fixture row | Ready to inspect |\n"},"finish_reason":"stop"})
-            };
-            let body = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[choice]}));
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                Reply::Tool("kvist_status", json!({}))
+            }
+            "List recent reads." => {
+                Reply::Tool("krona_workspace", json!({"action":"tool_history"}))
+            }
+            "Inspect read 1." => {
+                Reply::Tool("krona_workspace", json!({"action":"tool_detail","id":1}))
+            }
+            "Keep the provider busy." => Reply::UntilCancelled(accepted.clone()),
+            "Can we chat again?" => Reply::Answer("Fresh conversation ready."),
+            prompt => panic!("Unexpected user message: {prompt}"),
         }
     });
-    ui.send(":check\r");
-    ui.see("Provider check passed");
-    ui.send("Do not send this before enabling.\r");
-    ui.see("Navigator is offline");
-    ui.send(":check\r");
-    ui.see("Provider check failed");
-    ui.send(":enable\r");
-    ui.see("Navigator enabled");
-    ui.send("How is the project doing?\r");
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see("Project status");
+    ui.see_composer();
+    assert_eq!(*provider.checks.lock().unwrap(), ["fixture-model"]);
+    ui.send(":status\r"); // A former workspace command is now sent as plain text.
     ui.see("Ready to inspect");
-    ui.send(":tools\r");
+    ui.send("List recent reads.\r");
     ui.see("Recent navigator reads");
-    ui.send(":tool 1\r");
+    ui.send("Inspect read 1.\r");
     ui.see("No parameters");
     ui.see("Equivalent CLI");
 
@@ -799,19 +940,107 @@ fn krona_navigator_uses_only_read_tools_and_renders_the_answer_through_blad() {
     request_in_flight
         .recv_timeout(Duration::from_secs(3))
         .unwrap();
-    ui.send(":watch .\r");
-    ui.see("Read-only observation");
-    ui.send(":cancel\r");
+    ui.send(b"\x1b[24~"); // F12 still works while the provider is stalled.
+    ui.see("Filter:");
+    ui.send(b"\r\x1b");
     ui.see("cancelled");
-    ui.send("Cancel this turn when switching to Bark.\r");
+    ui.send("Keep the provider busy.\r");
     request_in_flight
         .recv_timeout(Duration::from_secs(3))
         .unwrap();
-    ui.send(":bark\r");
+    ui.send(b"\x02");
     ui.see("Tab / Shift+Tab complete");
-    provider.join().unwrap();
     ui.send(b"\x11");
     ui.see("Returned from Bark");
-    ui.send(":enable\r");
-    ui.see("Inspect the local profile with :setup before enabling");
+    ui.send("Can we chat again?\r");
+    ui.see("Fresh conversation ready");
+    assert_eq!(
+        *provider.checks.lock().unwrap(),
+        ["fixture-model", "fixture-model"]
+    );
+}
+
+#[test]
+fn krona_falls_back_when_the_navigator_is_unreachable_and_refuses_a_dead_provider() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let provider = Provider::start(|request| {
+        assert_eq!(request["model"], "fallback-model");
+        Reply::Answer("Fallback can chat.")
+    });
+    let navigator = "[roles.navigator]\nprofile = 'broken'\n";
+    provider.configure(path, &[("broken", "unavailable-model")], navigator);
+    let mut refused = Terminal::start(path, path, &[]);
+    refused.see("Krona needs a reachable, enabled native agent");
+    refused.see_no_workspace();
+    refused.wait_for_exit(false);
+
+    provider.configure(
+        path,
+        &[
+            ("broken", "unavailable-model"),
+            ("fallback", "fallback-model"),
+            ("other", "other-model"),
+        ],
+        &format!("{navigator}[roles.krona-fallback]\nprofile = 'fallback'\n"),
+    );
+    let mut krona = Terminal::start(path, path, &[]);
+    krona.see_composer();
+    assert_eq!(
+        *provider.checks.lock().unwrap(),
+        ["unavailable-model", "unavailable-model", "fallback-model"]
+    );
+    krona.send("Can you help me?\r");
+    krona.see("Fallback can chat.");
+}
+
+#[test]
+fn krona_asks_before_selecting_among_unbound_profiles() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let provider = Provider::start(|request| {
+        assert_eq!(request["model"], "second-model");
+        Reply::Answer("Selected agent replied.")
+    });
+    provider.configure(
+        path,
+        &[("first", "first-model"), ("second", "second-model")],
+        "",
+    );
+    let mut cancelled = Terminal::start(path, path, &[]);
+    cancelled.see("Agent number (Enter to cancel)");
+    cancelled.see_no_workspace();
+    cancelled.send(b"\x03");
+    cancelled.wait_for_exit(true);
+    assert!(provider.checks.lock().unwrap().is_empty());
+
+    let mut krona = Terminal::start(path, path, &[]);
+    krona.see("Agent number (Enter to cancel)");
+    krona.send("9\r");
+    krona.see("Select a number between 1 and 2");
+    krona.send("2\r");
+    krona.see_composer();
+    assert_eq!(*provider.checks.lock().unwrap(), ["second-model"]);
+    krona.send("Hello.\r");
+    krona.see("Selected agent replied.");
+}
+
+#[test]
+fn krona_quits_by_keyboard_or_agent_request() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let _provider = workspace_provider(path);
+    for key in ["\x11", "\x03", "\x04", "Please close this workspace.\r"] {
+        let mut ui = Terminal::start(path, path, &[]);
+        ui.see_composer();
+        if key == "\x04" {
+            ui.send("draft\x04");
+            ui.see("draft");
+            assert!(ui.child.try_wait().unwrap().is_none());
+            ui.send(b"\x7f\x7f\x7f\x7f\x7f");
+            ui.see_composer();
+        }
+        ui.send(key);
+        ui.wait_for_exit(true);
+    }
 }

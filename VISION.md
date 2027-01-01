@@ -133,8 +133,8 @@ Bubblewrap for strict process and filesystem isolation.
     highlighting, CLI equivalency headers, and scrollbar-free viewports aid
     inspection. Explicit machine output and stored artifacts retain their
     native formats.
-11. **Complete operator access without model dependence.** Krona provides the
-    deterministic command surface through Bark, with native views and guarded
-    controls where they help. Bark, headless commands, and standalone tools
+11. **Complete operator access without model dependence.** Krona requires an
+    agent for conversation and offers the deterministic command surface through
+    Bark. Bark, headless commands, and standalone tools
     remain usable without Krona. Conversational convenience does not expand
     agent authority.

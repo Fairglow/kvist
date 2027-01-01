@@ -22,7 +22,7 @@ Krona only where it owns the target session. A queued navigator question is
 not an authorized task or shell command. A protected Maerg run uses its own
 owner-checked guide/cancel path; a retained-run tab cannot steer it. Drafts
 and history are scoped by session kind, with no replay of approvals,
-operator commands from `:bark`, or protected-run guidance into chat.
+operator commands from Bark, or protected-run guidance into chat.
 
 ## Vocabulary and recommended interaction
 

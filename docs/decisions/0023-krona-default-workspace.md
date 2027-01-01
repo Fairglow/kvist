@@ -1,5 +1,8 @@
 # ADR 0023: Default to the Krona workspace on a terminal
 
+The offline startup portion was superseded by
+[ADR 0024](0024-krona-agent-readiness.md).
+
 ## Context
 
 The project vision names Krona as the primary interface; the previous

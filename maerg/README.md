@@ -63,16 +63,17 @@ component requirements, architecture realization, and internal design are in
 
 ### 1. Krona (`kvist`)
 
-Bare interactive `kvist` opens Krona offline. It offers read-only project
-inspection, retained run views, local Blad document tabs, an opt-in navigator,
-and a trusted panel for an existing exact Sovra plan. Use `:bark` for the
+Bare interactive `kvist` opens Krona after verifying a configured local
+agent. Its free-text prompt offers read-only project inspection, retained
+run views, local Blad document tabs, and a trusted panel for an existing
+exact Sovra plan. Use `Ctrl+B` for the
 full command surface and return with `exit` or Ctrl+Q. See the
 [rollout](../docs/proposals/skott-kvist-mcp.md) for planned native actions.
 
 ### 2. Bark (`kvist bark`)
 
 Bark is the deterministic shell started by `kvist bark` (alias `kvist shell`)
-or by `:bark` from Krona.
+or by `Ctrl+B` from Krona.
 Direct subcommands such as `kvist status` share Maerg's command implementation
 without opening a shell. Together these interfaces provide:
 

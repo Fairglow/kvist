@@ -10,6 +10,24 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "krona-conversational-composer"
+    item: "krona-agent-first"
+    title: "Route the Krona composer exclusively to the agent"
+    description: "Require a verified profile, keep the prompt visibly focused, and route typed workspace requests without granting shell or approval authority."
+    context: "Retain the trusted apply path and add native quit and Bark controls."
+    purpose: "Make the workspace usable as a conversation without a second command language."
+    expected_outcome: "Free-text requests, scoped views, guarded previews, and quit work without prompt commands."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-01T16:13:10Z"
+      updated_at: "2027-01-01T16:23:49Z"
+      completed_at: "2027-01-01T16:23:49Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "improve-host-external-prompt-runs"
     item: "improve-host-external-prompt-runs"
     title: "Use host acknowledgement and surface external prompt observations"

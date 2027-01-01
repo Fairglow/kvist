@@ -4,180 +4,58 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Widget},
+    widgets::{Block, Paragraph},
 };
-use serde_json::{Value, json};
-use tui_textarea::TextArea;
+use serde_json::json;
+use tui_textarea::{CursorRenderMode, TextArea};
 
+use super::navigator::WorkspaceRequest;
 use super::{Exit, Picker, Read, Thinking, Workspace, inline, presentation, tabs::viewer};
+use crate::tui::{panel_top_edge, theme::Theme};
 
 const HELP: &str = "\
 # Krona · Kvist workspace
 
-The navigator is read-only. Inspect the project without a model, or use
-`:setup [PROFILE]` to inspect your local model binding, then `:enable`
-to allow the listed model to answer a question.
+Type a request and press Enter. For example, ask about project status,
+open a workflow document, watch a retained run, or inspect a recent tool
+read. The agent can request a preview, but only you can confirm it.
 
-| Command | What it does |
+| Key | What it does |
 | --- | --- |
-| `:init` | Preview the scaffold in an empty directory before initializing |
-| `:status [COMPONENT]` | Component status and blockers |
-| `:task COMPONENT TASK` | Task details and dependencies |
-| `:decisions [COMPONENT]` / `:decision COMPONENT TASK` | Paused work and decision context |
-| `:review COMPONENT PLAN-ID` | Inspect an existing exact paused-task plan in a trusted panel |
-| `:proposals [COMPONENT]` / `:proposal RFC-ID` | Proposal inbox or revision |
-| `:open LOCATOR` | Open a workflow document, ADR, or RFC in Blad |
-| `:watch COMPONENT` | Observe retained run state (does not run or cancel work) |
-| `:bookmark` / `:reopen` | Save or reopen the last document or observer view for this checkout |
-| `:refresh` / `:next` | Refresh the current detail or show the next page |
-| `:tools` / `:tool [READ-ID]` | List completed reads or inspect parameters and results |
-| `:tabs [FILTER]` / `:tab SLOT` | Search or switch tabs |
-| `:pin` / `:promote` / `:close` | Manage the current tab |
-| `:thinking MODE` | auto-compact, collapsed, expanded, hidden |
-| `:check` | Send a synthetic, tool-free test to the profile disclosed by `:setup` |
-| `:cancel` / `:disable` | Cancel the turn or disable inference for this window |
-| `:bark` / `:quit` | Enter the full command shell, or leave the workspace |
-
-F1–F11 switch slots, F12 opens the picker. Ctrl+Tab cycles tabs. Use
-PageUp/PageDown to scroll, Ctrl+C to cancel or quit. Command and tool
-results are rendered through Blad. For the full Kvist command set, including
-execution and recovery, use `:bark`. Exit Bark to return to Krona.
+| F1–F11 / F12 | Switch tabs / open the tab picker |
+| Ctrl+W / Ctrl+P / Ctrl+G | Close, pin, or promote the current tab |
+| Ctrl+R / Ctrl+N | Refresh the current detail or show the next page |
+| Ctrl+S / Ctrl+O | Save / reopen this checkout's document or observer bookmark |
+| Ctrl+T | Cycle thinking visibility |
+| PageUp / PageDown | Scroll the current view |
+| Esc | Cancel the current turn or defer a preview |
+| Ctrl+B | Open Bark for direct commands |
+| Ctrl+Q / Ctrl+C / Ctrl+D | Quit (Ctrl+D only when the prompt is empty) |
 ";
 
 impl Workspace {
-    fn command(&mut self, input: &str) -> Option<Exit> {
-        let (verb, tail) = input
-            .split_once(char::is_whitespace)
-            .map_or((input, ""), |(verb, tail)| (verb, tail.trim()));
-        let pair = || {
-            tail.rsplit_once(char::is_whitespace)
-                .map(|(a, b)| (a.trim(), b))
-        };
-        match verb {
-            ":quit" | ":exit" if tail.is_empty() => return self.leave(Exit::Quit),
-            ":bark" if tail.is_empty() => return self.leave(Exit::Bark),
-            ":help" if tail.is_empty() => {
-                self.open("help".into(), "Help".into(), HELP);
-            }
-            ":init" if tail.is_empty() => self.initialize(),
-            ":status" => {
-                self.open_read(Read::tool("kvist.status", optional_component(tail)), false)
-            }
-            ":task" | ":decision" => {
-                if let Some((component, task)) = pair().filter(|(_, task)| !task.is_empty()) {
-                    let name = if verb == ":task" {
-                        "kvist.task_get"
-                    } else {
-                        "sovra.get"
-                    };
-                    self.open_read(
-                        Read::tool(name, json!({"component":component,"task_id":task})),
-                        false,
-                    );
-                } else {
-                    self.message("Use :task COMPONENT TASK or :decision COMPONENT TASK");
-                }
-            }
-            ":decisions" => {
-                self.open_read(Read::tool("sovra.list", optional_component(tail)), false)
-            }
-            ":review" => match tail.rsplit_once(char::is_whitespace) {
-                Some((component, plan)) if !component.trim().is_empty() && !plan.is_empty() => {
-                    self.review(component.trim().into(), plan.into())
-                }
-                _ => self.message(
-                    "Use :review COMPONENT PLAN-ID after preparing a decision in Bark or the CLI",
-                ),
-            },
-            ":proposals" => {
-                self.open_read(Read::tool("forma.list", optional_component(tail)), false)
-            }
-            ":proposal" if !tail.is_empty() => {
-                self.open_read(Read::tool("forma.get", json!({"id":tail})), false)
-            }
-            ":open" if !tail.is_empty() => self.open_read(Read::Document(tail.into()), false),
-            ":watch" if !tail.is_empty() => {
-                self.open_read(Read::tool("kvist.run_get", json!({"component":tail})), true)
-            }
-            ":next" if tail.is_empty() => self.refresh(true),
-            ":refresh" if tail.is_empty() => self.refresh(false),
-            ":setup" => self.setup((!tail.is_empty()).then(|| tail.to_owned())),
-            ":check" if tail.is_empty() => self.check_profile(),
-            ":bookmark" | ":reopen" if tail.is_empty() => self.bookmark(verb == ":reopen"),
-            ":enable" if tail.is_empty() => {
-                if self.profile.is_some() && self.generation.is_none() {
-                    self.active = true;
-                    self.message("Navigator enabled for this window. Type a question.");
-                } else {
-                    self.message("Inspect the local profile with :setup before enabling inference");
-                }
-            }
+    pub(super) fn new_editor() -> TextArea<'static> {
+        let mut editor = TextArea::default();
+        editor.set_cursor_line_style(Style::default());
+        editor.set_cursor_render_mode(CursorRenderMode::Hidden);
+        editor
+    }
 
-            ":disable" if tail.is_empty() => {
-                self.active = false;
-                self.navigator = None;
-                self.pending = None;
-                if let Some(job) = &self.generation {
-                    job.cancel.cancel();
-                }
-                if let Some(job) = &self.checking {
-                    job.cancel.cancel();
-                }
-                self.message("Navigator disabled; local inspection remains available");
+    pub(super) fn workspace_request(&mut self, request: WorkspaceRequest) {
+        match request {
+            WorkspaceRequest::OpenDocument { locator } => {
+                self.open_read(Read::Document(locator), false)
             }
-            ":cancel" if tail.is_empty() => {
-                if self.approval.is_some() || self.reviewing.is_some() {
-                    self.disarm();
-                } else if !self.cancel() {
-                    self.message("No work to cancel");
-                }
-            }
-            ":tabs" | ":pick" => self.show_picker(tail),
-            ":tab" => match tail.parse::<u8>() {
-                Ok(slot @ 1..=11) => self.tabs.by_slot(slot),
-                _ => self.message("Use :tab 1 through :tab 11, or :tabs for overflow"),
-            },
-            ":close" if tail.is_empty() => {
-                let id = self.tabs.focus;
-                if id == 1 {
-                    self.message("F1 is the fixed navigator tab");
-                } else {
-                    if let Some(active) = &self.reading
-                        && active.tab == id
-                    {
-                        active.job.cancel.cancel();
-                    }
-                    self.views.remove(&id);
-                    self.tabs.close(id);
-                }
-            }
-            ":pin" if tail.is_empty() => {
-                if let Some(tab) = self.tabs.get_mut(self.tabs.focus)
-                    && tab.id != 1
-                {
-                    tab.pinned = !tab.pinned;
-                }
-            }
-            ":promote" if tail.is_empty() => self.tabs.promote(),
-            ":thinking" => {
-                let mode = match tail {
-                    "auto-compact" => Thinking::Auto,
-                    "collapsed" => Thinking::Collapsed,
-                    "expanded" => Thinking::Expanded,
-                    "hidden" => Thinking::Hidden,
-                    _ => {
-                        self.message("Use :thinking auto-compact, collapsed, expanded, or hidden");
-                        return None;
-                    }
-                };
-                self.thinking = mode;
-                self.change = true;
-            }
-            ":tools" if tail.is_empty() => self.list_tool_reads(),
-            ":tool" => self.open_tool_read(tail),
-            _ => self.message("Unknown or incomplete workspace command; use :help"),
+            WorkspaceRequest::Watch { component } => self.open_read(
+                Read::tool("kvist.run_get", json!({"component":component})),
+                true,
+            ),
+            WorkspaceRequest::PreviewDecision { component, plan } => self.review(component, plan),
+            WorkspaceRequest::PreviewInitialization {} => self.initialize(),
+            WorkspaceRequest::ToolHistory {} => self.list_tool_reads(),
+            WorkspaceRequest::ToolDetail { id } => self.open_tool_read(id),
+            WorkspaceRequest::Quit {} => self.exit = self.leave(Exit::Quit),
         }
-        None
     }
 
     fn list_tool_reads(&mut self) {
@@ -200,7 +78,7 @@ impl Workspace {
         match presentation::markdown(&json!({"reads":reads})) {
             Ok(table) => {
                 let body = format!(
-                    "# Recent navigator reads\n\nOpen a result with `:tool READ-ID`.\n\n{table}"
+                    "# Recent navigator reads\n\nAsk to inspect a read by its ID.\n\n{table}"
                 );
                 if let Some(id) = self.open("tools".into(), "Recent reads".into(), &body)
                     && let Some(tab) = self.tabs.get_mut(id)
@@ -212,17 +90,13 @@ impl Workspace {
         }
     }
 
-    fn open_tool_read(&mut self, selector: &str) {
-        let read = if selector.is_empty() {
-            self.tool_reads.back()
-        } else if let Ok(id) = selector.parse::<u64>() {
-            self.tool_reads.iter().find(|read| read.id == id)
-        } else {
-            self.message("Use :tool READ-ID with an ID from :tools");
-            return;
+    fn open_tool_read(&mut self, id: Option<u64>) {
+        let read = match id {
+            None => self.tool_reads.back(),
+            Some(id) => self.tool_reads.iter().find(|read| read.id == id),
         };
         let Some(read) = read else {
-            self.message("No retained tool read matches; use :tools for recent reads");
+            self.message("No retained tool read matches; ask for recent reads");
             return;
         };
         let title = format!("Read {} · {}", read.id, read.name);
@@ -246,9 +120,9 @@ impl Workspace {
         }
     }
 
-    fn show_picker(&mut self, filter: &str) {
+    fn show_picker(&mut self) {
         self.picker = Some(Picker {
-            filter: filter.into(),
+            filter: String::new(),
             selected: 0,
         });
         let selected = self
@@ -276,18 +150,11 @@ impl Workspace {
 
     pub(super) fn event(&mut self, event: Event) -> Option<Exit> {
         let previous = self.tabs.focus;
+        let working = self.generation.is_some();
         let exit = self.handle_event(event);
-        if self.tabs.focus != previous || self.picker.is_some() {
-            // Opening a review selects its new tab; that selection is the
-            // originating request and does not disarm the new review.
-            if !self
-                .reviewing
-                .as_ref()
-                .is_some_and(|review| review.tab == self.tabs.focus && review.arm)
-                || self.picker.is_some()
-            {
-                self.disarm();
-            }
+        let started_turn = !working && self.generation.is_some();
+        if (self.tabs.focus != previous && !started_turn) || self.picker.is_some() {
+            self.disarm();
         }
         exit
     }
@@ -296,9 +163,14 @@ impl Workspace {
         if let Event::Paste(text) = event {
             if self.picker.is_none() {
                 self.disarm();
-                let free =
-                    4096usize.saturating_sub(self.editor.lines().iter().map(String::len).sum());
-                let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                let free = 4096usize.saturating_sub(
+                    self.editor.lines().iter().map(String::len).sum::<usize>()
+                        + self.editor.lines().len().saturating_sub(1),
+                );
+                let text: String = text
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .collect();
                 if text.len() > free {
                     self.message("Pasted input was truncated at the workspace composer limit");
                 }
@@ -314,16 +186,19 @@ impl Workspace {
             return None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && key.code == KeyCode::Char('c') {
-            if self.approval.is_some() || self.reviewing.as_ref().is_some_and(|review| review.arm) {
-                self.disarm();
-                return None;
+        if ctrl {
+            match key.code {
+                KeyCode::Char('q' | 'c') => return self.leave(Exit::Quit),
+                KeyCode::Char('d') => {
+                    return if self.editor.is_empty() {
+                        self.leave(Exit::Quit)
+                    } else {
+                        None
+                    };
+                }
+                KeyCode::Char('b') => return self.leave(Exit::Bark),
+                _ => {}
             }
-            return if self.cancel() {
-                None
-            } else {
-                self.leave(Exit::Quit)
-            };
         }
         if ctrl && key.code == KeyCode::Char('y') && key.kind == KeyEventKind::Press {
             self.apply();
@@ -334,7 +209,7 @@ impl Workspace {
             return None;
         }
         match key.code {
-            KeyCode::F(12) => self.show_picker(""),
+            KeyCode::F(12) => self.show_picker(),
             KeyCode::F(slot @ 1..=11) => self.tabs.by_slot(slot),
             KeyCode::Tab | KeyCode::BackTab if ctrl => self
                 .tabs
@@ -343,16 +218,51 @@ impl Workspace {
                 self.tabs
                     .by_slot(if digit == '0' { 10 } else { digit as u8 - b'0' });
             }
+            KeyCode::Char('h') if ctrl => {
+                self.open("help".into(), "Help".into(), HELP);
+            }
+            KeyCode::Char('r') if ctrl => self.refresh(false),
+            KeyCode::Char('n') if ctrl => self.refresh(true),
+            KeyCode::Char('s') if ctrl => self.bookmark(false),
+            KeyCode::Char('o') if ctrl => self.bookmark(true),
+            KeyCode::Char('w') if ctrl => {
+                let id = self.tabs.focus;
+                if id == 1 {
+                    self.message("F1 is the fixed navigator tab");
+                } else {
+                    if let Some(active) = &self.reading
+                        && active.tab == id
+                    {
+                        active.job.cancel.cancel();
+                    }
+                    self.views.remove(&id);
+                    self.tabs.close(id);
+                }
+            }
+            KeyCode::Char('p') if ctrl => {
+                if let Some(tab) = self.tabs.get_mut(self.tabs.focus)
+                    && tab.id != 1
+                {
+                    tab.pinned = !tab.pinned;
+                }
+            }
+            KeyCode::Char('g') if ctrl => self.tabs.promote(),
+            KeyCode::Char('t') if ctrl => {
+                self.thinking = match self.thinking {
+                    Thinking::Auto => Thinking::Collapsed,
+                    Thinking::Collapsed => Thinking::Expanded,
+                    Thinking::Expanded => Thinking::Hidden,
+                    Thinking::Hidden => Thinking::Auto,
+                };
+                self.change = true;
+            }
             KeyCode::Esc if self.approval.is_some() || self.reviewing.is_some() => self.disarm(),
-            KeyCode::Esc if self.generation.is_some() || self.checking.is_some() => {
+            KeyCode::Esc => {
                 self.cancel();
             }
             KeyCode::Enter => {
                 let input = self.editor.lines().join("\n").trim().to_owned();
-                self.editor = TextArea::default();
-                if input.starts_with(':') {
-                    return self.command(&input);
-                }
+                self.editor = Self::new_editor();
                 if !input.is_empty() {
                     self.ask(input);
                 }
@@ -420,19 +330,18 @@ impl Workspace {
     }
 
     pub(super) fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
-        let [header, main, status, composer, scope] = Layout::vertical([
+        let theme = Theme::default();
+        let [header, main, status, prompt_edge, composer] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(self.editor.lines().len().clamp(1, 3) as u16),
         ])
         .areas(frame.area());
+        frame.render_widget(Block::default().style(theme.menu_plain), frame.area());
         let width = usize::from(header.width);
-        let mut row = vec![Span::styled(
-            " Krona ",
-            Style::default().add_modifier(Modifier::BOLD),
-        )];
+        let mut row = vec![Span::styled(" Krona ", theme.title)];
         let mut used = 7;
         let mut tabs: Vec<_> = self
             .tabs
@@ -461,7 +370,7 @@ impl Workspace {
             row.push(Span::styled(
                 label,
                 if tab.id == self.tabs.focus {
-                    Style::default().add_modifier(Modifier::REVERSED)
+                    theme.menu_selected
                 } else {
                     Style::default()
                 },
@@ -550,24 +459,44 @@ impl Workspace {
         } else {
             frame.render_widget(
                 Paragraph::new(short(
-                    &format!("{location}  {}", self.status),
+                    &format!(" {} · {}  {location}", self.profile.0.name, self.status),
                     usize::from(status.width),
-                )),
+                ))
+                .style(Style::default().fg(theme.stats)),
                 status,
             );
         }
-        self.editor.render(composer, frame.buffer_mut());
+        let input = if composer.width > 2 {
+            let [prompt, input] =
+                Layout::horizontal([Constraint::Length(2), Constraint::Min(1)]).areas(composer);
+            frame.render_widget(Line::styled("> ", theme.prompt), prompt);
+            input
+        } else {
+            composer
+        };
+        frame.render_widget(&self.editor, input);
+        if self.picker.is_none()
+            && let Some(position) = self.editor.rendered_cursor_position()
+        {
+            frame.set_cursor_position(position);
+        }
         let path = self
             .root
             .as_ref()
             .map_or(self.directory.as_path(), |project| project.path.as_path())
             .to_string_lossy();
+        let title = short(
+            &format!(" prompt · Enter send · Ctrl+H help · Ctrl+B Bark · Ctrl+Q quit · {path} "),
+            usize::from(prompt_edge.width.saturating_sub(2)),
+        );
         frame.render_widget(
-            Line::raw(short(
-                &format!(" {}  •  Enter submit   :help", path),
-                usize::from(scope.width),
-            )),
-            scope,
+            panel_top_edge(
+                title,
+                Style::default().fg(theme.dim),
+                Style::default().fg(theme.panel_border),
+                usize::from(prompt_edge.width),
+            ),
+            prompt_edge,
         );
     }
 
@@ -597,14 +526,6 @@ impl Workspace {
             self.jump_bottom = true;
         }
         self.change = false;
-    }
-}
-
-fn optional_component(component: &str) -> Value {
-    if component.is_empty() {
-        json!({})
-    } else {
-        json!({"component":component})
     }
 }
 

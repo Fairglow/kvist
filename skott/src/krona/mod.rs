@@ -39,14 +39,46 @@ pub use approval::{PreparedDecision, PreparedInitialization};
 use self::{
     approval::{ActionResult, PreparedAction},
     mcp::Project,
-    navigator::{Navigator, Notice},
+    navigator::{Navigator, Notice, Turn},
     presentation::{detail, inline, title},
     tabs::{Tabs, viewer},
 };
 
-type ProfileLookup = dyn Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync;
 type PreviewLookup = dyn Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync;
 type InitializationLookup = dyn Fn() -> io::Result<PreparedInitialization> + Send + Sync;
+
+/// An enabled native profile that passed Krona's pre-launch readiness check.
+pub struct NavigatorProfile(ResolvedProfile);
+
+impl NavigatorProfile {
+    /// Sends a fixed, tool-free probe to the selected endpoint.
+    ///
+    /// The caller should disclose the profile before checking it. No user or
+    /// project data is sent. The probe may load the model at the provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the profile is disabled or not native, the provider
+    /// cannot complete the bounded check, or the operator interrupts the check.
+    pub fn verify(profile: ResolvedProfile) -> io::Result<Self> {
+        let mut job = Job::spawn("krona-profile-check", move |cancel| {
+            navigator::check(&profile, &cancel)?;
+            Ok(Self(profile))
+        })?;
+        loop {
+            if sav::take_interrupted() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Agent check cancelled",
+                ));
+            }
+            if let Some(result) = job.result() {
+                return result;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
 
 /// How the terminal workspace finished.
 pub enum Exit {
@@ -58,12 +90,12 @@ pub enum Exit {
     Initialized,
 }
 
-/// Opens the Krona terminal workspace without starting inference.
+/// Selects a verified agent before opening the Krona terminal workspace.
 ///
 /// `executable` is the caller's trusted absolute Kvist binary, not a project
 /// command. `project` is the canonical project directory, or `None` for
-/// offline guidance outside a project. `resolve_profile` must do local
-/// configuration reads only; it runs on explicit setup, off the UI thread.
+/// general guidance outside a project. `select_profile` runs with the caller's
+/// terminal before the workspace is displayed. Return `Ok(None)` to cancel.
 /// `prepare_decision` reads an existing, authenticated preview and binds its
 /// guarded apply capability. Skott does not run it from a tool or model turn.
 /// `prepare_initialization` acts the same way for a new project. It must not
@@ -74,13 +106,13 @@ pub enum Exit {
 /// # Errors
 ///
 /// Returns an I/O error if terminal setup, the event loop, or terminal
-/// restoration fails. Project inspection and provider errors are shown inside
-/// the workspace without disabling the terminal controls.
+/// restoration or initial agent selection fails. Turn errors are displayed
+/// without disabling the terminal controls.
 pub fn run(
     executable: PathBuf,
     project: Option<PathBuf>,
     directory: &Path,
-    resolve_profile: impl Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync + 'static,
+    select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
     prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
 ) -> io::Result<Exit> {
@@ -88,7 +120,7 @@ pub fn run(
         executable,
         project,
         directory,
-        resolve_profile,
+        select_profile,
         prepare_decision,
         prepare_initialization,
         || Ok(Some(Exit::Bark)),
@@ -101,7 +133,7 @@ pub fn run(
 /// runs on the foreground thread after Krona releases the terminal and
 /// disarms actions and inference. The embedder must return control of the
 /// terminal and validate the pinned scope before returning `Ok(None)` to
-/// resume the same tabs. Return `Ok(Some(exit))` to end this workspace
+/// select a fresh profile and resume the same tabs. Return `Ok(Some(exit))` to end this workspace
 /// instead, for example after initializing a previously unmanaged directory.
 ///
 /// # Errors
@@ -111,17 +143,21 @@ pub fn run_with_bark(
     executable: PathBuf,
     project: Option<PathBuf>,
     directory: &Path,
-    resolve_profile: impl Fn(Option<&str>) -> io::Result<ResolvedProfile> + Send + Sync + 'static,
+    mut select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
     prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
     mut open_bark: impl FnMut() -> io::Result<Option<Exit>>,
 ) -> io::Result<Exit> {
+    sav::install_handler();
     let project = project.map(Project::pin).transpose()?;
+    let Some(profile) = select_profile()? else {
+        return Ok(Exit::Quit);
+    };
     let mut app = Workspace::new(
         executable,
         project,
         directory,
-        Arc::new(resolve_profile),
+        profile,
         Arc::new(prepare_decision),
         Arc::new(prepare_initialization),
     );
@@ -135,8 +171,12 @@ pub fn run_with_bark(
                 if let Some(exit) = open_bark()? {
                     return Ok(exit);
                 }
+                let Some(profile) = select_profile()? else {
+                    return Ok(Exit::Quit);
+                };
+                app.profile = profile;
                 app.message(
-                    "Returned from Bark. Refresh views as needed; the navigator is offline.",
+                    "Returned from Bark. Ask a question to start a fresh agent conversation.",
                 );
             }
             exit => return Ok(exit),
@@ -195,8 +235,8 @@ fn event_loop(
 ) -> io::Result<Exit> {
     loop {
         app.receive();
-        if app.initialized {
-            return Ok(Exit::Initialized);
+        if let Some(exit) = app.exit.take() {
+            return Ok(exit);
         }
         if sav::take_interrupted()
             && let Some(exit) = app.leave(Exit::Quit)
@@ -387,7 +427,6 @@ struct Workspace {
     executable: PathBuf,
     root: Option<Project>,
     directory: PathBuf,
-    resolver: Arc<ProfileLookup>,
     preview: Arc<PreviewLookup>,
     initialize: Arc<InitializationLookup>,
     tabs: Tabs,
@@ -405,20 +444,18 @@ struct Workspace {
     tool_reads: VecDeque<ToolRead>,
     next_tool_read: u64,
     reading: Option<Reading>,
-    setup: Option<Job<ResolvedProfile>>,
-    checking: Option<Job<()>>,
     bookmark: Option<Job<continuity::BookmarkResult>>,
-    profile: Option<ResolvedProfile>,
-    active: bool,
+    profile: NavigatorProfile,
     navigator: Option<Navigator>,
-    generation: Option<Job<Navigator>>,
+    generation: Option<Job<Turn>>,
+    allow_workspace_request: bool,
     notices: Option<Receiver<Notice>>,
     pending: Option<String>,
     reviewing: Option<Reviewing>,
     approval: Option<(u64, PreparedAction)>,
     approval_visible: bool,
     applying: Option<(u64, Job<ActionResult>)>,
-    initialized: bool,
+    exit: Option<Exit>,
 }
 
 impl Workspace {
@@ -426,27 +463,26 @@ impl Workspace {
         executable: PathBuf,
         root: Option<Project>,
         directory: &Path,
-        resolver: Arc<ProfileLookup>,
+        profile: NavigatorProfile,
         preview: Arc<PreviewLookup>,
         initialize: Arc<InitializationLookup>,
     ) -> Self {
         let transcript = VecDeque::from([if root.is_some() {
-            "# Krona · Kvist workspace\n\nUse `:bark` for the full command shell, `:help` for workspace keys, or `:setup [PROFILE]` to inspect a model binding. No model is running.\n".to_owned()
+            "# Krona · Kvist workspace\n\nAsk about this project, its tasks, or decisions. Press Ctrl+H for keys.\n".to_owned()
         } else {
-            "# Krona · Kvist workspace\n\nNo Kvist project was found. Use `:init` to preview a scaffold in an empty directory, open Krona from an existing project, or use `:bark`. Nothing has been written.\n\nUse `:help` for keys.\n".to_owned()
+            "# Krona · Kvist workspace\n\nNo Kvist project was found. Ask to preview a project scaffold, or ask a general question. Nothing has been written. Press Ctrl+H for keys.\n".to_owned()
         }]);
         Self {
             executable,
             root,
             directory: directory.to_owned(),
-            resolver,
             preview,
             initialize,
             tabs: Tabs::new(""),
             views: BTreeMap::new(),
             picker: None,
-            editor: TextArea::default(),
-            status: "Offline • :help".into(),
+            editor: Self::new_editor(),
+            status: "Agent ready".into(),
             transcript,
             follow: true,
             change: true,
@@ -457,20 +493,18 @@ impl Workspace {
             tool_reads: VecDeque::new(),
             next_tool_read: 1,
             reading: None,
-            setup: None,
-            checking: None,
             bookmark: None,
-            profile: None,
-            active: false,
+            profile,
             navigator: None,
             generation: None,
+            allow_workspace_request: false,
             notices: None,
             pending: None,
             reviewing: None,
             approval: None,
             approval_visible: false,
             applying: None,
-            initialized: false,
+            exit: None,
         }
     }
 
@@ -510,7 +544,7 @@ impl Workspace {
             return;
         }
         if self.reading.is_some() {
-            self.message("An inspection is already in progress; wait or press :cancel");
+            self.message("An inspection is already in progress; wait or press Escape");
             return;
         }
         if let Some(tab) = self.open(read.key(), read.label(), "Reading Maerg state…") {
@@ -561,37 +595,8 @@ impl Workspace {
         self.start_read(read, tab, view.watch);
     }
 
-    fn setup(&mut self, name: Option<String>) {
-        if self.root.is_none() {
-            self.message("Navigator setup requires a Kvist project");
-            return;
-        }
-        if self.generation.is_some() || self.setup.is_some() || self.checking.is_some() {
-            self.message("Finish or cancel the current navigator operation before setup");
-            return;
-        }
-        self.active = false;
-        self.profile = None;
-        self.navigator = None;
-        let resolver = Arc::clone(&self.resolver);
-        match Job::spawn("krona-profile", move |_| resolver(name.as_deref())) {
-            Ok(job) => {
-                self.setup = Some(job);
-                self.status = "Reading local profile configuration…".into();
-            }
-            Err(error) => self.message(&format!("Cannot read profile: {error}")),
-        }
-    }
-
     fn ask(&mut self, prompt: String) {
-        if self.checking.is_some() {
-            self.message("Finish or cancel the provider check before submitting a question");
-            return;
-        }
-        if !self.active {
-            self.message("Navigator is offline. Use :setup [PROFILE], then :enable, or :help for offline commands.");
-            return;
-        }
+        self.disarm();
         if prompt.len() > 4096 {
             self.message("Question exceeds 4 KiB; shorten it before resubmitting");
             return;
@@ -599,7 +604,7 @@ impl Workspace {
         if self.generation.is_some() {
             if self.pending.is_none() {
                 self.pending = Some(prompt);
-                self.status = "One question queued • :cancel clears it".into();
+                self.status = "One question queued · Escape clears it".into();
             } else {
                 self.message(
                     "One question is already queued; submit again when the current turn finishes",
@@ -607,17 +612,15 @@ impl Workspace {
             }
             return;
         }
-        let (Some(root), Some(profile)) = (self.root.clone(), self.profile.clone()) else {
-            self.message("Navigator lacks a pinned project or profile");
-            return;
-        };
+        let root = self.root.clone();
+        let profile = self.profile.0.clone();
         self.tabs.select(1);
         self.follow = true;
         self.log(format!(
             "### You\n\n{}\n",
             blad::presentation::fenced(&prompt, "text")
         ));
-        self.status = "Navigator working • :cancel".into();
+        self.status = "Agent working · Escape cancels".into();
         let executable = self.executable.clone();
         let previous = self.navigator.take();
         let (send, receive) = mpsc::channel();
@@ -626,7 +629,7 @@ impl Workspace {
                 previous,
                 &profile,
                 &executable,
-                &root,
+                root.as_ref(),
                 prompt,
                 &send,
                 &cancel,
@@ -634,6 +637,7 @@ impl Workspace {
         }) {
             Ok(job) => {
                 self.generation = Some(job);
+                self.allow_workspace_request = true;
                 self.notices = Some(receive);
             }
             Err(error) => self.message(&format!("Unable to start navigator: {error}")),
@@ -642,13 +646,10 @@ impl Workspace {
 
     fn cancel(&mut self) -> bool {
         self.pending = None;
+        self.allow_workspace_request = false;
         if let Some(job) = &self.generation {
             job.cancel.cancel();
             self.status = "Cancelling navigator…".into();
-            true
-        } else if let Some(job) = &self.checking {
-            job.cancel.cancel();
-            self.status = "Cancelling provider check…".into();
             true
         } else if let Some(reading) = &self.reading {
             reading.job.cancel.cancel();
@@ -661,14 +662,10 @@ impl Workspace {
 
     fn release_to_bark(&mut self) {
         self.disarm();
-        self.active = false;
-        self.profile = None;
         self.navigator = None;
         self.pending = None;
         self.notices = None;
         self.generation = None;
-        self.checking = None;
-        self.setup = None;
         self.draft_answer.clear();
         self.reasoning.clear();
         self.change = true;
@@ -688,7 +685,7 @@ impl Workspace {
 
     fn initialize(&mut self) {
         if self.root.is_some() {
-            self.message("This window already has a project. Inspect its state with :status.");
+            self.message("This window already has a project. Ask the navigator for its status.");
             return;
         }
         let lookup = self.initialize.clone();
@@ -724,6 +721,7 @@ impl Workspace {
     }
 
     fn disarm(&mut self) {
+        self.allow_workspace_request = false;
         let mut armed = self.approval.take().is_some();
         if let Some(reviewing) = &mut self.reviewing {
             armed |= reviewing.arm;
@@ -792,7 +790,7 @@ impl Workspace {
             self.applying = None;
             let report = match result {
                 Ok(ActionResult::Initialized) => {
-                    self.initialized = true;
+                    self.exit = Some(Exit::Initialized);
                     return;
                 }
                 Ok(ActionResult::Decision(receipt)) => format!(
@@ -810,27 +808,6 @@ impl Workspace {
             self.log(report);
             self.status = "Action dispatch returned • inspect the outcome".into();
         }
-        if let Some(result) = self.setup.as_mut().and_then(Job::result) {
-            self.setup = None;
-            match result.and_then(|profile| {
-                let native = profile.native().map_err(io::Error::other)?;
-                let summary = json!({"profile":profile.name,"provider":native.provider.to_string(),
-                    "model":native.model,"endpoint":native.base_url,"configuration":profile.source});
-                Ok((profile, presentation::markdown(&summary)?))
-            }) {
-                Ok((profile, markdown)) => {
-                    self.profile = Some(profile);
-                    self.tabs.select(1);
-                    self.follow = true;
-                    self.log(format!("### Local navigator profile\n\n{markdown}\n\
-                        `:check` sends only a synthetic, tool-free test and may load the displayed model. \
-                        `:enable` allows this window to send your questions and bounded project query fields \
-                        to the endpoint above. It can consume local provider compute; no inference has been sent.\n"));
-                    self.status = "Profile ready • :enable to allow inference".into();
-                }
-                Err(error) => self.message(&format!("Navigator unavailable: {error}. Choose :setup PROFILE or configure a native profile with sav setup.")),
-            }
-        }
         if let Some(reading) = &mut self.reading
             && let Some(result) = reading.job.result()
         {
@@ -846,7 +823,7 @@ impl Workspace {
             });
             if watch {
                 result.markdown.push_str(
-                    "\nRead-only observation • updates every 3 seconds • `:close` detaches.\n",
+                    "\nRead-only observation · updates every 3 seconds · Ctrl+W detaches.\n",
                 );
             }
             if tab == 1 {
@@ -875,20 +852,31 @@ impl Workspace {
             }
         }
         if let Some(result) = finished {
+            let cancelled = self
+                .generation
+                .as_ref()
+                .is_some_and(|job| job.cancel.is_cancelled());
             self.generation = None;
             self.draft_answer.clear();
             self.reasoning.clear();
             self.change = true;
             match result {
-                Ok(navigator) => {
-                    if self.active {
-                        self.navigator = Some(navigator);
+                Ok(Turn { navigator, request }) if !cancelled => {
+                    self.navigator = Some(navigator);
+                    self.status = "Agent ready".into();
+                    let allowed = std::mem::take(&mut self.allow_workspace_request);
+                    if let Some(request) = request {
+                        if allowed {
+                            self.workspace_request(request);
+                        } else {
+                            self.message("Workspace request deferred. Ask again when ready.");
+                        }
                     }
-                    self.status = "Navigator ready • :tool inspects the last read".into();
                     if let Some(prompt) = self.pending.take() {
                         self.ask(prompt);
                     }
                 }
+                Ok(_) => self.message("Navigator turn cancelled"),
                 Err(error) => {
                     self.pending = None;
                     self.message(&error.to_string());
@@ -937,7 +925,7 @@ impl Workspace {
                             self.tool_reads.pop_front();
                         }
                         self.log(format!(
-                            "**Read {id}:** {} · `:tool {id}` for detail\n",
+                            "**Read {id}:** {} · ask to inspect this read for details\n",
                             inline(name)
                         ));
                     }

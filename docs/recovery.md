@@ -6,8 +6,8 @@ blocked. A completed phase is not a published task or human acceptance.
 If authoring succeeds but a contract assertion fails, the diagnostic names
 the failing test and retains the full evidence. Shared-checkout runs stop
 before starting more work in that case; a safely parked detached failure
-allows independent tasks to proceed. Use `:bark` for the normal recovery
-commands from Krona, or invoke them directly. A retained `:watch` view
+allows independent tasks to proceed. Press `Ctrl+B` for the normal recovery
+commands from Krona, or invoke them directly. A retained observer view
 does not own the run, and a successful `status` does not imply that the
 previous task run succeeded.
 

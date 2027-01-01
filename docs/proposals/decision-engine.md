@@ -5,7 +5,7 @@ reads, and trusted application of an already prepared plan have shipped.
 See the [private wire contract](../krona-mcp.md) for current schemas. Broader
 Sovra tools and controls below are a proposal. The primary guided workflow
 belongs in [Krona](skott-kvist-mcp.md); all decision commands remain
-available in `:bark`, standalone Bark, and direct CLI use.
+available in Bark (standalone or from Krona) and direct CLI use.
 
 ## Purpose and ownership
 

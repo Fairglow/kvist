@@ -1682,12 +1682,19 @@ For greenfield setup, a host-only preview snapshots the selected empty
 directory identity and lists paths from `root_artifacts()`. The one-shot
 apply closure rechecks identity, project discovery and emptiness before
 calling the normal initializer. The workspace restores the terminal and
-reopens at the resulting project scope, with no navigator grant. If the
+reopens at the resulting project scope after the readiness gate. If the
 initializer fails or another writer changes the directory, there is no
 automatic retry or cleanup; the CLI can inspect the resulting state.
 
 The CLI embeds the Skott host and supplies the current executable, a
-canonical project root if one exists, and a deferred local profile lookup.
+canonical project root if one exists, and a pre-terminal agent selector.
+In an unmanaged directory the selector uses only the user registry. In a
+project it uses the usual registry precedence. Prefer the navigator and
+Krona fallback bindings in order; skip disabled, non-native, and already
+failed candidates. Present multiple remaining names in registry order,
+without entering raw mode, and allow cancellation. Check only a preferred,
+sole, or explicitly selected profile. Report malformed configuration rather
+than hiding it behind a fallback. Only a verified profile reaches the UI.
 The private MCP command never opens a terminal. It pins the root directory
 identity and delegates each tool to existing read-only Maerg projections;
 there is no command parser or task-run dispatch in the tool table. Document
@@ -1696,8 +1703,9 @@ bodies use a local-only, bounded reader and are not carried in tool results.
 The operator-only Bark handoff calls the same shell entry as `kvist bark`
 with the pinned project and launch directory, after Skott restores the
 terminal. Check both directory identity and project discovery before and
-after the shell. An unmanaged directory that becomes managed re-enters
-normal offline launch; drift of an already pinned checkout fails closed.
+after the shell. Re-run the agent selector before resuming the UI; an
+unmanaged directory that becomes managed re-enters normal launch. Drift of
+an already pinned checkout fails closed.
 The handoff does not add a command parser, broker endpoint, or approval path.
 
 Exact paused-task approval is a separate in-process callback. Preview

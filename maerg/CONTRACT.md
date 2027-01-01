@@ -53,23 +53,30 @@ surfaces below describe the same authority boundaries for operators and tools.
 ### Primary User Interfaces
 
 1. **`kvist` (Krona Workspace TUI)**:
-   - When invoked interactively (`isatty(0) && isatty(1)`), launches the
-     multi-tab Krona TUI.
+   - On a terminal, bare `kvist` opens the multi-tab conversation only after a
+     configured native agent passes a bounded synthetic readiness check. The
+     check may load the displayed model but sends no user prompt or project data.
+     Krona prefers `[roles.navigator]`, then `[roles.krona-fallback]`, then
+     the sole remaining enabled native profile. With multiple remaining
+     profiles, select one before the workspace opens. If no profile is usable,
+     use `kvist agent list` or `kvist agent setup`, direct commands, or
+     `kvist bark`. Selection does not modify the registry or bind a role.
    - Tabs provide project and task status, retained run observation, Blad
      workflow-document views, Sovra and Forma inspection, and `navigator`
      conversation. The trusted panel can apply an existing exact paused-task
      plan without starting a run or committing.
-   - `:bark` transfers the foreground terminal to the normal Bark command
+   - The composer accepts free text, not commands. `Ctrl+B` transfers the
+     foreground terminal to the normal Bark command
      surface at the launch scope. Exiting Bark returns to the same workspace
-     if the checkout is unchanged. If Bark initializes a project at the
-     previously unmanaged launch scope, Krona reopens offline in that project.
-     The handoff does not retain approval or inference permission. Bark and
+     if the checkout is unchanged and agent readiness is re-established. If
+     Bark initializes a project at the previously unmanaged launch scope,
+     Krona starts a fresh session in that project after the readiness gate.
+     The handoff does not retain approvals or the model's chat context. Bark and
      direct commands retain their own execution and recovery semantics.
    - Non-interactive invocation (`!isatty(1)`) outputs finite project status overview.
    - Terminal input and output are both required. Explicit `--json` or
      `--format` without a command also produces the finite overview (help
-     outside a project). No initialization, inference, or provider discovery is
-     required. The [private MCP contract](../docs/krona-mcp.md) describes
+     outside a project). The [private MCP contract](../docs/krona-mcp.md) describes
      the read-only tools available to the navigator.
 
 2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
@@ -495,8 +502,9 @@ This does not add either file to authoring build inputs or expose peers' intent.
    profile = "local-qwen-coder"
    ```
 
-   Krona uses this Sav role binding or the named `:setup` override. It
-   refuses non-native profiles and never inherits an execution role.
+   An optional `[roles.krona-fallback]` table in the same format names a
+   fallback profile. Krona only uses enabled native profiles. Reusing an
+   existing profile never inherits a task role or its permissions.
 
 2. **`config.toml`** (System `/etc/kvist/config.toml` or User `$XDG_CONFIG_HOME/kvist/config.toml`):
 

@@ -283,11 +283,11 @@ acknowledgements, not task-policy approval.
 
 ### 4.5 The interactive TUI and Markdown-first output
 
-Bare `kvist` on a terminal opens Krona offline. Its deterministic shortcuts
-and navigator tools are not a replacement command grammar. Enter `:bark`
-to use the full normal command surface and its completion. Exit Bark to
-return to the same workspace; pending approvals and inference grants are
-not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark
+Bare `kvist` on a terminal opens Krona after verifying a native agent.
+The composer accepts free text, not commands. Press `Ctrl+B` to use the
+normal command surface and completion. Exit Bark to return to the same
+workspace after rechecking the agent; pending approvals and model context
+are not carried back. `kvist bark` (alias `kvist shell`) opens standalone Bark
 and exits to the caller on close. Direct commands, pipes, and scripts
 do not launch Krona.
 See [command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
@@ -684,7 +684,7 @@ kvist task log -c maerg -t inbox-tests
 ```
 
 In Bark, after `cd maerg`, `task run -t inbox-tests` targets the same
-component as the first example. Bark entered using `:bark` or `kvist bark`
+component as the first example. Bark opened with `Ctrl+B` or `kvist bark`
 uses the same parser and completion. Explicit commands and redirected
 invocations retain finite output. Any eventual native Krona controls must
 target the same typed identities without interpreting transcript text as argv.

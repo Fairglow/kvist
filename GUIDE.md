@@ -47,50 +47,39 @@ kvist --help
 
 ### 1.2 Krona: the default workspace
 
-Run `kvist` in a terminal. Krona opens the nearest project without starting
-a model. Outside a project, `:init` previews the scaffold for the current
-empty directory. Ctrl+Y in the trusted setup panel confirms initialization
-and reopens Krona offline; Esc defers. For an existing codebase or partial
-initialization, use `kvist init` or `kvist doctor`. Use `:help` to see the
-current workspace commands:
+Run `kvist` in a terminal. Krona prefers the shared registry's
+`[roles.navigator]` binding, then an optional `[roles.krona-fallback]`
+binding (both use `profile = "NAME"`). If neither works, Krona checks a sole
+remaining enabled native profile or asks you to choose among several. It
+discloses the profile and verifies it with a fixed synthetic prompt before
+opening the workspace. No project data is sent by this check. Use
+`kvist agent list` and `kvist agent setup` to inspect or configure profiles.
+For work without a model, use `kvist bark` or direct CLI commands.
 
-- `:status`, `:task COMPONENT TASK`, `:decisions COMPONENT`, and `:proposals`
-  inspect the current state. `:watch COMPONENT` polls retained run state
-  without taking ownership of a run. `:open COMPONENT/DESIGN.md` opens a
-  document in Blad.
-- `F1` is the workspace conversation. `F2`–`F11` select detail and document
-  tabs; `F12` or `:tabs` searches all open tabs. PageUp and PageDown scroll;
-  Home and End navigate to the top and latest output.
-- `:bookmark` saves the focused document or retained-run view. `:reopen`
-  reads its current state in the same checkout. A bookmark never saves
-  conversation history, inference permission, or a pending approval.
-- `:tools` and `:tool READ-ID` show recent navigator reads and their inputs
-  and results. The equivalent CLI is included only for an actual read
-  counterpart, not a command that could change state.
-- `:setup` displays the profile referenced by Sav's `[roles.navigator]`
-  binding. `:setup PROFILE` picks a named native profile instead. Krona
-  uses the shared Sav registry (including the project's declared
-  `[agent.registry].path`, if present). `:enable` allows questions and
-  bounded query results to reach the displayed loopback endpoint for
-  this window. `:check` optionally sends a fixed test with no project data
-  or tools; it does not enable chat. `:disable` revokes the window's
-  permission. Model failure does not disable offline inspection.
-- Prepare a paused-task resolution in Bark or the CLI. Then enter
-  `:review COMPONENT PLAN-ID` in Krona. The trusted panel shows the full
-  preview; Ctrl+Y applies it without a run or commit. Esc, switching
-  tabs, or editing the composer disarms it. Reopen the preview for a
-  fresh confirmation. Chat text cannot approve it.
+- Type a request and press Enter, e.g. “Show blockers for `src`”,
+  “Open `src/DESIGN.md`”, “Watch the retained run for `src`”, or “Show recent
+  tool reads”. The agent cannot run arbitrary commands.
+- `F1` is the conversation; `F2`–`F11` select detail tabs; `F12` opens the
+  tab picker. PageUp and PageDown scroll; `Ctrl+S` bookmarks the current
+  document or observer, and `Ctrl+O` reopens it. `Ctrl+H` shows all keys.
+- Ask for a scaffold preview in an empty directory, or for a preview of a
+  paused-task resolution already prepared in Bark or the CLI. `Ctrl+Y` in
+  the focused trusted panel confirms it. Esc, switching tabs, or editing the
+  prompt disarms it. Chat cannot approve. Use `kvist init` or `kvist doctor`
+  for existing or partial projects.
+- Escape cancels a turn. `Ctrl+Q`, `Ctrl+C`, or `Ctrl+D` on an empty prompt
+  quits. You can also ask the agent to close the workspace.
 
 ### 1.3 Bark: the deterministic shell
 
-Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias), or use `:bark`
+Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias), or use `Ctrl+B`
 from Krona. Bark is a full-screen command-line interface with completion,
 history and direct workflow controls. Use `exit` or Ctrl+Q to exit Kvist
 if Bark was launched directly, or to return to your open Krona tabs.
 The handoff cancels any navigator turn and disarms open approvals.
-Use `:refresh` to update a view; use `:setup` and `:enable`
-again to start a fresh navigator conversation. The old transcript remains
-visible but is not reused as model context.
+Krona checks agent readiness again before returning. Use `Ctrl+R` to
+refresh a detail view. The old transcript stays visible but is not reused
+as model context.
 
 Use Esc or F2 for the workspace menu and F1 for Markdown shortcut help.
 Esc dismisses completion first, otherwise returns one menu level; only the

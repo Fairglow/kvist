@@ -14,14 +14,19 @@ Krona operators, headless automation scripts, and workspace reviewers requiring 
 
 ### RUN-REQ-KRONA-WORKSPACE
 
-The offline workspace MUST stay usable without a configured provider.
-Navigator inference MUST be explicitly enabled against a disclosed local
-native profile. Its system instructions MUST request concise Markdown,
-tables for comparisons, supported Mermaid for meaningful dependencies, and
-text equivalents. Model output MUST NOT bind UI actions or open a file.
+Krona MUST require an enabled native profile verified before the workspace
+opens. Its readiness check MUST use a fixed synthetic prompt, no tools, and
+no project content. Once ready, the composer MUST accept free-text questions,
+not commands. Navigator responses MUST use concise Markdown, tables for
+comparisons, supported Mermaid for meaningful dependencies, and text
+equivalents. Only typed tools may request scoped views, guarded previews, or
+exit. Model output MUST NOT confirm an action or run a command.
 
-An explicit provider check MUST use a fixed synthetic prompt, no tools, and
-no project content. A check MUST NOT enable inference for later questions.
+The composer MUST have a visible focused cursor and Skott-style prompt panel.
+The operator MUST be able to quit with Ctrl+Q, Ctrl+C, or Ctrl+D on an empty
+prompt. Escape cancels a turn or defers a preview. A request to quit may also
+be sent to the agent in plain language.
+
 Explicit workspace bookmarks MUST be bounded, private, scoped to the same
 checkout, and limited to document or observer selectors. Reopening MUST
 re-query current evidence; no chat, inference permission, worker ownership,
@@ -29,8 +34,8 @@ or approval state may be saved or restored.
 
 If the host provides Bark, the terminal handoff MUST preserve open tabs
 while transferring foreground control, disarm approvals and cancel
-navigator work. Resuming MUST require a freshly inspected profile and
-explicit consent before inference.
+navigator work. Resuming MUST require a freshly verified profile before
+reopening the composer.
 
 `skott` MUST provide the conversational workspace engine for Krona (`kvist`). The interface
 MUST operate a slot-based multi-tab layout spanning slots `F1` through

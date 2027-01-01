@@ -21,32 +21,24 @@ separate from model output in either mode.
 
 ### 1. Krona Workspace Surface (`skott.krona/v1`)
 - Multi-tab layout supporting slots `F1` (Navigator conversation) through
-  `F11` (Blad documents, inspectors, retained run views) and `F12`
-  (`:tabs` or `:pick` tab manager). Owned reproduction sessions are planned.
-- `:open` reads approved project workflow documents; `:watch` observes
-  retained state without acquiring run ownership. `:cancel` can interrupt
-  the current read or model turn, not a Maerg task run.
-- Interactive Tab Strip replacing top transcript border.
-- Non-blocking composer allowing command interleaving and steering during in-flight tool execution.
-- Thinking visibility modes: `auto-compact`, `collapsed`, `expanded`, and `hidden`.
-- `:setup [PROFILE]` inspects and discloses a local profile. `:check` tests
-  the selected endpoint with a fixed synthetic prompt, without tools or
-  project data. `:enable` grants the disclosed native loopback profile
-  permission to answer questions for the window; `:disable` revokes it.
-  Neither setup nor the check enables chat or changes the saved binding.
-- `:init` shows a trusted scaffold preview only outside a project. A
-  focused confirmation initializes the displayed empty directory and
-  opens a fresh offline workspace; leaving the panel disarms it.
-- `:bookmark` saves the focused Blad document or retained-run view, replacing
-  the last bookmark for this checkout. `:reopen` explicitly fetches the
+  `F11` (Blad documents, inspectors, retained run views) and `F12` (tab picker).
+- Enter submits free text to the verified native agent. Escape cancels the
+  current read or model turn, not a Maerg task run. `Ctrl+Q`, `Ctrl+C`, or
+  `Ctrl+D` on an empty composer quits; the agent can also request exit.
+- Ask the navigator to open a workflow document, observe retained run
+  state, inspect a tool read, or preview an exact decision or an empty
+  directory scaffold. Only focused operator confirmation applies a preview;
+  leaving the panel disarms it.
+- `Ctrl+S` saves the focused Blad document or retained-run view, replacing
+  the last bookmark for this checkout. `Ctrl+O` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
   operation saves or restores chat, profile grants, or pending actions.
-- `:tools` lists a bounded in-memory history of completed navigator reads.
-  `:tool [READ-ID]` opens a read's inputs and result in Blad. Equivalent
+- Krona retains a bounded in-memory history of completed navigator reads.
+  Inspection opens a read's inputs and result in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
-- `:bark` hands terminal control to the embedder. With a returning shell
-  host, the same tabs and local transcript resume; pending approvals,
-  inference grants, and queued questions do not. Shell output stays in
+- `Ctrl+B` hands terminal control to the embedder. With a returning shell
+  host, the same tabs and local transcript resume after selecting and verifying
+  a profile; pending approvals, model context, and queued questions do not. Shell output stays in
   Bark rather than entering the navigator's conversation.
 - **Markdown-only output:** every command and tool result is rendered
   as Markdown through Blad — tables and Mermaid diagrams where the

@@ -166,7 +166,7 @@ ergonomic, Blad-rendered commands for every legitimate workflow operation:
 Krona reads canonical task projections, not `.kvq` files. Switching the
 storage backend must preserve task IDs, selectors, statuses, deterministic
 output and approval semantics. Expose new operator commands through
-`:bark` and direct CLI, and embed bounded task or graph views through Blad
+Bark and direct CLI, and embed bounded task or graph views through Blad
 where useful. Raw exports and Git drivers remain standalone machine
 interfaces; they are not navigator tools. Prove parity with the existing
 Maerg-backed CLI and Krona views before changing the storage backend.

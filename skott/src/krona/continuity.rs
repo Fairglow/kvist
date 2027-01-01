@@ -2,7 +2,7 @@ use std::io;
 
 use serde_json::json;
 
-use super::{Job, Read, Workspace, bookmark, navigator};
+use super::{Job, Read, Workspace, bookmark};
 
 pub(super) enum BookmarkResult {
     Saved,
@@ -10,27 +10,6 @@ pub(super) enum BookmarkResult {
 }
 
 impl Workspace {
-    pub(super) fn check_profile(&mut self) {
-        if self.generation.is_some() || self.checking.is_some() || self.setup.is_some() {
-            self.message("Finish or cancel the current navigator operation before checking");
-            return;
-        }
-        let Some(profile) = self.profile.clone() else {
-            self.message("Inspect a local profile with :setup before sending the synthetic check");
-            return;
-        };
-        match Job::spawn("krona-provider-check", move |cancel| {
-            navigator::check(&profile, &cancel)
-        }) {
-            Ok(job) => {
-                self.checking = Some(job);
-                self.status =
-                    "Checking the displayed provider with a synthetic prompt • :cancel".into();
-            }
-            Err(error) => self.message(&format!("Unable to start the provider check: {error}")),
-        }
-    }
-
     pub(super) fn bookmark(&mut self, reopen: bool) {
         let Some(root) = self.root.clone() else {
             self.message("Bookmarks are scoped to a Kvist project");
@@ -72,13 +51,6 @@ impl Workspace {
     }
 
     pub(super) fn receive_continuity(&mut self) {
-        if let Some(result) = self.checking.as_mut().and_then(Job::result) {
-            self.checking = None;
-            match result {
-                Ok(()) => self.message("Provider check passed. Chat permission is unchanged."),
-                Err(error) => self.message(&error.to_string()),
-            }
-        }
         if let Some(result) = self.bookmark.as_mut().and_then(Job::result) {
             self.bookmark = None;
             match result {
@@ -94,7 +66,7 @@ impl Workspace {
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     self.message(
-                        "No workspace bookmark for this checkout. Use :bookmark to save a view.",
+                        "No workspace bookmark for this checkout. Use Ctrl+S to save a view.",
                     );
                 }
                 Err(error) => self.message(&format!("Workspace bookmark unavailable: {error}")),

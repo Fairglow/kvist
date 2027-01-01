@@ -10,6 +10,24 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "krona-agent-readiness"
+    item: "krona-agent-first"
+    title: "Gate the workspace on a usable navigator profile"
+    description: "Resolve preferred, fallback, and selectable native profiles before entering Krona or resuming from Bark."
+    context: "Keep deterministic CLI and Bark available without inference."
+    purpose: "Prevent an interactive workspace with no functioning conversation."
+    expected_outcome: "PTY fixtures cover preferred and fallback selection, cancellation, and refusal without a usable profile."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-01T16:13:10Z"
+      updated_at: "2027-01-01T16:23:49Z"
+      completed_at: "2027-01-01T16:23:49Z"
+    blocked_reason: null
+    recovery_state: null
   - id: "bark-json-responses-implementation"
     item: "bark-json-responses"
     title: "Display JSON command responses as YAML in Bark"

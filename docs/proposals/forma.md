@@ -370,7 +370,7 @@ as adversaries.
    `reject`, `preview_delivery`, and `delivery apply`** with Exit Code `5` and
    an actionable message:
    > `RFC-0005 has unsynced edits to proposal.md; run 'kvist proposal sync RFC-0005' to record a new user-authored revision.`
-4. Running `kvist proposal sync RFC-0005` in `:bark` or the direct CLI (or,
+4. Running `kvist proposal sync RFC-0005` in Bark or the direct CLI (or,
    in the target design, confirming the host's exact sync preview in Krona):
    - Validates the file is non-link, bounded, valid UTF-8 Markdown.
    - Increments `revision`, updates `content_sha256` and `digest`, sets
@@ -457,7 +457,7 @@ explicit, separate host confirmation.
 The deterministic CLI (`kvist proposal ...`) and the Krona MCP namespace
 (`forma.*`) share the exact same Maerg domain logic, validators, canonical
 digest function, and state. Operators can reach every shipped command in
-Krona through `:bark` or use it directly without Krona. The tables describe
+Krona through `Ctrl+B` or use it directly without Krona. The tables describe
 the target interface; installed CLI help lists current commands and options.
 
 ### Deterministic CLI (`kvist proposal`)
