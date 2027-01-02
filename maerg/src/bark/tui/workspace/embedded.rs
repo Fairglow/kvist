@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{Frame, layout::Rect};
 use serde_json::{Value, json};
 use skott::krona::{
@@ -153,6 +153,14 @@ impl EmbeddedBark {
             workspace.embedded = true;
             workspace.theme = self.theme;
             workspace.command_directory.clone_from(&self.directory.root);
+            if self.managed {
+                let project = crate::context::ProjectContext {
+                    project_dir: self.scope.root.clone(),
+                };
+                if let Some(component) = bark::initial_component(&project, &self.directory.root) {
+                    workspace.change_focus(Some(component))?;
+                }
+            }
             self.workspace = Some(workspace);
         }
         self.workspace
@@ -625,6 +633,7 @@ impl EmbeddedBark {
                 .as_ref()
                 .is_some_and(|session| session.is_busy()),
             command_agent: (workspace.task_skott_id != 0).then_some(workspace.task_skott_id),
+            quit_requested: workspace.quit,
         }
     }
 
@@ -642,8 +651,7 @@ impl EmbeddedBark {
                     workspace.rendered = workspace.render_transcript()?;
                     workspace.dirty = false;
                 }
-                workspace.draw_kvist(frame, area)?;
-                workspace.draw_overlay(frame, area)
+                workspace.draw_in(frame, area)
             }
             NativeView::Skott => {
                 workspace.prepare_free_agent();
@@ -737,8 +745,8 @@ impl EmbeddedBark {
                         _ => {}
                     }
                 } else if workspace.overlay.is_none()
-                    && !workspace.needs_input
-                    && (batch || poisoned || workspace.running.is_some())
+                    && (poisoned
+                        || (batch || workspace.running.is_some()) && !workspace.accepting_answers())
                 {
                     match key.code {
                         KeyCode::Enter => {
@@ -754,6 +762,7 @@ impl EmbeddedBark {
                                 workspace.notice = "Cancellation requested; observed effects remain for review/recovery".into();
                             }
                         }
+                        KeyCode::F(1..=7) => workspace.key(key, None)?,
                         _ => {
                             if let Some(input) = &mut workspace.parked_input {
                                 input.key(key);
@@ -767,7 +776,7 @@ impl EmbeddedBark {
                 }
             }
             Event::Paste(text) if view == NativeView::Bark => {
-                if !workspace.needs_input
+                if !workspace.accepting_answers()
                     && workspace.overlay.is_none()
                     && let Some(input) = &mut workspace.parked_input
                 {
@@ -788,6 +797,25 @@ impl EmbeddedBark {
                 workspace.task_skott.app.editor.insert_str(&text);
             }
             Event::Mouse(mouse)
+                if view == NativeView::Bark
+                    && workspace.overlay.is_none()
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(MouseButton::Left)
+                            | MouseEventKind::Drag(MouseButton::Left)
+                    ) =>
+            {
+                let area = workspace.history_area;
+                if area.contains((mouse.column, mouse.row).into())
+                    && mouse.column == area.right().saturating_sub(1)
+                {
+                    workspace.seek_history(
+                        mouse.row.saturating_sub(area.y + 1),
+                        area.height.saturating_sub(2),
+                    )?;
+                }
+            }
+            Event::Mouse(mouse)
                 if matches!(
                     mouse.kind,
                     MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -795,7 +823,12 @@ impl EmbeddedBark {
             {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match view {
-                    NativeView::Bark => workspace.mouse_scroll(up, false)?,
+                    NativeView::Bark => workspace.mouse_scroll(
+                        up,
+                        workspace
+                            .skott_area
+                            .contains((mouse.column, mouse.row).into()),
+                    )?,
                     NativeView::Skott => workspace.free_app().observer_scroll(up),
                     NativeView::CommandAgent(id) => {
                         if let Some(agent) = task_agent(workspace, id) {
@@ -878,8 +911,24 @@ fn task_agent(workspace: &mut Workspace, id: u64) -> Option<&mut super::TaskView
 
 struct Owner {
     bark: EmbeddedBark,
+    diagnostics: crate::logging::WorkspaceDiagnostics,
     attached: bool,
     fault: Option<io::Error>,
+}
+
+impl Owner {
+    fn capture_diagnostics(&mut self) -> io::Result<()> {
+        if let Some(workspace) = &mut self.bark.workspace {
+            let diagnostic = self.diagnostics.drain();
+            if !diagnostic.is_empty() {
+                workspace.append(&format!(
+                    "\n\n### Host diagnostics\n\n{}\n\n",
+                    crate::presentation::fence(&diagnostic, "log")
+                ))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 type SessionState = (Mutex<Owner>, Condvar);
@@ -890,11 +939,17 @@ pub(crate) struct BarkSession {
 }
 
 impl BarkSession {
-    pub(crate) fn new(scope: Project, directory: Project, managed: bool) -> Self {
+    pub(crate) fn new(
+        scope: Project,
+        directory: Project,
+        managed: bool,
+        diagnostics: crate::logging::WorkspaceDiagnostics,
+    ) -> Self {
         Self {
             state: Arc::new((
                 Mutex::new(Owner {
                     bark: EmbeddedBark::new(scope, directory, managed),
+                    diagnostics,
                     attached: true,
                     fault: None,
                 }),
@@ -914,10 +969,13 @@ impl BarkSession {
     fn start_owner(&mut self) -> io::Result<()> {
         if self.worker.is_none() {
             let state = self.state.clone();
+            let dispatch = tracing::dispatcher::get_default(Clone::clone);
             self.worker = Some(
                 thread::Builder::new()
                     .name("bark-native-session".into())
-                    .spawn(move || serve_session(&state))?,
+                    .spawn(move || {
+                        tracing::dispatcher::with_default(&dispatch, || serve_session(&state))
+                    })?,
             );
         }
         Ok(())
@@ -964,6 +1022,7 @@ fn serve_session((lock, wake): &SessionState) -> io::Result<()> {
                 owner.fault = Some(error);
                 owner.bark.poisoned = true;
             }
+            owner.capture_diagnostics()?;
             (owner, _) = wake
                 .wait_timeout(owner, Duration::from_millis(40))
                 .map_err(|_| io::Error::other("Native Bark session owner failed"))?;
@@ -979,6 +1038,7 @@ impl WorkspaceHost for BarkSession {
         if let Some(error) = owner.fault.take() {
             return Err(error);
         }
+        owner.capture_diagnostics()?;
         owner.bark.poll()
     }
 

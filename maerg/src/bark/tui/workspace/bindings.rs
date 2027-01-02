@@ -2,11 +2,11 @@
 
 const BINDINGS: &[(&str, &str, Option<&str>)] = &[
     (
-        "Esc / F2",
+        "Esc / Shift+F2",
         "Menu; Esc dismisses completion first or goes back one level",
         Some("menu"),
     ),
-    ("F1", "Keyboard help", Some("help")),
+    ("Shift+F1", "Keyboard help", Some("help")),
     (
         "Tab / Shift+Tab",
         "Complete / select candidate",
@@ -33,12 +33,20 @@ const BINDINGS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     ("Alt+Left / Right", "Horizontal transcript scroll", None),
-    ("F3", "Cycle view: Kvist / Skott / split", Some("view")),
-    ("F4", "Kvist only", None),
-    ("F5", "Skott only", None),
-    ("F6", "Switch input focus in split view", Some("focus")),
     (
-        "F7",
+        "Shift+F3",
+        "Cycle view: Kvist / Skott / split",
+        Some("view"),
+    ),
+    ("Shift+F4", "Kvist only", None),
+    ("Shift+F5", "Skott only", None),
+    (
+        "Shift+F6",
+        "Switch input focus in split view",
+        Some("focus"),
+    ),
+    (
+        "Shift+F7",
         "Switch between the last task and free-form Skott when idle",
         None,
     ),
@@ -77,7 +85,7 @@ pub(super) fn help() -> String {
     for (key, action, _) in BINDINGS {
         text.push_str(&format!("| {key} | {action} |\n"));
     }
-    text.push_str("\nMenus preserve the command draft. Type to filter component/model lists; Esc returns one level without applying a choice. F2 opens the root menu, cancelling any pending confirmation without approving it. Current values are marked independently of the cursor.\n\nWhile a captured command runs, input answers its prompts. Answers are shown as typed and not retained in the transcript; enable \"Mask command answers\" in Appearance to hide them when a prompt asks for a secret. For `prompt --file -`, enter the prompt then Ctrl+D on empty input. External editors and explicitly interactive prompts use the foreground terminal. Persisted settings, including appearance and pins, require an idle command; inspection and transcript navigation remain available. Settings do not approve policy. Transcript history is local diagnostic state, not canonical evidence.\n");
-    text.push_str("\nSkott has its own multiline prompt (Ctrl+Enter or Enter twice to send). During supervised native work it sends guidance, not command answers; independent reviews reject guidance. F2 opens the workspace menu from either pane. F7 returns to the independent Skott conversation after a task.\n");
+    text.push_str("\nMenus preserve the command draft. Type to filter component/model lists; Esc returns one level without applying a choice. Shift+F2 opens the root menu, cancelling any pending confirmation without approving it. Current values are marked independently of the cursor.\n\nWhile a captured command runs, input answers its prompts. Answers are shown as typed and not retained in the transcript; enable \"Mask command answers\" in Appearance to hide them when a prompt asks for a secret. For `prompt --file -`, enter the prompt then Ctrl+D on empty input. External editors and explicitly interactive prompts use the foreground terminal. Persisted settings, including appearance and pins, require an idle command; inspection and transcript navigation remain available. Settings do not approve policy. Transcript history is local diagnostic state, not canonical evidence.\n");
+    text.push_str("\nSkott has its own multiline prompt (Ctrl+Enter or Enter twice to send). During supervised native work it sends guidance, not command answers; independent reviews reject guidance. Shift+F2 opens the Bark menu from either pane. Shift+F7 returns to the independent Skott conversation after a task.\n");
     text
 }

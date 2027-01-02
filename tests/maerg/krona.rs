@@ -819,20 +819,44 @@ fn krona_is_default_but_explicit_output_and_bark_keep_their_own_paths() {
     krona.send(b"\x02");
     krona.see("Tab / Shift+Tab complete");
     krona.send(b"\x1bOQ");
-    krona.see("What it does");
+    krona.see_on_screen("> F2 Bark");
 }
 
 #[test]
-fn standalone_bark_launches_and_exits_without_opening_krona() {
+fn bark_entry_focuses_fixed_bark_without_a_navigator_profile() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path();
     for (name, quit) in [("bark", "exit\r"), ("shell", "\x11")] {
         let mut ui = Terminal::start(path, path, &[name]);
-        ui.see("Tab / Shift+Tab complete");
+        ui.see_on_screen("> F2 Bark");
+        ui.send(b"\x1bOP");
+        ui.see_on_screen("> F1 Krona");
+        ui.see_on_screen("Press Enter to select and verify a Krona agent.");
+        ui.send(b"\x1bOQ");
+        ui.see_on_screen("> F2 Bark");
         ui.send(quit);
 
         ui.wait_for_exit(true);
     }
+}
+
+#[test]
+fn bark_entry_activates_krona_without_discarding_bark_draft() {
+    let home = tempfile::tempdir().unwrap();
+    let _provider = workspace_provider(home.path());
+    let mut ui = Terminal::start(home.path(), home.path(), &["bark"]);
+    ui.see_on_screen("> F2 Bark");
+    ui.send("--ver");
+    ui.send(b"\x1bOP");
+    ui.see_on_screen("Press Enter to select and verify a Krona agent.");
+    ui.send(b"\r");
+    ui.see_composer();
+    ui.send(b"\x1bOQ");
+    ui.see_on_screen("> F2 Bark");
+    ui.send("sion\r");
+    ui.see_on_screen("command: version");
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
 }
 
 #[test]
@@ -911,7 +935,7 @@ fn krona_runs_normal_bark_commands_and_keeps_the_workspace() {
     ui.see("Tab / Shift+Tab complete");
     ui.send("component new src/krona-fixture\r");
     ui.see("component-new");
-    ui.send(b"\x1bOR");
+    ui.send(b"\x1bOS");
     ui.see("Document remains open");
     ui.send(b"\x1bOP");
     ui.send("Are you still there?\r");
@@ -1382,7 +1406,7 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
 #[test]
 fn krona_hands_off_verify_fix_to_bark_without_moving_focus() {
     const PROMPT: &str =
-        "Verify format, lint, build, and tests, and fix mechanical issues. Don't run tasks.";
+        "Verify format, lint, build, and tests, and fix any issues. Don't run tasks.";
     const COMMAND: &str = "verify --fix";
     const REPORT: &str = "Bark reported a native verification failure.";
 
@@ -1443,22 +1467,12 @@ fn krona_hands_off_verify_fix_to_bark_without_moving_focus() {
     provider.configure(home.path(), &[("fixture", "fixture-model")], "");
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see_composer();
-    let bark_tab = |screen: &str| {
-        (2..=11)
-            .map(|slot| format!("F{slot} Bark"))
-            .find(|tab| screen.contains(tab))
-    };
-    assert!(bark_tab(&ui.screen.text()).is_none());
+    ui.see_on_screen("F2 Bark");
     ui.send(format!("{PROMPT}\r"));
-    ui.wait_for("Bark available before Ctrl+B", |_, screen| {
-        bark_tab(screen).is_some()
-    });
-    let screen = ui.screen.text();
-    assert!(screen.contains("> F1 Krona"), "{screen}");
-    let bark = bark_tab(&screen).unwrap();
     ui.see_on_screen(REPORT);
-    ui.send(b"\x02");
-    ui.see_on_screen(&format!("> {bark}"));
+    ui.see_on_screen("> F1 Krona");
+    ui.send(b"\x1bOQ");
+    ui.see_on_screen("> F2 Bark");
     ui.see_on_screen(COMMAND);
     ui.see_on_screen("Command failed");
     let transcript = ui.screen.text();
@@ -1774,7 +1788,7 @@ fn krona_retains_the_outcome_when_the_model_is_unavailable_at_the_boundary() {
     ui.see("selected Krona profile is no longer configured");
     assert!(root.join("imported/kvist.toml").is_file());
     ui.send(b"\x02");
-    ui.see_on_screen("> F3 Bark");
+    ui.see_on_screen("> F2 Bark");
     ui.see("Command finished: import");
     ui.send(b"\x11");
     ui.wait_for_exit(true);
@@ -2307,7 +2321,7 @@ fn krona_picker_reuses_local_document_and_preserves_the_focused_search() {
     ui.see("/BODY_MUST");
     ui.send("_STAY_LOCAL\r");
     ui.see("SEARCH [literal] 1/1");
-    assert_eq!(ui.screen.text().matches("> F3 OPERATIONS.md").count(), 1);
+    assert_eq!(ui.screen.text().matches("> F4 OPERATIONS.md").count(), 1);
     ui.open_document("../outside.txt");
     ui.see("Cannot open document");
 }

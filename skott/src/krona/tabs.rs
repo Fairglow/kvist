@@ -1,5 +1,8 @@
 use blad::{DocumentViewer, ViewerOptions};
 
+pub(super) const KRONA: u64 = 1;
+pub(super) const BARK: u64 = 2;
+
 pub(super) struct Tab {
     pub(super) id: u64,
     pub(super) slot: Option<u8>,
@@ -18,19 +21,22 @@ pub(super) struct Tabs {
 }
 
 impl Tabs {
-    pub(super) fn new(welcome: &str) -> Self {
+    pub(super) fn new(bark_first: bool) -> Self {
         Self {
-            contents: vec![Tab {
-                id: 1,
-                slot: Some(1),
-                key: "navigator".into(),
-                title: "Krona".into(),
-                view: viewer(welcome),
-                pinned: true,
-                focused: 0,
-            }],
-            focus: 1,
-            sequence: 1,
+            contents: [(KRONA, "navigator", "Krona"), (BARK, "native:bark", "Bark")]
+                .into_iter()
+                .map(|(id, key, title)| Tab {
+                    id,
+                    slot: Some(if id == KRONA { 1 } else { 2 }),
+                    key: key.into(),
+                    title: title.into(),
+                    view: viewer(""),
+                    pinned: true,
+                    focused: 0,
+                })
+                .collect(),
+            focus: if bark_first { BARK } else { KRONA },
+            sequence: BARK,
             clock: 0,
         }
     }
@@ -96,7 +102,7 @@ impl Tabs {
     }
 
     fn free_slot(&mut self) -> Option<u8> {
-        (2..=11)
+        (3..=11)
             .find(|slot| !self.contents.iter().any(|tab| tab.slot == Some(*slot)))
             .or_else(|| {
                 self.contents
@@ -121,12 +127,12 @@ impl Tabs {
     }
 
     pub(super) fn close(&mut self, id: u64) {
-        if id == 1 {
+        if matches!(id, KRONA | BARK) {
             return;
         }
         self.contents.retain(|tab| tab.id != id);
         if id == self.focus {
-            self.select(1);
+            self.select(KRONA);
         }
     }
 }
@@ -146,34 +152,50 @@ pub(super) fn viewer(markdown: &str) -> DocumentViewer {
 
 #[cfg(test)]
 mod tests {
-    use super::Tabs;
+    use super::{BARK, KRONA, Tabs};
+
+    #[test]
+    fn both_entry_points_reserve_the_same_slots() {
+        for (bark_first, initial) in [(false, KRONA), (true, BARK)] {
+            let mut tabs = Tabs::new(bark_first);
+            assert_eq!(tabs.focus, initial);
+            tabs.close(KRONA);
+            tabs.close(BARK);
+            tabs.by_slot(2);
+            assert_eq!(tabs.focus, BARK);
+            tabs.by_slot(1);
+            assert_eq!(tabs.focus, KRONA);
+            let skott = tabs.open("agent".into(), "Skott".into(), "", false);
+            assert_eq!(tabs.get_mut(skott).unwrap().slot, Some(3));
+        }
+    }
 
     #[test]
     fn slots_are_stable_and_overflow_does_not_close_pinned_or_demoted_tabs() {
-        let mut tabs = Tabs::new("");
+        let mut tabs = Tabs::new(false);
         let first = tabs.open("first".into(), "First".into(), "", true);
         tabs.get_mut(first).unwrap().pinned = true;
         let second = tabs.open("second".into(), "Second".into(), "", true);
-        for id in 0..8 {
+        for id in 0..7 {
             tabs.open(id.to_string(), "Other".into(), "", true);
         }
         let last = tabs.open("last".into(), "Last".into(), "", true);
-        assert_eq!(tabs.get_mut(first).unwrap().slot, Some(2));
+        assert_eq!(tabs.get_mut(first).unwrap().slot, Some(3));
         assert_eq!(tabs.get_mut(second).unwrap().slot, None);
-        assert_eq!(tabs.get_mut(last).unwrap().slot, Some(3));
+        assert_eq!(tabs.get_mut(last).unwrap().slot, Some(4));
         tabs.close(last);
         assert_eq!(tabs.get_mut(second).unwrap().slot, None);
         tabs.select(second);
         tabs.promote();
-        assert_eq!(tabs.get_mut(second).unwrap().slot, Some(3));
+        assert_eq!(tabs.get_mut(second).unwrap().slot, Some(4));
         tabs.close(1);
         assert!(tabs.get_mut(1).is_some());
     }
 
     #[test]
     fn full_pinned_strip_keeps_new_tabs_in_the_cycle_without_stealing_a_slot() {
-        let mut tabs = Tabs::new("");
-        for id in 2..=11 {
+        let mut tabs = Tabs::new(false);
+        for id in 3..=11 {
             let tab = tabs.open(id.to_string(), "Pinned".into(), "", false);
             tabs.get_mut(tab).unwrap().pinned = true;
         }

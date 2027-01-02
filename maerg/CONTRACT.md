@@ -96,11 +96,13 @@ surfaces below describe the same authority boundaries for operators and tools.
      project write tool is available.
 
 2. **`kvist bark [PROJECT_DIR]` (Bark Deterministic CLI Shell)**:
-   - Launches the deterministic, non-conversational shell environment with
-     dynamic Tab completion via `reedline`. `kvist shell [PROJECT_DIR]` is
-     an alias with the same arguments and behavior. Both require terminal
-     input and output. Closing standalone Bark exits Kvist rather than
-     opening Krona.
+   - Focuses `F2` (Bark) in the same terminal workspace where bare `kvist`
+     focuses `F1` (Krona). Neither fixed tab can close or move, and
+     Skott and document tabs use `F3` onward. Bark starts without checking
+     a model. If entered from Bark, an uninitialized Krona tab offers an
+     explicit readiness check before displaying its composer.
+     `kvist shell [PROJECT_DIR]` is an alias. Both require terminal input
+     and output and exit to the caller on normal close.
    - Accepts the same subcommands, arguments, and flags as direct invocation,
      with or without the leading `kvist`. Execution and approval semantics
      are shared; the shell hosts the editor, completion and session display.
@@ -112,7 +114,7 @@ surfaces below describe the same authority boundaries for operators and tools.
      the operator's selected output format — JSON, YAML (the default), or
      Markdown — including when `--json` is supplied in the shell (the shell
      is a presenter, not a format consumer). The selection is stored in
-     `[output]` in `kvist.toml`, changeable from the F2 menu (Output format)
+     `[output]` in `kvist.toml`, changeable from Bark's Esc menu (Output format)
      or `kvist format set`; an explicit `--format` or `KVIST_FORMAT`
      overrides it for one command. In YAML, Blad applies Markdown to prose
      fields such as `message`, `report`, and `hint`, and — when the stored

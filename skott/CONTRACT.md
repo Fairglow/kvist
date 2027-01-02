@@ -20,8 +20,10 @@ consumes deterministic batch output instead. Host confirmation remains
 separate from model output in either mode.
 
 ### 1. Krona Workspace Surface (`skott.krona/v1`)
-- Multi-tab layout supporting slots `F1` (Navigator conversation) through
-  `F11` (Blad documents, inspectors, retained run views) and `F12` (tab picker).
+- `F1` is always Krona and `F2` is always Bark. Both are present and fixed,
+  regardless of launch focus. `F3`–`F11` select dynamic tabs, including
+  Skott; `F12` opens the tab picker. From a Bark-first launch, Enter in an
+  uninitialized Krona tab explicitly enables the agent-readiness check.
 - Enter submits free text to the verified native agent. Escape cancels the
   current read or model turn, not a Maerg task run. `Ctrl+Q`, `Ctrl+C`, or
   `Ctrl+D` on an empty composer quits; the agent can also request exit.
@@ -33,7 +35,7 @@ separate from model output in either mode.
   public Kvist commands in Bark after the proposing invocation ends.
   This is the primary path for requested operations, including `status`
   and `verify`. Checking format, lint, build, and tests uses `verify`;
-  when mechanical fixes are requested it uses `verify --fix`, not the
+  when repairs are requested it uses `verify --fix`, not the
   task queue.
   Unavailable supplemental MCP reads do not disable Bark handoffs.
   Observed outcomes return to the same conversation at the declared boundary;
@@ -47,8 +49,8 @@ separate from model output in either mode.
 - Krona retains a bounded in-memory history of completed navigator reads.
   Inspection opens a read's inputs and result as YAML in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
-- An admitted handoff makes the reusable Bark tab available without moving
-  focus. `Ctrl+B` opens or focuses the same session for direct command
+- An admitted handoff does not move focus. `Ctrl+B` focuses the
+  existing session for direct command
   entry and inspection. Use `F12` for the searchable picker and its
   Open document route, `Ctrl+Tab` or
   `Ctrl+Shift+Tab` to cycle, and `Alt+1` through `Alt+0` for direct slots.

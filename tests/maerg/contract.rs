@@ -386,7 +386,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         krona.see("TRUSTED DECISION");
         krona.send(b"\x1bOP"); // F1 disarms the confirmation.
         krona.see("Approval deferred");
-        krona.send(b"\x1bOR\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
+        krona.send(b"\x1bOS\x19"); // Returning and pressing Ctrl+Y cannot re-arm it.
         krona.see("Deterministic decision plan");
         assert_eq!(
             read_queue(),
@@ -400,7 +400,7 @@ fn exercise_decision_responses(apply_in_krona: bool) {
         krona.see("TRUSTED DECISION");
         krona.send(b"\x02");
         krona.see("Tab / Shift+Tab complete");
-        krona.send(b"\x1bOR");
+        krona.send(b"\x1bOS");
         krona.send(b"\x19");
         krona.see("Deterministic decision plan");
         assert_eq!(read_queue(), paused_queue, "Bark must not re-arm a plan");

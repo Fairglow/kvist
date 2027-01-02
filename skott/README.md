@@ -19,7 +19,7 @@ Kvist architecture:
 
 - **Krona (`kvist`):** The primary multi-tab conversational workspace TUI. `skott` drives
   the tab-orchestration runtime across slots `F1`–`F11`. Slot `F1` hosts the persistent
-  project conversation driven by the `navigator` role, while dynamic slots `F2`–`F11`
+  project conversation driven by the `navigator` role, `F2` hosts Bark, and dynamic slots `F3`–`F11`
   host embedded Blad viewers, active run observers, live reproduction sandboxes, and
   isolated sub-agent sessions.
 - **Bark (`kvist shell`):** The deterministic CLI shell for model-independent command
@@ -134,10 +134,12 @@ Bare interactive `kvist` embeds Skott's restricted Krona mode. Standalone
 - **`F1` (Project Workspace):** Permanent project conversation guided by the `navigator`
   role. Inspects project files and state, runs requested public Kvist
   commands via Maerg, and explains their observed outcomes.
-- **`F2`–`F11` (Dynamic Embedded Tabs):** Bark, Skott sessions, and Blad
+- **`F2` (Bark):** Permanent command shell. `kvist bark` starts here
+  without a model; choose `F1` and press Enter to activate the navigator.
+- **`F3`–`F11` (Dynamic Embedded Tabs):** Skott sessions and Blad
   documents share a frame and activity row. Use `F12` to find any tab or
   open a local document without inference. Retained views control no worker.
-- **Non-Blocking Composer:** Krona opens only with a verified native agent.
+- **Non-Blocking Composer:** Krona's composer requires a verified native agent.
   The composer sends free text; keyboard controls remain available while
   the navigator is working.
 - **Agent detail:** The navigator trace and Bark-supervised runs have

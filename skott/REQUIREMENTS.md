@@ -14,8 +14,10 @@ Krona operators, headless automation scripts, and workspace reviewers requiring 
 
 ### RUN-REQ-KRONA-WORKSPACE
 
-Krona MUST require an enabled native profile verified before the workspace
-opens. Its readiness check MUST use a fixed synthetic prompt, no tools, and
+Krona MUST require an enabled native profile verified before enabling its
+composer. A Krona-first launch checks before opening; a Bark-first launch
+defers the check until the operator explicitly requests it in `F1`.
+Its readiness check MUST use a fixed synthetic prompt, no tools, and
 no project content. Once ready, the composer MUST accept free-text questions,
 not commands. Navigator responses MUST use concise Markdown, tables for
 comparisons, supported Mermaid for meaningful dependencies, and text
@@ -33,7 +35,8 @@ checkout, and limited to document or observer selectors. Reopening MUST
 re-query current evidence; no chat, inference permission, worker ownership,
 or approval state may be saved or restored.
 
-If the host provides Bark, `Ctrl+B` MUST open or focus its reusable view.
+The shared host MUST have its reusable Bark view available on `F2` from
+the first frame; `Ctrl+B` MUST focus it. Entry only selects initial focus.
 The frame MUST preserve drafts, position and focus on completion, and
 disarm focus-bound approvals on navigation. Only native exclusive operations
 may transfer the foreground terminal. New launches and changed profiles
@@ -47,7 +50,8 @@ or general workflow action descriptors have shipped:
 - Slot `F1` MUST host the persistent project conversation driven by the `navigator` role,
   maintaining project context, blocker triaging, and status overviews; it MUST NOT be
   closed or rebound.
-- Slots `F2` through `F11` MUST support dynamic contextual tabs hosting embedded Blad
+- Slot `F2` MUST host Bark and MUST NOT be closed, unpinned, or rebound.
+- Slots `F3` through `F11` MUST support dynamic contextual tabs hosting embedded Blad
   document viewers, active task execution observers, live reproduction sandboxes, or
   sub-agent sessions.
 - The prompt composer MUST remain responsive and non-blocking while background sandboxed
@@ -65,7 +69,7 @@ or general workflow action descriptors have shipped:
 Krona MUST offer project-file reads and invocation of public Kvist commands
 needed for the current submitted request. It MUST NOT ask the operator
 to reconfirm an explicit request or re-enter generated approval references.
-It MUST distinguish project verification and mechanical fixes from task
+It MUST distinguish project verification and repair from task
 queue inspection and execution. A verification request alone MUST NOT
 authorize a task run, cross-component repair, or a commit.
 It MUST NOT start dispatch from an unsolicited event,

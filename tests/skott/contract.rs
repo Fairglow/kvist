@@ -973,8 +973,8 @@ fn contract_skott_exit_codes_and_list_models() {
     // a fixture provider that emits a policy-denied `shell` tool
     // call, and a SIGINT delivered to a headless run blocked on the
     // provider. Both fixtures are documented in public-inputs.md.
-    use serde_json::{Value, json};
-    use std::io::{Read as _, Write as _};
+    use serde_json::json;
+    use std::io::Read as _;
     use std::net::TcpListener;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};

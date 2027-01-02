@@ -968,7 +968,7 @@ pub fn run_shell(project_dir: &Path) -> Result<()> {
 pub(crate) fn run_shell_at(project_dir: &Path, directory: &Path) -> Result<()> {
     install_panic_hook(project_dir);
     if tui::available() {
-        return tui::run(project_dir, directory);
+        return crate::krona::launch_bark(project_dir, directory);
     }
     // The line editor requires an interactive terminal; refuse early with an
     // actionable diagnostic instead of dying inside reedline's read loop.

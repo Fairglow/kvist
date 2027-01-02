@@ -1884,7 +1884,7 @@ times before reporting it.
 not title-string dispatch. Store cursor, search text and stable entry identities
 per page; returning restores the parent, while reopening a value picker resolves
 its current setting. Selection highlight is distinct from a `[current]` marker.
-Esc resolves completion before overlays; F2 aliases the workspace menu from all
+Esc resolves completion before overlays; Shift+F2 opens Bark's menu from all
 overlays, cancelling a pending confirmation rather than approving it. Share
 Skott's interaction conventions without adding a dependency on its internals.
 Quit routes through one idle/active-confirmation action for menu and Ctrl+Q.
@@ -1904,9 +1904,9 @@ states. Keep stable component/task identities and separate cursors for
 choices and reading. In the inbox, `/` edits a filter, `r` refreshes and
 Enter opens the selected row. In Choices, Up/Down moves, Enter previews,
 `b` opens the background, `a` opens discussion, and `d` opens dismissal.
-Use F1 for contextual help. Show available actions and why others are
+Use Shift+F1 for contextual help. Show available actions and why others are
 unavailable; wrap long text by visible width and use one column on narrow
-terminals. F2 and view switches discard armed confirmations but preserve
+terminals. Shift+F2 and view switches discard armed confirmations but preserve
 drafts. The final confirmation has a safe cancel default and requires fresh
 activation, never input repeat, navigation, paste, or a terminal control
 embedded in evidence. From a highlighted decision with a prepared plan, the

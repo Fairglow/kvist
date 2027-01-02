@@ -82,9 +82,12 @@ queries and regular-file reads for a pinned checkout. It MUST NOT register
 mutation, shell, or approval tools. Verify the launcher in a PTY and exercise the wire
 independently of a provider.
 
-From Krona the operator MUST be able to focus the reusable native Bark
-session without a model. Switching tabs preserves drafts and scope without
-restoring an approval or rechecking the profile. Exclusive terminal
+The shared terminal workspace MUST reserve `F1` for Krona and `F2` for
+Bark from launch, regardless of entry point or tab activity; Skott and
+other dynamic views start at `F3`. `kvist bark` MUST start with Bark
+focused without requiring a model; Krona's composer still requires an
+explicit readiness check before first use. Switching tabs preserves
+drafts and scope without restoring an approval or checking a profile. Exclusive terminal
 operations are explicit exceptions. Reopening MUST restore bounded scoped
 history but not approvals, unsent input, provider state or authority.
 
@@ -159,9 +162,10 @@ under the pinned scope.
 
 ### REQ-BARK-SHELL
 
-The system MUST provide `kvist bark` as the standalone interactive entry
-point, with `kvist shell` as an equivalent alias. Both MUST require a
-terminal and exit to the caller on normal close without starting Krona.
+The system MUST provide `kvist bark` as the interactive entry point
+focused on Bark, with `kvist shell` as an equivalent alias. Both MUST
+require a terminal and exit to the caller on normal close without
+starting a navigator session unless the operator explicitly activates it.
 The same operations MUST remain available as direct CLI subcommands.
 
 1. **Direct Command Execution**: Bark MUST dispatch all Kvist commands directly

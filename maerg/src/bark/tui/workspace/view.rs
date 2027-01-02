@@ -30,8 +30,12 @@ fn centered(area: Rect) -> Rect {
 }
 
 impl Workspace {
+    #[cfg(test)]
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>) -> io::Result<()> {
-        let area = frame.area();
+        self.draw_in(frame, frame.area())
+    }
+
+    pub(super) fn draw_in(&mut self, frame: &mut Frame<'_>, area: Rect) -> io::Result<()> {
         let (kvist, skott) = match self.pane {
             ActivePane::Kvist => (area, Rect::ZERO),
             ActivePane::Skott => (Rect::ZERO, area),
@@ -46,6 +50,7 @@ impl Workspace {
             }
         };
         self.skott_area = skott;
+        self.history_area = Rect::ZERO;
         if !kvist.is_empty() {
             self.draw_kvist(frame, kvist)?;
         }
@@ -148,7 +153,7 @@ impl Workspace {
         }
         self.render_kvist_body(frame, body, base, border, accent)?;
         let footer = parts[3];
-        let answering = self.running.is_some() && (!self.embedded || self.needs_input);
+        let answering = self.accepting_answers();
         let editor = if answering {
             &self.input
         } else {
@@ -258,7 +263,7 @@ impl Workspace {
                 Overlay::Menu(menu) => {
                     let block = Block::bordered()
                         .title(format!(" {} ", sanitize(&menu.title)))
-                        .title_bottom(" arrows / Enter | Esc back | F1 help ")
+                        .title_bottom(" arrows / Enter | Esc back | Shift+F1 help ")
                         .border_style(border)
                         .style(raised);
                     let mut inner = block.inner(popup);
@@ -414,9 +419,7 @@ impl Workspace {
                 .scroll((0, self.horizontal)),
             inner,
         );
-        if self.embedded {
-            return Ok(());
-        }
+        self.history_area = body;
         let segments = self.transcript.latest() as f64 + 1.0;
         let lines = self.rendered.lines.len().max(self.viewport) as f64;
         let position = (self.segment as f64 + self.scroll as f64 / lines) / segments;
@@ -519,7 +522,9 @@ mod tests {
             let pane = |start, end| {
                 buffer
                     .content()
-                    .as_chunks::<200>().0.iter()
+                    .as_chunks::<200>()
+                    .0
+                    .iter()
                     .flat_map(|row| row[start..end].iter().map(|cell| cell.symbol()))
                     .collect::<String>()
             };

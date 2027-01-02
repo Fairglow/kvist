@@ -55,8 +55,11 @@ the lifetime of an admitted Bark command.
 The controller resolves global keys before the focused view's editor or
 search. Keep stable identities separate from slots, preserve drafts and
 scroll on focus changes, and use view-owned facts for shared status.
-Successful admission registers the native Bark view without selecting it;
-`Ctrl+B` opens or focuses that same view. When exclusive terminal ownership
+Construct both fixed tabs up front and choose only initial focus. `Ctrl+B`
+selects the fixed native Bark view without recreating it; admission does not
+change focus. Bark-first entry defers profile selection until Enter on
+an inactive Krona tab, using the restored terminal for the existing chooser.
+When exclusive terminal ownership
 is necessary, restore the terminal and preserve the frame until return.
 Use host-owned document sources and one resolved theme for all viewports.
 
@@ -88,7 +91,8 @@ unset) in UTC without executing a platform-specific `date` command. An invalid
 explicit epoch fails the build instead of substituting a nondeterministic time.
 
 - **Ratatui vs Zellij:** Immediate-mode Ratatui was chosen over external multiplexers to eliminate background daemon requirements and PTY border artifacts.
-- **Slot Allocation:** Fixed `F1` for Krona Navigator, direct access `F2`–`F11`, and `F12` for tab manager.
+- **Slot Allocation:** Fixed `F1` for Krona and `F2` for Bark; allocate or
+  demote only dynamic tabs in `F3`–`F11`. `F12` opens the tab manager.
 
 ## Failure and recovery
 

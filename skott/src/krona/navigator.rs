@@ -101,7 +101,7 @@ fn handoff_definition() -> ToolDefinition {
         description:
             "Hand an ordered batch of explicitly requested public Kvist commands to Bark. \
             Prefer this for requested operations, including status and verify. For example, \
-            to verify and mechanically fix the project, send \
+            to verify and repair the project with mechanical fixes and the Developer agent, send \
             {\"steps\":[{\"arguments\":[\"verify\",\"--fix\"]}]}. Call this tool on its own, \
             as the last action. Supply fixed argv without the executable or shell syntax. \
             The host runs it after this invocation ends. \

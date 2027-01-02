@@ -10,10 +10,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use skott::krona::WorkspaceEntry;
+
 use crate::{KvistError, Result, cli::CommandOutput, context::ProjectContext};
 
 pub(crate) fn launch() -> Result<CommandOutput> {
     let directory = resolve(&crate::context::current_dir()?, "resolve Krona directory")?;
+    launch_workspace(&directory, None, WorkspaceEntry::Krona)?;
+    Ok(CommandOutput::none())
+}
+
+pub(crate) fn launch_bark(project: &Path, directory: &Path) -> Result<()> {
+    let target = resolve(project, "resolve Bark directory")?;
+    let directory = resolve(directory, "resolve workspace directory")?;
+    let directory = if directory.starts_with(&target) {
+        &directory
+    } else {
+        &target
+    };
+    launch_workspace(directory, Some(&target), WorkspaceEntry::Bark)
+}
+
+fn launch_workspace(directory: &Path, target: Option<&Path>, entry: WorkspaceEntry) -> Result<()> {
     let executable = std::env::current_exe().map_err(|source| {
         io_error(
             Path::new("kvist"),
@@ -22,12 +40,18 @@ pub(crate) fn launch() -> Result<CommandOutput> {
         )
     })?;
     let executable = resolve(&executable, "resolve running Kvist executable")?;
-    while launch_at(&executable, &directory)? {}
-    Ok(CommandOutput::none())
+    while launch_at(&executable, directory, target, entry)? {}
+    Ok(())
 }
 
-fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
-    let project = project_at(directory)?;
+fn launch_at(
+    executable: &Path,
+    directory: &Path,
+    target: Option<&Path>,
+    entry: WorkspaceEntry,
+) -> Result<bool> {
+    let (diagnostics, _logging) = crate::logging::WorkspaceDiagnostics::enter();
+    let project = project_at(target.unwrap_or(directory))?;
     let launch_scope = Project::pin(directory)
         .map_err(|source| io_error(directory, "pin Krona launch directory", source))?;
     let scope = project
@@ -37,13 +61,25 @@ fn launch_at(executable: &Path, directory: &Path) -> Result<bool> {
         .map_err(|source| io_error(directory, "pin Krona project", source))?;
     let decision_scope = scope.clone();
     let init_scope = launch_scope.clone();
-    let command_scope = scope.clone().unwrap_or_else(|| launch_scope.clone());
+    let command_scope = match (&scope, target) {
+        (Some(scope), _) => scope.clone(),
+        (None, Some(target)) => {
+            Project::pin(target).map_err(|source| io_error(target, "pin Bark directory", source))?
+        }
+        (None, None) => launch_scope.clone(),
+    };
     let managed = scope.is_some();
-    let host = crate::bark::tui::BarkSession::new(command_scope, launch_scope.clone(), managed);
+    let host = crate::bark::tui::BarkSession::new(
+        command_scope,
+        launch_scope.clone(),
+        managed,
+        diagnostics,
+    );
     let exit = skott::krona::run_workspace(
         executable.to_owned(),
         project,
         directory,
+        entry,
         || {
             launch_scope.current()?;
             if let Some(scope) = &scope {

@@ -103,8 +103,11 @@ see the [Krona rollout](docs/proposals/skott-kvist-mcp.md) for shipped scope:
   `navigator` role. It cannot be closed or unbound. It maintains project
   context and explains observed outcomes. It proposes work and stops
   before Bark dispatches; results are interpreted in a fresh invocation.
-- **`F2`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded
-  Blad viewers, the reusable Bark shell, and native Skott sessions, as
+- **`F2` (Bark):** The fixed, reusable command shell. `kvist bark` (or
+  `kvist shell`) starts here without requiring a model; bare `kvist`
+  starts at `F1`. Switching entry points does not reassign either slot.
+- **`F3`–`F11` (Dynamic Embedded Tabs):** Contextual tabs hosting embedded
+  Blad viewers and native Skott sessions, as
   well as observers and reproduction views. F12 searches all tabs,
   including overflow. All views share navigation, scoped activity and theme.
 - **Non-Blocking Composer:** The prompt input area remains responsive while

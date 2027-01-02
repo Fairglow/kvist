@@ -336,7 +336,7 @@ impl Workspace {
         if self.embedded && self.parked_input.is_none() {
             self.parked_input = Some(std::mem::take(&mut self.input));
         }
-        self.notice = if self.embedded {
+        self.notice = if self.delegated.is_some() {
             "Running; Ctrl+C cancels.".into()
         } else {
             "Running; Ctrl+C cancels. Input answers the command (answers are not retained).".into()

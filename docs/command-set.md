@@ -289,14 +289,22 @@ operation; your request authorizes the necessary Kvist actions. Krona
 passes generated hashes itself and native command prerequisites remain in
 force. Ask Krona to check format, lint, build, and tests to run `verify`,
 or ask it to fix them to run `verify --fix`. Neither runs the task queue.
+Formatting is enforced on either path. The fix path tries Clippy suggestions
+before handing observed failures to the configured native Developer agent.
+The report includes remaining failures, including an unavailable agent or
+runner. Configure the Developer role with `kvist agent setup`.
+Keep the `kvist` and `galla` builds in sync. Reapprove the execution policy
+with `kvist task approve-policy` after replacing the runner, whose identity
+is bound by that approval.
 The navigator ends before Bark runs an admitted batch. A fresh invocation
-interprets the bounded result at the declared boundary. Admission opens
-the Bark tab without taking focus. `Ctrl+B` opens or focuses the native
-Bark editor for commands, exact results and prompts; use `F1` to return.
-Skott tabs show agent detail. `F12` finds tabs and opens local documents.
+interprets the bounded result at the declared boundary. Admission does not
+take focus. `F1` is fixed to Krona; `F2` (or `Ctrl+B`) focuses the fixed Bark
+editor for commands, results and prompts. Skott and other dynamic tabs use
+`F3` onward. `F12` finds tabs and opens local documents.
 Focus changes do not recheck the agent; a new
-turn revalidates a changed profile. `kvist bark` (alias `kvist shell`) opens
-standalone Bark and exits to the caller on close. Direct commands, pipes,
+turn revalidates a changed profile. `kvist bark` (alias `kvist shell`) starts
+on `F2` without a model; press Enter in `F1` to verify one explicitly.
+Closing the workspace exits to the caller. Direct commands, pipes,
 and scripts do not launch Krona.
 See [command and feature coverage](proposals/skott-kvist-mcp.md#command-and-feature-coverage)
 for how to add a route for new features.
@@ -340,7 +348,7 @@ masked and excluded from history. Ctrl+C cancels the owned command without
 claiming rollback. Ctrl+D on empty input closes a running command's stdin (EOF)
 or exits when idle. Ctrl+Q and menu Quit share idle exit and an explicit
 cancel-and-quit confirmation while a command runs, followed by reaping.
-F2 opens the root menu from every overlay and cancels, never approves, a staged
+Shift+F2 opens Bark's root menu from every overlay and cancels, never approves, a staged
 confirmation. Persisted settings (including appearance and pins) require an idle
 command; read-only inspection and transcript navigation remain available.
 `exit` also quits when idle. Host-execution prompt opt-outs require the
@@ -350,9 +358,9 @@ standalone interactive command, not the embedded workspace.
 | ------------------------------ | ------------------------------------------------------------------- |
 | Tab / Shift+Tab                | Open/cycle completions; Enter accepts a selection                   |
 | Up / Down                      | Command recall (or completion/menu selection)                       |
-| F1 / F2                        | Scrollable Markdown shortcut help / unified workspace menu          |
-| F3 / F4 / F5                  | Cycle views / Kvist only / Skott only                                |
-| F6 / F7                        | Change split input focus / switch last task and free-form Skott      |
+| Shift+F1 / Shift+F2            | Scrollable Markdown shortcut help / Bark menu                       |
+| Shift+F3 / Shift+F4 / Shift+F5 | Cycle views / Kvist only / Skott only                                |
+| Shift+F6 / Shift+F7            | Change split input focus / switch last task and free-form Skott      |
 | PageUp / PageDown; mouse wheel | Browse transcript, including older segments                         |
 | Ctrl+Home / Ctrl+End           | Oldest history / resume following latest output                     |
 | Alt+Left / Alt+Right           | Horizontal transcript scrolling                                     |
@@ -372,12 +380,12 @@ explicitly. Do not treat transcript text as execution or compliance evidence.
 Unsupported/small terminals, `NO_COLOR`, `CLICOLOR=0` or `TERM=dumb` retain the
 line-oriented fallback.
 
-**Workspace menu.** Esc in Kvist or F2 in either pane opens Components, Role
+**Workspace menu.** Esc in Kvist or Shift+F2 in either pane opens Components, Role
 assignments, Models, Appearance, View, History, Help and Quit; Cancel command is
 available during work. **View** offers Kvist only, Skott only and split during
 idle and active work. Split views stack on narrow terminals. The Skott prompt
 uses Ctrl+Enter or Enter twice to send. During a supervised native task this
-submits guidance, not stdin or a new task; independent review rejects it. F7
+submits guidance, not stdin or a new task; independent review rejects it. Shift+F7
 returns to the free-form Skott conversation when the command ends.
 Esc returns one level and preserves parent cursor/filter and command draft.
 Current choices are preselected and independently marked. Type to filter

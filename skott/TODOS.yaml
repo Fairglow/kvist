@@ -10,6 +10,100 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "fixed-workspace-tabs-implementation"
+    item: "fixed-workspace-tabs"
+    title: "Reserve Krona and Bark function keys"
+    description: "Pin both views from launch and allocate Skott and other dynamic tabs from F3."
+    context: "A Bark-first start must not check a model until the operator explicitly activates Krona."
+    purpose: "Preserve navigation and drafts across either entry point."
+    expected_outcome: "Terminal and unit evidence prove stable slots, initial focus and deferred profile readiness."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BARK-INTEGRATION"
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "fixed-workspace-tabs-contract-tests"
+    item: "fixed-workspace-tabs"
+    title: "Check fixed workspace tabs independently"
+    description: "Exercise both entry points and slot changes through public terminal operations only."
+    context: "Derive cases from the workspace contract without implementation access."
+    purpose: "Prove consumer-visible focus and readiness behavior."
+    expected_outcome: "Public test evidence covers fixed focus selection, dynamic slots and preserved drafts."
+    kind: contract-test
+    status: pending
+    depends_on: ["fixed-workspace-tabs-implementation"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    regression_tests:
+      - "contract_workspace_entries_keep_krona_and_bark_slots"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "fixed-workspace-tabs-source-review"
+    item: "fixed-workspace-tabs"
+    title: "Review fixed workspace tab implementation"
+    description: "Inspect reservation, focus changes and dormant profile activation against verified behavior."
+    context: "Use the implementation diff and relevant terminal evidence."
+    purpose: "Find source defects before the authority audit."
+    expected_outcome: "Findings cite concrete source and test evidence."
+    kind: source-review
+    status: pending
+    depends_on: ["fixed-workspace-tabs-contract-tests"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "fixed-workspace-tabs-security-audit"
+    item: "fixed-workspace-tabs"
+    title: "Audit authority across workspace tabs"
+    description: "Check that focus changes do not authorize commands or reactivate approvals."
+    context: "Consider dormant navigator activation and foreground command handoff."
+    purpose: "Preserve operator control independent of tab focus."
+    expected_outcome: "Findings are recorded against verified behavior."
+    kind: security-audit
+    status: pending
+    depends_on: ["fixed-workspace-tabs-source-review"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-BARK-INTEGRATION"
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "fixed-workspace-tabs-compliance-review"
+    item: "fixed-workspace-tabs"
+    title: "Compare observed fixed-tab behavior with intent"
+    description: "Derive a separate implementation record, then compare it with intent and independent tests source-blind."
+    context: "Use verified evidence for both workspace entry points."
+    purpose: "Establish conformance without implementation self-certification."
+    expected_outcome: "The comparison records any unresolved discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["fixed-workspace-tabs-security-audit"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "krona-command-delegation"
     item: "krona-command-delegation"
     title: "Broker Kvist commands within a submitted turn"

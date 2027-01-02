@@ -16,7 +16,6 @@ mod view;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 use std::{
     collections::VecDeque,
     io::{self, IsTerminal},
@@ -24,8 +23,8 @@ use std::{
 
 use crossterm::{
     event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        KeyCode, KeyEvent, KeyModifiers,
     },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
@@ -47,7 +46,6 @@ use crate::bark::{
 };
 use crate::config::CommitFrequency;
 use crate::skott_embedded::{ActivePane, EmbeddedSkott};
-use crate::{KvistError, Result};
 pub(crate) use embedded::BarkSession;
 use skott_view::{TaskView, idle_app};
 use task_progress::RunProgress;
@@ -129,6 +127,7 @@ pub(super) struct Workspace {
     pane: ActivePane,
     split_skott_focus: bool,
     skott_area: ratatui::layout::Rect,
+    history_area: ratatui::layout::Rect,
     embedded: bool,
     exclusive: Option<Vec<String>>,
     delegated: Option<embedded::CommandCapture>,
@@ -153,11 +152,6 @@ type Screen = Terminal<CrosstermBackend<io::Stdout>>;
 struct TerminalGuard;
 
 impl TerminalGuard {
-    fn enter() -> io::Result<Self> {
-        Self::activate()?;
-        Ok(Self)
-    }
-
     fn activate() -> io::Result<()> {
         enable_raw_mode()?;
         if let Err(error) = execute!(
@@ -196,188 +190,8 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub(crate) fn run(project: &Path, directory: &Path) -> Result<()> {
-    sav::install_handler();
-    let result = (|| {
-        let (diagnostics, _logging) = crate::logging::WorkspaceDiagnostics::enter();
-        let mut workspace = Workspace::new(project)?;
-        let context = crate::context::ProjectContext {
-            project_dir: project.to_path_buf(),
-        };
-        if let Some(component) = super::super::initial_component(&context, directory) {
-            workspace.change_focus(Some(component))?;
-        }
-        workspace.command_directory = directory.to_path_buf();
-        let _guard = TerminalGuard::enter()?;
-        let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        // Seed the transcript wrap width from the real terminal size so the
-        // first frame already wraps at the right width; the frame sync in the
-        // loop below keeps it tracking resizes and split-view panes after.
-        let size = terminal.size()?;
-        workspace.width = size.width.saturating_sub(2).max(1);
-        let mut last_render = Instant::now() - Duration::from_secs(1);
-        let mut last_error = String::new();
-        loop {
-            let quit = (|| -> io::Result<bool> {
-                let diagnostic = diagnostics.drain();
-                if !diagnostic.is_empty() {
-                    workspace.append(&format!(
-                        "\n\n### Host diagnostics\n\n{}\n\n",
-                        crate::presentation::fence(&diagnostic, "log")
-                    ))?;
-                }
-                workspace.pump()?;
-                if sav::take_interrupted() {
-                    if let Some(run) = &mut workspace.running {
-                        run.cancel()?;
-                    } else {
-                        workspace.input.set("");
-                        workspace.candidates.clear();
-                    }
-                }
-                let size = terminal.size()?;
-                if workspace.dirty && last_render.elapsed() >= Duration::from_millis(100) {
-                    // A render failure must not freeze input: keep the
-                    // previous frame, surface the error in the notice bar,
-                    // and keep polling. The next transcript change retries
-                    // the render.
-                    match workspace.render_transcript() {
-                        Ok(rendered) => {
-                            workspace.rendered = rendered;
-                            workspace.dirty = false;
-                        }
-                        Err(error) => {
-                            workspace.dirty = false;
-                            workspace.notice = crate::presentation::sanitize(&error.to_string());
-                        }
-                    }
-                    last_render = Instant::now();
-                }
-                let mut drawing = Ok(());
-                terminal.draw(|frame| drawing = workspace.draw(frame))?;
-                drawing?;
-                if workspace.quit && workspace.running.is_none() {
-                    return Ok(true);
-                }
-                if event::poll(Duration::from_millis(50))? {
-                    match event::read()? {
-                        Event::Key(key) if key.kind != KeyEventKind::Release => {
-                            if let Err(error) = workspace.key(key, Some(&mut terminal)) {
-                                workspace.record_error(&error.to_string())?;
-                            }
-                        }
-                        Event::Paste(text) => workspace.paste(&text),
-                        Event::Mouse(mouse) => match mouse.kind {
-                            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                                let in_skott = workspace
-                                    .skott_area
-                                    .contains((mouse.column, mouse.row).into());
-                                workspace.mouse_scroll(
-                                    mouse.kind == MouseEventKind::ScrollUp,
-                                    in_skott,
-                                )?;
-                            }
-                            MouseEventKind::Down(event::MouseButton::Left)
-                                if workspace.overlay.is_none()
-                                    && workspace.pane == ActivePane::Both =>
-                            {
-                                workspace.split_skott_focus = workspace
-                                    .skott_area
-                                    .contains((mouse.column, mouse.row).into());
-                            }
-                            MouseEventKind::Down(event::MouseButton::Left)
-                            | MouseEventKind::Drag(event::MouseButton::Left)
-                                if workspace.overlay.is_none()
-                                    && workspace.pane != ActivePane::Skott
-                                    && !workspace
-                                        .skott_area
-                                        .contains((mouse.column, mouse.row).into())
-                                    && mouse.column == size.width.saturating_sub(1) =>
-                            {
-                                let height = size.height.saturating_sub(7).max(1);
-                                let row = mouse.row.saturating_sub(3).min(height);
-                                workspace.seek_history(row, height)?;
-                            }
-                            _ => {}
-                        },
-                        // The frame carries the authoritative size (it can
-                        // change between loop iterations); re-derive the
-                        // transcript width from it and re-wrap when it moved.
-                        Event::Resize(width, _) => {
-                            let transcript_width = width.saturating_sub(2).max(1);
-                            if workspace.width != transcript_width {
-                                workspace.width = transcript_width;
-                                workspace.dirty = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Ok(false)
-            })();
-            match quit {
-                Ok(true) => break,
-                Ok(false) => last_error.clear(),
-                Err(error) => {
-                    // Kvist must stay running through in-loop failures: record the
-                    // error so it is visible in the notice bar and transcript, then
-                    // continue. Only a dead terminal forces a clean exit, never an
-                    // unhandled crash. A persistent error with a live terminal keeps
-                    // the shell alive and surfaces the error so the user can decide.
-                    if error.to_string() != last_error {
-                        if let Err(record_error) = workspace.record_error(&error.to_string()) {
-                            blad::diagnostic!(
-                                "kvist: could not record workspace error: {record_error}"
-                            );
-                        }
-                        last_error = error.to_string();
-                    }
-                    let terminal_gone = matches!(
-                        error.kind(),
-                        io::ErrorKind::BrokenPipe
-                            | io::ErrorKind::NotConnected
-                            | io::ErrorKind::UnexpectedEof
-                            | io::ErrorKind::WriteZero
-                    );
-                    if terminal_gone {
-                        break;
-                    }
-                    // Throttle the retry so a persistent failure does not spin the
-                    // loop at full CPU. The shell stays alive and the error stays
-                    // visible so the user can decide how to proceed.
-                    std::thread::sleep(Duration::from_millis(100));
-                    // If the user pressed Ctrl+C during the retry, cancel the
-                    // stuck Skott session so the
-                    // loop can recover and reach the normal event handling.
-                    if sav::take_interrupted() {
-                        if let Some(skott) = &mut workspace.skott {
-                            skott.cancel();
-                        }
-                        workspace.skott = None;
-                        workspace.dirty = true;
-                        workspace.notice =
-                            "Interrupted; stuck session cleared. Try again or inspect the task."
-                                .into();
-                    }
-                }
-            }
-        }
-        // Best-effort terminal restore: a broken terminal must not turn a clean
-        // exit into an unhandled crash.
-        let _ = terminal.show_cursor();
-        if let Err(error) = TerminalGuard::restore() {
-            blad::diagnostic!("kvist: could not fully restore the terminal: {error}");
-        }
-        Ok(())
-    })();
-    result.map_err(|source| KvistError::Io {
-        operation: "run Markdown workspace (terminal restored; task effects are not rolled back)",
-        path: project.to_path_buf(),
-        source,
-    })
-}
-
 impl Workspace {
+    #[cfg(test)]
     fn new(project: &Path) -> io::Result<Self> {
         Self::new_in(project, None)
     }
@@ -447,6 +261,7 @@ impl Workspace {
             pane: ActivePane::Kvist,
             split_skott_focus: false,
             skott_area: ratatui::layout::Rect::ZERO,
+            history_area: ratatui::layout::Rect::ZERO,
             embedded: false,
             exclusive: None,
             delegated: None,
@@ -458,7 +273,7 @@ impl Workspace {
         };
         workspace.refresh();
         workspace.append(&format!(
-            "\n\n# Kvist workspace\n\nCommand responses are shown as {}. Change the format in the F2 menu (Output format) or with `format set`. {}.\n\n",
+            "\n\n# Kvist workspace\n\nCommand responses are shown as {}. Change the format in the Esc menu (Output format) or with `format set`. {}.\n\n",
             workspace.preference.format.as_str(),
             bindings::footer()
         ))?;
@@ -646,6 +461,10 @@ impl Workspace {
 
     fn skott_focused(&self) -> bool {
         self.pane == ActivePane::Skott || self.pane == ActivePane::Both && self.split_skott_focus
+    }
+
+    fn accepting_answers(&self) -> bool {
+        self.running.is_some() && (self.delegated.is_none() || self.needs_input)
     }
 
     fn select_pane(&mut self, pane: ActivePane) {

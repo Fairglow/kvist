@@ -71,8 +71,9 @@ For work without a model, use `kvist bark` or direct CLI commands.
   exact commands, native prompts, progress, and structured results (YAML
   by default). Skott tabs show agent reasoning, tools, and metrics.
   Krona shows milestones and explains results in the same conversation.
-- `F1` is Krona, `Ctrl+B` focuses Bark, and `Ctrl+K` opens a separate Skott
-  session. `F2`–`F11` and `Alt+1` through `Alt+0` select slots;
+- `F1` is always Krona and `F2` is always Bark (`Ctrl+B` also selects it).
+  `Ctrl+K` opens a separate Skott session. Dynamic views use `F3`–`F11`;
+  `Alt+1` through `Alt+0` also select slots.
   `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle. `F12` finds any view, including
   overflow. The status row identifies scope, active work, and native input.
   Opening or switching views does not submit a draft, stop work, or probe
@@ -102,14 +103,13 @@ For work without a model, use `kvist bark` or direct CLI commands.
 
 ### 1.3 Bark: the deterministic shell
 
-Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias), or use `Ctrl+B`
-to focus the same command surface inside Krona. Bark has native completion,
-history and direct workflow controls. In the shared frame, `F1` returns to
-Krona without closing Bark. In standalone Bark, `exit` or `Ctrl+Q` leaves
-the shell. Global function keys navigate the shared workspace; use Esc for
-the embedded Bark menu.
+Run `kvist bark [PROJECT_DIR]` (`kvist shell` is an alias) to start on
+`F2` without a model, or use `F2` from Krona. Bark has native completion,
+history and direct workflow controls. `F1` switches to Krona without closing
+Bark; on a Bark-first launch, press Enter in `F1` to select and verify an
+agent before using the composer. `exit` or `Ctrl+Q` leaves the workspace.
 
-Use Esc or F2 for the workspace menu and F1 for Markdown shortcut help.
+Use Esc or Shift+F2 for the Bark menu and Shift+F1 for Markdown shortcut help.
 Esc dismisses completion first, otherwise returns one menu level; only the
 top-level menu closes back to the command. PageUp/PageDown and the
 mouse wheel browse the transcript; its scrollbar spans all history pages.
@@ -293,7 +293,7 @@ kvist agent role set architect sonnet --inherit-effort
 kvist agent role clear developer
 ```
 
-In the full-screen workspace, open **F2 → Role assignments → role → Model**,
+In Bark, open **Shift+F2 → Role assignments → role → Model**,
 then select a model and its reasoning effort. Nothing is saved until you choose
 the effort. To change only the effort, select **Reasoning effort** on the role
 page. `kvist agent role list` shows the configured override and effective value.

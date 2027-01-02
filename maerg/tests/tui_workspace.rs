@@ -242,7 +242,7 @@ printf '\033]52;c;inert\007' >&2
     assert!(stored.contains("ready_task_id: null"), "{stored}");
     write(
         &pty.master,
-        b"prompt --allow-host-execution \"fixture markdown\"\r",
+        b"prompt --allow-host-execution \"fixture markdown\"\r\r",
     )
     .unwrap();
     wait_for(&pty.master, &mut output, || {
@@ -254,7 +254,7 @@ printf '\033]52;c;inert\007' >&2
     });
     // Inspect the live Skott feed without answering the command.
     let before_skott = output.len();
-    write(&pty.master, b"\x1b[15~").unwrap();
+    write(&pty.master, b"\x1b[15;2~").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         pump(&pty.master, &mut output);
@@ -272,7 +272,7 @@ printf '\033]52;c;inert\007' >&2
         transcript(&component).matches("Command finished").count(),
         1
     );
-    write(&pty.master, b"\x1bOS").unwrap();
+    write(&pty.master, b"\x1b[1;2S").unwrap();
     write(&pty.master, b"\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 2
@@ -287,7 +287,7 @@ printf '\033]52;c;inert\007' >&2
     escape(&pty.master, 2);
     write(
         &pty.master,
-        b"\x1bOQ\x1b[B\r\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
+        b"\x1b[1;2Q\x1b[B\r\r\r\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r",
     )
     .unwrap();
     wait_for(&pty.master, &mut output, || {
@@ -297,7 +297,7 @@ printf '\033]52;c;inert\007' >&2
     assert!(updated.contains("profile = \"fixture-b\""));
     assert!(updated.contains("thinking_effort = \"high\""));
     escape(&pty.master, 3);
-    write(&pty.master, b"\x1bOQ\x1b[B\r\r\x1b[B\r\x1b[B\r").unwrap();
+    write(&pty.master, b"\x1b[1;2Q\x1b[B\r\r\x1b[B\r\x1b[B\r").unwrap();
     wait_for(&pty.master, &mut output, || {
         transcript(&component).matches("Command finished").count() >= 4
     });

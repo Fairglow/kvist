@@ -96,21 +96,33 @@ pub enum Exit {
     TerminalCommand,
 }
 
+/// Which fixed tab initially has focus in the shared workspace.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceEntry {
+    /// Verify the navigator profile before opening the Krona composer.
+    Krona,
+    /// Open Bark without contacting a model.
+    Bark,
+}
+
 /// Open Krona with shared native Bark and Skott views.
 ///
 /// The absolute `executable` is used for private read-only MCP queries.
 /// `project` is the canonical project directory, or `None` for a launch
-/// without a project. Profile selection runs before entering raw mode.
+/// without a project. At Krona entry, profile selection runs before entering
+/// raw mode. At Bark entry, only explicit activation in Krona runs it.
 /// The exact preview callbacks bind operator-only apply capabilities; they
 /// must not change state until the focused trusted panel is confirmed.
 ///
 /// # Errors
 ///
 /// Reports terminal setup, native host, and workspace restoration failures.
+#[allow(clippy::too_many_arguments)]
 pub fn run_workspace(
     executable: PathBuf,
     project: Option<PathBuf>,
     directory: &Path,
+    entry: WorkspaceEntry,
     mut select_profile: impl FnMut() -> io::Result<Option<NavigatorProfile>>,
     prepare_decision: impl Fn(&str, &str) -> io::Result<PreparedDecision> + Send + Sync + 'static,
     prepare_initialization: impl Fn() -> io::Result<PreparedInitialization> + Send + Sync + 'static,
@@ -118,13 +130,18 @@ pub fn run_workspace(
 ) -> io::Result<Exit> {
     sav::install_handler();
     let project = project.map(Project::pin).transpose()?;
-    let Some(profile) = select_profile()? else {
-        return Ok(Exit::Quit);
+    let profile = match entry {
+        WorkspaceEntry::Krona => match select_profile()? {
+            Some(profile) => Some(profile),
+            None => return Ok(Exit::Quit),
+        },
+        WorkspaceEntry::Bark => None,
     };
     let mut app = Workspace::new(
         executable,
         project,
         directory,
+        entry,
         profile,
         Arc::new(prepare_decision),
         Arc::new(prepare_initialization),
@@ -141,6 +158,17 @@ pub fn run_workspace(
     loop {
         let result = run_terminal(&mut app);
         if matches!(result, Ok(Exit::TerminalCommand)) {
+            if std::mem::take(&mut app.profile_requested) {
+                match select_profile() {
+                    Ok(Some(profile)) => {
+                        app.profile = Some(profile);
+                        app.status = "Agent ready".into();
+                    }
+                    Ok(None) => app.status = "Agent selection cancelled".into(),
+                    Err(error) => app.message(&error.to_string()),
+                }
+                continue;
+            }
             match app.native.foreground() {
                 Ok(Some(exit)) => {
                     app.native.detach()?;
@@ -161,7 +189,11 @@ fn run_terminal(app: &mut Workspace) -> io::Result<Exit> {
     enable_raw_mode()?;
     let mut restore = crate::tui::TerminalRestore(true);
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        crossterm::event::EnableMouseCapture
+    )?;
     let mut paste = BracketedPaste::enable()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let result = event_loop(&mut terminal, app);
@@ -371,7 +403,8 @@ struct Workspace {
     next_tool_read: u64,
     reading: Option<Reading>,
     bookmark: Option<Job<continuity::BookmarkResult>>,
-    profile: NavigatorProfile,
+    profile: Option<NavigatorProfile>,
+    profile_requested: bool,
     navigator: Option<Navigator>,
     generation: Option<Job<Turn>>,
     allow_workspace_request: bool,
@@ -394,11 +427,13 @@ struct Workspace {
 }
 
 impl Workspace {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         executable: PathBuf,
         root: Option<Project>,
         directory: &Path,
-        profile: NavigatorProfile,
+        entry: WorkspaceEntry,
+        profile: Option<NavigatorProfile>,
         preview: Arc<PreviewLookup>,
         initialize: Arc<InitializationLookup>,
         native: Box<dyn WorkspaceHost>,
@@ -414,11 +449,11 @@ impl Workspace {
             directory: directory.to_owned(),
             preview,
             initialize,
-            tabs: Tabs::new(""),
+            tabs: Tabs::new(entry == WorkspaceEntry::Bark),
             views: BTreeMap::new(),
             picker: None,
             editor: Self::new_editor(),
-            status: "Agent ready".into(),
+            status: if profile.is_some() { "Agent ready" } else { "" }.into(),
             transcript,
             follow: true,
             change: true,
@@ -429,6 +464,7 @@ impl Workspace {
             reading: None,
             bookmark: None,
             profile,
+            profile_requested: false,
             navigator: None,
             generation: None,
             allow_workspace_request: false,
@@ -593,7 +629,11 @@ impl Workspace {
     ) {
         self.status = "Navigator working · Escape cancels this turn".into();
         let root = self.root.clone();
-        let profile = match self.native.selected_profile(&self.profile.0.name) {
+        let Some(selected) = &self.profile else {
+            self.message("Press Enter in Krona to activate a navigator profile.");
+            return;
+        };
+        let profile = match self.native.selected_profile(&selected.0.name) {
             Ok(profile) => profile,
             Err(error) => {
                 self.navigator_failure(
@@ -603,7 +643,7 @@ impl Workspace {
                 return;
             }
         };
-        let revalidate = profile != self.profile.0;
+        let revalidate = profile != selected.0;
         let executable = self.executable.clone();
         let catalogue = root.as_ref().map(|_| self.native.query_catalogue());
         let can_handoff = request.is_some();
@@ -867,7 +907,7 @@ impl Workspace {
                     handoff,
                     profile,
                 }) if !cancelled => {
-                    self.profile = NavigatorProfile(profile);
+                    self.profile = Some(NavigatorProfile(profile));
                     self.navigator =
                         (handoff.is_none() && self.current_request.is_some()).then_some(navigator);
                     self.status = "Agent ready".into();
@@ -892,8 +932,7 @@ impl Workspace {
                         };
                         match result {
                             Ok(id) => {
-                                self.show_bark(false);
-                                self.message(&format!("Bark accepted the request (handoff:{id}). Ctrl+B focuses the command session."));
+                                self.message(&format!("Bark accepted the request (handoff:{id}). F2 focuses the command session."));
                                 self.handoff = Some((id, operator));
                                 if self.pending.take().is_some() {
                                     self.message("Bark took the lane. Resubmit the queued question when ready.");
@@ -926,6 +965,8 @@ impl Workspace {
         self.receive_native();
         if self.native.initialized() {
             self.exit = Some(Exit::Initialized);
+        } else if self.native.activity().quit_requested {
+            self.exit = self.leave(Exit::Quit);
         }
         if self.generation.is_none() && self.exit.is_none() {
             if let Some((input, request, boundary)) = self.continuation.take() {

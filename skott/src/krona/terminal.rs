@@ -10,6 +10,7 @@ use serde_json::json;
 use tui_textarea::{CursorRenderMode, TextArea};
 
 use super::navigator::WorkspaceRequest;
+use super::tabs::{BARK, KRONA};
 use super::{Exit, NativeView, Picker, Read, Workspace, inline, presentation, tabs::viewer};
 use crate::tui::{panel_top_edge, theme::Theme};
 
@@ -22,7 +23,8 @@ Kvist's native policy still applies. Asking for a preview never applies it.
 
 | Key | What it does |
 | --- | --- |
-| F1–F11 / F12 | Switch tabs / find tabs or open a document |
+| F1 / F2 | Krona / Bark (fixed) |
+| F3–F11 / F12 | Switch dynamic tabs / find tabs or open a document |
 | Ctrl+Tab / Alt+1…0 | Cycle tabs / select a slot |
 | Ctrl+W / Ctrl+P / Ctrl+G | Close, pin, or promote the current tab |
 | Ctrl+R / Ctrl+N | Refresh the current detail or show the next page |
@@ -227,7 +229,7 @@ impl Workspace {
             {
                 return self.send_native(view, Event::Paste(text));
             }
-            if self.picker.is_none() && self.tabs.focus == 1 {
+            if self.picker.is_none() && self.tabs.focus == KRONA && self.profile.is_some() {
                 let free = 4096usize.saturating_sub(
                     self.editor.lines().iter().map(String::len).sum::<usize>()
                         + self.editor.lines().len().saturating_sub(1),
@@ -289,7 +291,7 @@ impl Workspace {
                 }
                 KeyCode::Char('b') => {
                     self.picker = None;
-                    self.show_bark(true);
+                    self.tabs.select(BARK);
                     return None;
                 }
                 KeyCode::Char('k') => {
@@ -312,7 +314,10 @@ impl Workspace {
             self.apply();
             return None;
         }
-        let direct_navigation = matches!(key.code, KeyCode::F(1..=11))
+        let bark_shortcut = self.tabs.focus == BARK
+            && key.modifiers == KeyModifiers::SHIFT
+            && matches!(key.code, KeyCode::F(1..=7));
+        let direct_navigation = (matches!(key.code, KeyCode::F(1..=11)) && !bark_shortcut)
             || (ctrl && matches!(key.code, KeyCode::Tab | KeyCode::BackTab))
             || (key.modifiers.contains(KeyModifiers::ALT)
                 && matches!(key.code, KeyCode::Char('0'..='9')));
@@ -322,6 +327,11 @@ impl Workspace {
         }
         if direct_navigation {
             self.picker = None;
+        }
+        if bark_shortcut {
+            let mut key = key;
+            key.modifiers = KeyModifiers::NONE;
+            return self.send_native(NativeView::Bark, Event::Key(key));
         }
         match key.code {
             KeyCode::F(12) => self.show_picker(),
@@ -342,8 +352,8 @@ impl Workspace {
             KeyCode::Char('o') if ctrl => self.bookmark(true),
             KeyCode::Char('w') if ctrl => {
                 let id = self.tabs.focus;
-                if id == 1 {
-                    self.message("F1 is the fixed navigator tab");
+                if matches!(id, KRONA | BARK) {
+                    self.message("Krona and Bark are fixed tabs");
                 } else {
                     if let Some(active) = &self.reading
                         && active.tab == id
@@ -357,7 +367,7 @@ impl Workspace {
             }
             KeyCode::Char('p') if ctrl => {
                 if let Some(tab) = self.tabs.get_mut(self.tabs.focus)
-                    && tab.id != 1
+                    && !matches!(tab.id, KRONA | BARK)
                 {
                     tab.pinned = !tab.pinned;
                 }
@@ -382,6 +392,12 @@ impl Workspace {
             KeyCode::Esc => {
                 self.cancel();
             }
+            KeyCode::Enter if self.profile.is_none() => {
+                let exit = self.leave(Exit::TerminalCommand);
+                self.profile_requested = exit.is_some();
+                return exit;
+            }
+            _ if self.profile.is_none() => {}
             KeyCode::Enter => {
                 let input = self.editor.lines().join("\n").trim().to_owned();
                 self.editor = Self::new_editor();
@@ -488,7 +504,8 @@ impl Workspace {
             .get_mut(self.tabs.focus)
             .and_then(|tab| tab.view.search_status())
             .filter(|_| self.picker.is_none() && self.tabs.focus != 1);
-        let composer_focused = self.tabs.focus == 1 && self.picker.is_none();
+        let composer_focused =
+            self.tabs.focus == KRONA && self.picker.is_none() && self.profile.is_some();
         let approval = self.approval.as_ref().and_then(|(tab, approval)| {
             (*tab == self.tabs.focus && self.picker.is_none()).then_some(approval.footer())
         });
@@ -631,6 +648,13 @@ impl Workspace {
             let mut picker = viewer(&report);
             picker.set_render_options(display.clone());
             picker.render(viewport, frame.buffer_mut());
+        } else if self.tabs.focus == KRONA && self.profile.is_none() {
+            frame.render_widget(
+                Paragraph::new(
+                    "Press Enter to select and verify a Krona agent. F2 returns to Bark.",
+                ),
+                main,
+            );
         } else if self.navigator_focused()
             && let Some(app) = &mut self.navigator_view
         {

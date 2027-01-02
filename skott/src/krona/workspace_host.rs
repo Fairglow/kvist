@@ -129,6 +129,8 @@ pub struct Activity {
     pub free_agent_active: bool,
     /// Identity of the latest Bark-supervised agent view.
     pub command_agent: Option<u64>,
+    /// Bark accepted an explicit shell exit.
+    pub quit_requested: bool,
 }
 
 /// Native command and session owner embedded in the shared workspace.
