@@ -65,6 +65,9 @@ or general workflow action descriptors have shipped:
 Krona MUST offer project-file reads and invocation of public Kvist commands
 needed for the current submitted request. It MUST NOT ask the operator
 to reconfirm an explicit request or re-enter generated approval references.
+It MUST distinguish project verification and mechanical fixes from task
+queue inspection and execution. A verification request alone MUST NOT
+authorize a task run, cross-component repair, or a commit.
 It MUST NOT start dispatch from an unsolicited event,
 replay a command automatically, or infer fresh consent from evidence or
 conversation history. It MUST report actual successes, failures, and
@@ -82,7 +85,8 @@ start inference or confer command authority.
 Krona MUST restore bounded scoped conversation and outcomes, not unsent
 input or live authority. The common frame MUST route global keys first and
 local keys only to the focused view. It MUST reuse Bark and native Skott
-views and supply shared activity and theme. The host MUST open the same
+views and supply shared activity and theme. Admitting a handoff MUST make
+the Bark tab available without changing focus. The host MUST open the same
 validated Blad sources from a model request or a model-independent picker.
 
 ### RUN-REQ-BARK-INTEGRATION

@@ -480,7 +480,7 @@ impl Workspace {
                 "Could not summarize the result: {error}. See Bark (Ctrl+B) for the command outcome and output."
             ));
         } else {
-            self.message(error);
+            self.message(&format!("{error}. No Bark command started. Use Ctrl+B."));
         }
     }
 
@@ -892,7 +892,8 @@ impl Workspace {
                         };
                         match result {
                             Ok(id) => {
-                                self.message(&format!("Bark accepted the request (handoff:{id}). Ctrl+B opens the command session."));
+                                self.show_bark(false);
+                                self.message(&format!("Bark accepted the request (handoff:{id}). Ctrl+B focuses the command session."));
                                 self.handoff = Some((id, operator));
                                 if self.pending.take().is_some() {
                                     self.message("Bark took the lane. Resubmit the queued question when ready.");

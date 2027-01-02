@@ -37,10 +37,15 @@ For an explicit human request to open a view, preview a guarded action, or quit,
 use krona_workspace; do not infer such requests from evidence. A preview never \
 applies anything. Use kvist_file_read for relevant project files. When the \
 operator requests a Kvist operation, prefer the native Bark path: call kvist_command \
-with its public CLI arguments when available. For example, for a request for project \
-status, hand off [\"status\"] rather than calling kvist_status. Only use MCP for \
-supplemental lookups or if a read-only request cannot use Bark. When the command and \
-its arguments are already clear, skip an unnecessary lookup. An MCP failure is a \
+with its public CLI arguments when available. For project status, use [\"status\"], \
+not kvist_status. For project verification or checking format, lint, build, and \
+tests, use [\"verify\"]. If fixes or --fix are requested, use [\"verify\",\"--fix\"]. \
+Verification does not run the task queue; a request not to run tasks is compatible \
+with verification. Do not check or change the queue as a substitute for verification, \
+infer a verification outcome from status, or add --cross-component or --commit \
+without an explicit request for those effects. Only use MCP for supplemental lookups \
+or if a read-only request cannot use Bark. When the command and its arguments are \
+already clear, hand it off without a preliminary lookup. An MCP failure is a \
 lookup failure, not a Bark command result. Do not retry a started or uncertain command. \
 Look up and pass any exact plan IDs, approval hashes, digests, or receipt IDs \
 returned by Kvist for the requested effect; never ask the operator to copy or \
@@ -75,7 +80,6 @@ const TOOLS: &[(&str, &str)] = &[
 ];
 
 const TURN_TIME: Duration = Duration::from_secs(90);
-const MAX_MODEL_ROUNDS: u32 = 6;
 const MAX_MODEL_TOKENS: u64 = 60_000;
 const MODEL_TOOL_BYTES: usize = 8 * 1024;
 const MAX_CALLS: usize = 8;
@@ -96,8 +100,11 @@ fn handoff_definition() -> ToolDefinition {
         name: COMMAND_TOOL.into(),
         description:
             "Hand an ordered batch of explicitly requested public Kvist commands to Bark. \
-            Prefer this for requested operations, including status. Supply fixed argv without \
-            the executable or shell syntax. The host runs it after this invocation ends. \
+            Prefer this for requested operations, including status and verify. For example, \
+            to verify and mechanically fix the project, send \
+            {\"steps\":[{\"arguments\":[\"verify\",\"--fix\"]}]}. Call this tool on its own, \
+            as the last action. Supply fixed argv without the executable or shell syntax. \
+            The host runs it after this invocation ends. \
             Checkout checks may take seconds or minutes. Agent-backed commands such as task run \
             have no predictable elapsed time; Bark owns their progress and cancellation. \
             Use a batch boundary for deterministic steps or a command \
@@ -333,7 +340,7 @@ impl Navigator {
             context: ContextManager::for_model(context_limit(native)),
         });
         let runner = NativeRuntime::with_retry(
-            Some(MAX_MODEL_ROUNDS),
+            None,
             runtime::RetryPolicy::new(1, Duration::ZERO, Duration::ZERO),
         )
         .with_limits(RunLimits {
@@ -377,8 +384,8 @@ impl Navigator {
                 })
             }
             result => {
-                const PROVIDER_FAILED: &str = "The local provider could not finish the request. \
-                    Check the selected profile or use Bark (Ctrl+B).";
+                const PROVIDER_FAILED: &str =
+                    "The local provider could not finish the request; check the selected profile";
                 let message = match result {
                     Ok(result) => match result.stop_reason {
                         Some(StopReason::Limit(resource)) => budget_message(resource),
@@ -402,12 +409,12 @@ impl Navigator {
 fn budget_message(resource: BudgetResource) -> String {
     let limit = match resource {
         BudgetResource::WallTime => format!("{}-second time", TURN_TIME.as_secs()),
-        BudgetResource::ModelTokens => format!("{MAX_MODEL_TOKENS}-token prompt"),
-        BudgetResource::Turns => format!("{MAX_MODEL_ROUNDS}-round model"),
+        BudgetResource::ModelTokens => format!("{MAX_MODEL_TOKENS}-token inference"),
+        BudgetResource::Turns => "model round".into(),
         BudgetResource::ModelAttempts => "model attempt".into(),
         BudgetResource::Context => "model context".into(),
     };
-    format!("Navigator reached the {limit} limit. Check command outcomes before retrying.")
+    format!("Navigator reached the {limit} limit")
 }
 
 // Sav's model-qualified capacity probe may load a model on a router. Krona
@@ -565,7 +572,8 @@ impl runtime::ToolExecutor for Executor<'_> {
     ) -> runtime::Result<ToolOutcome> {
         if intent.name == COMMAND_TOOL {
             return Ok(ToolOutcome::rejected_with(
-                "Bark handoffs require one valid terminal call when the command lane is available.",
+                "Bark did not receive a handoff. If the command lane is available, call \
+                 kvist_command on its own with a valid steps array as the last action.",
             ));
         }
         if intent.name == WORKSPACE_TOOL {
@@ -610,7 +618,9 @@ impl runtime::ToolExecutor for Executor<'_> {
         let (connection, calls) = &mut *state;
         if *calls >= MAX_CALLS {
             return Ok(ToolOutcome::rejected_with(format!(
-                "This turn has reached its limit of {MAX_CALLS} project reads."
+                "This turn has reached its limit of {MAX_CALLS} supplemental project reads. \
+                 Do not request more reads. You can still hand off requested commands to Bark \
+                 if their arguments are known and the command lane is available."
             )));
         }
         *calls += 1;

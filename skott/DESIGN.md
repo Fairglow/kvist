@@ -36,6 +36,15 @@ receives bounded context and complete correlated JSON or an omission
 notice. Navigator cancellation is separate from native command cancellation.
 No native prompt input crosses into model context.
 
+The navigator's command guidance maps quality checks to `verify` and
+explicit mechanical fixes to `verify --fix`, independently of queue state.
+It gives the same typed step shape as the handoff tool. Inference is
+bounded by time, cumulative tokens, model context and supplemental reads,
+not by a separate conversation-round counter. Exhausting supplemental
+reads does not block a terminal handoff. A failed initial turn reports
+that no Bark command started; a failed interpretation points to the
+already-recorded Bark outcome.
+
 The native host supplies the navigator's read-only tool catalogue from the
 same definitions as the private server. A turn opens MCP only on its first
 supplemental read. Transport errors discard that connection and report an
@@ -46,7 +55,8 @@ the lifetime of an admitted Bark command.
 The controller resolves global keys before the focused view's editor or
 search. Keep stable identities separate from slots, preserve drafts and
 scroll on focus changes, and use view-owned facts for shared status.
-`Ctrl+B` focuses the native Bark view. When exclusive terminal ownership
+Successful admission registers the native Bark view without selecting it;
+`Ctrl+B` opens or focuses that same view. When exclusive terminal ownership
 is necessary, restore the terminal and preserve the frame until return.
 Use host-owned document sources and one resolved theme for all viewports.
 

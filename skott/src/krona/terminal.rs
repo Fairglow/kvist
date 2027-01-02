@@ -289,7 +289,7 @@ impl Workspace {
                 }
                 KeyCode::Char('b') => {
                     self.picker = None;
-                    self.open("native:bark".into(), "Bark".into(), "");
+                    self.show_bark(true);
                     return None;
                 }
                 KeyCode::Char('k') => {

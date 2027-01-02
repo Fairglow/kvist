@@ -13,6 +13,11 @@ fn take_correlated_request(
 }
 
 impl Workspace {
+    pub(super) fn show_bark(&mut self, focus: bool) {
+        self.tabs
+            .open("native:bark".into(), "Bark".into(), "", focus);
+    }
+
     pub(super) fn show_navigator_session(&mut self) {
         if self.navigator_view.is_none() {
             let model = &self.profile.0.name;

@@ -287,11 +287,14 @@ Bare `kvist` on a terminal opens Krona after verifying a native agent.
 The composer accepts free text. Ask Krona to perform a public Kvist
 operation; your request authorizes the necessary Kvist actions. Krona
 passes generated hashes itself and native command prerequisites remain in
-force. The navigator ends before Bark runs an admitted batch. A fresh
-invocation interprets the bounded result at the declared boundary.
-`Ctrl+B` focuses the native Bark editor for commands, exact results and
-prompts; use `F1` to return. Skott tabs show agent detail. `F12` finds tabs
-and opens local documents. Focus changes do not recheck the agent; a new
+force. Ask Krona to check format, lint, build, and tests to run `verify`,
+or ask it to fix them to run `verify --fix`. Neither runs the task queue.
+The navigator ends before Bark runs an admitted batch. A fresh invocation
+interprets the bounded result at the declared boundary. Admission opens
+the Bark tab without taking focus. `Ctrl+B` opens or focuses the native
+Bark editor for commands, exact results and prompts; use `F1` to return.
+Skott tabs show agent detail. `F12` finds tabs and opens local documents.
+Focus changes do not recheck the agent; a new
 turn revalidates a changed profile. `kvist bark` (alias `kvist shell`) opens
 standalone Bark and exits to the caller on close. Direct commands, pipes,
 and scripts do not launch Krona.

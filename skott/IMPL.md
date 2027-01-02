@@ -142,3 +142,17 @@ The Maerg PTY fixtures exercise focus, cancellation, native input,
 retained inspection and reactive execution. The Blad embedding contract
 fixture checks host-owned text, syntax precedence and resolved theme
 settings. This is source and fixture evidence, not component acceptance.
+
+The navigator gives the model a typed `verify --fix` handoff example.
+It has no separate model-round cap: inference retains 90-second and
+60,000-token budgets, and the ninth supplemental read is rejected without
+ending the invocation. Successful admission registers the Bark tab without
+changing focus; `Ctrl+B` focuses the same tab. Execution and cancellation
+of admitted commands belong to Bark, not the navigator.
+
+The 36 Maerg Krona contract cases passed in the observed run. A scripted
+provider proposed `verify --fix`; the unconfigured fixture returned a
+native verification failure without changing focus or editing the queue.
+Another case dispatched a command after eight successful reads and a
+ninth-read refusal. This does not establish live-model behavior or
+successful verification of a configured project.

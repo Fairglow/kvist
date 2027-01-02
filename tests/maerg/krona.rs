@@ -1380,33 +1380,157 @@ fn krona_runs_requested_acceptance_and_reports_actual_command_outcomes() {
 }
 
 #[test]
-fn krona_reports_the_round_limit_without_starting_an_unadmitted_command() {
-    let home = tempfile::tempdir().unwrap();
+fn krona_hands_off_verify_fix_to_bark_without_moving_focus() {
+    const PROMPT: &str =
+        "Verify format, lint, build, and tests, and fix mechanical issues. Don't run tasks.";
+    const COMMAND: &str = "verify --fix";
+    const REPORT: &str = "Bark reported a native verification failure.";
+
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let root = home.path().join("project");
     fs::create_dir(&root).unwrap();
+    // The initialized fixture has no verification configuration.
     checked(home.path(), &root, &["init"]);
+    let queue = root.join("src/TODOS.yaml");
+    let before = fs::read(&queue).unwrap();
+
     let mut rounds = 0;
-    let provider = Provider::start(move |_| {
+    let provider = Provider::start(move |request| {
         rounds += 1;
+        let message = last_message(&request);
         match rounds {
-            1..=6 => Reply::Tool(
-                "kvist_file_read",
-                json!({"path":"VISION.md","offset": rounds - 1}),
-            ),
-            _ => panic!("navigator asked the provider after reaching its round limit"),
+            1 => {
+                assert_eq!(message["role"], "user");
+                assert_eq!(message["content"], PROMPT);
+                let descriptor = request["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["function"]["name"] == "kvist_command")
+                    .expect("the Bark command descriptor");
+                assert!(
+                    descriptor["function"]["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains(r#"["verify","--fix"]"#),
+                    "{descriptor}"
+                );
+                Reply::Tool(
+                    "kvist_command",
+                    json!({"steps":[{"arguments":["verify","--fix"]}]}),
+                )
+            }
+            2 => {
+                let content = message["content"].as_str().unwrap();
+                let result = continuation_result(content).expect("fresh Bark result");
+                assert!(content.contains(PROMPT), "{content}");
+                assert!(
+                    !request["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|message| message["role"] == "tool")
+                );
+                let steps = result["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 1, "{result}");
+                assert_eq!(steps[0]["disposition"], "failure", "{result}");
+                assert_eq!(steps[0]["result"]["command"], "verify", "{result}");
+                Reply::Answer(REPORT)
+            }
+            _ => panic!("unexpected extra invocation: {message}"),
         }
     });
     provider.configure(home.path(), &[("fixture", "fixture-model")], "");
     let mut ui = Terminal::start(home.path(), &root, &[]);
     ui.see_composer();
-    ui.send("Look at the project vision, then run kvist task run.\r");
-    ui.see("Navigator reached the 6-round model limit");
-    assert!(!root.join(".kvist/transcript").exists());
+    let bark_tab = |screen: &str| {
+        (2..=11)
+            .map(|slot| format!("F{slot} Bark"))
+            .find(|tab| screen.contains(tab))
+    };
+    assert!(bark_tab(&ui.screen.text()).is_none());
+    ui.send(format!("{PROMPT}\r"));
+    ui.wait_for("Bark available before Ctrl+B", |_, screen| {
+        bark_tab(screen).is_some()
+    });
+    let screen = ui.screen.text();
+    assert!(screen.contains("> F1 Krona"), "{screen}");
+    let bark = bark_tab(&screen).unwrap();
+    ui.see_on_screen(REPORT);
+    ui.send(b"\x02");
+    ui.see_on_screen(&format!("> {bark}"));
+    ui.see_on_screen(COMMAND);
+    ui.see_on_screen("Command failed");
+    let transcript = ui.screen.text();
     assert_eq!(
-        *provider.checks.lock().unwrap(),
-        ["fixture-model"],
-        "Krona should not hand off the terminal and reopen"
+        transcript.matches("Command · Krona").count(),
+        1,
+        "{transcript}"
     );
+    assert!(!transcript.contains("task run"), "{transcript}");
+    assert_eq!(fs::read(&queue).unwrap(), before);
+    ui.send(b"\x11");
+    ui.wait_for_exit(true);
+}
+
+#[test]
+fn krona_admits_a_bark_handoff_after_exhausting_supplemental_reads() {
+    const READS: usize = 8;
+    const PROMPT: &str = "Read as many fixture notes as you can, then create src/after-reads.";
+    const REPORT: &str = "Created the component after reading the notes.";
+
+    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = home.path().join("project");
+    fs::create_dir(&root).unwrap();
+    checked(home.path(), &root, &["init"]);
+    for note in 1..=READS + 1 {
+        fs::write(
+            root.join(format!("note-{note}.txt")),
+            format!("Supplemental fixture note {note}.\n"),
+        )
+        .unwrap();
+    }
+
+    let mut reads = 0;
+    let provider = Provider::start(move |request| {
+        let message = last_message(&request);
+        let content = message["content"].as_str().unwrap();
+        if let Some(result) = continuation_result(content) {
+            assert_eq!(reads, READS + 1);
+            assert_eq!(result["steps"][0]["disposition"], "success");
+            assert_eq!(result["steps"][0]["result"]["command"], "component-new");
+            return Reply::Answer(REPORT);
+        }
+        if reads == 0 {
+            assert_eq!(message["role"], "user", "{message}");
+            assert_eq!(content, PROMPT);
+        } else if reads <= READS {
+            assert_eq!(message["role"], "tool", "{message}");
+            assert!(
+                content.contains(&format!("Supplemental fixture note {reads}.")),
+                "{message}"
+            );
+        } else {
+            assert_eq!(message["role"], "tool", "{message}");
+            assert!(content.contains("limit of 8 supplemental project reads"));
+            assert!(!content.contains(&format!("Supplemental fixture note {reads}.")));
+            return Reply::Tool(
+                "kvist_command",
+                json!({"steps":[{"arguments":["component","new","src/after-reads"]}]}),
+            );
+        }
+        reads += 1;
+        Reply::Tool(
+            "kvist_file_read",
+            json!({"path":format!("note-{reads}.txt")}),
+        )
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(format!("{PROMPT}\r"));
+    ui.see(REPORT);
+    assert!(root.join("src/after-reads/CONTRACT.md").is_file());
 }
 
 #[test]

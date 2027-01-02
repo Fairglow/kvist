@@ -31,11 +31,15 @@ separate from model output in either mode.
   leaving the panel disarms it.
 - Ask Krona to perform a Kvist operation in free text. The host runs
   public Kvist commands in Bark after the proposing invocation ends.
-  This is the primary path for requested operations, including `status`.
+  This is the primary path for requested operations, including `status`
+  and `verify`. Checking format, lint, build, and tests uses `verify`;
+  when mechanical fixes are requested it uses `verify --fix`, not the
+  task queue.
   Unavailable supplemental MCP reads do not disable Bark handoffs.
   Observed outcomes return to the same conversation at the declared boundary;
   exact commands and structured payloads stay in Bark, and agent details
-  stay in Skott.
+  stay in Skott. Navigator time, token, and lookup bounds do not limit
+  how long admitted Bark commands can run.
 - `Ctrl+S` saves the focused Blad document or retained-run view, replacing
   the last bookmark for this checkout. `Ctrl+O` explicitly fetches the
   current view. Missing or invalid bookmarks report an error. Neither
@@ -43,8 +47,10 @@ separate from model output in either mode.
 - Krona retains a bounded in-memory history of completed navigator reads.
   Inspection opens a read's inputs and result as YAML in Blad. Equivalent
   CLI commands are shown only where their effect matches the read.
-- `Ctrl+B` focuses the workspace's normal Bark session. Use `F12` for
-  the searchable picker and its Open document route, `Ctrl+Tab` or
+- An admitted handoff makes the reusable Bark tab available without moving
+  focus. `Ctrl+B` opens or focuses the same session for direct command
+  entry and inspection. Use `F12` for the searchable picker and its
+  Open document route, `Ctrl+Tab` or
   `Ctrl+Shift+Tab` to cycle, and `Alt+1` through `Alt+0` for direct slots.
   Switching preserves view state but disarms approval. The shared scope,
   work and input-needed summary is independent of focused content.
