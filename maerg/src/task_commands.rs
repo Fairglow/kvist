@@ -54,7 +54,7 @@ pub(crate) use continuous::recovery::{
 };
 mod contract_gate;
 pub(crate) use contract_gate::recovery::recover_contract_suite;
-mod cross_component;
+pub(crate) mod cross_component;
 pub mod decisions;
 mod failure_classification;
 #[path = "task_commands/quality_fix.rs"]
@@ -70,7 +70,6 @@ pub(crate) mod task_brief;
 mod triage;
 mod verification_log;
 mod verification_pause;
-#[path = "task_commands/verify.rs"]
 pub(crate) mod verify;
 
 /// Selects the first ready task in declared queue order, using the same
@@ -8858,7 +8857,7 @@ pub(crate) fn run_selection(
 /// cross-component repair session is dispatched automatically for
 /// the failing stage (whole-workspace source and test write access,
 /// intent read-only), then the stage is rechecked; an escalation is
-/// staged as a component task. Returns `None` when the integration
+/// reported for explicit task planning. Returns `None` when the integration
 /// pass is disabled, no root test command is configured, or the
 /// check cannot be run (the drain's own result stands).
 fn run_deferred_integration(
@@ -8961,11 +8960,8 @@ fn run_deferred_integration(
 }
 
 /// Whole-workspace verification as the deferred integration pass,
-/// for Rust projects. Returns `None` when the project is not a Rust
-/// workspace (the generic test-command lane below applies instead),
-/// or when verification could not run at all — the caller then
-/// reports that the pass did not run instead of omitting it
-/// silently. When red and `task_run.cross_component_repair` is
+/// for projects with a native offline or approved root test command.
+/// When red and `task_run.cross_component_repair` is
 /// enabled, one cross-component repair session is dispatched and
 /// the failing stage rechecked; the report names what happened,
 /// including when no session was dispatched.
@@ -8973,7 +8969,14 @@ fn run_deferred_workspace_verification(
     project: &context::ProjectContext,
     config: &crate::config::ProjectConfig,
 ) -> Option<String> {
-    if !project.project_dir.join("Cargo.toml").is_file() {
+    if !project.project_dir.join("Cargo.toml").is_file()
+        && crate::language_vendoring::detect_language_strategy(&project.project_dir).is_err()
+        && config
+            .test_policy
+            .as_ref()
+            .and_then(|policy| find_test_command(Path::new("."), policy))
+            .is_none()
+    {
         return None;
     }
     let repair = config.task_run.cross_component_repair;
@@ -8999,7 +9002,7 @@ fn run_deferred_workspace_verification(
         }
     };
     let mut summary = if report.green() {
-        "Integration: whole-workspace verification (lint, build, unit and integration tests) passed after the drain.".to_owned()
+        "Integration: whole-workspace verification passed after the drain.".to_owned()
     } else {
         let failed: Vec<&str> = report
             .stages

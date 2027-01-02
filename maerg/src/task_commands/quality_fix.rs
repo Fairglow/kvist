@@ -265,13 +265,36 @@ pub(super) fn publish(path: &Path, edit: &crate::sandbox::quality::FixEdit) -> R
     };
     let directory = crate::file_io::open_directory_no_links(parent).map_err(access_error)?;
     let metadata = directory.metadata().map_err(access_error)?;
-    let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
-    crate::file_io::replace_file_matching_digest(
-        &pinned,
-        &edit.contents,
-        &format!("sha256:{}", edit.original_digest),
-        MAX_SCOPE_FILE_BYTES,
-    )?;
+    let pinned_directory = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let pinned = pinned_directory.join(name);
+    if let Some(digest) = &edit.original_digest {
+        crate::file_io::replace_file_matching_digest(
+            &pinned,
+            &edit.contents,
+            &format!("sha256:{digest}"),
+            MAX_SCOPE_FILE_BYTES,
+        )?;
+    } else {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let create = || -> std::io::Result<()> {
+            let mut staged = tempfile::NamedTempFile::new_in(&pinned_directory)?;
+            staged
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+            staged.write_all(edit.contents.as_bytes())?;
+            staged.as_file().sync_all()?;
+            staged
+                .persist_noclobber(&pinned)
+                .map_err(|error| error.error)?;
+            directory.sync_all()
+        };
+        create().map_err(|source| KvistError::Io {
+            operation: "publish new source only while the path is absent",
+            path: path.to_owned(),
+            source,
+        })?;
+    }
     let current = crate::file_io::open_directory_no_links(parent)
         .and_then(|directory| directory.metadata())
         .map_err(access_error)?;

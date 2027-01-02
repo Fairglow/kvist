@@ -23,6 +23,11 @@ pub(super) enum OfflineCommand {
     /// `kvist verify`. It changes nothing; `--fix` runs `FormatFix`
     /// (and rechecks) when this stage is red.
     FormatCheck,
+    WorkspaceFormatFix,
+    WorkspaceFormatCheck,
+    WorkspaceLint,
+    WorkspaceLintFix,
+    WorkspaceBuild,
     /// Compile-only check over all targets, run before clippy for
     /// contract tasks so suite compile errors surface as compile
     /// errors (repairable as such) rather than lint failures.
@@ -165,6 +170,21 @@ impl OfflineCommand {
                 .map(|arg| (*arg).to_owned())
                 .collect(),
             Self::FormatCheck => vec!["fmt".to_owned(), "--check".to_owned()],
+            Self::WorkspaceFormatFix => galla::protocol::CARGO_WORKSPACE_FMT_FIX_ARGS
+                .map(str::to_owned)
+                .to_vec(),
+            Self::WorkspaceFormatCheck => galla::protocol::CARGO_WORKSPACE_FMT_CHECK_ARGS
+                .map(str::to_owned)
+                .to_vec(),
+            Self::WorkspaceLint => galla::protocol::CARGO_WORKSPACE_CLIPPY_ARGS
+                .map(str::to_owned)
+                .to_vec(),
+            Self::WorkspaceLintFix => galla::protocol::CARGO_WORKSPACE_CLIPPY_FIX_ARGS
+                .map(str::to_owned)
+                .to_vec(),
+            Self::WorkspaceBuild => galla::protocol::CARGO_WORKSPACE_BUILD_ARGS
+                .map(str::to_owned)
+                .to_vec(),
             Self::CheckAllTargets => galla::protocol::CARGO_CHECK_ALL_TARGETS_ARGS
                 .iter()
                 .map(|arg| (*arg).to_owned())

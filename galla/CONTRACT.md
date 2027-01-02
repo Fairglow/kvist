@@ -86,6 +86,11 @@ Native Cargo verification accepts the fixed `cargo fmt` and offline locked
 repair grant must bind a matching path from the private `quality` tree inside
 the scratch source into `/rust/project`; the verification forms do not permit
 those grants. Native dependency data remains read-only.
+Kvist's whole-workspace forms are `cargo fmt --all --check`,
+`cargo clippy --offline --locked --workspace --all-targets -- -D warnings`,
+and `cargo build --offline --locked --workspace`. `cargo fmt --all` and
+the exact offline locked workspace Clippy fix form use the same private
+candidate rule as component fixers.
 Native verification also accepts the exact
 `cargo doc --offline --locked --workspace --all-features --lib` profile, with the same
 read-only verification inputs and private target.

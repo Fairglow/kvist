@@ -421,7 +421,12 @@ fn native_repair_requires_writes_to_match_private_scratch() {
     };
     assert!(check(&writable, lint_fix.clone()).is_err());
     writable.grants[source_grant].source = candidate.to_str().unwrap().into();
-    for command in [OfflineCommand::FormatFix, lint_fix] {
+    for command in [
+        OfflineCommand::FormatFix,
+        OfflineCommand::WorkspaceFormatFix,
+        OfflineCommand::WorkspaceLintFix,
+        lint_fix,
+    ] {
         assert!(check(&writable, command).is_ok());
     }
     // A package name that could smuggle flags or paths is rejected
@@ -446,6 +451,14 @@ fn native_repair_requires_writes_to_match_private_scratch() {
     );
     assert!(check(&writable, OfflineCommand::Lint).is_err());
     assert!(check(&writable, OfflineCommand::Test).is_err());
+    for command in [
+        OfflineCommand::WorkspaceFormatCheck,
+        OfflineCommand::WorkspaceLint,
+        OfflineCommand::WorkspaceBuild,
+    ] {
+        assert!(check(&projection, command.clone()).is_ok());
+        assert!(check(&writable, command).is_err());
+    }
     projection.grants[source_grant].source = candidate.to_str().unwrap().into();
     assert!(check(&projection, OfflineCommand::FormatFix).is_err());
 }

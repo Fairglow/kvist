@@ -230,8 +230,19 @@ fn workspace_verification_projects_every_registered_external_suite() {
     fs::write(other.join("contract.rs"), "").unwrap();
     fs::write(child.join("contract.rs"), "").unwrap();
 
+    fs::write(member.join("build.rs"), "fn main() {}").unwrap();
     let workspace =
         prepare_workspace_verification(&config(), project.path(), Instant::now()).unwrap();
+    for root in [
+        "member/src",
+        "member/build.rs",
+        "other/src",
+        "tests/member",
+        "tests/other",
+    ] {
+        assert!(workspace.repair_scope.roots.contains(Path::new(root)));
+    }
+    assert!(!workspace.repair_scope.roots.contains(Path::new("tests")));
     let external: Vec<_> = workspace
         .grants
         .iter()

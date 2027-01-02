@@ -1201,9 +1201,22 @@ fn validate_cargo_verification(request: &SandboxRequest) -> Result<(), ProtocolE
                 || is_integration_only_test(args.clone())));
     let fix = native
         && (args.clone().eq(crate::protocol::CARGO_FMT_FIX_ARGS)
+            || args
+                .clone()
+                .eq(crate::protocol::CARGO_WORKSPACE_FMT_FIX_ARGS)
+            || args
+                .clone()
+                .eq(crate::protocol::CARGO_WORKSPACE_CLIPPY_FIX_ARGS)
             || is_package_scoped_clippy_fix(args.clone()));
     let quality = native
         && (args.clone().eq(["fmt", "--check"])
+            || args
+                .clone()
+                .eq(crate::protocol::CARGO_WORKSPACE_FMT_CHECK_ARGS)
+            || args
+                .clone()
+                .eq(crate::protocol::CARGO_WORKSPACE_CLIPPY_ARGS)
+            || args.clone().eq(crate::protocol::CARGO_WORKSPACE_BUILD_ARGS)
             || args.clone().eq([
                 "clippy",
                 "--offline",

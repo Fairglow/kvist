@@ -6226,6 +6226,302 @@ fn rust_quality_project(endpoint: &str) -> TempDir {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn workspace_verify_fixes_nondefault_member_and_checks_agent_candidate() {
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let allow_repair = Arc::new(AtomicBool::new(true));
+    let count = requests.clone();
+    let allow = allow_repair.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            count.fetch_add(1, Ordering::Relaxed);
+            let request: Value = serde_json::from_slice(body).unwrap();
+            let message = request["messages"].as_array().unwrap().last().unwrap();
+            let content = message["content"].as_str().unwrap();
+            let event = |delta: Value, reason| {
+                format!(
+                    "data: {}\n\ndata: [DONE]\n\n",
+                    json!({"model":"fixture","choices":[{"index":0,"delta":delta,"finish_reason":reason}]})
+                )
+            };
+            let tool = |name, arguments: Value| {
+                event(
+                    json!({"role":"assistant","tool_calls":[{
+                        "index":0,"id":format!("call_{name}"),"type":"function",
+                        "function":{"name":name,"arguments":arguments.to_string()}
+                    }]}),
+                    "tool_calls",
+                )
+            };
+            match message["name"].as_str() {
+                Some("list_files") => {
+                    assert!(content.contains("extra/src/lib.rs"), "{content}");
+                    tool("read_file", json!({"path":"extra/src/lib.rs"}))
+                }
+                Some("read_file") => {
+                    assert!(content.contains("pub fn value() -> i32"), "{content}");
+                    tool(
+                        "replace_text",
+                        json!({
+                            "path":"extra/src/lib.rs","old":"    0","new":"    42"
+                        }),
+                    )
+                }
+                Some("replace_text") => {
+                    assert!(content.contains(r#""changed_files":1"#), "{content}");
+                    tool("check", json!({"stage":"test"}))
+                }
+                Some("check") => {
+                    assert!(content.contains(r#""passed":true"#), "{content}");
+                    event(json!({"content":r#"{"action":"repair"}"#}), "stop")
+                }
+                _ => {
+                    assert!(content.contains("expected 42, got 0"), "{content}");
+                    assert!(content.contains("fixture test progress"), "{content}");
+                    if allow.load(Ordering::Relaxed) {
+                        tool("list_files", json!({"path":"extra/src"}))
+                    } else {
+                        event(
+                            json!({"content":r#"{"action":"unable","detail":"repair fixture declined"}"#}),
+                            "stop",
+                        )
+                    }
+                }
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = rust_quality_project(&gateway.endpoint);
+    let root = project.path();
+    fs::create_dir_all(root.join("extra/src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['src','extra']\ndefault-members=['src']\nresolver='3'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("extra/Cargo.toml"),
+        "[package]\nname='extra'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        format!("{lock}\n[[package]]\nname = \"extra\"\nversion = \"0.1.0\"\n"),
+    )
+    .unwrap();
+    let source = root.join("extra/src/lib.rs");
+    let formatted = "pub fn value() -> i32 {\n    let unused = 1;\n    0\n}\n";
+    fs::write(&source, "pub fn value( )->i32 { let unused = 1; 0 }\n").unwrap();
+    let runner = fake_galla_path(&project);
+    let original = fs::read_to_string(&runner).unwrap();
+    let fixture = r#"
+  *'"fmt","--all","--check"'*)
+    if grep -q 'value( )' extra/src/lib.rs; then
+      printf 'Diff in /rust/project/extra/src/lib.rs:1:\n'
+      exit 1
+    fi ;;
+  *'"fmt","--all"]'*|*'"clippy","--fix","--offline","--locked","--workspace"'*)
+    candidate=$(printf '%s' "$request" | sed -n 's|.*"source":"\([^"]*/quality/extra/src\)","destination":"/rust/project/extra/src".*|\1|p')
+    [ -n "$candidate" ] || exit 3
+    case "$request" in
+      *'"fmt","--all"]'*)
+        printf 'pub fn value() -> i32 {\n    let unused = 1;\n    0\n}\n' > "$candidate/lib.rs" ;;
+      *) sed -i '/let unused/d' "$candidate/lib.rs" ;;
+    esac ;;
+  *'"clippy","--offline","--locked","--workspace"'*)
+    if grep -q 'let unused' extra/src/lib.rs; then
+      printf 'unused variable: unused\n' >&2
+      exit 101
+    fi ;;
+  *'"test","--offline","--locked","--lib","--bins","--workspace"'*)
+    candidate=$(printf '%s' "$request" | sed -n 's|.*"source":"\([^"]*/quality/extra/src\)","destination":"/rust/project/extra/src".*|\1|p')
+    if [ -n "$candidate" ]; then
+      if grep -q '42' extra/src/lib.rs; then exit 3; fi
+      input="$candidate/lib.rs"
+    else
+      input=extra/src/lib.rs
+    fi
+    if ! grep -q '42' "$input"; then
+      printf 'expected 42, got 0\n'
+      printf 'fixture test progress\n' >&2
+      exit 101
+    fi ;;
+"#;
+    fs::write(
+        &runner,
+        original.replacen(
+            "case \"$request\" in\n  *'\"doc\"",
+            &format!("case \"$request\" in\n{fixture}  *'\"doc\""),
+            1,
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let observe = || run_kvist(&project, &["verify", "--tests", "unit"]);
+    let fix = || run_kvist(&project, &["verify", "--fix", "--tests", "unit"]);
+    let output = observe();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        formatted,
+        "{output:?}"
+    );
+    assert_eq!(requests.load(Ordering::Relaxed), 0);
+    let output = fix();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "pub fn value() -> i32 {\n    42\n}\n"
+    );
+    assert_eq!(requests.load(Ordering::Relaxed), 5);
+    assert_eq!(fs::read_dir(root.join(".kvist/repair")).unwrap().count(), 1);
+
+    allow_repair.store(false, Ordering::Relaxed);
+    fs::write(&source, "pub fn value() -> i32 {\n    0\n}\n").unwrap();
+    let output = fix();
+    fs::remove_file(runner).unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stderr).unwrap();
+    assert!(report.contains("expected 42, got 0"), "{report}");
+    assert!(report.contains("repair fixture declined"), "{report}");
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "pub fn value() -> i32 {\n    0\n}\n"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_verify_repairs_non_cargo_source_and_only_reports_escalation() {
+    use serde_json::{Value, json};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let escalate = Arc::new(AtomicBool::new(false));
+    let mode = escalate.clone();
+    let gateway = MockGateway::serve(
+        move |body| {
+            let request: Value = serde_json::from_slice(body).unwrap();
+            let last = request["messages"].as_array().unwrap().last().unwrap();
+            let text = last["content"].as_str().unwrap();
+            let event = |delta: Value, reason| {
+                format!(
+                    "data: {}\n\ndata: [DONE]\n\n",
+                    json!({"model":"fixture","choices":[{"index":0,"delta":delta,"finish_reason":reason}]})
+                )
+            };
+            let tool = |name, arguments: Value| {
+                event(
+                    json!({
+                        "tool_calls":[{"index":0,"id":format!("call_{name}"),"type":"function",
+                        "function":{"name":name,"arguments":arguments.to_string()}}]
+                    }),
+                    "tool_calls",
+                )
+            };
+            match last["name"].as_str() {
+                Some("read_file") => {
+                    assert!(text.contains("expected answer"), "{text}");
+                    tool(
+                        "create_source_file",
+                        json!({"path":"benchmarks/helper.py","contents":"answer = 42\n"}),
+                    )
+                }
+                Some("create_source_file") => {
+                    assert!(text.contains(r#""changed_files":1"#), "{text}");
+                    tool(
+                        "replace_text",
+                        json!({"path":"src/main.py","old":"answer = 0","new":"from helper import answer"}),
+                    )
+                }
+                Some("replace_text") => tool("check", json!({"stage":"test"})),
+                Some("check") => {
+                    assert!(text.contains(r#""passed":true"#), "{text}");
+                    event(json!({"content":r#"{"action":"repair"}"#}), "stop")
+                }
+                _ => {
+                    assert!(text.contains("project fixture failed"), "{text}");
+                    if mode.load(Ordering::Relaxed) {
+                        event(
+                            json!({"content":r#"{"action":"escalate","kind":"intent","detail":"src needs an operator decision"}"#}),
+                            "stop",
+                        )
+                    } else {
+                        tool("read_file", json!({"path":"benchmarks/control.json"}))
+                    }
+                }
+            }
+        },
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "task");
+    let root = project.path();
+    fs::create_dir(root.join("benchmarks")).unwrap();
+    fs::write(root.join("benchmarks/control.json"), "expected answer").unwrap();
+    fs::write(root.join("src/main.py"), "answer = 0\n").unwrap();
+    let queue = fs::read(root.join("src/TODOS.yaml")).unwrap();
+    let runner = fake_galla_path(&project);
+    let script = fs::read_to_string(&runner).unwrap();
+    fs::write(
+        &runner,
+        script.replacen(
+            "case \"$request\" in",
+            r#"candidate=$(printf '%s\n' "$request" |
+    sed -n 's|.*"source":"\([^"]*/project\)","destination":"/workspace/component".*|\1|p')
+if [ -n "$candidate" ]; then
+  [ ! -e "$candidate/.kvist" ] || exit 3
+  if grep -q '^from helper import answer' "$candidate/src/main.py" &&
+     [ -f "$candidate/benchmarks/helper.py" ] &&
+     grep -q '^answer = 42' "$candidate/benchmarks/helper.py"; then exit 0; fi
+  printf 'project fixture failed\n' >&2
+  exit 1
+fi
+case "$request" in"#,
+            1,
+        ),
+    )
+    .unwrap();
+    let approval = run_kvist(&project, &["task", "approve-policy"]);
+    assert!(approval.status.success(), "{approval:?}");
+    let output = run_kvist(&project, &["verify", "--fix"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["stages"].as_array().unwrap().len(), 1);
+    assert_eq!(report["stages"][0]["stage"], "test (project command)");
+    assert_eq!(
+        fs::read_to_string(root.join("benchmarks/helper.py")).unwrap(),
+        "answer = 42\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("benchmarks/control.json")).unwrap(),
+        "expected answer"
+    );
+
+    fs::write(root.join("src/main.py"), "answer = 0\n").unwrap();
+    escalate.store(true, Ordering::Relaxed);
+    let output = run_kvist(&project, &["verify", "--fix"]);
+    fs::remove_file(runner).unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    let report: Value = serde_json::from_str(errors.lines().last().unwrap()).unwrap();
+    assert!(
+        report["repair"]
+            .as_str()
+            .unwrap()
+            .contains("no component plan was staged")
+    );
+    assert_eq!(fs::read(root.join("src/TODOS.yaml")).unwrap(), queue);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn unchanged_authoring_verifies_named_rust_cases_and_surfaces_the_real_failure() {
     use maerg::task_queue::TaskStatus;
     use std::sync::{

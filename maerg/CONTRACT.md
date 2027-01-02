@@ -154,6 +154,20 @@ surfaces below describe the same authority boundaries for operators and tools.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
   operational diagnostics, including full blocker evidence and recovery guidance.
+- **`kvist verify [PROJECT_DIR] [--fix] [--commit] [--tests unit|integration|both]`**:
+  On Cargo workspaces, enforces formatting and reports format, lint, build,
+  and selected tests; `--fix` also attempts Clippy suggestions. Other
+  projects report their native offline or approved root test command and
+  require `--tests both` when that command cannot split the suites.
+  `--fix` (alias `--cross-component`) can send remaining observed failures
+  to the native Developer. Repair can read project inputs across components
+  and propose source-only replacements and additions, including test and
+  benchmark code. Private runtime data and credentials are not model inputs.
+  Non-source fixtures, intent, workflow state and dependency changes are out
+  of scope; escalation is guidance only. An unsuccessful repair does not
+  hide diagnostics or stop subsequent checks. `--commit` verifies the
+  exact Git tree with the same checks, without fixes, before publishing the
+  repair commit. It does not approve work, run the CI matrix, or push.
 - **`kvist validate [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
   validation report for project artifacts, adjacent component artifacts and
   accepted intent in scope. `.` selects the root component with `--component`.

@@ -91,7 +91,7 @@ pub(super) fn read_blobs<'a>(
     read_blob_batch(context, ids, MAX_SCOPE_FILE_BYTES, MAX_SCOPE_TOTAL_BYTES)
 }
 
-pub(super) fn read_blob_batch<'a>(
+pub(in crate::task_commands) fn read_blob_batch<'a>(
     context: &TaskContext,
     ids: BTreeSet<&'a str>,
     file_limit: u64,

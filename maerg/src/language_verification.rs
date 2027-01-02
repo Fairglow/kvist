@@ -24,8 +24,9 @@ use crate::config::{SandboxConfig, VcsSelection};
 use crate::error::{KvistError, Result};
 use crate::sandbox::{
     ExecutionOptions, ExecutionRequest, ExecutionResult, ReadOnlyMount, SandboxProbe,
-    execute_with_timeout, runner_identity,
+    execute_with_cancellation, runner_identity,
 };
+use crate::vendor_command::ProtectedCargoAdmission;
 
 /// Fixed sandbox destination of the provisioned Python virtualenv.
 const PYTHON_VENV_DEST: &str = "/workspace/venv";
@@ -112,6 +113,56 @@ pub fn run_offline_language_verification(
     test_command: Option<Vec<String>>,
     options: ExecutionOptions,
 ) -> Result<ExecutionResult> {
+    let runner = runner_identity(config, project_root, vcs_selection)?;
+    run_offline_language_check(
+        config,
+        project_root,
+        component_dir,
+        ProtectedCargoAdmission {
+            vcs: vcs_selection,
+            runner: &runner,
+            backend: &probe.backend,
+            policy_identity,
+        },
+        test_command,
+        options,
+        &sav::CancellationToken::new(),
+        false,
+    )
+}
+
+pub(crate) fn run_offline_workspace_check(
+    config: &SandboxConfig,
+    project_root: &Path,
+    component_dir: &Path,
+    admission: ProtectedCargoAdmission<'_>,
+    test_command: Option<Vec<String>>,
+    options: ExecutionOptions,
+    cancellation: &sav::CancellationToken,
+) -> Result<ExecutionResult> {
+    run_offline_language_check(
+        config,
+        project_root,
+        component_dir,
+        admission,
+        test_command,
+        options,
+        cancellation,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_offline_language_check(
+    config: &SandboxConfig,
+    project_root: &Path,
+    component_dir: &Path,
+    admission: ProtectedCargoAdmission<'_>,
+    test_command: Option<Vec<String>>,
+    options: ExecutionOptions,
+    cancellation: &sav::CancellationToken,
+    workspace: bool,
+) -> Result<ExecutionResult> {
     let enforcement =
         crate::language_vendoring::enforce_vendoring(project_root, false, Some(config))?;
     if enforcement.language == "rust" {
@@ -121,6 +172,9 @@ pub fn run_offline_language_verification(
                      the closed Cargo topology owns Rust builds"
                 .to_owned(),
         });
+    }
+    if workspace {
+        crate::language_vendoring::require_offline_lock(component_dir, &enforcement)?;
     }
 
     let mut mounts: Vec<ReadOnlyMount> = enforcement
@@ -174,17 +228,9 @@ pub fn run_offline_language_verification(
         "executing offline language verification"
     );
 
-    let expected_runner = runner_identity(config, project_root, vcs_selection)
-        .map_err(|source| KvistError::SandboxUnavailable {
-            runner: config.runner.clone(),
-            reason: format!(
-                "cannot re-identify the trusted sandbox runner for offline language verification: {source}"
-            ),
-        })?;
-
     let request = ExecutionRequest {
         project_root,
-        vcs_selection,
+        vcs_selection: admission.vcs,
         component_dir,
         phase: crate::sandbox::ExecutionPhase::Verification,
         program: &profile.program,
@@ -192,10 +238,10 @@ pub fn run_offline_language_verification(
         environment: profile.environment,
         read_only_mounts: &mounts,
         scratch_host_dir: Some(scratch.path()),
-        backend: &probe.backend,
-        policy_identity,
+        backend: admission.backend,
+        policy_identity: admission.policy_identity,
     };
-    execute_with_timeout(config, request, options, &expected_runner)
+    execute_with_cancellation(config, request, options, admission.runner, cancellation)
 }
 
 /// The sandbox-side program, arguments, and environment for one language.

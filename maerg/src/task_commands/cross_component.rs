@@ -1,52 +1,34 @@
 //! Cross-component repair: the write-scope policy, anti-weakening
 //! guards, and the escalation rule.
 //!
-//! `kvist verify --fix` repairs mechanically (clippy, fmt). A
-//! failure that needs a model — a consumer and a producer disagreeing
-//! about an API, a blackbox harness that no longer matches the
-//! behaviour it exercises, a test that encodes a stale expectation —
-//! needs a different authority: write access to *all* source and
-//! *all* tests in the project, and read-only access to intent.
+//! When `kvist verify --fix` cannot repair a failure mechanically,
+//! the Developer agent works across the workspace under this policy.
 //! This module is that authority's policy, kept pure so it can be
 //! tested without a model, a sandbox, or a queue.
 //!
-//! Rules:
-//!
-//! - Writable: every runnable member's `src/` and `tests/`, every
-//!   `build.rs`, and the reserved `tests/<member>/` blackbox suites
-//!   at the project root (they are test material, not intent).
-//! - Read-only intent: `REQUIREMENTS.md`, `CONTRACT.md`,
-//!   `DESIGN.md`, `TODOS.yaml`, `ROOT_CONTRACT.md`, and `kvist.toml`.
-//! - `Cargo.toml` is writable only for mechanical registration fixes
-//!   (a `[[test]]` path/name, a target registration). Dependency,
-//!   feature, or public-API changes escalate.
-//! - Tests may be edited, but never weakened: no deleting a test, no
-//!   `#[ignore]`, no assertion removed or loosened, no expected
-//!   output changed. A test that encodes intent and is wrong is a
-//!   decision, not a repair.
-//! - When a fix requires changing intent, a public API, or a
-//!   dependency, the repair session must stop and the failure must
-//!   be scheduled as a component task (a staged plan) instead.
-//!
-//! The repair session itself is a model call over frozen excerpts,
-//! in the style of `repair::ai`: the model returns complete file
-//! replacements, Kvist validates them against these rules, stages
-//! them digest-pinned, and re-verifies the whole workspace before
-//! anything is published. The model never edits live files directly.
+//! Brokered tools operate on a private candidate. The host checks it
+//! against this policy and verifies it before digest-pinned publication.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path};
 
 pub(crate) mod session;
+mod tools;
+pub(super) use tools::open_project_file;
 
-use super::TaskContext;
+use std::collections::BTreeMap;
+
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Intent documents: never staged, never mounted writable, never
 /// published by cross-component repair.
-pub(crate) const INTENT_FILES: &[&str] = &[
+const INTENT_FILES: &[&str] = &[
+    "VISION.md",
+    "ARCHITECTURE.md",
     "REQUIREMENTS.md",
     "CONTRACT.md",
     "DESIGN.md",
     "TODOS.yaml",
+    "IMPL.md",
     "ROOT_CONTRACT.md",
     "kvist.toml",
 ];
@@ -57,71 +39,120 @@ pub(crate) const INTENT_FILES: &[&str] = &[
 pub(crate) const MAX_REPAIR_FILES: usize = 32;
 
 /// The maximum size of one replacement file.
-pub(crate) const MAX_REPAIR_FILE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_REPAIR_FILE_BYTES: usize = 2 * 1024 * 1024;
 
-/// The project-relative write roots for cross-component repair:
-/// every member's `src/` and `tests/`, the reserved external blackbox
-/// suites, and `build.rs` files. Intent and manifests are not roots.
-pub(crate) fn repair_roots(project_dir: &Path, contexts: &[TaskContext]) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut add = |root: PathBuf| {
-        if seen.insert(root.clone()) {
-            roots.push(root);
-        }
-    };
-    for context in contexts {
-        let Ok(relative) = context.component_dir.strip_prefix(project_dir) else {
-            continue;
-        };
-        for sub in ["src", "tests"] {
-            let root = relative.join(sub);
-            if context.component_dir.join(sub).is_dir() {
-                add(root);
-            }
-        }
-        if context.component_dir.join("build.rs").is_file() {
-            add(relative.join("build.rs"));
-        }
-    }
-    // The reserved blackbox external suites are test material: the
-    // whole point of cross-component repair is that it may fix them
-    // (and the components they exercise) together. Only a directory
-    // whose name matches a runnable member is a suite; stray
-    // directories under tests/ are not assumed to be suites.
-    let tests_dir = project_dir.join("tests");
-    if tests_dir.is_dir() {
-        let mut members: Vec<String> = contexts
+pub(crate) fn private_name(name: &str) -> bool {
+    matches!(
+        name,
+        ".git"
+            | ".kvist"
+            | ".skott"
+            | ".ssh"
+            | ".gnupg"
+            | ".netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | "credentials"
+            | "credentials.toml"
+            | "providers.toml"
+            | ".git-credentials"
+    ) || name == ".env"
+        || name.starts_with(".env.")
+        || name.starts_with(".kvist-")
+        || [".pem", ".key", ".p12", ".pfx"]
             .iter()
-            .filter_map(|context| {
-                context
-                    .component_path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .collect();
-        members.sort();
-        members.dedup();
-        for member in members {
-            let suite = tests_dir.join(&member);
-            if suite.is_dir() {
-                add(PathBuf::from("tests").join(member));
-            }
-        }
-    }
-    roots.sort();
-    roots
+            .any(|suffix| name.ends_with(suffix))
 }
 
-/// Whether `path` (project-relative) is inside a repair root.
-pub(crate) fn is_writable(path: &Path, roots: &[PathBuf]) -> bool {
-    if is_intent(path) {
-        return false;
-    }
-    roots.iter().any(|root| {
-        path.strip_prefix(root)
-            .is_ok_and(|rest| !rest.as_os_str().is_empty() || root == path)
+fn dependency_or_build_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules"
+            | "vendor"
+            | "vendored"
+            | "target"
+            | ".venv"
+            | ".tox"
+            | "__pycache__"
+            | ".pytest_cache"
+            | ".mypy_cache"
+            | ".next"
+            | ".yarn"
+    )
+}
+
+pub(super) fn readable(path: &Path) -> bool {
+    path.components().all(|component| match component {
+        Component::Normal(name) => name.to_str().is_some_and(|name| !private_name(name)),
+        _ => false,
     })
+}
+
+pub(crate) fn workspace_input(path: &Path) -> bool {
+    readable(path)
+        && !path.components().any(|part| {
+            part.as_os_str()
+                .to_str()
+                .is_some_and(dependency_or_build_dir)
+        })
+}
+
+fn source_extension(path: &Path) -> Option<&str> {
+    path.extension()?.to_str()
+}
+
+pub(super) fn is_source(path: &Path) -> bool {
+    workspace_input(path)
+        && !is_intent(path)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                !matches!(name, "setup.py" | "conanfile.py")
+                    && !name.contains(".config.")
+                    && !name.starts_with(".eslintrc.")
+                    && !name.starts_with(".prettierrc.")
+            })
+        && matches!(
+            source_extension(path),
+            Some(
+                "rs" | "go"
+                    | "py"
+                    | "pyi"
+                    | "js"
+                    | "jsx"
+                    | "mjs"
+                    | "cjs"
+                    | "ts"
+                    | "tsx"
+                    | "mts"
+                    | "cts"
+                    | "c"
+                    | "h"
+                    | "cc"
+                    | "cpp"
+                    | "cxx"
+                    | "hh"
+                    | "hpp"
+                    | "hxx"
+                    | "java"
+                    | "kt"
+                    | "cs"
+                    | "swift"
+                    | "rb"
+                    | "php"
+                    | "sh"
+                    | "bash"
+            )
+        )
+}
+
+pub(in crate::task_commands) fn normalized_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 1024
+        && !path.chars().any(char::is_control)
+        && !path.contains('\\')
+        && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
 /// Whether `path` is an intent document by basename, wherever it
@@ -136,64 +167,105 @@ pub(crate) fn is_intent(path: &Path) -> bool {
 /// Whether `path` is a manifest. Manifests are writable only for
 /// mechanical registration fixes (see `manifest_edit_is_mechanical`);
 /// anything else escalates.
-pub(crate) fn is_manifest(path: &Path) -> bool {
+fn is_manifest(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str()) == Some("Cargo.toml")
 }
 
-/// Whether a proposed `Cargo.toml` edit is a mechanical registration
-/// fix: it changes only `[[test]]` / `[[bench]]` / `[[example]]`
-/// target registrations (name, path, harness, test flag), or adds a
-/// missing `[[test]]` registration. Dependency, feature, version,
-/// edition, and workspace-member changes are not mechanical.
-pub(crate) fn manifest_edit_is_mechanical(before: &str, after: &str) -> bool {
+/// Only additive registrations are permitted. In particular, path,
+/// harness, required-features and test flags on existing targets are pinned.
+fn manifest_edit_is_mechanical(project: &Path, package: &Path, before: &str, after: &str) -> bool {
     let (Some(before), Some(after)) = (
         toml::from_str::<toml::Value>(before).ok(),
         toml::from_str::<toml::Value>(after).ok(),
     ) else {
         return false;
     };
-    if before.get("package") != after.get("package")
-        || before.get("lib") != after.get("lib")
-        || before.get("bin") != after.get("bin")
-        || before.get("workspace") != after.get("workspace")
-    {
-        return false;
-    }
-    for key in [
-        "dependencies",
-        "dev-dependencies",
-        "build-dependencies",
-        "features",
+    for (key, directory, auto) in [
+        ("test", "tests", "autotests"),
+        ("bench", "benches", "autobenches"),
+        ("example", "examples", "autoexamples"),
     ] {
-        if before.get(key) != after.get(key) {
-            return false;
+        if before.get(key) == after.get(key) {
+            continue;
         }
-    }
-    // The only permitted difference is in the target-registration
-    // arrays: `test`, `bench`, `example`. Their contents may change
-    // (add, remove, or edit a registration), but every entry in both
-    // versions must be a table using only registration fields.
-    for key in ["test", "bench", "example"] {
-        for value in [before.get(key), after.get(key)] {
-            let Some(entries) = value.and_then(toml::Value::as_array) else {
-                if value.is_some() {
-                    return false;
-                }
-                continue;
-            };
-            for entry in entries {
-                let Some(table) = entry.as_table() else {
-                    return false;
-                };
-                if !table.keys().all(|field| {
-                    matches!(
-                        field.as_str(),
-                        "name" | "path" | "harness" | "test" | "doc" | "required-features"
-                    )
-                }) {
-                    return false;
-                }
-            }
+        let old = match before.get(key) {
+            None => &[][..],
+            Some(value) => match value.as_array() {
+                Some(array) => array.as_slice(),
+                None => return false,
+            },
+        };
+        let Some(new) = after.get(key).and_then(toml::Value::as_array) else {
+            return false;
+        };
+        let names: std::collections::BTreeSet<_> = new
+            .iter()
+            .filter_map(|entry| entry.get("name").and_then(toml::Value::as_str))
+            .collect();
+        if names.len() != new.len()
+            || !old.iter().all(|entry| new.contains(entry))
+            || !new
+                .iter()
+                .filter(|entry| !old.contains(entry))
+                .all(|entry| {
+                    let Some(table) = entry.as_table() else {
+                        return false;
+                    };
+                    let Some(name) = table.get("name").and_then(toml::Value::as_str) else {
+                        return false;
+                    };
+                    if name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                        || !table.iter().all(|(field, value)| match field.as_str() {
+                            "name" | "path" => value.is_str(),
+                            "harness" | "test" => value.as_bool() == Some(true),
+                            _ => false,
+                        })
+                    {
+                        return false;
+                    }
+                    let implicit = Path::new(directory).join(name);
+                    let implicit = [implicit.with_extension("rs"), implicit.join("main.rs")];
+                    let Some(path) = table.get("path").and_then(toml::Value::as_str) else {
+                        return implicit
+                            .iter()
+                            .any(|path| regular_target(project, package, path));
+                    };
+                    let Some(target) = target_relative(package, Path::new(path))
+                        .filter(|target| regular_source_target(project, target))
+                    else {
+                        return false;
+                    };
+                    if before
+                        .get("package")
+                        .and_then(|value| value.get(auto))
+                        .and_then(toml::Value::as_bool)
+                        == Some(false)
+                    {
+                        return true;
+                    }
+                    let implicit_dir = package.join(directory);
+                    let implicit_name = target.strip_prefix(implicit_dir).ok().and_then(|path| {
+                        match path.components().count() {
+                            1 => path.file_stem(),
+                            2 if path.ends_with("main.rs") => {
+                                path.parent().and_then(Path::file_name)
+                            }
+                            _ => None,
+                        }
+                    });
+                    implicit_name.is_none_or(|existing| existing == name)
+                        && implicit.iter().all(|implicit| {
+                            let path = package.join(implicit);
+                            path == target
+                                || matches!(std::fs::symlink_metadata(project.join(path)),
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+                        })
+                })
+        {
+            return false;
         }
     }
     // Any other top-level key must be unchanged.
@@ -209,6 +281,29 @@ pub(crate) fn manifest_edit_is_mechanical(before: &str, after: &str) -> bool {
     })
 }
 
+fn regular_target(project: &Path, package: &Path, target: &Path) -> bool {
+    target_relative(package, target).is_some_and(|target| regular_source_target(project, &target))
+}
+
+fn target_relative(package: &Path, target: &Path) -> Option<std::path::PathBuf> {
+    let mut relative = package.to_owned();
+    for component in target.components() {
+        match component {
+            Component::Normal(name) => relative.push(name),
+            Component::CurDir => (),
+            Component::ParentDir if relative.pop() => (),
+            _ => return None,
+        }
+    }
+    Some(relative)
+}
+
+fn regular_source_target(project: &Path, relative: &Path) -> bool {
+    source_extension(relative) == Some("rs")
+        && is_source(relative)
+        && tools::open_project_file(project, relative).is_ok()
+}
+
 /// What a proposed edit to a test file may do. Cross-component
 /// repair may fix harness wiring and stale *code* references, but
 /// must never weaken what a test asserts.
@@ -220,135 +315,214 @@ pub(crate) enum TestEditVerdict {
     Weakening,
 }
 
-/// Classify a proposed replacement for a test file against its
-/// original. A test file is weakened when the replacement:
-///
-/// - drops any `#[test]` function present in the original,
-/// - adds `#[ignore]` anywhere,
-/// - removes an `assert!` / `assert_eq!` / `assert_ne!` /
-///   `assert_matches!` / `panic!` call, or
-/// - changes an expected literal that an assertion compares against
-///   (detected conservatively: an assertion line present in the
-///   original, with the same macro, whose expected-value tokens
-///   differ).
-///
-/// The check is intentionally conservative: when in doubt it says
-/// `Weakening`, and the repair session must then stop and schedule
-/// the change instead of editing the test.
+/// Reject obvious attempts to disable tests or change assertions. Compare
+/// tokens so inline tests and multiline assertions get the same checks.
 pub(crate) fn classify_test_edit(before: &str, after: &str) -> TestEditVerdict {
-    if after.lines().any(|line| line.contains("#[ignore]")) {
-        return TestEditVerdict::Weakening;
-    }
-    let names = |text: &str| -> std::collections::BTreeSet<String> {
-        let lines: Vec<&str> = text.lines().collect();
-        lines
+    let (Ok(before), Ok(after)) = (before.parse::<TokenStream>(), after.parse::<TokenStream>())
+    else {
+        // Lexically broken source is repairable, but not if it contains visible
+        // test markers that we cannot account for.
+        return if ["#[", "assert", "panic!"]
             .iter()
-            .enumerate()
-            .filter(|(_, line)| line.trim_start().starts_with("#[test]"))
-            .filter_map(|(index, _)| {
-                lines.get(index + 1).and_then(|next| {
-                    next.trim_start()
-                        .strip_prefix("fn ")
-                        .and_then(|rest| rest.split('(').next())
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_owned)
-                })
-            })
-            .collect()
+            .any(|marker| before.contains(marker))
+        {
+            TestEditVerdict::Weakening
+        } else {
+            TestEditVerdict::Allowed
+        };
     };
-    if !names(before).is_subset(&names(after)) {
-        return TestEditVerdict::Weakening;
+    let mut old = TestSurface::default();
+    let mut new = TestSurface::default();
+    old.visit(before);
+    new.visit(after);
+    if old
+        .required
+        .iter()
+        .any(|(key, count)| new.required.get(key).unwrap_or(&0) < count)
+        || new
+            .guards
+            .iter()
+            .any(|(key, count)| old.guards.get(key).unwrap_or(&0) < count)
+    {
+        TestEditVerdict::Weakening
+    } else {
+        TestEditVerdict::Allowed
     }
-    let assertion_lines = |text: &str| -> std::collections::BTreeSet<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| {
-                [
-                    "assert!",
-                    "assert_eq!",
-                    "assert_ne!",
-                    "assert_matches!",
-                    "assertions!",
-                ]
-                .iter()
-                .any(|macro_| line.starts_with(macro_))
-            })
-            .map(str::to_owned)
-            .collect()
-    };
-    let before_asserts = assertion_lines(before);
-    let after_asserts = assertion_lines(after);
-    if !before_asserts.is_subset(&after_asserts) {
-        return TestEditVerdict::Weakening;
-    }
-    TestEditVerdict::Allowed
 }
 
-/// Whether a proposal may be applied at all: within the file cap,
-/// every file inside a repair root (or a mechanical manifest edit),
-/// no intent, and no weakened test.
-pub(crate) fn validate_proposal(
-    roots: &[PathBuf],
-    edits: &[(PathBuf, String, String)],
-) -> Result<(), String> {
-    if edits.is_empty() {
-        return Err("cross-component repair proposal is empty".to_owned());
+#[derive(Default)]
+struct TestSurface {
+    required: BTreeMap<String, usize>,
+    guards: BTreeMap<String, usize>,
+}
+
+impl TestSurface {
+    fn visit(&mut self, stream: TokenStream) {
+        let punct =
+            |token: &TokenTree, ch| matches!(token, TokenTree::Punct(p) if p.as_char() == ch);
+        let mut pending = vec![stream];
+        while let Some(stream) = pending.pop() {
+            let tokens: Vec<_> = stream.into_iter().collect();
+            for (index, token) in tokens.iter().enumerate() {
+                let TokenTree::Group(group) = token else {
+                    continue;
+                };
+                let before = &tokens[..index];
+                let attribute = before.last().is_some_and(|token| punct(token, '#'))
+                    || matches!(before, [.., hash, bang] if punct(hash, '#') && punct(bang, '!'));
+                if attribute && group.delimiter() == Delimiter::Bracket {
+                    let args = group.stream();
+                    let head = args
+                        .clone()
+                        .into_iter()
+                        .take_while(|token| {
+                            !matches!(token, TokenTree::Group(_)) && !punct(token, '=')
+                        })
+                        .filter_map(|token| match token {
+                            TokenTree::Ident(name) => Some(name.to_string()),
+                            _ => None,
+                        })
+                        .last();
+                    if let Some("test" | "should_panic" | "cfg" | "cfg_attr" | "ignore") =
+                        head.as_deref()
+                    {
+                        let name = tokens[index + 1..].windows(2)
+                            .take_while(|pair| !matches!(&pair[0], TokenTree::Group(group) if group.delimiter() == Delimiter::Brace))
+                            .find_map(|pair| match pair {
+                                [TokenTree::Ident(kind), TokenTree::Ident(name)] if kind == "fn" || kind == "mod" => Some(name.to_string()),
+                                _ => None,
+                            })
+                            .unwrap_or_default();
+                        let text = args.to_string();
+                        let surface = if head.as_deref() == Some("test") || text == "cfg (test)" {
+                            &mut self.required
+                        } else {
+                            &mut self.guards
+                        };
+                        *surface.entry(format!("{text}:{name}")).or_default() += 1;
+                    }
+                } else if let [.., TokenTree::Ident(name), bang] = before
+                    && punct(bang, '!')
+                    && (name.to_string().starts_with("assert")
+                        || name.to_string().starts_with("debug_assert")
+                        || name == "panic")
+                {
+                    *self
+                        .required
+                        .entry(format!("{name}!{}", group.stream()))
+                        .or_default() += 1;
+                }
+                pending.push(group.stream());
+            }
+        }
     }
-    if edits.len() > MAX_REPAIR_FILES {
+}
+
+fn validate_edit(
+    project: &Path,
+    manifests: &std::collections::BTreeSet<std::path::PathBuf>,
+    path: &Path,
+    before: Option<&str>,
+    after: &str,
+) -> Result<(), String> {
+    if !path.to_str().is_some_and(normalized_path) || !workspace_input(path) {
         return Err(format!(
-            "cross-component repair proposal touches {} files; at most {MAX_REPAIR_FILES} \
-             may be repaired in one pass — this is development, not repair",
-            edits.len()
+            "`{}` is outside the repair write scope",
+            path.display()
         ));
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for (path, before, after) in edits {
-        if !seen.insert(path.clone()) {
-            return Err(format!("duplicate edit for `{}`", path.display()));
-        }
-        if is_intent(path) {
-            return Err(format!(
-                "`{}` is intent and is read-only for cross-component repair; \
-                 schedule a component task to change it",
-                path.display()
-            ));
-        }
-        if after.len() > MAX_REPAIR_FILE_BYTES {
-            return Err(format!(
-                "replacement for `{}` exceeds {MAX_REPAIR_FILE_BYTES} bytes",
-                path.display()
-            ));
-        }
-        if is_manifest(path) {
-            if !manifest_edit_is_mechanical(before, after) {
-                return Err(format!(
-                    "`{}` changes more than target registrations; dependency, feature, \
-                     or API changes escalate to a component task",
-                    path.display()
-                ));
+    if after.len() > MAX_REPAIR_FILE_BYTES {
+        return Err(format!(
+            "`{}` exceeds {MAX_REPAIR_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    if is_manifest(path) && manifests.contains(path) {
+        return match (path.parent(), before) {
+            (Some(package), Some(before))
+                if manifest_edit_is_mechanical(project, package, before, after) =>
+            {
+                Ok(())
             }
-            continue;
-        }
-        if !is_writable(path, roots) {
-            return Err(format!(
-                "`{}` is outside every cross-component repair root",
+            _ => Err(format!(
+                "`{}` is read-only except for additive Cargo target registrations",
                 path.display()
-            ));
-        }
-        if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
-            && path.components().any(|c| c.as_os_str() == "tests")
-            && classify_test_edit(before, after) == TestEditVerdict::Weakening
-        {
-            return Err(format!(
-                "replacement for `{}` weakens a test (dropped test, #[ignore], or \
-                 removed/changed assertion); schedule the change as a component \
-                 task instead of editing the test to pass",
-                path.display()
-            ));
-        }
+            )),
+        };
+    }
+    if !is_source(path) {
+        return Err(format!("`{}` is not writable source", path.display()));
+    }
+    let before = before.unwrap_or("");
+    let weakened = if source_extension(path) == Some("rs") {
+        classify_test_edit(before, after) == TestEditVerdict::Weakening
+    } else {
+        weakens_native_test(before, after)
+    };
+    if weakened {
+        return Err(format!(
+            "edit to `{}` removes or changes a test assertion, registration, or guard; schedule a component task instead",
+            path.display()
+        ));
     }
     Ok(())
+}
+
+fn weakens_native_test(before: &str, after: &str) -> bool {
+    fn surface(text: &str) -> (BTreeMap<&str, usize>, BTreeMap<&str, usize>) {
+        let mut required = BTreeMap::new();
+        let mut guards = BTreeMap::new();
+        for line in text.lines().map(str::trim) {
+            let lower = line.to_ascii_lowercase();
+            if [
+                "skip(",
+                ".skip",
+                ".only",
+                "skipif",
+                "skiptest",
+                "xfail",
+                "expectedfailure",
+                "disabled_",
+                "#[ignore]",
+                "it.only",
+                "test.only",
+            ]
+            .iter()
+            .any(|marker| lower.contains(marker))
+            {
+                *guards.entry(line).or_default() += 1;
+            }
+            if [
+                "assert",
+                "expect(",
+                "expect_",
+                "require.",
+                ".fatal",
+                ".error",
+                "func test",
+                "def test",
+                "test(",
+                "it(",
+                "test_f(",
+                "test_p(",
+                "subtest(",
+            ]
+            .iter()
+            .any(|marker| lower.contains(marker))
+            {
+                *required.entry(line).or_default() += 1;
+            }
+        }
+        (required, guards)
+    }
+    let (old_required, old_guards) = surface(before);
+    let (new_required, new_guards) = surface(after);
+    old_required
+        .iter()
+        .any(|(key, count)| new_required.get(key).unwrap_or(&0) < count)
+        || new_guards
+            .iter()
+            .any(|(key, count)| old_guards.get(key).unwrap_or(&0) < count)
 }
 
 /// Why a repair session stopped instead of repairing.
@@ -360,8 +534,6 @@ pub(crate) enum Escalation {
     ApiOrDependency(String),
     /// The fix needs a test changed in a way that weakens it.
     WeakenedTest(String),
-    /// The model or transport could not produce a usable proposal.
-    Unavailable(String),
 }
 
 impl Escalation {
@@ -379,10 +551,6 @@ impl Escalation {
             Self::WeakenedTest(detail) => format!(
                 "Schedule a component task to update the test and its intent together: {detail}."
             ),
-            Self::Unavailable(detail) => format!(
-                "Cross-component repair could not run ({detail}); the failure remains for a \
-                 human or a component task."
-            ),
         }
     }
 }
@@ -390,34 +558,6 @@ impl Escalation {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn context(root: &Path, name: &str) -> TaskContext {
-        TaskContext {
-            project_dir: root.to_path_buf(),
-            component_path: PathBuf::from(name),
-            component_dir: root.join(name),
-        }
-    }
-
-    #[test]
-    fn repair_roots_include_external_suites_and_build_scripts() {
-        let project = tempfile::tempdir().unwrap();
-        let root = project.path();
-        std::fs::create_dir_all(root.join("a/src")).unwrap();
-        std::fs::create_dir_all(root.join("a/tests")).unwrap();
-        std::fs::write(root.join("a/build.rs"), "fn main() {}").unwrap();
-        std::fs::create_dir_all(root.join("b/src")).unwrap();
-        std::fs::create_dir_all(root.join("tests/a")).unwrap();
-        std::fs::create_dir_all(root.join("tests/stray")).unwrap();
-        let roots = repair_roots(root, &[context(root, "a"), context(root, "b")]);
-        assert!(roots.contains(&PathBuf::from("a/src")));
-        assert!(roots.contains(&PathBuf::from("a/tests")));
-        assert!(roots.contains(&PathBuf::from("a/build.rs")));
-        assert!(roots.contains(&PathBuf::from("b/src")));
-        assert!(roots.contains(&PathBuf::from("tests/a")));
-        assert!(!roots.contains(&PathBuf::from("tests/stray")));
-        assert!(!roots.iter().any(|root| is_intent(root)));
-    }
 
     #[test]
     fn intent_is_read_only_by_basename() {
@@ -430,12 +570,56 @@ mod tests {
 
     #[test]
     fn manifest_edit_must_be_registration_only() {
+        let fixture = tempfile::tempdir().unwrap();
+        let project = fixture.path();
+        let package = Path::new("a");
+        std::fs::create_dir_all(project.join("tests/a")).unwrap();
+        std::fs::write(project.join("tests/a/contract.rs"), "").unwrap();
         let before = "[package]\nname='a'\nversion='0.1.0'\n[dependencies]\nserde='1'\n";
         let after = "[package]\nname='a'\nversion='0.1.0'\n[dependencies]\nserde='1'\n[[test]]\nname='kvist-contract'\npath='../tests/a/contract.rs'\n";
-        assert!(manifest_edit_is_mechanical(before, after));
+        assert!(manifest_edit_is_mechanical(project, package, before, after));
         let dependency_change = "[package]\nname='a'\nversion='0.1.0'\n[dependencies]\nserde='2'\n";
-        assert!(!manifest_edit_is_mechanical(before, dependency_change));
-        assert!(!manifest_edit_is_mechanical(before, "not toml"));
+        assert!(!manifest_edit_is_mechanical(
+            project,
+            package,
+            before,
+            dependency_change
+        ));
+        assert!(!manifest_edit_is_mechanical(
+            project, package, after, before
+        ));
+        assert!(!manifest_edit_is_mechanical(
+            project,
+            package,
+            after,
+            &format!("{after}test = false\n")
+        ));
+        assert!(!manifest_edit_is_mechanical(
+            project,
+            package,
+            before,
+            &format!("{after}harness = false\n")
+        ));
+        assert!(!manifest_edit_is_mechanical(
+            project, package, before, "not toml"
+        ));
+        assert!(!manifest_edit_is_mechanical(
+            project,
+            package,
+            before,
+            &after.replace("../tests", "../../tests")
+        ));
+        std::fs::create_dir_all(project.join(package).join("tests")).unwrap();
+        std::fs::write(project.join(package).join("tests/kvist-contract.rs"), "").unwrap();
+        assert!(!manifest_edit_is_mechanical(
+            project, package, before, after
+        ));
+        let renamed = after
+            .replace("name='kvist-contract'", "name='different'")
+            .replace("../tests/a/contract.rs", "tests/kvist-contract.rs");
+        assert!(!manifest_edit_is_mechanical(
+            project, package, before, &renamed
+        ));
     }
 
     #[test]
@@ -465,25 +649,67 @@ mod tests {
     }
 
     #[test]
-    fn validate_proposal_rejects_intent_and_out_of_root() {
-        let roots = vec![PathBuf::from("a/src"), PathBuf::from("tests/a")];
-        let intent = vec![(
-            PathBuf::from("a/CONTRACT.md"),
-            "old".to_owned(),
-            "new".to_owned(),
-        )];
-        assert!(validate_proposal(&roots, &intent).is_err());
-        let outside = vec![(
-            PathBuf::from("docs/guide.md"),
-            "old".to_owned(),
-            "new".to_owned(),
-        )];
-        assert!(validate_proposal(&roots, &outside).is_err());
-        let ok = vec![(
-            PathBuf::from("a/src/lib.rs"),
-            "fn f() {}".to_owned(),
-            "fn f() -> u8 { 0 }".to_owned(),
-        )];
-        assert!(validate_proposal(&roots, &ok).is_ok());
+    fn project_source_policy_excludes_state_fixtures_and_dependency_inputs() {
+        let validate = |path: &str, before: Option<&str>, after: &str| {
+            validate_edit(
+                Path::new("."),
+                &Default::default(),
+                Path::new(path),
+                before,
+                after,
+            )
+        };
+        for path in [
+            "a/CONTRACT.md",
+            "benchmarks/a/fixture.json",
+            "tests/a/fixture.png",
+            ".kvist/proposals/draft.py",
+            "nodes/node_modules/dep/index.js",
+            "node/package-lock.json",
+            "a/pyproject.toml",
+            "a/setup.py",
+            "lib/conanfile.py",
+            "a/go.mod",
+            "lib/CMakeLists.txt",
+        ] {
+            assert!(validate(path, Some("old"), "new").is_err(), "{path}");
+            assert!(validate(path, None, "new").is_err(), "{path}");
+        }
+        for path in [
+            "a/sub/custom/main.rs",
+            "b/main.go",
+            "tests/a/contract.py",
+            "tests/a/contract.test.ts",
+            "benchmarks/shared/bench.cpp",
+        ] {
+            assert!(validate(path, Some("old"), "new").is_ok(), "{path}");
+            assert!(validate(path, None, "new").is_ok(), "{path}");
+        }
+        let inline = "mod tests { #[test] fn checks() { assert_eq!(run(), \n 42); } }";
+        for after in [
+            inline.replace("42", "43"),
+            inline.replace("#[test]", "#[cfg(any())] #[test]"),
+            inline.replace("#[test]", ""),
+        ] {
+            assert!(validate("a/src/lib.rs", Some(inline), &after).is_err());
+        }
+        let python =
+            "def test_total(self):\n    result = old_helper()\n    self.assertEqual(result, 42)\n";
+        assert!(
+            validate(
+                "tests/test_total.py",
+                Some(python),
+                &python.replace("old_helper", "new_helper")
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(
+                "tests/test_total.py",
+                Some(python),
+                &python.replace("42", "43")
+            )
+            .is_err()
+        );
     }
 }

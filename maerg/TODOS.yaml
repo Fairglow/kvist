@@ -10,6 +10,109 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "shared-workspace-repair-implementation"
+    item: "shared-workspace-repair"
+    title: "Host both entry points and repair observed verification failures"
+    description: "Route Bark and Krona through the fixed-slot workspace, enforce formatting, try Clippy and give remaining failures to scoped Developer repair."
+    context: "Use Skott's shared host and approved offline verification; enforce project-wide source-only edits and matching preimages, report escalation without planning, and verify the exact Git tree before committing."
+    purpose: "Make workspace verification repair actionable without advancing a queue."
+    expected_outcome: "Tests demonstrate both entry points, mechanical fixes, private agent candidate checks and final failure reporting."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-BARK-SHELL"
+      - "REQUIREMENTS.md#REQ-CROSS-COMPONENT-REPAIR"
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-VERIFICATION-STAGES"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-workspace-repair-contract-tests"
+    item: "shared-workspace-repair"
+    title: "Verify public workspace repair behavior independently"
+    description: "Exercise direct and delegated verification and both terminal entry points without implementation access."
+    context: "Use disposable projects and fixture agents with controlled failure and success cases."
+    purpose: "Verify final status, effects, and operator navigation against the public contract."
+    expected_outcome: "Independent evidence traces mechanical repair, source-only authority across language lanes, report-only escalation, exact-tree commit checks, no-verdict diagnostics and stable F1/F2."
+    kind: contract-test
+    status: pending
+    depends_on: ["shared-workspace-repair-implementation"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-CROSS-COMPONENT-REPAIR"
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-VERIFICATION-STAGES"
+    regression_tests:
+      - "bark_entry_activates_krona_without_discarding_bark_draft"
+      - "krona_hands_off_verify_fix_to_bark_without_moving_focus"
+      - "workspace_verify_repairs_quality_issues_without_advancing_the_queue"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-workspace-repair-source-review"
+    item: "shared-workspace-repair"
+    title: "Review shared workspace and verification repair source"
+    description: "Review shared-host behavior and repair orchestration against attributable tests."
+    context: "Use the implementation diff and fixture results, not compliance attestations."
+    purpose: "Find source defects before the authority audit."
+    expected_outcome: "Concrete findings cite the source and tests at issue."
+    kind: source-review
+    status: pending
+    depends_on: ["shared-workspace-repair-contract-tests"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-VERIFICATION-STAGES"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-workspace-repair-security-audit"
+    item: "shared-workspace-repair"
+    title: "Audit repair publication and foreground consent"
+    description: "Review repair tool scope, retained diagnostics, test integrity, candidate verification, and native consent."
+    context: "The agent may not change intent, run arbitrary shell commands, or gain live write authority."
+    purpose: "Identify unsafe tool or terminal authority transitions."
+    expected_outcome: "Audit findings are recorded with attributable evidence."
+    kind: security-audit
+    status: pending
+    depends_on: ["shared-workspace-repair-source-review"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-CROSS-COMPONENT-REPAIR"
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "shared-workspace-repair-compliance-review"
+    item: "shared-workspace-repair"
+    title: "Compare observed workspace repair with intent"
+    description: "Derive a clean implementation record and compare it separately, source-blind, with approved intent and tests."
+    context: "Use the scoped implementation record and attributable verification evidence."
+    purpose: "Establish conformance without implementation self-certification."
+    expected_outcome: "The comparison records any unresolved discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["shared-workspace-repair-security-audit"]
+    requirements:
+      - "REQUIREMENTS.md#REQ-CROSS-COMPONENT-REPAIR"
+      - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
+      - "REQUIREMENTS.md#REQ-VERIFICATION-STAGES"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "krona-command-delegation"
     item: "krona-command-delegation"
     title: "Dispatch operator-requested Kvist commands"

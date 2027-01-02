@@ -214,6 +214,13 @@ kvist maerg/ (main) ❯ task run maerg # maerg is visibly prefilled; run to appr
 kvist maerg/ (main) ❯ last       # recent agent runs with log links
 ```
 
+Run `kvist verify --fix` (or `verify --fix` in Bark) for project-wide
+verification and repair. Cargo runs format, lint, build, and selected tests;
+other projects run their offline or approved root test command. The Developer
+can read project inputs and check source-only edits before Kvist publishes
+them. Escalation leaves queues and plans untouched. Add `--commit` to verify
+the exact repair-only Git tree before it is committed; pushing stays explicit.
+
 ---
 
 ## 2. Three Paths to Getting Started

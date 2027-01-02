@@ -3510,7 +3510,23 @@ pub(crate) enum WorkspaceTestSelection {
     Both,
 }
 
-/// Run one workspace stage (lint, build, or test) and return its raw
+#[derive(Clone, Default)]
+pub(crate) struct WorkspaceRepairScope {
+    pub(crate) manifests: std::collections::BTreeSet<PathBuf>,
+    pub(crate) roots: std::collections::BTreeSet<PathBuf>,
+}
+
+pub(crate) fn workspace_repair_scope(
+    config: &SandboxConfig,
+    project: &Path,
+) -> Result<WorkspaceRepairScope> {
+    Ok(
+        cargo_context::prepare_workspace_verification(config, project, Instant::now())?
+            .repair_scope,
+    )
+}
+
+/// Run one workspace stage (format, lint, build, or test) and return its raw
 /// verdict. Unlike the task baselines, exit 101 is reported, not
 /// swallowed. A successful stage is recorded in the durable cache so a
 /// later invocation with unchanged tracked inputs skips it; failures
@@ -3520,11 +3536,14 @@ pub(crate) fn check_rust_workspace_stage(
     config: &SandboxConfig,
     project_root: &Path,
     scope: crate::vendor_command::ProtectedCargoAdmission<'_>,
+    source_project: &Path,
     stage_name: &str,
     test_selection: WorkspaceTestSelection,
     timeout: Duration,
     output_limit: usize,
     cache: &mut RustBaselineCache,
+    cancellation: &sav::CancellationToken,
+    edits: &[quality::FixEdit],
 ) -> Result<WorkspaceStageOutcome> {
     // The caller passes the report label for the test stage
     // ("test (unit only)" and friends, from
@@ -3535,9 +3554,9 @@ pub(crate) fn check_rust_workspace_stage(
     // only the projection knows, so it is built inside the closure
     // below; the other commands are fixed argv shapes.
     let stage = match stage_name {
-        "format" => Some(native_cargo::OfflineCommand::FormatCheck),
-        "lint" => Some(native_cargo::OfflineCommand::Lint),
-        "build" => Some(native_cargo::OfflineCommand::Build),
+        "format" => Some(native_cargo::OfflineCommand::WorkspaceFormatCheck),
+        "lint" => Some(native_cargo::OfflineCommand::WorkspaceLint),
+        "build" => Some(native_cargo::OfflineCommand::WorkspaceBuild),
         "test" | "test (unit only)" | "test (unit and integration)" => match test_selection {
             WorkspaceTestSelection::UnitOnly => Some(native_cargo::OfflineCommand::TestUnit),
             WorkspaceTestSelection::IntegrationOnly => None,
@@ -3552,34 +3571,92 @@ pub(crate) fn check_rust_workspace_stage(
         }
     };
     let source = TaskSource {
-        project_dir: project_root,
-        component_dir: project_root,
+        project_dir: source_project,
+        component_dir: source_project,
     };
-    let cancellation = sav::CancellationToken::new();
     with_offline_cargo_workspace(
         config,
         project_root,
         scope,
         source,
-        Some(&cancellation),
+        Some(cancellation),
         true,
         |request, projection| {
-            if sav::take_interrupted() {
+            if cancellation.is_cancelled() || sav::take_interrupted() {
                 return Err(KvistError::Sav(sav::Error::Cancelled));
             }
+            let candidate = if edits.is_empty() {
+                None
+            } else {
+                let projection = projection.ok_or_else(|| {
+                    invalid_request_input(config, "repair requires a Cargo projection")
+                })?;
+                Some(quality::repair_projection(
+                    config,
+                    source_project,
+                    request.scratch_host_dir,
+                    projection,
+                    edits,
+                )?)
+            };
+            let projection = candidate.as_ref().or(projection);
             // Resolve the integration-only command from the
             // projection's target enumeration: naming every
             // integration target is the only Cargo spelling that
             // runs exactly those and no unit tests.
             let stage = match stage {
                 Some(stage) => stage,
-                None => native_cargo::OfflineCommand::test_integration(
-                    projection
-                        .map(|projection| projection.integration_targets.clone())
-                        .unwrap_or_default(),
-                ),
+                None => {
+                    let Some(projection) = projection else {
+                        return Err(invalid_request_input(config, "no Cargo test projection"));
+                    };
+                    let targets = if edits.iter().any(|edit| {
+                        edit.relative_path.ends_with("Cargo.toml") || edit.original_digest.is_none()
+                    }) {
+                        let mut manifests = BTreeMap::new();
+                        for grant in &projection.grants {
+                            let path = Path::new(&grant.destination);
+                            if !path.ends_with("Cargo.toml") {
+                                continue;
+                            }
+                            let relative = path.strip_prefix("/rust/project").map_err(|_| {
+                                invalid_request_input(
+                                    config,
+                                    "unexpected Cargo manifest projection",
+                                )
+                            })?;
+                            let root = relative.parent().ok_or_else(|| {
+                                invalid_request_input(config, "projected manifest has no parent")
+                            })?;
+                            let contents = crate::file_io::read_text_bounded(
+                                Path::new(&grant.source),
+                                1 << 20,
+                            )
+                            .map_err(|source| KvistError::Io {
+                                operation: "read staged Cargo manifest",
+                                path: project_root.join(relative),
+                                source,
+                            })?;
+                            let manifest = contents.parse::<toml::Value>().map_err(|error| {
+                                invalid_request_input(config, &error.to_string())
+                            })?;
+                            manifests.insert(source_project.join(root), manifest);
+                        }
+                        let additions: Vec<_> = edits
+                            .iter()
+                            .filter(|edit| edit.original_digest.is_none())
+                            .map(|edit| source_project.join(&edit.relative_path))
+                            .collect();
+                        cargo_context::integration_targets_with_additions(&manifests, &additions)
+                    } else {
+                        projection.integration_targets.clone()
+                    };
+                    native_cargo::OfflineCommand::test_integration(targets)
+                }
             };
-            let inputs = projection.map(|projection| BaselineInputs::capture(request, projection));
+            let inputs = projection
+                .filter(|_| candidate.is_none() && source_project == project_root)
+                .map(|projection| BaselineInputs::capture(request, projection));
             let command = format!("cargo {}", stage.clone().arguments().join(" "));
             if let Some(inputs) = &inputs
                 && cache
@@ -3601,12 +3678,15 @@ pub(crate) fn check_rust_workspace_stage(
                 ExecutionOptions {
                     timeout: Some(timeout),
                     output_limit: Some(output_limit),
-                    live_stdout: crate::live_verification::verbatim_sink(),
+                    live_stdout: candidate
+                        .is_none()
+                        .then(crate::live_verification::verbatim_sink)
+                        .flatten(),
                 },
                 stage,
                 projection,
                 CargoParallelism::Normal,
-                Some(&cancellation),
+                Some(cancellation),
             );
             let result = match result {
                 Ok(result) => result,
@@ -3643,14 +3723,17 @@ pub(crate) fn check_rust_workspace_stage(
                     format!("\nRunner diagnostic:\n{excerpt}")
                 }
             };
-            let verdict = if result.timed_out || result.output_limit_exceeded {
+            let verdict = if result.timed_out
+                || result.output_limit_exceeded
+                || result.process_limit_exceeded()
+            {
                 Err(KvistError::SandboxUnavailable {
                     runner: config.runner.clone(),
                     reason: format!(
                         "workspace stage `{command}` was interrupted by its deadline or output bound (exit {exit:?}); no verdict was obtained. Repair the approved verification lane and retry.{runner_diagnostic}"
                     ),
                 })
-            } else if !matches!(exit, Some(0) | Some(101)) {
+            } else if !workspace_stage_has_verdict(stage_name, exit) {
                 Err(KvistError::SandboxUnavailable {
                     runner: config.runner.clone(),
                     reason: format!(
@@ -3672,6 +3755,24 @@ pub(crate) fn check_rust_workspace_stage(
             Ok(WorkspaceStageOutcome::Ran(result))
         },
     )
+}
+
+fn workspace_stage_has_verdict(stage: &str, exit: Option<i32>) -> bool {
+    matches!(exit, Some(0) | Some(101)) || stage == "format" && exit == Some(1)
+}
+
+#[cfg(test)]
+mod workspace_verdict_tests {
+    use super::workspace_stage_has_verdict;
+
+    #[test]
+    fn rustfmt_differences_are_a_verdict_not_a_runner_failure() {
+        assert!(workspace_stage_has_verdict("format", Some(1)));
+        assert!(workspace_stage_has_verdict("lint", Some(101)));
+        assert!(!workspace_stage_has_verdict("lint", Some(1)));
+        assert!(!workspace_stage_has_verdict("format", Some(2)));
+        assert!(!workspace_stage_has_verdict("test", None));
+    }
 }
 
 pub(crate) fn check_rust_verification_baseline(
@@ -4166,8 +4267,12 @@ fn with_offline_cargo_workspace<T>(
     let scratch = cargo_scratch(config, project_workspace.then_some(project_root))?;
     let projection = project_workspace
         .then(|| {
-            let result = if workspace && component_dir == project_root {
-                cargo_context::prepare_workspace_verification(config, project_root, Instant::now())
+            let result = if workspace && component_dir == source.project_dir {
+                cargo_context::prepare_workspace_verification(
+                    config,
+                    source.project_dir,
+                    Instant::now(),
+                )
             } else {
                 cargo_context::prepare_verification(
                     config,

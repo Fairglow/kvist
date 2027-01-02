@@ -30,7 +30,9 @@ pub(super) mod shelves;
 pub(crate) use inspection::DirtyPath;
 pub(super) use inspection::inspect_changes;
 pub(super) use inspection::inspect_scope;
-use process::{advance, git};
+pub(super) use inspection::read_blob_batch;
+use process::advance;
+pub(super) use process::git;
 
 const COAUTHOR: &str = "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>";
 const ROOTS: [&str; 5] = [
@@ -457,7 +459,11 @@ fn text(bytes: Vec<u8>) -> Result<String> {
         .map_err(|_| fail("Git output is not UTF-8"))
 }
 
-fn git_text(context: &TaskContext, index: Option<&Path>, args: &[&str]) -> Result<String> {
+pub(super) fn git_text(
+    context: &TaskContext,
+    index: Option<&Path>,
+    args: &[&str],
+) -> Result<String> {
     text(git(context, index, args, &[], MAX_GIT_OUTPUT)?)
 }
 
@@ -813,7 +819,7 @@ fn digest_entries(index: &Entries) -> Result<String> {
     Ok(digest(&bytes))
 }
 
-fn signing_policy(context: &TaskContext) -> Result<bool> {
+pub(super) fn signing_policy(context: &TaskContext) -> Result<bool> {
     let config = |key, default| {
         git_text(
             context,
@@ -1503,6 +1509,45 @@ pub(crate) fn publish_accepted_index(
             failure
         }
     })
+}
+
+pub(super) fn publish_verified_index(
+    context: &TaskContext,
+    commit: &str,
+    expected: &str,
+    branch: &str,
+    paths: &[String],
+    verify_worktree: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    validate_branch(branch)?;
+    publish_index(
+        context,
+        commit,
+        expected,
+        (expected, branch),
+        "Kvist verified repair commit",
+        |index| {
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "-z",
+                expected,
+                "--",
+            ];
+            args.extend(paths.iter().map(String::as_str));
+            reject(
+                !git(context, Some(index), &args, &[], MAX_GIT_OUTPUT)?.is_empty(),
+                "repair paths have staged changes; refusing to replace them",
+            )?;
+            let mut args = vec!["--literal-pathspecs", "reset", "-q", commit, "--"];
+            args.extend(paths.iter().map(String::as_str));
+            git(context, Some(index), &args, &[], MAX_GIT_OUTPUT)?;
+            Ok(())
+        },
+        verify_worktree,
+    )
 }
 
 fn publish_index(

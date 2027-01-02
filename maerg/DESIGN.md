@@ -2877,25 +2877,33 @@ moves.
 
 ### Cross-component repair
 
-`kvist verify --fix --cross-component` (and the deferred post-drain
+`kvist verify --fix` (and the deferred post-drain
 integration pass when `task_run.cross_component_repair` is enabled)
-repairs a red whole-workspace stage with one bounded, tool-free model
-session over frozen excerpts (`task_commands/cross_component/session.rs`).
-The policy is pure and separately tested
-(`task_commands/cross_component.rs`): the session may replace files in
-every member's `src/` and `tests/`, every `build.rs`, and the external
-blackbox `tests/<member>/` suites; intent (`REQUIREMENTS.md`,
-`CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `ROOT_CONTRACT.md`,
-`kvist.toml`) is read-only by basename; `Cargo.toml` may change only
-target registrations. Test edits are checked for weakening (dropped
-tests, `#[ignore]`, removed or changed assertions). Proposals are
-validated against live files and published through digest-pinned
-replacement; the stage is rechecked before success is reported. When
-the fix needs intent, a public API, or a dependency, the session
-escalates and stages a plan on the owning component through the
-existing planning path; it never edits intent and never replaces
-scheduled component work. Without an enabled native Developer model
-the pass reports `Unavailable` and changes nothing. See ADR-0014.
+repairs a red whole-workspace stage with a bounded Developer tool loop
+(`task_commands/cross_component/session.rs`). The provider receives a stage
+diagnostic and an input-scope summary, not a preloaded dump of intent.
+The broker opens project files and edit preimages without following links,
+pages text or binary data, and excludes private administration and credential
+paths. One project-relative source policy applies across verification lanes.
+Only projected Cargo manifests allow native additive target registrations.
+Test guards conservatively check recognized assertion, registration and skip
+syntax; they do not prove semantic equivalence.
+
+Cargo projects verify staged overlays in the closed Cargo topology. Other
+projects run their native offline or approved root check against private,
+read-only inputs with the original approval and dependency mounts.
+Candidate checks do not use the durable green cache. Only the host can
+publish, against matching content digests or an absent destination for an
+addition. Recheck invalidated stages within the repair budget. Escalation
+returns guidance without invoking task planning. Without an enabled native
+Developer model the pass reports `Unavailable`. See ADR-0014.
+
+For `verify --commit`, capture the starting Git branch, HEAD and pre-existing
+dirty paths. Seed a private index from HEAD and add only repair paths, refusing
+overlap with the starting or current staged changes. Materialize raw Git blobs
+from that index tree, rerun the selected checks without repairs or live
+verdict reuse, then publish one commit for the checked tree and synchronize
+only its index entries. A failed candidate check leaves the ref unchanged.
 
 ### Project-level diagnostics and bounded repair
 

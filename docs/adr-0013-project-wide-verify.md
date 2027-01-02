@@ -47,7 +47,7 @@ tasks in those components need no further work.
 
 1. Loads the project configuration and the approved execution policy
    (the same approval `task run` requires).
-2. Discovers runnable components and projects the whole workspace in
+2. Discovers Cargo packages and projects the whole workspace in
    one Cargo context (`SnapshotPurpose::Workspace`), so a virtual
    workspace root — no `package` table, `default-members` selecting
    other packages — is legitimate. The projection mounts every member's
@@ -62,8 +62,9 @@ tasks in those components need no further work.
    internals, and only their manifest-relative `[[test]] path`
    declaration (`../tests/<member>/contract.rs`) contains `..` — all
    paths Kvist itself constructs are normalized absolute paths.
-3. Runs, in order: `cargo clippy --offline --locked --all-targets --
-   -D warnings`, `cargo build --offline --locked`, and a test stage
+3. Runs, in order: `cargo fmt --all --check`, `cargo clippy --offline
+   --locked --workspace --all-targets -- -D warnings`,
+   `cargo build --offline --locked --workspace`, and a test stage
    selected with `--tests`. Unit tests are the `#[cfg(test)]` modules
    inside a component's `src/` (whitebox, in-crate); integration
    tests are the integration-target files (`tests/` inside a
@@ -89,60 +90,42 @@ tasks in those components need no further work.
    in for an unrun integration suite, or vice versa. Each stage reuses
    the durable success cache for identical tracked inputs; failures
    are never cached, so a red stage is always re-observed. Exit 101 is
-   reported as a verdict, not swallowed as if it were an
-   infrastructure error.
+   reported as a verdict, as is rustfmt exit 1 for formatting differences.
 4. Reports which completed tasks are validated without change (only
    when every stage is green) and fails the command if any stage is
    red.
 
 ### What `--fix` does
 
-One project-wide fixer pass, not per-component fixes:
+Formatting differences trigger `cargo fmt --all` even without `--fix`.
+With `--fix`, a red lint stage also gets workspace-wide Clippy suggestions,
+followed by formatting as needed. Both fixers run against a private
+candidate, including projected packages and their registered external
+suites. Only changes to existing Rust files whose preimages still match
+are published. A failed or no-op fixer does not prevent later checks.
 
-1. Lint first: `cargo clippy --fix` over the union of every runnable
-   member's `src/` and `tests/`, then `cargo fmt`. Clippy runs first
-   because its output is the most likely to require reformatting. The
-   fixer roots never include the reserved `tests/<member>/` blackbox
-   external suites at the project root: the root's `src/` and `tests/`
-   count only when the root manifest is itself a package (a `package`
-   table), so a bare virtual workspace cannot turn the suite
-   namespace into a writable fixer root.
-2. Build and test have no safe automatic fix. Tests are never edited
-   by the fixer.
-3. Fixes are staged in a private candidate inside the sandbox and
-   published only for `.rs` files that already existed and still
-   match the digest the fixer observed. The candidate bounds are
-   sized for the whole workspace (Kvist's own `src/`/`tests/` union
-   is ~13 MiB), not a single component. A fixer that changes nothing
-   still leaves the next fixer to try; a fixer that could not run is
-   reported with its reason instead of being mistaken for a no-op.
-4. Intent documents (`REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`,
-   `TODOS.yaml`, `Cargo.toml`) are never staged, never mounted
-   writable, and never published. A failure that can only be fixed by
-   changing intent is a component-level task, not a project-wide fix.
-5. After fixing, the stage is rechecked. The command succeeds only
-   when every stage is green after fixing; otherwise it fails with
-   the remaining diagnostics.
+Build and test failures have no mechanical fallback. Observed failures
+remaining after mechanical fixes can be handed to the Developer agent
+under [ADR-0014](adr-0014-cross-component-repair.md). Earlier stages
+are rechecked if later stages publish edits. The command reports all
+remaining diagnostics and succeeds only when the final workspace is green.
 
-### Why one session, not per-component fixers
-
-A single pass sees the whole workspace, so a fix that satisfies one
-component cannot silently break another without being seen. The
-trade-off — one session holds a lot of context — is acceptable
-because the fixer only edits `src/`/`tests/`, and the component-level
-fixer remains available for the one case it is needed: material
-changes to intent documents, which are structurally outside the
-project-wide fixer's reach.
+Outside Cargo, use the project's native offline test lane or approved
+root test command. Where that lane does not distinguish suites, only
+`--tests both` is supported. An explicit `--commit` runs the same selected
+checks afresh on the exact candidate Git tree before publishing one
+repair-only commit; worktree-only inputs cannot make that commit pass.
+This is not a full CI or acceptance gate and does not push.
 
 ## Consequences
 
 - `kvist verify` is the single entry point for "is the whole project
   green?" and `kvist verify --fix` is the single entry point for
-  "make the mechanical parts green". New development should not start
+  "repair what can be fixed against existing intent". New development should not start
   on top of a red `kvist verify`.
-- The deferred integration pass after drains still reports only; it
-  is now superseded by an explicit command for anything the user
-  wants checked on demand.
+- The deferred integration pass after drains uses the same project check
+  and can invoke bounded repair when enabled; the explicit command remains
+  available on demand.
 - The workspace projection reuses the existing offline Cargo lane, so
   vendoring, lockfile, and toolchain enforcement are unchanged.
 - The fixer's write scope is the union of member `src/`/`tests/`

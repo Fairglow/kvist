@@ -421,7 +421,8 @@ Kvist defines four distinct operational roles bound to specific tasks in
   are classified before any repair round is spent (introduced, pre-existing,
   external, integration-only, environment, intent), so a task is never
   blocked by breakage it did not cause. Cross-component repair
-  (`kvist verify --fix --cross-component`, and the automatic post-drain
-  pass) has whole-workspace source and test write access with intent
-  read-only; a fix that needs intent, a public API, or a dependency is
-  scheduled as a component task instead. See ADR-0013 and ADR-0014.
+  (`kvist verify --fix`, and the automatic post-drain pass) can read
+  project inputs, edit source and test code in a private candidate and
+  rerun approved offline checks. Intent and workflow state stay untouched;
+  a fix that needs intent, a public API, or a dependency is reported for
+  separate task planning. See ADR-0013 and ADR-0014.

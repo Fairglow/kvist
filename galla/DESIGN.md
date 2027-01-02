@@ -187,6 +187,9 @@ Constrain native quality repair in the exact Cargo command validator. For
 each candidate grant derive the scratch-source path from its canonical
 projection destination and require an exact match. The ordinary projected
 and whole-workspace verification paths continue to reject authoring grants.
+Match the all-member format, lint, and build profiles by exact argv in
+the same validator. Only the formatter and Clippy fix profiles permit
+candidate writes.
 
 - **Unit and Scaffold Tests**: Validate protocol parsing, schema conformance,
   canonical serialization, and rejection of malformed or out-of-bound inputs.

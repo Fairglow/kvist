@@ -34,43 +34,40 @@ Three facts shaped this decision:
 
 ## Decision
 
-`kvist verify --fix --cross-component` runs, after the mechanical
-fixers, one bounded cross-component repair session per red stage
-(lint, build, test — at most three), in stage order, each followed
-by a recheck of that stage. A session that publishes edits or
-escalates ends the lane (the tree changed, or a decision is
-needed); a session that is `Unavailable` does not block the next
-stage. The same sessions are dispatched automatically by the
+`kvist verify --fix` runs bounded Developer repair for stages still
+red after mechanical fixes. It does not dispatch an agent for a runner
+failure without a verdict. A failed, unavailable or escalated session
+does not block subsequent stages. The same mechanism is dispatched by the
 deferred post-drain integration pass when
 `task_run.cross_component_repair` is enabled (the default).
 
-The session is a tool-free model call over frozen excerpts. The
-model returns complete file replacements; Kvist validates and
-publishes them digest-pinned, then rechecks the stage. Published
-edits are retained first at `.kvist/repair/<stage>.json` (paths,
-preimage digests, contents) so a still-red recheck is recoverable
-exactly, and a session that cannot run is reported as `Unavailable`
-rather than aborting the verify report.
+The Developer receives compiler and test diagnostics, including both
+output streams. It can list files, read bounded pages, stage exact
+replacements, and execute the approved offline checks against the private
+candidate. It gets no shell, direct live-write access, or credentials.
+Kvist requires a passing candidate check before digest-pinned publication,
+records the candidate under `.kvist/repair/`, then checks the live workspace
+and revisits invalidated earlier stages. A session that cannot run is
+reported rather than aborting verification.
 
 ### Write scope
 
-- Writable: every runnable member's `src/` and `tests/`, every
-  `build.rs`, and the reserved `tests/<member>/` blackbox suites.
-  The blackbox suites are test material, and fixing them together
-  with the components they exercise is the point of the mode.
-- Read-only intent, by basename wherever it lives:
-  `REQUIREMENTS.md`, `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`,
-  `ROOT_CONTRACT.md`, `kvist.toml`. Never staged, never mounted
-  writable, never published.
-- `Cargo.toml` is writable only for target registrations
-  (`[[test]]` / `[[bench]]` / `[[example]]` name, path, harness).
-  Dependency, feature, version, and workspace-member changes
-  escalate.
+- Reads are project-wide, including non-source fixtures, custom target
+  paths and intent, but exclude private runtime, VCS internals, and
+  credential paths. Reads do not follow links outside the project.
+- Writable: recognized source files across the project, including nested
+  components, external blackbox suites and benchmarks. Source additions
+  require an existing directory and an absent destination. Non-source
+  fixtures, intent, workflow state, dependency material and lockfiles
+  are not writable.
+- A projected `Cargo.toml` is writable only for additive target
+  registrations that do not disable or redirect existing targets.
+  Other manifests remain read-only without an equivalent native guard.
 - Tests may be edited, but never weakened: no deleting a test, no
   `#[ignore]`, no removing or loosening an assertion, no changing
   an expected value. A test that encodes intent and is wrong is a
   decision, not a repair.
-- Proposals are bounded (32 files, 256 KiB each) and validated
+- Proposals are bounded (32 files, 2 MiB each) and validated
   against the live files before publication; publication uses
   digest-pinned replacement, and a changed preimage refuses the
   edit.
@@ -79,16 +76,15 @@ rather than aborting the verify report.
 
 When the fix requires changing intent, a public API, or a
 dependency — or would weaken a test — the session stops and
-escalates. The caller stages a plan on the owning component through
-the existing task-planning path (`kvist task plan` semantics) and
-reports the scheduling hint. It never edits intent and never
-replaces scheduled component work: a contract change may ripple
+escalates. The caller reports the scheduling hint; staging a plan
+requires a separate `kvist task plan` invocation. Verification never edits
+intent or replaces scheduled component work: a contract change may ripple
 into requirements and design, which cross-component repair is
 intentionally not authorised to handle.
 
 ### Invocation
 
-- Manual: `kvist verify --fix --cross-component [--tests …]`.
+- Manual: `kvist verify --fix [--tests …]`. `--cross-component` is an alias.
 - Automatic: after a project-wide drain, when the deferred
   whole-workspace integration check is red and
   `task_run.cross_component_repair` is enabled. It never runs
@@ -136,7 +132,5 @@ failure.
   proposal validation.
 - Failure classification is unit-tested for environment,
   pre-existing, intent, and integration-only cases.
-- `kvist verify --tests unit` passes on this project; the
-  integration selection and `--cross-component` require a native
-  Developer model and are exercised by the deferred pass in
-  configured projects.
+- Test selection does not require a model. Repair beyond mechanical
+  fixes requires an enabled native Developer profile.

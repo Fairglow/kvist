@@ -147,6 +147,33 @@ pub const CARGO_CHECK_ALL_TARGETS_ARGS: [&str; 4] =
     ["check", "--offline", "--locked", "--all-targets"];
 /// Cargo quality commands permitted to edit only a private candidate.
 pub const CARGO_FMT_FIX_ARGS: [&str; 1] = ["fmt"];
+/// Format all members in an isolated quality candidate.
+pub const CARGO_WORKSPACE_FMT_FIX_ARGS: [&str; 2] = ["fmt", "--all"];
+/// Check formatting for all workspace members.
+pub const CARGO_WORKSPACE_FMT_CHECK_ARGS: [&str; 3] = ["fmt", "--all", "--check"];
+/// Lint all targets in all workspace members, including non-default members.
+pub const CARGO_WORKSPACE_CLIPPY_ARGS: [&str; 8] = [
+    "clippy",
+    "--offline",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--",
+    "-D",
+    "warnings",
+];
+/// Apply Clippy suggestions to all workspace targets in a private candidate.
+pub const CARGO_WORKSPACE_CLIPPY_FIX_ARGS: [&str; 7] = [
+    "clippy",
+    "--fix",
+    "--offline",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--allow-no-vcs",
+];
+/// Build all workspace members without updating the lockfile or using the network.
+pub const CARGO_WORKSPACE_BUILD_ARGS: [&str; 4] = ["build", "--offline", "--locked", "--workspace"];
 /// Package-scoped clippy fixer prefix. The caller appends exactly one
 /// `--package <name>` pair naming the owning component's package.
 /// Pinning the fixer to one package is deliberate: the projected

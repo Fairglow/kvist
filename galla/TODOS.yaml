@@ -10,6 +10,98 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "workspace-quality-profiles-implementation"
+    item: "workspace-quality-profiles"
+    title: "Admit exact whole-workspace quality profiles"
+    description: "Accept the approved all-member Cargo check and fixer forms without widening executable, network, or write grants."
+    context: "Whole-workspace checks must not use Cargo default-members; fixes run in scratch candidates."
+    purpose: "Support project verification through the existing approved runner."
+    expected_outcome: "Unit evidence covers exact commands, check-only read grants and private fixer write grants."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-ADMISSION"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "workspace-quality-profiles-contract-tests"
+    item: "workspace-quality-profiles"
+    title: "Verify public workspace quality profiles independently"
+    description: "Use public protocol fixtures to distinguish exact workspace verdict and private candidate commands."
+    context: "Derive cases from the protocol contract without reading implementation."
+    purpose: "Check the consumer-visible runner boundary."
+    expected_outcome: "Allowed forms and rejected deviations have independent evidence."
+    kind: contract-test
+    status: pending
+    depends_on: ["workspace-quality-profiles-implementation"]
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-ADMISSION"
+    regression_tests:
+      - "contract_workspace_quality_profiles_require_exact_args_and_private_fixes"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "workspace-quality-profiles-source-review"
+    item: "workspace-quality-profiles"
+    title: "Review workspace quality command implementation"
+    description: "Review exact command and candidate grant handling against the verified protocol cases."
+    context: "Use the implementation diff and attributable test evidence."
+    purpose: "Identify source defects before the authority audit."
+    expected_outcome: "Concrete findings have source and test references."
+    kind: source-review
+    status: pending
+    depends_on: ["workspace-quality-profiles-contract-tests"]
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-ADMISSION"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "workspace-quality-profiles-security-audit"
+    item: "workspace-quality-profiles"
+    title: "Audit workspace quality command authority"
+    description: "Review exact argument matching and private-candidate write confinement."
+    context: "Compare fixer and check permissions using verified evidence."
+    purpose: "Detect unintended runner authority changes."
+    expected_outcome: "Audit findings are recorded for remediation or arbitration."
+    kind: security-audit
+    status: pending
+    depends_on: ["workspace-quality-profiles-source-review"]
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-ADMISSION"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "workspace-quality-profiles-compliance-review"
+    item: "workspace-quality-profiles"
+    title: "Compare observed workspace quality profiles with intent"
+    description: "Derive implementation evidence independently, then perform the source-blind comparison."
+    context: "Use the implementation record and public verification evidence."
+    purpose: "Establish conformance without implementation self-certification."
+    expected_outcome: "The comparison records any discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["workspace-quality-profiles-security-audit"]
+    requirements:
+      - "REQUIREMENTS.md#SR-REQ-NATIVE-CARGO-ADMISSION"
+    timestamps:
+      created_at: "2027-01-02T09:18:12Z"
+      updated_at: "2027-01-02T09:18:12Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "deny-egress-implement-code"
     title: "implement_code: unconditional network denial with a bounded model relay"
     description: "Give every Galla launch a private network namespace so host network and mounted pathname sockets are inaccessible while sandbox-local TCP and Unix sockets and the declared model-message relay keep working. Deny general egress and host loopback by default, keep the ACP stdio and session IPC grants separate from the relay, and reject ambient descriptor leakage and retired package-source launches. White-box verification: Start at src/private_network.rs. Verify session_mode_has_no_host_loopback_or_general_egress_path and a_valid_bounded_relay_grant_grants_no_host_loopback_or_general_egress, plus the outer-host denied-egress conformance evidence."

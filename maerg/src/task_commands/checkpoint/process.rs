@@ -107,7 +107,7 @@ pub(super) fn with_limits<T>(
     action()
 }
 
-pub(super) fn git(
+pub(in crate::task_commands) fn git(
     context: &TaskContext,
     index: Option<&Path>,
     args: &[&str],

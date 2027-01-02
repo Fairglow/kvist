@@ -306,6 +306,22 @@ fn lockfile_digest_for(
     Ok((path, lockfile_digest(&contents)))
 }
 
+pub(crate) fn require_offline_lock(
+    candidate: &Path,
+    approved: &VendoringEnforcement,
+) -> Result<()> {
+    let strategy = detect_language_strategy(candidate)?;
+    if strategy.id() == approved.language
+        && lockfile_digest_for(strategy.as_ref(), candidate)?.1 == approved.lockfile_digest
+    {
+        return Ok(());
+    }
+    Err(KvistError::VendoringUnavailable {
+        path: candidate.display().to_string(),
+        reason: "candidate dependency lock does not match the approved offline inputs".into(),
+    })
+}
+
 /// A manifest stamping helper shared across strategies.
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()

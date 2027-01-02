@@ -653,43 +653,53 @@ Verification is staged by ownership, and a stage gates only what it owns:
    output bound) MUST be reported as lane problems, never as repair
    work; intent failures MUST be scheduled as component tasks, never
    repaired around.
-4. **Project-wide verification**: `kvist verify` runs lint, build, and
-   the selected tests for the whole workspace in one projection.
-   `--fix` applies only the project's own mechanical tools (clippy,
-   fmt) over member `src/` and `tests/`; it MUST NOT edit tests to
-   pass, MUST NOT touch intent documents, manifests, or the reserved
-   `tests/<member>/` blackbox suites, and MUST NOT schedule model
-   work. A stage that obtains no verdict MUST preserve the runner's
-   own diagnostic in the report.
+4. **Project-wide verification**: `kvist verify` checks formatting, lint,
+   build, and the selected tests across all workspace members, including
+   non-default members. It MUST enforce formatting with `cargo fmt` when
+   needed, even without `--fix`. With `--fix`, it MUST also attempt
+   whole-workspace Clippy fixes and dispatch bounded cross-component repair
+   for observed failures the mechanical tools cannot fix. Neither path
+   may weaken tests, modify intent or advance a task queue. A runner
+   failure without a verdict MUST retain its diagnostic and MUST NOT be
+   sent to the agent as a source failure. Remaining stages MUST be reported
+   even when a fixer or agent fails. Success and optional commits require
+   all stages to pass on the final inputs. Non-Cargo projects use their
+   supported offline language check or approved root test command; they
+   MUST NOT report stages or test selections that the lane cannot run.
+   `--commit` MUST rerun the selected checks without fixes on the exact Git
+   tree before publishing it. Unrelated working-tree and index edits MUST
+   NOT be included. This gate is not acceptance or a full CI matrix.
 
 ### REQ-CROSS-COMPONENT-REPAIR
 
 Cross-component repair restores a red whole-workspace stage against
 existing intent, with a separately authorised write scope:
 
-1. **Write scope**: The repair session MAY replace files across the
-   whole project: every runnable member's `src/` and `tests/`, every
-   `build.rs`, and the external blackbox suites under `tests/<member>/`.
-   It MUST NOT write intent documents (`REQUIREMENTS.md`,
-   `CONTRACT.md`, `DESIGN.md`, `TODOS.yaml`, `ROOT_CONTRACT.md`,
-   `kvist.toml`) under any circumstances. `Cargo.toml` MAY change only
-   target registrations (`[[test]]` / `[[bench]]` / `[[example]]`
-   name, path, harness); dependency, feature, version, or API changes
-   MUST escalate.
+1. **Write scope**: Repair MAY replace and add recognized source files
+   across the project, including nested components, blackbox test and
+   benchmark code, and custom source locations. Non-source fixtures,
+   workflow state, intent, dependency material and lockfiles MUST NOT be
+   writable. Manifests remain read-only except where a native adapter can
+   validate purely additive target registrations without disabling or
+   redirecting a target; dependency changes MUST NOT be allowed.
 2. **Test integrity**: Test edits MUST NOT weaken a test: no deleting
    a test, no `#[ignore]`, no removing or loosening an assertion, no
    changing an expected value. A test that encodes intent and is
    wrong is a decision, not a repair.
-3. **Digest-pinned publication**: The model returns complete file
-   replacements over frozen excerpts; Kvist validates the proposal
-   against the rules above and publishes only when each preimage
-   still matches. The failing stage is rechecked before success is
-   reported.
+3. **Repair tools and publication**: The Developer agent MUST receive the
+   failing stage and compiler/test diagnostics, and MUST be able to list
+   and read project files regardless of their location or role, excluding
+   private runtime, VCS internals and credentials, prepare exact edits,
+   and rerun the approved offline
+   checks against its staged changes. It receives no host shell, credentials,
+   or direct live-write authority. Kvist validates proposed edits against the
+   rules above and publishes only while their preimages still match (or the
+   destination remains absent for an addition). The host
+   rechecks the failing stage and invalidated earlier stages after publication.
 4. **Escalation, not editing**: When a fix requires changing intent,
-   a public API, or a dependency, the session MUST stop and stage a
-   plan on the owning component through the existing task-planning
-   path, reporting the scheduling hint. It MUST NOT edit intent, and
-   MUST NOT replace scheduled component work.
+   a public API, or a dependency, the session MUST stop and report a
+   scheduling hint. Verification MUST NOT stage a plan, modify workflow
+   state, or accept component work.
 5. **Automatic invocation**: After a project-wide drain, a red
    integration stage MUST dispatch one bounded cross-component repair
    session when `task_run.cross_component_repair` is enabled

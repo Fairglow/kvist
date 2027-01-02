@@ -29,6 +29,7 @@ pub(super) struct CargoContext {
     /// `cargo test --test NAME` invocation must list to run exactly
     /// the targets `--tests` would. See `integration_targets`.
     pub integration_targets: Vec<String>,
+    pub repair_scope: WorkspaceRepairScope,
 }
 
 /// Sanity bounds for one Cargo projection. These exist to stop
@@ -456,6 +457,7 @@ fn members(
 
 fn excluded(name: &str) -> bool {
     name.starts_with('.')
+        || crate::task_commands::cross_component::private_name(name)
         || matches!(
             name,
             "target"
@@ -796,6 +798,7 @@ fn prepare_with_policy(
     }
     let mut candidates = BTreeSet::new();
     let mut metadata = BTreeSet::new();
+    let mut repair_scope = WorkspaceRepairScope::default();
     for (root, value) in &roots {
         candidates.insert(root.join("Cargo.toml"));
         metadata.insert(root.join("Cargo.toml"));
@@ -830,8 +833,56 @@ fn prepare_with_policy(
                 }
             }
         }
-        if value.get("package").is_none() {
+        let is_package = value.get("package").is_some();
+        if !is_package && !(purpose == SnapshotPurpose::Workspace && root == &project) {
             continue;
+        }
+        if purpose == SnapshotPurpose::Workspace && is_package {
+            let relative = root
+                .strip_prefix(&project)
+                .map_err(|_| failure(config, "Cargo package escapes project"))?;
+            repair_scope.manifests.insert(relative.join("Cargo.toml"));
+            for name in ["src", "tests", "examples", "benches", "build.rs"] {
+                if root.join(name).exists() {
+                    repair_scope.roots.insert(relative.join(name));
+                }
+                for path in explicit_target_paths(value) {
+                    let mut relative = relative.to_owned();
+                    let mut valid = true;
+                    for part in Path::new(path).components() {
+                        match part {
+                            std::path::Component::Normal(name) => relative.push(name),
+                            std::path::Component::CurDir => (),
+                            std::path::Component::ParentDir if relative.pop() => (),
+                            _ => {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !valid
+                        || relative.as_os_str().is_empty()
+                        || !relative.components().all(|part| {
+                            part.as_os_str()
+                                .to_str()
+                                .is_some_and(|name| !excluded(name))
+                        })
+                    {
+                        return Err(path_failure(
+                            config,
+                            &root.join(path),
+                            "custom Cargo target is outside project source",
+                        ));
+                    }
+                    let target = project.join(&relative);
+                    if target.try_exists().map_err(|error| {
+                        sandbox_path_error(config, "inspect custom Cargo target", &target, error)
+                    })? {
+                        candidates.insert(target);
+                        repair_scope.roots.insert(relative);
+                    }
+                }
+            }
         }
         let local_verification = purpose == SnapshotPurpose::Verification && root == &component;
         // A workspace projection is rooted at the project, so `root ==
@@ -843,7 +894,8 @@ fn prepare_with_policy(
         // the file exists on the host. Single-component verification
         // still mounts only its own component's suite.
         let mounts_registered_suite = purpose == SnapshotPurpose::Workspace || local_verification;
-        if mounts_registered_suite
+        if is_package
+            && mounts_registered_suite
             && let Some(suite) = crate::contract_tests::registered(&project, root, value)?
         {
             // The registered external suite is mounted as its whole directory,
@@ -852,6 +904,12 @@ fn prepare_with_policy(
             // as `mod ...;` (for example the shared `common/` support a suite
             // loads) is mounted too and the suite builds in-sandbox. A single
             // read-only grant covers the directory and all its descendants.
+            if purpose == SnapshotPurpose::Workspace {
+                let relative = suite
+                    .strip_prefix(&project)
+                    .map_err(|_| failure(config, "Cargo test suite escapes project"))?;
+                repair_scope.roots.insert(relative.to_owned());
+            }
             candidates.insert(suite);
         }
         for entry in fs::read_dir(root)
@@ -865,6 +923,36 @@ fn prepare_with_policy(
                 .to_str()
                 .ok_or_else(|| failure(config, "Cargo resource names must be UTF-8"))?;
             let path = entry.path();
+            if !is_package && name == "tests" {
+                if !entry
+                    .file_type()
+                    .map_err(|error| {
+                        sandbox_path_error(config, "inspect workspace tests", &path, error)
+                    })?
+                    .is_dir()
+                {
+                    return Err(path_failure(
+                        config,
+                        &path,
+                        "workspace tests must be a regular directory",
+                    ));
+                }
+                for child in fs::read_dir(&path).map_err(|error| {
+                    sandbox_path_error(config, "select workspace test inputs", &path, error)
+                })? {
+                    let child = child.map_err(|error| {
+                        sandbox_path_error(config, "read workspace test input", &path, error)
+                    })?;
+                    if child
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| !excluded(name))
+                    {
+                        candidates.insert(child.path());
+                    }
+                }
+                continue;
+            }
             let local_document =
                 local_verification && matches!(name, "REQUIREMENTS.md" | "CONTRACT.md");
             if local_document && !inspect(config, &path)?.is_file() {
@@ -975,7 +1063,26 @@ fn prepare_with_policy(
         local_sources,
         metadata,
         integration_targets: integration_targets(&roots),
+        repair_scope,
     })
+}
+
+fn explicit_target_paths(manifest: &toml::Value) -> impl Iterator<Item = &str> {
+    ["lib", "bin", "test", "example", "bench"]
+        .into_iter()
+        .filter_map(|key| manifest.get(key))
+        .flat_map(|entry| {
+            entry
+                .as_array()
+                .map_or(std::slice::from_ref(entry), Vec::as_slice)
+        })
+        .filter_map(|entry| entry.get("path").and_then(toml::Value::as_str))
+        .chain(
+            manifest
+                .get("package")
+                .and_then(|package| package.get("build"))
+                .and_then(toml::Value::as_str),
+        )
 }
 
 /// Integration-target names, deduplicated and sorted, over every
@@ -997,7 +1104,14 @@ fn prepare_with_policy(
 /// counted twice. Enumeration is best-effort: a name that Cargo
 /// would reject (for example a duplicate) is still enumerated, and
 /// the run then fails the same way `--tests` would.
-fn integration_targets(roots: &BTreeMap<PathBuf, toml::Value>) -> Vec<String> {
+pub(super) fn integration_targets(roots: &BTreeMap<PathBuf, toml::Value>) -> Vec<String> {
+    integration_targets_with_additions(roots, &[])
+}
+
+pub(super) fn integration_targets_with_additions(
+    roots: &BTreeMap<PathBuf, toml::Value>,
+    additions: &[PathBuf],
+) -> Vec<String> {
     let mut names: BTreeSet<String> = BTreeSet::new();
     for (root, value) in roots {
         let Some(package) = value.get("package") else {
@@ -1032,6 +1146,27 @@ fn integration_targets(roots: &BTreeMap<PathBuf, toml::Value>) -> Vec<String> {
             continue;
         }
         let tests_dir = root.join("tests");
+        for relative in additions
+            .iter()
+            .filter_map(|path| path.strip_prefix(&tests_dir).ok())
+        {
+            let name = if relative.components().count() == 1
+                && relative.extension().is_some_and(|ext| ext == "rs")
+            {
+                relative.file_stem()
+            } else if relative.components().count() == 2 && relative.ends_with("main.rs") {
+                relative.parent().and_then(Path::file_name)
+            } else {
+                None
+            };
+            if let Some(name) = name.and_then(|name| name.to_str())
+                && !name.starts_with('.')
+                && !claimed_names.contains(name)
+                && !claimed_paths.contains(&format!("tests/{}", relative.display()))
+            {
+                names.insert(name.to_owned());
+            }
+        }
         let Ok(entries) = fs::read_dir(&tests_dir) else {
             continue;
         };
@@ -1389,6 +1524,7 @@ fn select_native_metadata(
         local_sources: BTreeSet::new(),
         metadata,
         integration_targets: integration_targets(roots),
+        repair_scope: WorkspaceRepairScope::default(),
     })
 }
 

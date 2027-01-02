@@ -149,9 +149,10 @@ pub(crate) enum FixAttempt {
     Ran(ExecutionResult, std::result::Result<Vec<FixEdit>, String>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FixEdit {
     pub(crate) relative_path: PathBuf,
-    pub(crate) original_digest: String,
+    pub(crate) original_digest: Option<String>,
     pub(crate) contents: String,
 }
 
@@ -171,19 +172,26 @@ pub(crate) fn run(
     // the clippy fixer is pinned to it (see `cargo`), so a missing
     // name makes the fixer unavailable instead of widening the fix
     // to every projected member.
-    let package = match fix {
-        QualityFix::Clippy => match cargo_context::package_name(config, source.component_dir)? {
-            Some(package) => Some(package),
-            None => {
-                return Ok(FixAttempt::Unavailable(
-                    "no package name in the component manifest; clippy fix is package-scoped"
-                        .to_owned(),
-                ));
+    let package = match (fix, workspace) {
+        (QualityFix::Clippy, false) => {
+            match cargo_context::package_name(config, source.component_dir)? {
+                Some(package) => Some(package),
+                None => {
+                    return Ok(FixAttempt::Unavailable(
+                        "no package name in the component manifest; clippy fix is package-scoped"
+                            .to_owned(),
+                    ));
+                }
             }
-        },
+        }
         _ => None,
     };
-    if let Some(command) = fix.cargo(package.as_deref()) {
+    let command = match (fix, workspace) {
+        (QualityFix::Rustfmt, true) => Some(native_cargo::OfflineCommand::WorkspaceFormatFix),
+        (QualityFix::Clippy, true) => Some(native_cargo::OfflineCommand::WorkspaceLintFix),
+        _ => fix.cargo(package.as_deref()),
+    };
+    if let Some(command) = command {
         return with_offline_cargo_workspace(
             config,
             project,
@@ -303,127 +311,116 @@ pub(crate) fn run(
     Ok(candidate.finish(result, "go"))
 }
 
-/// Run one package-scoped `clippy --fix` pass for a single member of
-/// a projected workspace, staging only that member's `src/` and
-/// `tests/` (plus its own `build.rs`) as the candidate.
-///
-/// `run` pins the fixer to the *owning* component, which is the
-/// project root when the caller is `kvist verify` — a virtual
-/// workspace root has no `package` table, so the whole-workspace
-/// lane reported the clippy fixer as unavailable and never fixed
-/// anything. The workspace lane therefore runs this once per
-/// runnable member, each pass scoped to its own package so it can
-/// only edit that member's files, and merges the results. A member
-/// whose manifest has no `package` table contributes `Unavailable`
-/// for that pass only; the other members still get fixed.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_for_package(
+/// Substitute read-only staged copies of only the grants touched by an agent.
+pub(super) fn repair_projection(
     config: &SandboxConfig,
     project: &Path,
-    admission: crate::vendor_command::ProtectedCargoAdmission<'_>,
-    member_dir: &Path,
-    options: ExecutionOptions,
-    cancellation: &sav::CancellationToken,
-) -> Result<FixAttempt> {
-    let Some(package) = cargo_context::package_name(config, member_dir)? else {
-        return Ok(FixAttempt::Unavailable(format!(
-            "no package name in the manifest of {}",
-            member_dir.display()
-        )));
-    };
-    let source = TaskSource {
-        project_dir: project,
-        component_dir: member_dir,
-    };
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for sub in ["src", "tests"] {
-        let root = member_dir.join(sub);
-        if root.is_dir()
-            && let Ok(relative) = root.strip_prefix(project)
-        {
-            roots.push(relative.to_path_buf());
+    scratch: &Path,
+    projection: &cargo_context::CargoContext,
+    edits: &[FixEdit],
+) -> Result<cargo_context::CargoContext> {
+    let root = scratch.join(CANDIDATE);
+    let mut candidate = Candidate::new(&root);
+    let mut projection = projection.clone();
+    let mut remaining: BTreeSet<_> = edits.iter().map(|edit| &edit.relative_path).collect();
+    let failure = |reason| invalid_request_input(config, reason);
+    for grant in &mut projection.grants {
+        let relative = Path::new(&grant.destination)
+            .strip_prefix("/rust/project")
+            .map_err(|_| failure("unexpected Cargo projection"))?;
+        if !remaining.iter().any(|path| path.starts_with(relative)) {
+            continue;
         }
+        candidate
+            .stage(Path::new(&grant.source), relative, None)
+            .map_err(|source| KvistError::Io {
+                operation: "stage private repair candidate",
+                path: PathBuf::from(&grant.source),
+                source,
+            })?;
+        for edit in edits
+            .iter()
+            .filter(|edit| edit.relative_path.starts_with(relative))
+        {
+            candidate.apply(edit)?;
+            remaining.remove(&edit.relative_path);
+        }
+        let copy = canonical_source_str(config, &root.join(relative), "resolve repair candidate")?;
+        grant.identity = digest_label(copy.as_bytes());
+        grant.source = copy;
     }
-    if member_dir.join("build.rs").is_file()
-        && let Ok(relative) = member_dir.strip_prefix(project)
+    for edit in edits
+        .iter()
+        .filter(|edit| remaining.contains(&edit.relative_path))
     {
-        roots.push(relative.join("build.rs"));
+        let path = project.join(&edit.relative_path);
+        if edit.original_digest.is_some() {
+            candidate
+                .stage(&path, &edit.relative_path, None)
+                .map_err(|source| KvistError::Io {
+                    operation: "stage additional Cargo source input",
+                    path: path.clone(),
+                    source,
+                })?;
+        } else {
+            let parent = path
+                .parent()
+                .ok_or_else(|| failure("repair path has no parent"))?;
+            crate::file_io::open_directory_no_links(parent).map_err(|source| KvistError::Io {
+                operation: "inspect source addition parent",
+                path: parent.to_owned(),
+                source,
+            })?;
+            match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                _ => return Err(preimage_changed(edit)),
+            }
+        }
+        candidate.apply(edit)?;
+        let source = canonical_source_str(
+            config,
+            &root.join(&edit.relative_path),
+            "resolve repair overlay",
+        )?;
+        projection.grants.push(super::SandboxGrant {
+            identity: digest_label(source.as_bytes()),
+            source,
+            destination: format!("/rust/project/{}", edit.relative_path.display()),
+            access: "read-only",
+            purpose: "context",
+        });
     }
-    if roots.is_empty() {
-        return Ok(FixAttempt::Unavailable(format!(
-            "{} has no src/ or tests/ directory to fix",
-            member_dir.display()
-        )));
+    Ok(projection)
+}
+
+fn preimage_changed(edit: &FixEdit) -> KvistError {
+    KvistError::AgentEvidenceFailed {
+        reason: format!("repair preimage changed: {}", edit.relative_path.display()),
     }
-    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
-    let command = native_cargo::OfflineCommand::LintFix {
-        package: package.clone(),
-    };
-    with_offline_cargo_workspace(
-        config,
-        project,
-        admission,
-        source,
-        Some(cancellation),
-        true,
-        |request, projection| {
-            let Some(projection) = projection else {
-                return Ok(FixAttempt::Unavailable("no Cargo projection".into()));
-            };
-            let root = request.scratch_host_dir.join(CANDIDATE);
-            let mut candidate = Candidate::new(&root);
-            let mut projection = projection.clone();
-            let mut writable = false;
-            for grant in &mut projection.grants {
-                let relative = Path::new(&grant.destination)
-                    .strip_prefix("/rust/project")
-                    .map_err(|_| invalid_request_input(config, "unexpected Cargo projection"))?;
-                if !root_refs.iter().any(|root| relative.starts_with(root)) {
-                    continue;
-                }
-                let path = Path::new(&grant.source);
-                if let Err(error) = candidate.stage(path, relative, None) {
-                    return Ok(unavailable(path, error));
-                }
-                let copy = canonical_source_str(
-                    config,
-                    &root.join(relative),
-                    "resolve private quality candidate",
-                )?;
-                grant.identity = digest_label(copy.as_bytes());
-                grant.source = copy;
-                grant.access = "read-write";
-                grant.purpose = "authoring";
-                writable = true;
-            }
-            if !writable {
-                return Ok(FixAttempt::Unavailable(
-                    "no task-owned files in the Cargo projection".into(),
-                ));
-            }
-            let result = execute_offline_cargo_request(
-                config,
-                request,
-                options,
-                command,
-                Some(&projection),
-                CargoParallelism::Normal,
-                Some(cancellation),
-            )?;
-            if let Some(reason) = super::cargo_storage_exhaustion(&result) {
-                return Err(super::storage_blocker(
-                    config,
-                    request.scratch_host_dir,
-                    reason,
-                ));
-            }
-            Ok(candidate.finish(result, "rs"))
-        },
-    )
 }
 
 fn unavailable(path: &Path, error: io::Error) -> FixAttempt {
     FixAttempt::Unavailable(format!("cannot stage {}: {error}", path.display()))
+}
+
+pub(crate) fn stage_workspace(project: &Path, destination: &Path, edits: &[FixEdit]) -> Result<()> {
+    let mut candidate = Candidate::new(destination);
+    candidate
+        .stage_with_filter(
+            project,
+            Path::new(""),
+            None,
+            crate::task_commands::cross_component::workspace_input,
+        )
+        .map_err(|source| KvistError::Io {
+            operation: "stage private workspace verification inputs",
+            path: project.to_owned(),
+            source,
+        })?;
+    for edit in edits {
+        candidate.apply(edit)?;
+    }
+    Ok(())
 }
 
 struct Candidate<'a> {
@@ -444,10 +441,21 @@ impl<'a> Candidate<'a> {
     }
 
     fn stage(&mut self, path: &Path, relative: &Path, extension: Option<&str>) -> io::Result<()> {
+        self.stage_with_filter(path, relative, extension, |_| true)
+    }
+
+    fn stage_with_filter(
+        &mut self,
+        path: &Path,
+        relative: &Path,
+        extension: Option<&str>,
+        include: impl Fn(&Path) -> bool,
+    ) -> io::Result<()> {
         walk(
             path,
             relative,
             &mut self.entries,
+            include,
             |path, relative, metadata| {
                 let target = self.root.join(relative);
                 if metadata.is_dir() {
@@ -460,15 +468,39 @@ impl<'a> Candidate<'a> {
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::OpenOptions::new()
+                let mut staged = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .open(target)?
-                    .write_all(&bytes)?;
+                    .open(target)?;
+                staged.write_all(&bytes)?;
+                staged.set_permissions(metadata.permissions())?;
                 self.files.insert(relative.to_owned(), raw_digest(&bytes));
                 Ok(())
             },
         )
+    }
+
+    fn apply(&self, edit: &FixEdit) -> Result<()> {
+        if self.files.get(&edit.relative_path) != edit.original_digest.as_ref() {
+            return Err(preimage_changed(edit));
+        }
+        let path = self.root.join(&edit.relative_path);
+        let write = || -> io::Result<()> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(edit.original_digest.is_none())
+                .truncate(edit.original_digest.is_some())
+                .open(&path)?
+                .write_all(edit.contents.as_bytes())
+        };
+        write().map_err(|source| KvistError::Io {
+            operation: "write private repair candidate",
+            path,
+            source,
+        })
     }
 
     fn finish(self, result: ExecutionResult, extension: &str) -> FixAttempt {
@@ -493,6 +525,7 @@ impl<'a> Candidate<'a> {
             self.root,
             Path::new(""),
             &mut 0,
+            |_| true,
             |path, relative, metadata| {
                 if metadata.is_dir() {
                     return Ok(());
@@ -512,7 +545,7 @@ impl<'a> Candidate<'a> {
                     let contents = String::from_utf8(next).map_err(io::Error::other)?;
                     edits.push(FixEdit {
                         relative_path: relative.to_owned(),
-                        original_digest: original.clone(),
+                        original_digest: Some(original.clone()),
                         contents,
                     });
                 }
@@ -551,7 +584,8 @@ fn read(path: &Path, total: &mut usize) -> io::Result<Vec<u8>> {
         OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
         Mode::empty(),
     )?);
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
         return Err(io::Error::other(
             "quality candidate inputs must be regular files",
         ));
@@ -571,6 +605,7 @@ fn walk(
     path: &Path,
     relative: &Path,
     entries: &mut usize,
+    include: impl Fn(&Path) -> bool,
     mut visit: impl FnMut(&Path, &Path, &fs::Metadata) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut pending = vec![(path.to_owned(), relative.to_owned())];
@@ -593,10 +628,10 @@ fn walk(
                     return Err(io::Error::other("quality candidate exceeds its path limit"));
                 }
                 let entry = entry?;
-                pending.push((
-                    path.join(entry.file_name()),
-                    relative.join(entry.file_name()),
-                ));
+                let child = relative.join(entry.file_name());
+                if include(&child) {
+                    pending.push((path.join(entry.file_name()), child));
+                }
             }
         }
     }
@@ -622,7 +657,10 @@ mod tests {
         let edits = candidate.edits("rs").unwrap();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].relative_path, Path::new("src/lib.rs"));
-        assert_eq!(edits[0].original_digest, raw_digest(b"pub fn f( ) {}\n"));
+        assert_eq!(
+            edits[0].original_digest,
+            Some(raw_digest(b"pub fn f( ) {}\n"))
+        );
         assert_eq!(edits[0].contents, "pub fn f() {}\n");
         assert_eq!(
             fs::read_to_string(root.join("lib.rs")).unwrap(),
@@ -683,7 +721,10 @@ mod tests {
         let edits = candidate.edits("rs").unwrap();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].relative_path, Path::new("src/lib0.rs"));
-        assert_eq!(edits[0].original_digest, raw_digest(original[0].as_bytes()));
+        assert_eq!(
+            edits[0].original_digest,
+            Some(raw_digest(original[0].as_bytes()))
+        );
         assert_eq!(edits[0].contents, format!("{}// fixed\n", original[0]));
     }
 

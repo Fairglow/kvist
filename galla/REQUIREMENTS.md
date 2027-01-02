@@ -103,6 +103,10 @@ For bounded native Cargo quality repair, only the exact formatter and locked
 offline Clippy fix templates MAY bind writable candidate paths. Those paths
 MUST be private children of the request's scratch source, not live checkout
 paths. Other native commands MUST reject these write grants.
+Whole-workspace checks MUST accept exact all-member format, offline locked
+Clippy, and offline locked build forms without widening the grant policy.
+Whole-workspace format and Clippy fixes MUST use the same private-candidate
+write restriction as component fixers.
 
 ### SR-REQ-NATIVE-REGISTRY-ALIASES
 
