@@ -582,7 +582,7 @@ impl Workspace {
         let mut capture_error = None;
         let mut observe = |record: &serde_json::Value| {
             if let Some(capture) = &mut self.delegated {
-                capture.record(record, &self.redactions);
+                capture.record(record);
             }
         };
         for event in events {

@@ -1727,9 +1727,15 @@ notifications carry identity and do not execute effects themselves.
 Observe parsed stdout records before Blad renders them. Handoff responses
 select JSON or explicitly requested YAML instead of inheriting the interactive
 preference. For a decision options result, copy the structured catalog without
-its duplicate report or numbered actions. Redact before excerpting text to
-fit the result budget; keep option IDs and mark excerpts. The Bark view
-renders the original response separately.
+its duplicate report or numbered actions. Retain the redacted projection
+without a separate model-sized cutoff; Skott fits it to the interpretation
+request. Bound aggregate capture for a multi-record command and the final
+sanitized body at 1 MiB per step to limit redundant in-memory and durable
+copies. A single record can be inspected for disposition and a native
+binding before applying the retention safeguard. Size overflow omits only
+the body and points to Bark; use a shared journal read/write bound with room
+for every admitted step and record framing. The Bark view renders the original
+response separately.
 
 The local document resolver uses no-follow bounded reads after checking
 the scope. Native owners resolve proposal and retained-session selectors;

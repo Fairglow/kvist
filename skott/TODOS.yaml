@@ -202,7 +202,7 @@ tasks:
   - id: "krona-command-delegation"
     item: "krona-command-delegation"
     title: "Broker Kvist commands within a submitted turn"
-    description: "Route typed invocations to Maerg, including a bound decision dismissal, and distinguish observed outcomes from navigator narration."
+    description: "Route typed invocations to Maerg, including a bound decision dismissal, and fit large result bodies to the navigator's available context without losing command dispositions."
     context: "Forma RFC-0005; keep the MCP query and native approval paths separate."
     purpose: "Let the operator delegate Kvist work without re-entering commands or confirming every invocation."
     expected_outcome: "Krona interprets bounded JSON, presents actual outcomes, and supports decision options and explicit dismissal without another question."
@@ -211,6 +211,7 @@ tasks:
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
       updated_at: "2027-01-02T00:51:50Z"
@@ -220,7 +221,7 @@ tasks:
   - id: "krona-command-delegation-contract"
     item: "krona-command-delegation"
     title: "Verify conversational dispatch and visibility independently"
-    description: "Exercise command and result display, option reporting and exact dismissal through the public terminal and provider fixture without implementation access."
+    description: "Exercise command and result display, large option catalogs with different context budgets, and exact dismissal through the public terminal and provider fixture without implementation access."
     context: "Keep exact results in Bark; distinguish options and preview requests from dismissal."
     purpose: "Separate operator-visible outcomes from model text."
     expected_outcome: "Observed dispositions and structured options are reported; an explicit dismissal needs neither a reason nor a copied approval."
@@ -230,8 +231,10 @@ tasks:
       - "krona-command-delegation"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-WORKSPACE"
     regression_tests:
       - "krona_dismisses_the_identified_decision_without_another_question"
+      - "krona_interprets_large_decision_catalogs_without_losing_options"
       - "krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_blad"
       - "krona_receives_structured_options_despite_bark_markdown_preferences"
       - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"

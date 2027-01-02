@@ -61,7 +61,10 @@ or general workflow action descriptors have shipped:
 - Staged action descriptors from Sovra and delivery slices from Forma MUST be presented
   in a dedicated confirmation panel for explicit human acceptance prior to execution.
 - **Structured command results:** Krona MUST give the navigator bounded
-  JSON command results to interpret. Exact command output MUST stay in Bark;
+  JSON command results to interpret. Krona MUST use the effective navigator
+  context budget, not a fixed small output threshold, to decide whether it
+  needs excerpts. A large result MUST NOT prevent interpretation of command
+  dispositions and results that fit. Exact command output MUST stay in Bark;
   reasoning, tool events and agent metrics MUST stay in Skott.
 
 ### RUN-REQ-KRONA-COMMAND-DELEGATION

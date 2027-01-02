@@ -13,7 +13,9 @@ use skott::krona::{Boundary, Handoff, ResultBinding};
 use super::Project;
 use crate::file_io::{read_text_bounded, replace_file_atomically, write_new_bytes_atomically};
 
-const MAX_JOURNAL: usize = 128 * 1024;
+pub(crate) const RESULT_BYTES: usize = 1024 * 1024;
+// Eight admitted step bodies plus space for their metadata and framing.
+const MAX_JOURNAL: usize = 10 * RESULT_BYTES;
 const MAX_HISTORY: usize = 160 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -413,4 +415,52 @@ fn nonce() -> io::Result<String> {
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
     Ok(hex::encode(nonce))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use skott::krona::HandoffStep;
+
+    #[test]
+    fn large_batch_results_survive_journal_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let scope = Project::pin(directory.path()).unwrap();
+        let journal = Journal::open(&scope, true).unwrap();
+        let mut record = journal
+            .admit(
+                "Inspect work",
+                None,
+                &Handoff {
+                    steps: ["status", "format"]
+                        .map(|command| HandoffStep {
+                            arguments: vec![command.into()],
+                            binding: None,
+                        })
+                        .into(),
+                    boundary: Boundary::Batch,
+                    recap: String::new(),
+                },
+                vec!["status".into(), "format".into()],
+                &[],
+            )
+            .unwrap();
+        let body = json!({"content": "observed output ".repeat(6000)});
+        for step in &mut record.steps {
+            step.disposition = Disposition::Success;
+            step.result = body.clone();
+        }
+        record.settled = true;
+        journal.save(&record).unwrap();
+        let restored = journal.latest().unwrap().unwrap();
+        assert!(restored.settled);
+        assert_eq!(restored.steps.len(), 2);
+        assert!(
+            restored
+                .steps
+                .iter()
+                .all(|step| { step.disposition == Disposition::Success && step.result == body })
+        );
+    }
 }

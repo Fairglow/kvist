@@ -93,9 +93,12 @@ surfaces below describe the same authority boundaries for operators and tools.
      task to pending without running or cancelling it; a preview alone does
      not change the task. The navigator stops
      before dispatch. Bark owns the admitted lane and exact command output;
-     Krona interprets bounded JSON at the declared result boundary. An options
-     result provides the catalog's IDs, titles, trade-offs and recommendations,
-     marked if excerpted; the complete response stays in Bark.
+     Krona interprets correlated JSON at the declared result boundary. An
+     options result provides the catalog's IDs, titles, trade-offs and
+     recommendations, marked if excerpted; the complete response stays in Bark.
+     If the navigator cannot receive an entire payload, it still receives the
+     command's disposition and an explicit omission. Payload size alone does
+     not change the command outcome or prevent a native approval binding.
      Bark does not present Skott's agent details.
      The private handoff journal distinguishes unknown from failed outcomes
      and cannot itself authorize replay. No arbitrary shell, executable or

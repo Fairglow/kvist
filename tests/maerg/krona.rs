@@ -578,6 +578,7 @@ struct Provider {
 
 enum Reply {
     Answer(&'static str),
+    Report(String),
     Tool(&'static str, Value),
     UntilCancelled(mpsc::Sender<()>),
 }
@@ -626,7 +627,10 @@ impl Provider {
                     .set_read_timeout(Some(Duration::from_secs(8)))
                     .unwrap();
                 let mut input = BufReader::new(&stream);
-                let request = match read_request(&mut input) {
+                let Some(request) = read_request(&mut input) else {
+                    continue;
+                };
+                let request = match request {
                     ProviderRequest::Completion(request) => request,
                     request => {
                         let metadata = if matches!(request, ProviderRequest::Properties) {
@@ -668,6 +672,21 @@ impl Provider {
                 }
                 let choice = match reply(request) {
                     Reply::Answer(text) => json!({"delta":{"content":text},"finish_reason":"stop"}),
+                    Reply::Report(text) => {
+                        let body = json!({"choices":[{
+                            "message":{"role":"assistant","content":text},
+                            "finish_reason":"stop"
+                        }]})
+                        .to_string();
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .unwrap();
+                        continue;
+                    }
                     Reply::Tool(name, arguments) => {
                         calls += 1;
                         json!({"delta":{"tool_calls":[{
@@ -725,10 +744,12 @@ impl Drop for Provider {
     }
 }
 
-fn read_request(input: &mut impl BufRead) -> ProviderRequest {
+fn read_request(input: &mut impl BufRead) -> Option<ProviderRequest> {
     let mut line = String::new();
-    input.read_line(&mut line).unwrap();
-    let props = line.starts_with("GET /props ");
+    if input.read_line(&mut line).unwrap() == 0 {
+        return None;
+    }
+    let props = line.starts_with("GET /props ") || line.starts_with("GET /props?model=");
     let models = line.starts_with("GET /models ");
     assert!(
         props || models || line.starts_with("POST /v1/chat/completions "),
@@ -749,15 +770,17 @@ fn read_request(input: &mut impl BufRead) -> ProviderRequest {
     }
     if props || models {
         assert_eq!(length.unwrap_or(0), 0);
-        return if props {
+        return Some(if props {
             ProviderRequest::Properties
         } else {
             ProviderRequest::Models
-        };
+        });
     }
     let mut body = vec![0; length.unwrap()];
     input.read_exact(&mut body).unwrap();
-    ProviderRequest::Completion(serde_json::from_slice(&body).unwrap())
+    Some(ProviderRequest::Completion(
+        serde_json::from_slice(&body).unwrap(),
+    ))
 }
 
 fn complete(stream: &mut TcpStream, choice: Value) {
@@ -1812,6 +1835,112 @@ fn krona_receives_structured_options_despite_bark_markdown_preferences() {
     assert_eq!(yaml["command"], "format");
     assert!(!transcript.contains("```yaml+markdown"));
     assert!(!transcript.contains("format show --format=md"));
+}
+
+#[test]
+fn krona_interprets_large_decision_catalogs_without_losing_options() {
+    const PROMPT: &str = "Show the options for needs-choice and the format setting.";
+    for (context_limit, excerpted) in [(32_768, false), (8192, true)] {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("project");
+        let queue = paused_decision_fixture(home.path(), &root);
+        let paused = fs::read(&queue).unwrap();
+        let config = root.join("kvist.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            format!(
+                "{original}\n[agent.registry]\n\n[agent.roles.architect]\nprofile = 'architect'\n"
+            ),
+        )
+        .unwrap();
+        let catalog = json!({
+            "summary": "Compare deployment effects without advancing the task.",
+            "options": (0..5).map(|index| json!({
+                "id": format!("option-{index}"),
+                "title": format!("Approach {index}"),
+                "consequences": format!(
+                    "Trade-off {index}: {} End of approach {index}.",
+                    (0..270)
+                        .map(|check| format!("scope-{index}-check-{check:03}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                "recommendation": format!("Recommendation for approach {index}."),
+            })).collect::<Vec<_>>(),
+        });
+        assert!(catalog.to_string().len() > 8 * 1024);
+        let report = json!({"report": catalog.to_string(), "decision_required": false}).to_string();
+        let provider = Provider::start_with_props("fixture-architect", move |request| {
+            if request["model"] == "fixture-architect" {
+                assert_ne!(request["stream"], true);
+                return Reply::Report(report.clone());
+            }
+            let content = last_message(&request)["content"].as_str().unwrap();
+            if content == PROMPT {
+                return Reply::Tool(
+                    "kvist_command",
+                    json!({"steps":[
+                        {"arguments":["decision","src","options","--task","needs-choice"]},
+                        {"arguments":["format","show"]}
+                    ]}),
+                );
+            }
+            let observation = continuation_result(content).expect("fresh continuation");
+            assert_eq!(
+                observation["steps"][0]["disposition"], "success",
+                "{observation}"
+            );
+            assert_eq!(
+                observation["steps"][1]["disposition"], "success",
+                "{observation}"
+            );
+            assert_eq!(observation["steps"][1]["result"]["command"], "format");
+            let result = &observation["steps"][0]["result"]["result"]["details"]["alternatives"];
+            if excerpted {
+                assert_eq!(result["truncated"], true);
+                let options = result["options"].as_array().unwrap();
+                let original = catalog["options"].as_array().unwrap();
+                assert_eq!(options.len(), original.len());
+                for (option, full) in options.iter().zip(original) {
+                    assert_eq!(option["id"], full["id"]);
+                    assert_eq!(option["title"], full["title"]);
+                    assert_eq!(option["recommendation"], full["recommendation"]);
+                    let text = option["consequences"].as_str().unwrap();
+                    assert!(text.starts_with("Trade-off"));
+                    let full = full["consequences"].as_str().unwrap();
+                    assert!(full.starts_with(text) && text.len() < full.len());
+                }
+            } else {
+                assert_eq!(result, &catalog);
+            }
+            Reply::Answer("Received all five options and the format setting.")
+        });
+        provider.configure(
+            home.path(),
+            &[
+                ("architect", "fixture-architect"),
+                ("navigator", "fixture-navigator"),
+            ],
+            &format!(
+                "context_limit = {context_limit}\nresponse_reserve = 1024\n\
+                 [roles.navigator]\nprofile = 'navigator'\n"
+            ),
+        );
+        checked(
+            home.path(),
+            &root,
+            &["decision", "src", "options", "--task", "needs-choice"],
+        );
+        let mut ui = Terminal::start(home.path(), &root, &[]);
+        ui.see_composer();
+        ui.send(format!("{PROMPT}\r"));
+        ui.see("Received all five options and the format setting.");
+        assert_eq!(fs::read(queue).unwrap(), paused);
+        let transcript =
+            fs::read_to_string(root.join(".kvist/transcript/00000000000000000000.md")).unwrap();
+        assert!(transcript.contains("End of approach 4."));
+    }
 }
 
 #[test]

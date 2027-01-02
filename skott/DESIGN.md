@@ -32,9 +32,15 @@ never dispatches the apply capability or invokes Bark.
 
 The navigator stages a typed handoff as its terminal action. The host
 joins that invocation before release to Bark. A fresh interpretation
-receives bounded context and complete correlated JSON or an omission
-notice. Navigator cancellation is separate from native command cancellation.
-No native prompt input crosses into model context.
+sizes the complete candidate request using Sav's request estimate and the
+selected profile's effective window and response reserve. Preserve the
+original request and correlated dispositions; try the complete observation
+first, then remove optional recent conversation before reducing result data.
+Reduce the largest bodies first. For decision catalogs excerpt prose before
+omitting a body, leaving option IDs untouched and marking excerpts. Mark any
+omitted body explicitly and direct the operator to Bark. Navigator cancellation
+is separate from native command cancellation. No native prompt input crosses
+into model context.
 
 The navigator's command guidance maps quality checks to `verify` and
 explicit mechanical fixes to `verify --fix`, independently of queue state.

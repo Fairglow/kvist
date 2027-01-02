@@ -150,6 +150,22 @@ constraint set injected into component work.
   interfaces so deferred platforms do not leak conditional behavior through
   provider, policy, or workflow code.
 
+## Safeguards and operational limits
+
+- Every limit must protect a concrete correctness, security, authority, or
+  resource invariant. Do not impose a limit merely because an input or workflow
+  is unusual, or because a smaller value is convenient to handle.
+- Prefer actual capacity, streaming, pagination, and scoped degradation over
+  fixed rejection thresholds. Where a fixed safeguard is necessary, document
+  what it protects and leave ample headroom for legitimate outliers. Block
+  only the operation or portion that cannot safely proceed; preserve valid
+  results and independent progress wherever possible.
+- Distinguish a safeguard from a command or workflow failure. Say what was
+  blocked or omitted, why, and how to access retained results or proceed when
+  possible. Verify that legitimate outliers pass and that exceeding a
+  safeguard does not disable unrelated operations. Preserve authorization,
+  isolation, and accounting requirements.
+
 ## Change and compliance rules
 
 - Before target-workflow acceptance, give each controlled local component

@@ -17,17 +17,13 @@ use crate::{
     bark,
     krona::{
         Project, command,
-        journal::{self, Disposition, Journal, Record},
+        journal::{self, Disposition, Journal, RESULT_BYTES, Record},
         project_at, queries,
     },
     presentation,
 };
 
-use super::{
-    Overlay, Workspace,
-    capture::{CommandCapture, RESULT_BYTES},
-    render,
-};
+use super::{Overlay, Workspace, capture::CommandCapture, render};
 
 const RECOVERY_PREVIEW: [&str; 2] = ["recover", "--all"];
 const RECOVERY_APPLY: [&str; 4] = ["recover", "--all", "--approve", "{approval}"];
@@ -195,9 +191,6 @@ impl EmbeddedBark {
                     } else {
                         journal::redact_result(&mut result, &workspace.redactions);
                     }
-                    if serde_json::to_vec(&result)?.len() > RESULT_BYTES {
-                        result = json!({"omitted": "Sanitized result exceeds the workspace bound; inspect Bark"});
-                    }
                     if let Some(batch) = &mut self.batch {
                         batch.approvals[index] = approval;
                     }
@@ -280,7 +273,11 @@ impl EmbeddedBark {
         };
         let step = &mut batch.record.steps[batch.next];
         step.disposition = disposition;
-        step.result = result;
+        step.result = if serde_json::to_vec(&result)?.len() <= RESULT_BYTES {
+            result
+        } else {
+            json!({"omitted": "Command result exceeds the handoff retention safeguard; inspect Bark"})
+        };
         if let Some(workspace) = &self.workspace {
             if workspace.task_skott_id != batch.agent_before_step {
                 step.sessions.clone_from(&workspace.task_skott.sessions);

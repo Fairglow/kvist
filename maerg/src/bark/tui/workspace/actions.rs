@@ -88,7 +88,7 @@ impl Workspace {
                 self.last_failed = error.exit_code() != 0;
                 let response = crate::KvistError::from(error).response();
                 if let Some(capture) = &mut self.delegated {
-                    capture.record_parser_response(&response, &self.redactions, !self.last_failed);
+                    capture.record_parser_response(&response, !self.last_failed);
                 }
                 return self.append_response(response);
             }

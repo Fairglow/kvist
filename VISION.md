@@ -145,3 +145,7 @@ Bubblewrap for strict process and filesystem isolation.
     hashes. Clarify consequential ambiguity rather than deciding on the
     user's behalf. This is not authority for unrelated work or arbitrary
     system access.
+12. **Safeguards preserve progress.** Kvist allows valid work even when it is
+    unusually large, slow, or uncommon. Limits protect reliable operation;
+    they do not enforce what is typical or stop work that can safely continue.
+    See the [global safeguard requirements](ROOT_CONTRACT.md#safeguards-and-operational-limits).

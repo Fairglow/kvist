@@ -64,9 +64,10 @@ separate from model output in either mode.
   start a navigator, attach an agent without owner verification, or restore
   authority. A retained Skott document is history rather than a session.
 - Captured command output goes to the navigator as JSON, independently of
-  verbose mode. Complete native JSON records are preserved; unavailable
-  or oversized output is marked explicitly rather than shown as partial
-  JSON. Markdown remains for conversational prose and document views.
+  verbose mode. Krona preserves complete projected results that fit the
+  navigator's context. If the result will not fit, it reports command
+  dispositions with explicitly marked excerpts or omissions, not invalid
+  partial JSON. Markdown remains for conversational prose and document views.
 
 ### 2. Bark CLI and Headless Execution (`skott.cli/v1`)
 - Deterministic non-conversational execution with NDJSON event streaming.

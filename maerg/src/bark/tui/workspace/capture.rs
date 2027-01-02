@@ -2,9 +2,7 @@ use std::process::ExitStatus;
 
 use serde_json::{Value, json};
 
-use crate::krona::journal::{self, Disposition};
-
-pub(super) const RESULT_BYTES: usize = 8 * 1024;
+use crate::krona::journal::{Disposition, RESULT_BYTES};
 
 #[derive(Default)]
 pub(super) struct CommandCapture {
@@ -16,13 +14,8 @@ pub(super) struct CommandCapture {
 }
 
 impl CommandCapture {
-    pub(super) fn record_parser_response(
-        &mut self,
-        value: &Value,
-        redactions: &[String],
-        success: bool,
-    ) {
-        self.record(value, redactions);
+    pub(super) fn record_parser_response(&mut self, value: &Value, success: bool) {
+        self.record(value);
         self.outcome = Some(if success {
             Disposition::Success
         } else {
@@ -30,11 +23,11 @@ impl CommandCapture {
         });
     }
 
-    pub(super) fn record(&mut self, value: &Value, redactions: &[String]) {
+    pub(super) fn record(&mut self, value: &Value) {
         if self.omitted {
             return;
         }
-        let projection = decision_options(value, redactions);
+        let projection = decision_options(value);
         let size = projection.as_ref().unwrap_or(value).to_string().len();
         let framing = match self.records.len() {
             0 => 0,
@@ -42,7 +35,9 @@ impl CommandCapture {
             _ => 1,
         };
         self.bytes += framing + size;
-        if self.bytes > RESULT_BYTES {
+        // Keep a single framed result for disposition and native approval
+        // inspection; apply its retention bound only after that inspection.
+        if !self.records.is_empty() && self.bytes > RESULT_BYTES {
             self.records.clear();
             self.omitted = true;
         } else {
@@ -67,7 +62,7 @@ impl CommandCapture {
 
     pub(super) fn take_result(&mut self) -> Value {
         if self.omitted {
-            return json!({"omitted": "Command result exceeds the workspace bound; inspect Bark"});
+            return json!({"omitted": "Command results exceed the handoff capture safeguard; inspect Bark"});
         }
         match self.records.len() {
             0 => json!({"omitted": "No structured command result was returned"}),
@@ -77,7 +72,7 @@ impl CommandCapture {
     }
 }
 
-fn decision_options(value: &Value, redactions: &[String]) -> Option<Value> {
+fn decision_options(value: &Value) -> Option<Value> {
     let details = &value["result"]["details"];
     let alternatives = &details["alternatives"];
     if value["status"] != "success"
@@ -86,7 +81,7 @@ fn decision_options(value: &Value, redactions: &[String]) -> Option<Value> {
     {
         return None;
     }
-    let mut projected = json!({
+    Some(json!({
         "status": "success",
         "command": "decision",
         "component_dir": value["component_dir"],
@@ -94,36 +89,7 @@ fn decision_options(value: &Value, redactions: &[String]) -> Option<Value> {
             "task_id": details["task_id"],
             "alternatives": alternatives,
         }},
-    });
-    // Redact whole strings before taking excerpts so a partial secret cannot escape masking.
-    journal::redact_result(&mut projected, redactions);
-    if projected.to_string().len() <= RESULT_BYTES {
-        return Some(projected);
-    }
-
-    let mut limit = 1024;
-    loop {
-        let alternatives = &mut projected["result"]["details"]["alternatives"];
-        alternatives["truncated"] = true.into();
-        excerpt(&mut alternatives["summary"], limit);
-        for option in alternatives["options"].as_array_mut().into_iter().flatten() {
-            for field in ["title", "consequences", "recommendation"] {
-                excerpt(&mut option[field], limit);
-            }
-        }
-        if projected.to_string().len() <= RESULT_BYTES || limit == 0 {
-            return Some(projected);
-        }
-        limit /= 2;
-    }
-}
-
-fn excerpt(value: &mut Value, limit: usize) {
-    if let Some(text) = value.as_str()
-        && text.len() > limit
-    {
-        *value = text[..text.floor_char_boundary(limit)].into();
-    }
+    }))
 }
 
 #[cfg(test)]
@@ -136,10 +102,10 @@ mod tests {
             "summary":"See the retained evidence.",
             "options":[
                 {"id":"hold","title":"Hold for evidence",
-                 "consequences":"Leaves the task paused. ".repeat(195),
+                 "consequences":"Leaves the task paused. ".repeat(300),
                  "recommendation":"Recommended while evidence is missing."},
                 {"id":"redirect","title":"Redirect the task","consequences":"Changes direction.",
-                 "recommendation":"Only if the operator wants to change the scope."}
+                 "recommendation":"Only if the operator wants to change the scope. ".repeat(55)}
             ],
         });
         let response = json!({
@@ -147,42 +113,21 @@ mod tests {
             "result":{"message":"Duplicate report. ".repeat(500),
                 "details":{"task_id":"decision","alternatives":alternatives}},
         });
-        assert!(response.to_string().len() > RESULT_BYTES);
+        assert!(alternatives.to_string().len() > 8 * 1024);
         let mut capture = CommandCapture::default();
-        capture.record(&response, &[]);
+        capture.record(&response);
         let result = capture.take_result();
         assert_eq!(result["result"]["details"]["alternatives"], alternatives);
         assert!(result["result"].get("message").is_none());
     }
 
     #[test]
-    fn oversized_catalogs_keep_option_ids_and_redact_before_excerpting() {
-        let options = (0..32)
-            .map(|index| json!({
-                "id": format!("option-{index}-{}", "x".repeat(110)),
-                "title": format!("Choose alternative {index}"),
-                "consequences": format!("prefix secret-cut-marker {}", "\u{2615}\"".repeat(1000)),
-                "recommendation": "Consider the trade-offs. ".repeat(50),
-            }))
-            .collect::<Vec<_>>();
-        let response = json!({
-            "status":"success", "command":"decision", "component_dir":"src",
-            "result":{"details":{"task_id":"decision","alternatives":{"summary":"Compare", "options":options}}},
-        });
+    fn multi_record_overflow_omits_the_body_without_changing_success() {
+        let response = json!({"record":"x".repeat(RESULT_BYTES / 2)});
         let mut capture = CommandCapture::default();
-        capture.record(&response, &["secret-cut-marker".into()]);
-        let result = capture.take_result();
-        assert!(result.to_string().len() <= RESULT_BYTES);
-        let catalog = &result["result"]["details"]["alternatives"];
-        assert_eq!(catalog["truncated"], true);
-        let excerpted = catalog["options"].as_array().unwrap();
-        assert_eq!(excerpted.len(), options.len());
-        for (excerpt, full) in excerpted.iter().zip(options) {
-            assert_eq!(excerpt["id"], full["id"]);
-            let text = excerpt["consequences"].as_str().unwrap();
-            assert!(!text.contains("secret"), "{text}");
-            assert!(text.starts_with("prefix"));
-            assert!(text.len() < full["consequences"].as_str().unwrap().len());
-        }
+        capture.record(&response);
+        capture.record_parser_response(&response, true);
+        assert!(capture.take_result()["omitted"].is_string());
+        assert_eq!(capture.outcome, Some(Disposition::Success));
     }
 }

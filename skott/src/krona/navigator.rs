@@ -7,8 +7,8 @@ use std::{
 };
 
 use sav::{
-    CancellationToken, DirectModelTransport, ModelRequest, ModelStreamEvent, ModelTransport,
-    ModelTurn, ToolDefinition, ToolIntent,
+    CancellationToken, DirectModelTransport, ModelMessage, ModelRequest, ModelStreamEvent,
+    ModelTransport, ModelTurn, ToolChoice, ToolDefinition, ToolIntent,
     registry::ResolvedProfile,
     runtime::{
         self, AgentSession, BudgetResource, ContextManager, Event, ModelIdentity, NativeRuntime,
@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Handoff, HandoffStep,
+    Continuation, Handoff, HandoffStep,
     mcp::{Connection, Project, data},
 };
 
@@ -248,6 +248,11 @@ pub(super) struct Navigator {
     context: ContextManager,
 }
 
+pub(super) enum Input {
+    Operator(String),
+    Bark(Continuation),
+}
+
 pub(super) struct Turn {
     pub navigator: Navigator,
     pub request: Option<WorkspaceRequest>,
@@ -309,7 +314,7 @@ impl Navigator {
         profile: &ResolvedProfile,
         executable: &Path,
         project: Option<(&Project, &[Value])>,
-        prompt: String,
+        input: Input,
         events: &Sender<Notice>,
         cancel: &CancellationToken,
         can_handoff: bool,
@@ -341,6 +346,23 @@ impl Navigator {
                 "{SYSTEM}\n{scope}\nThis turn can inspect only. The command lane is unavailable."
             )
         };
+        let limit = context_limit(native);
+        let prompt = match input {
+            Input::Operator(prompt) => prompt,
+            Input::Bark(observation) => observation.fit(
+                ModelRequest {
+                    model: role.model.clone(),
+                    messages: vec![ModelMessage::System(system.clone())],
+                    tools: definitions.clone(),
+                    tool_choice: ToolChoice::Auto,
+                    reasoning_effort: Some(role.reasoning_effort),
+                    output_schema: None,
+                    max_output_tokens: None,
+                },
+                limit,
+                role.response_reserve,
+            ),
+        };
         let mut state = previous.unwrap_or_else(|| Self {
             session: AgentSession::new(
                 ModelIdentity {
@@ -351,7 +373,7 @@ impl Navigator {
                 definitions,
                 system,
             ),
-            context: ContextManager::for_model(context_limit(native)),
+            context: ContextManager::for_model(limit),
         });
         let runner = NativeRuntime::with_retry(
             None,

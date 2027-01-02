@@ -2,6 +2,7 @@
 
 mod approval;
 mod bookmark;
+mod continuation;
 mod continuity;
 mod mcp;
 mod native;
@@ -44,8 +45,9 @@ pub use workspace_host::{
 
 use self::{
     approval::{ActionResult, PreparedAction},
+    continuation::Continuation,
     mcp::Project,
-    navigator::{Navigator, Notice, Turn},
+    navigator::{Input, Navigator, Notice, Turn},
     presentation::{detail, inline, title},
     tabs::{Tabs, viewer},
 };
@@ -419,7 +421,7 @@ struct Workspace {
     handoff: Option<(String, String)>,
     current_request: Option<String>,
     interpreting: Option<String>,
-    continuation: Option<(String, String, String)>,
+    continuation: Option<(Continuation, String, String)>,
     navigator_view: Option<crate::tui::app::App>,
     last_command_agent: Option<u64>,
     history_dirty: bool,
@@ -618,15 +620,14 @@ impl Workspace {
         let read_only =
             self.native.activity().busy || self.handoff.is_some() || self.applying.is_some();
         let request = (!read_only).then(|| prompt.clone());
-        self.start_navigator(prompt, request, None);
+        self.start_navigator(
+            Input::Operator(self.native.model_text(&prompt)),
+            request,
+            None,
+        );
     }
 
-    fn start_navigator(
-        &mut self,
-        prompt: String,
-        request: Option<String>,
-        boundary: Option<String>,
-    ) {
+    fn start_navigator(&mut self, input: Input, request: Option<String>, boundary: Option<String>) {
         self.status = "Navigator working · Escape cancels this turn".into();
         let root = self.root.clone();
         let Some(selected) = &self.profile else {
@@ -647,11 +648,6 @@ impl Workspace {
         let executable = self.executable.clone();
         let catalogue = root.as_ref().map(|_| self.native.query_catalogue());
         let can_handoff = request.is_some();
-        let prompt = if boundary.is_none() {
-            self.native.model_text(&prompt)
-        } else {
-            prompt
-        };
         let previous = self
             .navigator
             .take()
@@ -668,7 +664,7 @@ impl Workspace {
                 &profile,
                 &executable,
                 root.as_ref().zip(catalogue.as_deref()),
-                prompt,
+                input,
                 &send,
                 &cancel,
                 can_handoff,
@@ -970,7 +966,7 @@ impl Workspace {
         }
         if self.generation.is_none() && self.exit.is_none() {
             if let Some((input, request, boundary)) = self.continuation.take() {
-                self.start_navigator(input, Some(request), Some(boundary));
+                self.start_navigator(Input::Bark(input), Some(request), Some(boundary));
             } else if let Some(prompt) = self.pending.take() {
                 self.ask(prompt);
             }

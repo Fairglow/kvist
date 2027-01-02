@@ -75,8 +75,12 @@ use a batch containing `["decision","COMPONENT","dismiss","TASK"]` followed by
 preview, use only the first step. No reason is required.
 Bark owns prompts. Delegated responses ignore interactive format settings:
 Bark presents JSON by default or explicit `--format yaml` and never Markdown.
-At a command or batch boundary, a fresh navigator gets bounded correlated
-JSON, not the command transcript, operator answers, or live tool feed. For
+At a command or batch boundary, a fresh navigator gets correlated JSON, not
+the command transcript, operator answers, or live tool feed. Results that
+fit the navigator's context are forwarded intact after redaction and command
+projection. If the request will not fit, Krona reduces optional context and
+marks excerpts or omissions without hiding whether a command ran or how it
+ended. A large result does not stop a Bark step or change its disposition. For
 `decision COMPONENT options --task TASK`, use `result.details.alternatives`
 inside the command response for advisory choices; `truncated: true` on the
 alternatives object means their text is excerpted. The complete response

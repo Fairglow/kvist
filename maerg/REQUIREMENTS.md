@@ -162,8 +162,12 @@ including standalone Bark. Native machine streams and evidence do not change.
 Krona handoffs MUST consume JSON independently of interactive presentation.
 Bark MUST show handoff responses in JSON by default, or YAML if explicitly
 selected, never Markdown. Decision-option results MUST prioritize structured
-alternatives over duplicate presentation prose within the handoff bound and
-explicitly identify any excerpts. The complete response remains in Bark.
+alternatives over duplicate presentation prose. Legitimate large results MUST
+survive capture and journaling for interpretation. Resource safeguards MUST
+mark omitted bodies without changing observed dispositions, breaking native
+result bindings, or blocking independent steps. The complete response remains
+in Bark. Verify a decision catalog and batch results above the former 8 KiB
+cutoff, and explicit degradation when the navigator cannot fit all the data.
 Maerg MUST supply typed activity and input-needed observations without model
 involvement, and resolve local document selectors to bounded host-only content
 under the pinned scope.
