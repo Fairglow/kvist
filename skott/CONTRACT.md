@@ -102,6 +102,13 @@ separate from model output in either mode.
 3. **Background inspection:** Changing tabs does not cancel the current
    unprivileged navigator turn or detach a read-only observer. Worker
    lifecycle and provider-wide admission are not part of this release.
+4. **Final result:** A completed Skott answer starts at a labeled divider
+   and uses high-contrast prose with Blad formatting intact. In `last`,
+   thinking and tool activity fold behind placeholders once the answer
+   arrives, and a repeated streamed copy of the answer is not shown.
+   `show` keeps the corresponding activity expanded. A view already
+   scrolled into history keeps its place until the operator returns to
+   the live tail. The separator is not part of the saved answer.
 
 ### External host prompt sessions
 

@@ -86,6 +86,15 @@ Headless human output uses the same classification, and observers project
 bounded journal records without changing the journal. Captured stderr uses
 Blad's log syntax, outside the model conversation and saved session.
 
+Only a completed, nonempty answer inserts a final-result row before its
+Markdown rows. The viewport sizes the rule and selects the strongest neutral
+foreground for the panel, leaving Blad's explicit Markdown styles intact.
+The final-result row also bounds auto-compaction within the current scroll
+horizon. Exact repeated streamed text is matched against retained Markdown
+source at completion, never against wrapped terminal rows. Nonmatching text
+and diagnostic notices remain visible; saved records and clipboard export
+omit the divider.
+
 The About build timestamp formats `SOURCE_DATE_EPOCH` (or the build clock when
 unset) in UTC without executing a platform-specific `date` command. An invalid
 explicit epoch fails the build instead of substituting a nondeterministic time.

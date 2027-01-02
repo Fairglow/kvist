@@ -13,14 +13,14 @@
 //! the full transcript.
 
 use ratatui::layout::{Alignment, Constraint, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use super::app::{
-    App, MENU_CANCEL_INDEX, MENU_HOTKEYS, MENU_ITEMS, MENU_THINKING_INDEX, MENU_TOOL_INDEX,
-    Overlay, REPLAY_HINT, prompt_block_title, wrap,
+    App, LineKind, MENU_CANCEL_INDEX, MENU_HOTKEYS, MENU_ITEMS, MENU_THINKING_INDEX,
+    MENU_TOOL_INDEX, Overlay, REPLAY_HINT, prompt_block_title, wrap,
 };
 
 /// Rows reserved for the multiline prompt editor around the transcript.
@@ -63,6 +63,43 @@ pub(crate) fn panel_top_edge(
         Span::styled(title, title_style),
         Span::styled("─".repeat(rest), border_style),
     ])
+}
+
+fn final_result_foreground(background: Color) -> Color {
+    let Color::Rgb(r, g, b) = background else {
+        return Color::Reset;
+    };
+    let linear = |channel| {
+        let srgb = f64::from(channel) / 255.0;
+        if srgb <= 0.04045 {
+            srgb / 12.92
+        } else {
+            ((srgb + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    // Compare contrast ratios against black and white in relative luminance.
+    if (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) {
+        Color::Rgb(0, 0, 0)
+    } else {
+        Color::Rgb(255, 255, 255)
+    }
+}
+
+fn final_result_rule(width: usize, foreground: Color) -> Line<'static> {
+    let style = Style::default().fg(foreground);
+    let title = if width > "Final result".len() + 4 {
+        "Final result"
+    } else {
+        "Result"
+    };
+    if width > title.len() + 4 {
+        panel_top_edge(format!(" {title} "), style.bold(), style, width)
+    } else if width >= title.len() {
+        Line::from(Span::styled(title, style.bold()))
+    } else {
+        Line::from(Span::styled("─".repeat(width), style))
+    }
 }
 
 /// Renders one frame of the application.
@@ -233,9 +270,23 @@ fn render_transcript(f: &mut ratatui::Frame, app: &App, area: Rect) {
     // truth, so everything is logged either way and the title count below is
     // the honest logged count.
     let presented = app.presented_rows();
+    let result_fg = final_result_foreground(app.theme.panel_bg);
     let lines: Vec<Line> = presented
         .iter()
-        .map(|screen_line| full_width_line(&screen_line.line, screen_line.bg, inner_width))
+        .map(|row| {
+            if row.kind == LineKind::FinalResult {
+                return full_width_line(
+                    &final_result_rule(inner_width, result_fg),
+                    row.bg,
+                    inner_width,
+                );
+            }
+            let mut line = full_width_line(&row.line, row.bg, inner_width);
+            if row.kind == LineKind::FinalAnswer {
+                line.style = line.style.fg(result_fg);
+            }
+            line
+        })
         .collect();
     let block = Block::default()
         .borders(Borders::TOP)
@@ -1477,6 +1528,48 @@ mod tests {
             Some(app.theme.panel_bg),
             "ordinary output carries the panel background"
         );
+    }
+
+    #[test]
+    fn final_result_is_labeled_and_high_contrast_across_theme_changes() {
+        use ratatui::style::{Color, Modifier};
+
+        let mut app = new_app(60, 20);
+        app.push_event(Event::Note("before answer".into()));
+        app.push_event(Event::Finished {
+            message: "Answer with **emphasis**.".into(),
+        });
+        let notice_fg = app.theme.dim;
+        for (theme, width, label, fg) in [
+            (Theme::dark(), 60, "Final result", Color::Rgb(255, 255, 255)),
+            (Theme::light(), 14, "Result", Color::Rgb(0, 0, 0)),
+            (Theme::terminal(), 30, "Final result", Color::Reset),
+        ] {
+            app.use_host_theme(theme);
+            app.resize(width, 20);
+            let backend = draw(&app);
+            let buffer = backend.buffer();
+            let text = buffer_text(&backend);
+            let rule = text.lines().position(|row| row.contains(label)).unwrap() as u16;
+            let last_cell = buffer.cell((width - 1, rule)).unwrap();
+            assert_eq!(last_cell.symbol(), "─", "{text}");
+            assert_eq!(last_cell.fg, fg, "{text}");
+            assert_eq!(buffer.cell((0, rule + 1)).unwrap().fg, fg, "{text}");
+            let (emphasis_row, emphasis_col) = text
+                .lines()
+                .enumerate()
+                .find_map(|(y, row)| row.find("emphasis").map(|x| (y as u16, x as u16)))
+                .unwrap();
+            assert!(
+                buffer
+                    .cell((emphasis_col, emphasis_row))
+                    .unwrap()
+                    .modifier
+                    .contains(Modifier::BOLD),
+                "{text}"
+            );
+            assert_eq!(buffer.cell((0, rule - 1)).unwrap().fg, notice_fg, "{text}");
+        }
     }
 
     /// Regression test for the "hidden background" bug: every cell in every

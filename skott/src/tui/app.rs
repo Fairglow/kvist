@@ -24,8 +24,18 @@ pub(super) const REPLAY_HINT: &str = "  esc back · ctrl+home top · ctrl+end bo
 /// Classifies a transcript line so it can be collapsed for a cleaner overview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
-    /// Ordinary content (answer text, tool results, notes).
+    /// Ordinary content, such as notes and diagnostics.
     Normal,
+    /// A lifecycle notice that separates successive response streams.
+    TurnBoundary,
+    /// Live response text that is not yet an authoritative answer.
+    StreamedText,
+    /// Streamed text repeated verbatim in the final answer; omitted in `last`.
+    RepeatedAnswer,
+    /// The display-only ruler introducing a completed answer.
+    FinalResult,
+    /// Markdown belonging to the completed answer, never collapsed.
+    FinalAnswer,
     /// A fragment of model reasoning / thinking, rendered with a left edge and
     /// a distinct background so it stands apart from the answer.
     Reasoning,
@@ -39,9 +49,8 @@ pub enum LineKind {
     /// result arrival collapses prior tool-input regions so focus stays on the
     /// result.
     Tool,
-    /// A tool result row (tool result notice) and the final answer: a result
-    /// region that is never collapsed or hidden — focus stays on the result.
-    /// Everything is always logged either way.
+    /// A tool completion notice. Visible while live, folded with tool input
+    /// after the final answer in `last`.
     ToolResult,
     /// A row of the user's own prompt, echoed into the transcript: rendered
     /// as Markdown with the prompt voice, never collapsed or hidden, so the
@@ -54,8 +63,8 @@ pub enum LineKind {
 /// logged either way, and the state of any region can be changed at any time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VisibilityMode {
-    /// Keep the latest region open until there is a newer one, at which
-    /// point any prior region of the same class is collapsed. The default.
+    /// Keep the latest region of each class open while streaming, then fold
+    /// the completed activity when the final answer arrives. The default.
     #[default]
     AutoCompact,
     /// A region is never visible unless explicitly expanded (the menu's reveal
@@ -78,6 +87,18 @@ enum ModeDecision {
     Open,
     Collapsed,
     Hidden,
+}
+
+fn activity_kind(kind: LineKind, collapse_completed_tools: bool) -> LineKind {
+    if collapse_completed_tools && kind == LineKind::ToolResult {
+        LineKind::Tool
+    } else {
+        kind
+    }
+}
+
+fn closes_live_activity(row: &ScreenLine) -> bool {
+    matches!(row.kind, LineKind::ToolResult | LineKind::FinalResult)
 }
 
 /// A single pre-wrapped, styled transcript row.
@@ -400,8 +421,8 @@ pub struct App {
     /// The presentation visibility mode of transcript regions (reasoning and
     /// tool output). Strictly display-only: everything is always logged either
     /// way, and the state of any region can be changed at any time. Defaults to
-    /// `AutoCompact`: the latest region stays open until a newer one arrives,
-    /// at which point any prior region of the same class is collapsed.
+    /// `AutoCompact`: the latest region of each class stays open while live,
+    /// then folds at the result boundary.
     pub visibility: VisibilityMode,
     /// Explicit per-class presentation override for reasoning: `Some(true)`
     /// forces the reasoning regions expanded, `Some(false)` forces them
@@ -411,16 +432,6 @@ pub struct App {
     /// Explicit per-class presentation override for tool output, in the same
     /// manner as reasoning. Strictly display-only; changeable at any time.
     tool_override: Option<bool>,
-    /// Transient collapse set by a result arrival under `AutoCompact` when no
-    /// user override is set for the class: every run of the class (including
-    /// the latest) is presented behind its placeholder so focus stays on the
-    /// result. This is presentation state only, not the durable override: it
-    /// is cleared by any user presentation change for the class (menu `v`/`o`,
-    /// click toggle) and by new content of the class, so the next reveal
-    /// re-presents the logged runs and live streaming resumes open.
-    reasoning_result_collapsed: bool,
-    /// The tool-output counterpart of `reasoning_result_collapsed`.
-    tool_result_collapsed: bool,
     /// Under `AutoCompact`, the logged line count (`self.lines.len()`) captured
     /// when auto-follow unpinned. Runs within `0..len` keep the exact
     /// open/collapsed decision they had at unpin time (no jump on scroll-up,
@@ -515,8 +526,6 @@ impl App {
             visibility: VisibilityMode::AutoCompact,
             reasoning_override: None,
             tool_override: None,
-            reasoning_result_collapsed: false,
-            tool_result_collapsed: false,
             auto_compact_freeze_len: None,
             last_click: None,
             theme,
@@ -576,10 +585,8 @@ impl App {
     }
 
     /// Recolours the live UI for `theme`, without touching transcript text.
-    /// Reasoning Markdown blocks are the exception: they re-render from their
-    /// retained source with the new theme's syntax theme, tint, and edge,
-    /// because the reasoning foreground and tint are part of the block's
-    /// appearance rather than a row-level patch.
+    /// Reasoning and final-answer Markdown re-render from their retained
+    /// source with the new theme's syntax theme and background.
     fn apply_theme(&mut self, theme: Theme) {
         self.editor.set_style(theme.prompt);
         self.editor.set_block(prompt_block(&theme));
@@ -588,7 +595,7 @@ impl App {
         let mut index = 0;
         while index < self.lines.len() {
             let line = self.lines[index].clone();
-            if line.kind == LineKind::Reasoning
+            if matches!(line.kind, LineKind::Reasoning | LineKind::FinalAnswer)
                 && let Some(MarkdownRow::Start(source)) = line.md.clone()
             {
                 let mut end = index + 1;
@@ -598,11 +605,15 @@ impl App {
                     end += 1;
                 }
 
-                let width = self
-                    .content_width()
-                    .saturating_sub(Span::raw(REASONING_EDGE_FIRST).width())
-                    .max(1);
-                next.extend(self.reasoning_block_rows(&source, width));
+                let width = self.content_width();
+                if line.kind == LineKind::Reasoning {
+                    let width = width
+                        .saturating_sub(Span::raw(REASONING_EDGE_FIRST).width())
+                        .max(1);
+                    next.extend(self.reasoning_block_rows(&source, width));
+                } else {
+                    next.extend(self.markdown_block_rows(&source, width, line.kind));
+                }
                 index = end;
             } else {
                 let mut restyled = line;
@@ -721,9 +732,10 @@ impl App {
             Event::AttemptStart { attempt } => {
                 if attempt > 1 {
                     self.flush_pending();
-                    self.note(
+                    self.push_wrapped(
                         self.theme.warn,
                         &format!("attempt {attempt}: prior streamed text was provisional"),
+                        LineKind::TurnBoundary,
                     );
                 }
             }
@@ -732,7 +744,11 @@ impl App {
                 self.running = true;
                 self.running_since = Some(Instant::now());
                 self.status = "thinking".to_owned();
-                self.note(self.theme.spinner, &format!("▍ {model} is working…"));
+                self.push_wrapped(
+                    self.theme.spinner,
+                    &format!("▍ {model} is working…"),
+                    LineKind::TurnBoundary,
+                );
             }
             Event::Reasoning(text) => self.stream_reasoning(&text),
             // Streamed answer text arrives fragment-by-fragment. A model often
@@ -754,8 +770,6 @@ impl App {
                 detail,
             } => {
                 self.flush_pending();
-                // New tool input supersedes a result-arrival collapse.
-                self.tool_result_collapsed = false;
                 self.status = "running tool".to_owned();
                 self.note_tool(self.theme.info, &format!("→ tool: {description}"));
                 // An edit's diff / a write's contents ride along with the
@@ -774,10 +788,7 @@ impl App {
                 ..
             } => {
                 self.flush_pending();
-                // A result arrival: under auto-mode collapse all other blocks
-                // (reasoning and tool input) so focus stays on the result. The
-                // result itself is never collapsed.
-                self.collapse_other_blocks_on_result();
+
                 let style = if failed {
                     self.theme.err
                 } else {
@@ -799,13 +810,9 @@ impl App {
             }
             Event::Finished { message } => {
                 self.flush_pending();
-                // The final answer is the result: under auto-mode collapse all
-                // other blocks (reasoning and tool input) so focus stays on the
-                // result. The result itself is never collapsed.
-                self.collapse_other_blocks_on_result();
                 self.quit_running();
                 self.status = "done".to_owned();
-                self.push_markdown_block(message);
+                self.push_final_answer(&message);
             }
             // The prompt loop exited with no answer. Without this the UI would
             // keep showing "working…" forever once the single-turn cap (or the
@@ -816,13 +823,19 @@ impl App {
                 self.quit_running();
                 let (status, text) = crate::operational::stop_text(reason);
                 self.status = status.into();
-                self.note(self.theme.warn, &text);
+                self.push_wrapped(self.theme.warn, &text, LineKind::TurnBoundary);
             }
             Event::Failed(text) => {
                 self.flush_pending();
                 self.quit_running();
                 self.status = "error".to_owned();
-                self.push_diagnostic(&format!("ERROR: {}", crate::operational::printable(&text)));
+                self.push_markdown_block(
+                    &blad::presentation::fenced(
+                        &format!("ERROR: {}", crate::operational::printable(&text)),
+                        "log",
+                    ),
+                    LineKind::TurnBoundary,
+                );
             }
             Event::Note(text) => {
                 self.flush_pending();
@@ -913,9 +926,6 @@ impl App {
     /// blank line, a fenced block ends at its matching closer, and blank lines
     /// inside a fence are code, never a boundary.
     fn stream_reasoning(&mut self, text: &str) {
-        // New reasoning supersedes a result-arrival collapse: live thinking
-        // streams open again.
-        self.reasoning_result_collapsed = false;
         self.pending_reasoning.push(text);
         for block in self.pending_reasoning.flush_completed() {
             self.push_reasoning_block(block);
@@ -1069,17 +1079,10 @@ impl App {
     /// way and the state can be changed at any time. The presentation layer
     /// (`presented_rows`) applies it; reveal re-presents the logged reasoning.
     pub fn set_collapse_reasoning(&mut self, collapse: bool) {
-        // The current presentation state: the override forces it (collapsed
-        // when `Some(false)`), or the mode decides (collapsed when not open).
-        let current = match self.reasoning_override {
-            Some(open) => !open,
-            None => self.mode_decision(true) != ModeDecision::Open,
-        };
-        if collapse == current {
+        if self.reasoning_override == Some(!collapse) {
             return;
         }
         self.reasoning_override = Some(!collapse);
-        self.reasoning_result_collapsed = false;
         self.clamp_scroll();
         self.follow();
         // The presentation state is retained per user across invocations.
@@ -1093,10 +1096,14 @@ impl App {
     pub fn can_reveal_reasoning(&self) -> bool {
         match self.reasoning_override {
             Some(open) => !open,
-            // A result-arrival collapse presents every run behind a
-            // placeholder, so there is something to reveal even though the
-            // mode alone would keep the latest run open.
-            None if self.reasoning_result_collapsed => true,
+            None if self.visibility == VisibilityMode::AutoCompact => self
+                .lines
+                .iter()
+                .rposition(|line| line.kind == LineKind::Reasoning)
+                .is_some_and(|index| {
+                    let end = self.presentation_horizon(index);
+                    self.lines[index + 1..end].iter().any(closes_live_activity)
+                }),
             None => self.mode_decision(true) != ModeDecision::Open,
         }
     }
@@ -1108,7 +1115,7 @@ impl App {
     /// - `hide`: the override forces the class collapsed (every run behind its
     ///   placeholder).
     /// - `last`: no override; the visibility mode decides — under `AutoCompact`
-    ///   the latest run stays open and any prior run is collapsed.
+    ///   the latest run stays open while live, and all completed runs fold.
     ///
     /// Display-only: everything is always logged either way and the state is
     /// changeable at any time.
@@ -1143,12 +1150,8 @@ impl App {
         };
         if reasoning {
             self.reasoning_override = next;
-            // A user presentation choice supersedes any transient
-            // result-arrival collapse for the class.
-            self.reasoning_result_collapsed = false;
         } else {
             self.tool_override = next;
-            self.tool_result_collapsed = false;
         }
         self.clamp_scroll();
         self.follow();
@@ -1163,9 +1166,8 @@ impl App {
     /// is never mutated here, so everything is logged either way and the state
     /// of any region can be changed at any time.
     ///
-    /// - `AutoCompact` (default): each class keeps its latest run open; any
-    ///   prior run of the same class is collapsed to a placeholder row (a run
-    ///   is maximal consecutive rows of one class).
+    /// - `AutoCompact` (default): each class keeps its latest live run open;
+    ///   older runs and activity before a final result fold to placeholders.
     /// - `Collapsed`: every run of the class is collapsed to a placeholder.
     /// - `Expanded`: every run is presented as logged.
     /// - `Hidden`: every run of the class is not presented at all (no
@@ -1177,18 +1179,40 @@ impl App {
     pub fn presented_rows(&self) -> Vec<ScreenLine> {
         let mut presented: Vec<ScreenLine> = Vec::with_capacity(self.lines.len());
         let mut index = 0;
-        // Under AutoCompact, when unpinned we freeze the prefix length at the
-        // unpin boundary so prior collapsed runs stay collapsed (preventing a
-        // sudden upward jump) and the run that was open at unpin time stays
-        // open even if newer runs arrive below it.
-        let freeze_horizon = if self.following {
-            None
+        let last_mode = self.visibility == VisibilityMode::AutoCompact;
+        let boundaries = |end| {
+            let rows: &[ScreenLine] = &self.lines[..end];
+            (
+                rows.iter()
+                    .rposition(|line| line.kind == LineKind::FinalResult),
+                rows.iter().rposition(closes_live_activity),
+            )
+        };
+        let live_boundaries = boundaries(self.lines.len());
+        let frozen_end = self.presentation_horizon(0);
+        let frozen_boundaries = if frozen_end < self.lines.len() {
+            boundaries(frozen_end)
         } else {
-            self.auto_compact_freeze_len
-                .map(|len| len.min(self.lines.len()))
+            live_boundaries
         };
         while index < self.lines.len() {
-            let kind = self.lines[index].kind;
+            let search_end = self.presentation_horizon(index);
+            let (final_result, live_activity_end) = if search_end == self.lines.len() {
+                live_boundaries
+            } else {
+                frozen_boundaries
+            };
+            let completed = final_result.is_some_and(|result| index < result);
+            let collapse_tools = completed && last_mode && self.tool_override.is_none();
+            let kind = activity_kind(self.lines[index].kind, collapse_tools);
+            if kind == LineKind::RepeatedAnswer
+                && completed
+                && ((last_mode && self.reasoning_override.is_none())
+                    || self.reasoning_override == Some(false))
+            {
+                index += 1;
+                continue;
+            }
             if kind != LineKind::Reasoning && kind != LineKind::Tool {
                 presented.push(self.lines[index].clone());
                 index += 1;
@@ -1196,60 +1220,33 @@ impl App {
             }
             // Collect the maximal run of one class starting at `index`.
             let mut end = index + 1;
-            while end < self.lines.len() && self.lines[end].kind == kind {
+            while end < self.lines.len()
+                && activity_kind(self.lines[end].kind, collapse_tools) == kind
+            {
                 end += 1;
             }
             // A run is the latest one of its class when no newer run of that
             // same class follows it within the active evaluation horizon
             // (frozen prefix while scrolled up, or the full transcript when
             // following or past the freeze boundary).
-            let search_end = match freeze_horizon {
-                Some(horizon) if index < horizon => horizon,
-                _ => self.lines.len(),
-            };
             let is_latest = !self.lines[end.min(search_end)..search_end]
                 .iter()
                 .any(|line| line.kind == kind);
             // The class's presentation decision: an explicit override forces
             // open (`Some(true)`) or collapsed (`Some(false)`); otherwise the
-            // mode decides. A result-arrival collapse (transient, no
-            // override set) collapses every run of the class, including the
-            // latest, so focus stays on the result. Open presents the logged
-            // rows, collapsed presents the placeholder standing in for the
-            // run, hidden presents nothing at all (not even a placeholder)
-            // yet the run stays logged.
-            let decision = match kind {
-                LineKind::Reasoning => {
-                    if self.reasoning_override.is_none() && self.reasoning_result_collapsed {
-                        ModeDecision::Collapsed
-                    } else {
-                        self.reasoning_override
-                            .map(|open| {
-                                if open {
-                                    ModeDecision::Open
-                                } else {
-                                    ModeDecision::Collapsed
-                                }
-                            })
-                            .unwrap_or(self.mode_decision(is_latest))
-                    }
+            // mode decides. A result closes preceding live activity in last mode.
+            let override_open = if kind == LineKind::Reasoning {
+                self.reasoning_override
+            } else {
+                self.tool_override
+            };
+            let decision = match override_open {
+                Some(true) => ModeDecision::Open,
+                Some(false) => ModeDecision::Collapsed,
+                None if last_mode && live_activity_end.is_some_and(|result| index < result) => {
+                    ModeDecision::Collapsed
                 }
-                LineKind::Tool => {
-                    if self.tool_override.is_none() && self.tool_result_collapsed {
-                        ModeDecision::Collapsed
-                    } else {
-                        self.tool_override
-                            .map(|open| {
-                                if open {
-                                    ModeDecision::Open
-                                } else {
-                                    ModeDecision::Collapsed
-                                }
-                            })
-                            .unwrap_or(self.mode_decision(is_latest))
-                    }
-                }
-                _ => ModeDecision::Open,
+                None => self.mode_decision(is_latest),
             };
             match decision {
                 ModeDecision::Open => {
@@ -1278,6 +1275,14 @@ impl App {
             index = end;
         }
         presented
+    }
+
+    // Incoming output cannot change the projection of the prefix the operator
+    // was reading when they left the live tail.
+    fn presentation_horizon(&self, index: usize) -> usize {
+        self.auto_compact_freeze_len
+            .filter(|&horizon| !self.following && index < horizon)
+            .map_or(self.lines.len(), |horizon| horizon.min(self.lines.len()))
     }
 
     /// The presentation decision for one class's run under the current
@@ -1309,9 +1314,7 @@ impl App {
     /// open. Toggling the reasoning override and the tool override is
     /// display-only: everything is always logged either way, the state can be
     /// changed at any time, and only the presentation changes. A click on a
-    /// result region (tool result, final answer) or on ordinary output does not
-    /// toggle: the result is never collapsed or hidden, and ordinary output is
-    /// not a region.
+    /// final answer or ordinary output does not toggle visibility.
     ///
     /// `row`/`column` are terminal-relative. The transcript area starts below
     /// the header (one row) and stats (one row), and its box's single top edge
@@ -1343,17 +1346,9 @@ impl App {
         }
         let kind = presented[presented_row].kind;
         match kind {
-            LineKind::Reasoning => self.set_collapse_reasoning(!self.can_reveal_reasoning()),
+            LineKind::Reasoning => self.set_collapse_reasoning(true),
             LineKind::Tool => {
-                // Toggle the tool-input override in the same manner: expanded
-                // when collapsed, collapsed when open.
-                let current = match self.tool_override {
-                    Some(open) => open,
-                    None if self.tool_result_collapsed => false,
-                    None => self.mode_decision(true) == ModeDecision::Open,
-                };
-                self.tool_override = Some(!current);
-                self.tool_result_collapsed = false;
+                self.tool_override = Some(false);
                 self.clamp_scroll();
                 self.follow();
                 // The presentation state is retained per user across invocations.
@@ -1366,26 +1361,16 @@ impl App {
             LineKind::Placeholder | LineKind::PlaceholderContinuation => {
                 let text = presented[presented_row].line.to_string();
                 if text.contains("thinking hidden") {
-                    self.set_collapse_reasoning(!self.can_reveal_reasoning());
+                    self.set_collapse_reasoning(false);
                 } else if text.contains("tool output") {
-                    let current = match self.tool_override {
-                        Some(open) => open,
-                        None if self.tool_result_collapsed => false,
-                        None => self.mode_decision(true) == ModeDecision::Open,
-                    };
-                    self.tool_override = Some(!current);
-                    self.tool_result_collapsed = false;
+                    self.tool_override = Some(true);
                     self.clamp_scroll();
                     self.follow();
                     // The presentation state is retained per user across invocations.
                     self.persist_settings();
                 }
             }
-            // A result region (tool result, final answer) is never collapsed or
-            // hidden: a click on it does nothing. Ordinary output is not a
-            // region: a click on it does nothing. The user's prompt rows are
-            // likewise never collapsed: a click on them does nothing.
-            LineKind::ToolResult | LineKind::Normal | LineKind::Prompt => {}
+            _ => {}
         }
         // Keep the position record so a future interaction can still read the
         // last click position; single-click toggling does not require it.
@@ -1846,6 +1831,9 @@ impl App {
         // pasted block has no dangling line break.
         let mut cleaned: Vec<String> = Vec::new();
         for line in &self.lines {
+            if line.kind == LineKind::FinalResult {
+                continue;
+            }
             let text = line.line.to_string();
             let trimmed = text.trim_end().to_owned();
             // Keep internal blank lines (blank paragraphs) but remember whether
@@ -2061,7 +2049,7 @@ impl App {
     /// a trailing fragment still reads horizontally.
     fn flush_pending_text(&mut self) {
         if let Some(block) = self.pending_text.flush_all() {
-            self.push_markdown_block(block);
+            self.push_markdown_block(&block, LineKind::StreamedText);
         }
     }
 
@@ -2082,57 +2070,119 @@ impl App {
         if blocks.is_empty() {
             return;
         }
-        self.push_markdown_block(blocks.concat());
+        self.push_markdown_block(&blocks.concat(), LineKind::StreamedText);
+    }
+
+    fn push_final_answer(&mut self, message: &str) {
+        if message.trim().is_empty() {
+            return;
+        }
+        let rows = self.markdown_block_rows(message, self.content_width(), LineKind::FinalAnswer);
+        if rows.is_empty() {
+            return;
+        }
+        self.mark_repeated_answer(message);
+        self.lines.push(ScreenLine::plain(
+            "Final result",
+            Style::default(),
+            LineKind::FinalResult,
+            self.theme.panel_bg,
+        ));
+        self.lines.extend(rows);
+        self.maybe_truncate();
+        self.follow();
+    }
+
+    fn mark_repeated_answer(&mut self, message: &str) {
+        // Match complete source blocks backwards. The last response can be
+        // split across Markdown flushes and interrupted by notices, but not
+        // by a tool invocation or a response boundary.
+        let normalized = message.replace("\r\n", "\n").replace('\r', "\n");
+        let mut remaining = normalized.trim_end_matches('\n');
+        let mut last_block = true;
+        for (index, row) in self.lines.iter().enumerate().rev() {
+            match row.kind {
+                LineKind::Normal | LineKind::Reasoning => continue,
+                LineKind::StreamedText => {}
+                _ => break,
+            }
+            let Some(MarkdownRow::Start(source)) = &row.md else {
+                continue;
+            };
+            let source = if last_block {
+                source.trim_end_matches('\n')
+            } else {
+                source
+            };
+            last_block = false;
+            if remaining == source {
+                for row in &mut self.lines[index..] {
+                    if row.kind == LineKind::StreamedText {
+                        row.kind = LineKind::RepeatedAnswer;
+                    }
+                }
+                break;
+            }
+            let Some(prefix) = remaining.strip_suffix(source) else {
+                break;
+            };
+            remaining = prefix;
+        }
     }
 
     /// Renders one Markdown block and appends its styled rows to the transcript.
     /// Blank-only blocks (e.g. the separator consumed with a paragraph) add
     /// nothing, and the raw source is retained on the first row so resize can
     /// re-render the block at a new width.
-    fn push_markdown_block(&mut self, md: String) {
-        if md.trim().is_empty() {
+    fn push_markdown_block(&mut self, source: &str, kind: LineKind) {
+        if source.trim().is_empty() {
             return;
         }
-        let mut renderer = MarkdownRenderer::new();
-        renderer.set_width(self.content_width());
-        renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
-        renderer.set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
-        let rows = renderer.render(&md);
-        // No blank row is added before or after the block: the renderer's
-        // own paragraph spacing (the blank rows between Markdown blocks
-        // inside `md`) is the only spacing. Padding every code block with
-        // an extra blank row on both sides spaced one task's output out
-        // into disconnected blocks with an empty line before and after
-        // each, so consecutive blocks read as separate items rather than
-        // one block of output.
-        for (index, row) in rows.into_iter().enumerate() {
-            // Highlighted code keeps its indentation and gets the theme's code
-            // patch; everything else sits on the plain panel background so the
-            // black output stays uniform.
-            let bg = if row.is_code {
-                self.theme
-                    .markdown
-                    .code_bg
-                    .bg
-                    .unwrap_or(self.theme.panel_bg)
-            } else {
-                self.theme.panel_bg
-            };
-            self.lines.push(ScreenLine {
-                line: row.line,
-                kind: LineKind::Normal,
-                md: Some(if index == 0 {
-                    MarkdownRow::Start(md.clone())
-                } else {
-                    MarkdownRow::Continuation
-                }),
-                bg,
-                reasoning_first: false,
-                sequence: None,
-            });
-        }
+        self.lines
+            .extend(self.markdown_block_rows(source, self.content_width(), kind));
         self.maybe_truncate();
         self.follow();
+    }
+
+    fn markdown_block_rows(&self, source: &str, width: usize, kind: LineKind) -> Vec<ScreenLine> {
+        let mut renderer = MarkdownRenderer::new();
+        renderer.set_width(width);
+        renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
+        renderer.set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
+        renderer
+            .render(source)
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let mut line = row.line;
+                let bg = if row.is_code {
+                    self.theme
+                        .markdown
+                        .code_bg
+                        .bg
+                        .unwrap_or(self.theme.panel_bg)
+                } else {
+                    if kind == LineKind::Prompt {
+                        line.style = Style::default()
+                            .fg(self.theme.prompt.fg.unwrap_or_default())
+                            .bg(self.theme.panel_bg);
+                    }
+                    self.theme.panel_bg
+                };
+                ScreenLine {
+                    line,
+                    kind,
+                    md: Some(if index == 0 {
+                        MarkdownRow::Start(source.to_owned())
+                    } else {
+                        MarkdownRow::Continuation
+                    }),
+                    bg,
+                    reasoning_first: false,
+                    sequence: None,
+                }
+            })
+            .collect()
     }
 
     /// Renders the user's prompt as a Markdown block in the prompt voice,
@@ -2292,12 +2342,10 @@ impl App {
         self.lines.clear();
         self.scroll = 0;
         self.auto_compact_freeze_len = None;
-        self.reasoning_result_collapsed = false;
-        self.tool_result_collapsed = false;
     }
 
     fn note(&mut self, color: Color, text: &str) {
-        self.push_wrapped(color, text);
+        self.push_wrapped(color, text, LineKind::Normal);
     }
 
     /// Binds the exact durable session-log message-file sequence number to the
@@ -2332,13 +2380,7 @@ impl App {
     /// way — visibility is strictly display-only. Under auto-mode a result
     /// arrival collapses prior tool-input regions so focus stays on the result.
     fn note_tool(&mut self, color: Color, text: &str) {
-        let before = self.lines.len();
-        self.push_wrapped(color, text);
-        // Classify exactly the rows this notice pushed as the tool-input region;
-        // earlier rows keep their classification.
-        for line in &mut self.lines[before..] {
-            line.kind = LineKind::Tool;
-        }
+        self.push_wrapped(color, text, LineKind::Tool);
     }
 
     /// Renders a proposed call's payload preview directly under its tool
@@ -2384,69 +2426,19 @@ impl App {
             }
             _ => "text".to_owned(),
         };
-        let before = self.lines.len();
-        self.push_markdown_block(blad::presentation::fenced(detail, &language));
-        for line in &mut self.lines[before..] {
-            line.kind = LineKind::Tool;
-        }
+        self.push_markdown_block(
+            &blad::presentation::fenced(detail, &language),
+            LineKind::Tool,
+        );
     }
 
-    /// Pushes one tool-result notice row (a tool result) and classifies it as
-    /// the result region. A result is never collapsed or hidden: focus stays on
-    /// the result. Everything is always logged either way.
+    /// Pushes a tool completion notice, visible while the turn is live.
     fn note_result(&mut self, color: Color, text: &str) {
-        let before = self.lines.len();
-        self.push_wrapped(color, text);
-        // Classify exactly the rows this notice pushed as the result region;
-        // earlier rows keep their classification.
-        for line in &mut self.lines[before..] {
-            line.kind = LineKind::ToolResult;
-        }
-    }
-
-    /// Collapses all other blocks (reasoning and tool input) when a result
-    /// arrives, so focus stays on the result only. The result rows (tool
-    /// result and final answer) are never collapsed. Under Expanded the
-    /// regions stay open (the user chose to see everything); under Collapsed
-    /// and Hidden they are already collapsed/hidden. Display-only: everything
-    /// is always logged either way.
-    fn collapse_other_blocks_on_result(&mut self) {
-        // A result arrival only reflows the transcript while the view is
-        // following the live output. When the user has scrolled up to read
-        // historical data (auto-follow unpinned), collapsing prior blocks would
-        // shift the rows under the reader and make the transcript "move"; the
-        // historical view must stay unchanged no matter what new data arrives.
-        // So the collapse is gated on `following`: it applies only when the user
-        // is watching the newest output, leaving a scrolled-up view stable.
-        if !self.following {
-            return;
-        }
-        // The user's per-class presentation choice (the tri-state `show`/`hide`/
-        // `last` override) is the durable state and sticks until the user picks
-        // another choice or the session terminates. A result arrival must NOT
-        // force the override, because doing so would silently revert the
-        // user's pick to `hide` every few minutes. Instead, under AutoCompact
-        // with no override set, the arrival sets a transient per-class
-        // collapse: every run of the class (including the latest) is presented
-        // behind its placeholder. The override is left exactly as the user set
-        // it, and the next user presentation change or new content of the
-        // class clears the transient flag, so the choice sticks and live
-        // streaming resumes open. Under the other modes the class presentation
-        // already follows the mode/override.
-        if self.visibility == VisibilityMode::AutoCompact {
-            if self.reasoning_override.is_none() {
-                self.reasoning_result_collapsed = true;
-            }
-            if self.tool_override.is_none() {
-                self.tool_result_collapsed = true;
-            }
-        }
-        self.clamp_scroll();
-        self.follow();
+        self.push_wrapped(color, text, LineKind::ToolResult);
     }
 
     pub(super) fn push_diagnostic(&mut self, text: &str) {
-        self.push_markdown_block(blad::presentation::fenced(text, "log"));
+        self.push_markdown_block(&blad::presentation::fenced(text, "log"), LineKind::Normal);
     }
 
     /// Leaves the "working" state: clears the running flag and its spinner
@@ -2468,7 +2460,7 @@ impl App {
         Some(SPINNER_FRAMES[index])
     }
 
-    fn push_wrapped(&mut self, color: Color, text: &str) {
+    fn push_wrapped(&mut self, color: Color, text: &str, kind: LineKind) {
         // If we're exiting a reasoning context (last non-blank line is reasoning),
         // add a blank line to visually separate the reasoning from the following
         // non-reasoning content.
@@ -2483,18 +2475,14 @@ impl App {
             self.lines.push(ScreenLine::plain(
                 "",
                 Style::default(),
-                LineKind::Normal,
+                kind,
                 self.theme.panel_bg,
             ));
         }
         let style = Style::default().fg(color);
         for line in wrap(text, self.content_width()) {
-            self.lines.push(ScreenLine::plain(
-                line,
-                style,
-                LineKind::Normal,
-                self.theme.panel_bg,
-            ));
+            self.lines
+                .push(ScreenLine::plain(line, style, kind, self.theme.panel_bg));
         }
         self.maybe_truncate();
         self.follow();
@@ -3255,7 +3243,10 @@ impl App {
             {
                 remapped_freeze = Some(wrapped.len());
             }
-            if let Some(MarkdownRow::Start(source)) = self.lines[index].md.clone() {
+            if self.lines[index].kind == LineKind::FinalResult {
+                wrapped.push(self.lines[index].clone());
+                index += 1;
+            } else if let Some(MarkdownRow::Start(source)) = &self.lines[index].md {
                 let mut next = index + 1;
                 while next < self.lines.len()
                     && matches!(self.lines[next].md, Some(MarkdownRow::Continuation))
@@ -3269,56 +3260,10 @@ impl App {
                     let width = target
                         .saturating_sub(Span::raw(REASONING_EDGE_FIRST).width())
                         .max(1);
-                    wrapped.extend(self.reasoning_block_rows(&source, width));
+                    wrapped.extend(self.reasoning_block_rows(source, width));
                 } else {
-                    // Re-render a whole answer Markdown block at the new width,
-                    // preserving its block marker on the first row for any
-                    // later resize. A prompt block carries the prompt voice
-                    // and its kind so the voice survives the resize too.
-                    let is_prompt = self.lines[index].kind == LineKind::Prompt;
-                    // Preserve the block's own kind: a tool-detail preview
-                    // rides as `Tool` so the tool-output visibility setting
-                    // keeps governing it after a resize, exactly as it did
-                    // when first pushed. Demoting it to `Normal` here would
-                    // silently un-hide it under Hidden/Collapsed.
                     let kind = self.lines[index].kind;
-                    let mut renderer = MarkdownRenderer::new();
-                    renderer.set_width(target);
-                    renderer.set_syntax_theme(self.theme.syntax_theme.as_deref());
-                    renderer
-                        .set_panel_bg(crate::markdown::terminal_bg_for_panel(self.theme.panel_bg));
-                    let rows = renderer.render(&source);
-                    for (offset, row) in rows.into_iter().enumerate() {
-                        let bg = if row.is_code {
-                            self.theme
-                                .markdown
-                                .code_bg
-                                .bg
-                                .unwrap_or(self.theme.panel_bg)
-                        } else {
-                            self.theme.panel_bg
-                        };
-                        // A prompt block's rows carry the prompt voice on the
-                        // line style, so the voice survives the resize.
-                        let mut line = row.line;
-                        if is_prompt && !row.is_code {
-                            line.style = Style::default()
-                                .fg(self.theme.prompt.fg.unwrap_or_default())
-                                .bg(self.theme.panel_bg);
-                        }
-                        wrapped.push(ScreenLine {
-                            line,
-                            kind,
-                            md: Some(if offset == 0 {
-                                MarkdownRow::Start(source.clone())
-                            } else {
-                                MarkdownRow::Continuation
-                            }),
-                            bg,
-                            reasoning_first: false,
-                            sequence: None,
-                        });
-                    }
+                    wrapped.extend(self.markdown_block_rows(source, target, kind));
                 }
                 index = next;
             } else {
@@ -5127,13 +5072,8 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Finished {
             message: "done".into(),
         });
-        // The default presentation mode is AutoCompact. A result arrival
-        // (the final answer here) transiently collapses every reasoning and
-        // tool-input run behind its placeholder so focus stays on the result,
-        // without forcing the per-class override — the user's tri-state
-        // choice is the durable state and sticks until the user picks another
-        // choice or the session terminates. Everything is always logged
-        // either way (display-only).
+        // Completion folds activity in last mode without changing the user's
+        // settings or hiding distinct streamed text.
         let logged: Vec<_> = app.lines.iter().map(|row| row.line.to_string()).collect();
         let presented = presented_text(&app);
         // The result (answer and final message) stays presented.
@@ -5162,10 +5102,6 @@ table_sep = { fg = "gray" }
         assert!(
             presented.iter().any(|row| row.contains("thinking hidden")),
             "the reasoning collapses behind its placeholder: {presented:?}"
-        );
-        assert!(
-            app.reasoning_result_collapsed,
-            "the collapse is the transient result-arrival state, not the override"
         );
         // The logged truth is retained either way (display-only).
         assert_eq!(
@@ -5220,6 +5156,12 @@ table_sep = { fg = "gray" }
         assert!(app.reasoning_override.is_none());
         assert_eq!(app.content_state_label(true), "last");
         app.on_key(ch(KeyCode::Esc));
+        assert!(
+            !presented_text(&app)
+                .iter()
+                .any(|row| row.contains("second reason")),
+            "returning to last folds the completed activity again"
+        );
         // The choice survived a new session: it is durable state, not reset by
         // a new session starting. Re-pick `show`, start a new session, and the
         // `show` choice persists.
@@ -5238,6 +5180,79 @@ table_sep = { fg = "gray" }
             "the user's `show` choice persists across a new session"
         );
         assert_eq!(app.content_state_label(true), "show");
+    }
+
+    #[test]
+    fn final_answer_folds_only_activity_set_to_last() {
+        for (show_reasoning, show_tools) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut app = clean_app();
+            if show_reasoning {
+                app.cycle_content_state(true);
+            }
+            if show_tools {
+                app.cycle_content_state(false);
+            }
+            app.push_event(Event::ToolCall {
+                name: "write_file".into(),
+                description: "write_file note.txt".into(),
+                detail: Some("tool preview".into()),
+            });
+            app.push_event(Event::ToolResult {
+                name: "write_file".into(),
+                description: "write_file note.txt".into(),
+                failed: false,
+            });
+            app.push_event(Event::Reasoning("thinking excerpt".into()));
+            app.push_event(Event::Text("First paragraph.\n\n".into()));
+            app.push_event(Event::Text("Second paragraph.".into()));
+            app.push_event(Event::Note("provider usage".into()));
+            let live = presented_text(&app).join("\n");
+            assert!(live.contains("thinking excerpt") && live.contains("note.txt finished"));
+            assert!(!live.contains("Final result"));
+
+            app.push_event(Event::Finished {
+                message: "First paragraph.\n\nSecond paragraph.".into(),
+            });
+            let done = presented_text(&app).join("\n");
+            assert!(done.contains("provider usage"));
+            assert_eq!(done.contains("thinking excerpt"), show_reasoning, "{done}");
+            assert_eq!(done.contains("note.txt finished"), show_tools, "{done}");
+            assert_eq!(done.contains("tool preview"), show_tools, "{done}");
+            for text in ["First paragraph.", "Second paragraph."] {
+                assert_eq!(
+                    done.matches(text).count(),
+                    1 + usize::from(show_reasoning),
+                    "{done}"
+                );
+            }
+            let (_, result) = done.split_once("Final result\n").unwrap();
+            assert!(result.starts_with("First paragraph."));
+            assert!(result.trim_end().ends_with("Second paragraph."));
+        }
+    }
+
+    #[test]
+    fn repeated_text_is_not_matched_across_response_boundaries() {
+        let mut app = clean_app();
+        app.push_event(Event::Text("Same text.\n\n".into()));
+        app.push_event(Event::Failed("interrupted".into()));
+        assert!(!presented_text(&app).iter().any(|row| row == "Final result"));
+        app.push_event(Event::TurnStart {
+            model: "test".into(),
+        });
+        app.push_event(Event::Finished {
+            message: "Same text.".into(),
+        });
+        assert_eq!(
+            presented_text(&app)
+                .iter()
+                .filter(|row| row.as_str() == "Same text.")
+                .count(),
+            2,
+            "the prior response is not part of the final answer's stream"
+        );
     }
 
     #[test]
@@ -5802,6 +5817,11 @@ table_sep = { fg = "gray" }
         app.push_event(Event::Note("start".to_owned()));
         app.push_event(Event::Reasoning("reason block A".to_owned()));
         app.push_event(Event::Text("answer A".to_owned()));
+        app.push_event(Event::ToolResult {
+            description: "first call".into(),
+            name: "shell".into(),
+            failed: false,
+        });
         for i in 0..30 {
             app.push_event(Event::Note(format!("hist {i}")));
         }
@@ -5810,6 +5830,7 @@ table_sep = { fg = "gray" }
         assert!(!app.following);
         let pinned = app.scroll;
         let before = presented_text(&app);
+        assert!(!before.iter().any(|row| row.contains("reason block A")));
         // New output arrives, including a reasoning block and a final result.
         app.push_event(Event::Reasoning("reason block B".to_owned()));
         app.push_event(Event::Text("answer B".to_owned()));
@@ -5819,12 +5840,12 @@ table_sep = { fg = "gray" }
         let after = presented_text(&app);
         // The scroll offset stays put.
         assert_eq!(app.scroll, pinned, "the view stays at the same offset");
-        // The presented rows the user was reading are unchanged: the prior
-        // reasoning is NOT collapsed out from under a scrolled-up reader, so
-        // the rows at the pinned offset read identically before and after.
+        // The historical prefix stays unchanged: incoming activity does not
+        // reopen previously folded reasoning or fold rows out from under a
+        // scrolled-up reader.
         assert_eq!(
-            before[pinned as usize..(pinned as usize + 6).min(before.len())],
-            after[pinned as usize..(pinned as usize + 6).min(after.len())],
+            before,
+            after[..before.len()],
             "the historical rows under the reader stay unchanged"
         );
         // Everything is still logged either way (display-only): the logged truth
@@ -5833,6 +5854,10 @@ table_sep = { fg = "gray" }
             app.lines.len() > before.len(),
             "new output is logged regardless"
         );
+        app.on_key(ctrl(KeyCode::End));
+        let live = presented_text(&app);
+        assert!(!live.iter().any(|row| row.contains("reason block")));
+        assert!(live.iter().any(|row| row == "Final result"));
     }
 
     #[test]
@@ -6003,11 +6028,11 @@ table_sep = { fg = "gray" }
         // `push_wrapped` appends one pre-wrapped row per line, so each argument
         // line becomes a distinct transcript row without depending on markdown
         // (where a single `\n` is a soft break, i.e. a space).
-        app.push_wrapped(app.theme.dim, "alpha");
-        app.push_wrapped(app.theme.dim, "beta");
+        app.note(app.theme.dim, "alpha");
+        app.note(app.theme.dim, "beta");
         // A final row that ends with genuine trailing spaces, to prove copy
         // trims the padding that sits between the content and the box border.
-        app.push_wrapped(app.theme.dim, "trailing spaces   ");
+        app.note(app.theme.dim, "trailing spaces   ");
         app.copy_to_clipboard();
         let escape = app
             .take_pending_osc_52()
@@ -6155,7 +6180,7 @@ table_sep = { fg = "gray" }
     #[test]
     fn resize_preserves_plain_notices_and_reasoning_after_markdown() {
         let mut app = clean_app();
-        app.push_markdown_block("**answer** with a few words".to_owned());
+        app.push_markdown_block("**answer** with a few words", LineKind::Normal);
         app.lines.push(ScreenLine::plain(
             "notice sentinel",
             Style::default(),

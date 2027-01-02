@@ -10,6 +10,75 @@ component:
     stale_since: null
     causes: []
 tasks:
+  - id: "skott-final-result-implementation"
+    item: "skott-final-result"
+    title: "Separate completed answers from live Skott activity"
+    description: "Render a high-contrast final result divider and fold completed activity in last mode."
+    context: "Skott receives streamed text and an authoritative completion event separately."
+    purpose: "Make the final answer easy to find and read without hiding unique output."
+    expected_outcome: "Local tests cover completion, independent visibility choices, scroll stability, and contrast across themes."
+    kind: implementation
+    status: completed
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    timestamps:
+      created_at: "2027-01-02T11:01:09Z"
+      updated_at: "2027-01-02T11:06:42Z"
+      completed_at: "2027-01-02T11:06:42Z"
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-final-result-contract-tests"
+    item: "skott-final-result"
+    title: "Verify the Skott final-result presentation independently"
+    description: "Exercise a completed scripted turn through the public terminal surface in last and show."
+    purpose: "Verify the boundary and visibility from an operator's view."
+    expected_outcome: "The divider identifies the final answer in both modes and repeat output is folded only in last."
+    kind: contract-test
+    status: pending
+    depends_on: ["skott-final-result-implementation"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    timestamps:
+      created_at: "2027-01-02T11:01:09Z"
+      updated_at: "2027-01-02T11:01:09Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-final-result-security-audit"
+    item: "skott-final-result"
+    title: "Audit the final-result presentation boundary"
+    description: "Check that completion comes from typed events and the display changes do not alter source evidence or authority."
+    purpose: "Keep the divider and display choices separate from execution and persistence."
+    expected_outcome: "An independent audit records findings and any follow-up."
+    kind: security-audit
+    status: pending
+    depends_on: ["skott-final-result-contract-tests"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    timestamps:
+      created_at: "2027-01-02T11:01:09Z"
+      updated_at: "2027-01-02T11:01:09Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-final-result-compliance-review"
+    item: "skott-final-result"
+    title: "Compare observed final-result behavior with the approved intent"
+    description: "Derive clean-slate implementation evidence, then compare it with the local artifacts separately."
+    purpose: "Keep conformance review independent of implementation."
+    expected_outcome: "The source-blind comparison records evidence and any discrepancies for arbitration."
+    kind: compliance-review
+    status: pending
+    depends_on: ["skott-final-result-security-audit"]
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    timestamps:
+      created_at: "2027-01-02T11:01:09Z"
+      updated_at: "2027-01-02T11:01:09Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "fixed-workspace-tabs-implementation"
     item: "fixed-workspace-tabs"
     title: "Reserve Krona and Bark function keys"

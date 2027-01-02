@@ -103,6 +103,16 @@ validated Blad sources from a model request or a model-independent picker.
 - In-process and IPC inspection handles MUST expose structured task progress
   and terminal dispositions to Bark, not agent tool presentation.
 
+### RUN-REQ-FINAL-RESULT-PRESENTATION
+
+Skott's interactive transcript MUST clearly mark the start of a final answer
+with a labeled horizontal divider and use high-contrast answer text without
+changing the styling of other activity or losing Blad formatting. At completion,
+`last` MUST collapse reasoning and tool output independently, and avoid repeating
+streamed text that exactly matches the final answer. `show` MUST preserve
+expanded activity. These are presentation changes only: scrolling in history
+MUST remain stable as results arrive, and saved records MUST NOT change.
+
 ### RUN-REQ-SOVRA-FORMA-INTERACTION
 
 When an executing task encounters a decision point, ambiguity, or design conflict:
