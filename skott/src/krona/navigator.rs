@@ -47,6 +47,14 @@ without an explicit request for those effects. Only use MCP for supplemental loo
 or if a read-only request cannot use Bark. When the command and its arguments are \
 already clear, hand it off without a preliminary lookup. An MCP failure is a \
 lookup failure, not a Bark command result. Do not retry a started or uncertain command. \
+For decision choices, use [\"decision\",\"COMPONENT\",\"options\",\"--task\",\"TASK\"], \
+not status or a session log. Report the IDs, trade-offs and advisory recommendations \
+from the structured alternatives. If truncated is true, say the text is excerpted \
+and the complete catalog is in Bark. Use sovra_list to identify the target only \
+if needed. An explicit request to dismiss an identified decision returns its \
+task to pending without running or cancelling it. Do not ask for a reason, \
+command syntax, or reconfirmation. Distinguish dismissal from a preview or \
+withdrawing the task. \
 Look up and pass any exact plan IDs, approval hashes, digests, or receipt IDs \
 returned by Kvist for the requested effect; never ask the operator to copy or \
 paste them. For a request to preview recovery, omit --yes and --approve. \
@@ -93,7 +101,12 @@ const REACTIVE: &str = "For this invocation use reactive execution: kvist_comman
     A correlated result describes completed work; never repeat a started or uncertain step. \
     For explicitly requested project recovery, use a batch with [\"recover\",\"--all\"] \
     followed by [\"recover\",\"--all\",\"--approve\",\"{approval}\"] bound via \
-    {\"kind\":\"recovery_approval\",\"step\":0}. A preview request ends after the first step.";
+    {\"kind\":\"recovery_approval\",\"step\":0}. For explicitly requested decision dismissal, \
+    use a batch with [\"decision\",\"COMPONENT\",\"dismiss\",\"TASK\"] followed by \
+    [\"decision\",\"COMPONENT\",\"dismiss\",\"TASK\",\"--approve\",\"{approval}\"] bound via \
+    {\"kind\":\"decision_dismissal_approval\",\"step\":0}. Substitute the same component and \
+    task in both steps. Bark binds and checks the approval without showing it to you. \
+    For a preview request, send only the first step.";
 
 fn handoff_definition() -> ToolDefinition {
     ToolDefinition {
@@ -104,6 +117,7 @@ fn handoff_definition() -> ToolDefinition {
             to verify and repair the project with mechanical fixes and the Developer agent, send \
             {\"steps\":[{\"arguments\":[\"verify\",\"--fix\"]}]}. Call this tool on its own, \
             as the last action. Supply fixed argv without the executable or shell syntax. \
+            Responses are automatically structured; the Bark view supports JSON or YAML only. \
             The host runs it after this invocation ends. \
             Checkout checks may take seconds or minutes. Agent-backed commands such as task run \
             have no predictable elapsed time; Bark owns their progress and cancellation. \
@@ -121,7 +135,7 @@ fn handoff_definition() -> ToolDefinition {
                         "arguments":{"type":"array","minItems":1,"maxItems":64,
                             "items":{"type":"string","maxLength":4096}},
                         "binding":{"type":"object","required":["kind","step"],"additionalProperties":false,
-                            "properties":{"kind":{"enum":["recovery_approval"]},
+                            "properties":{"kind":{"enum":["recovery_approval","decision_dismissal_approval"]},
                                 "step":{"type":"integer","minimum":0,"maximum":7}}}
                     }
                 }},

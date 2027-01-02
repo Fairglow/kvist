@@ -68,8 +68,18 @@ the navigator invocation, and Maerg validates and records it before Bark
 runs it with native dispatch. A later step may consume an approved typed
 binding, such as `recovery_approval` from an earlier project recovery preview.
 A reference is not authority: the current operator request supplies consent,
-and native policy validates the materialized command. Bark owns prompts.
+and native policy validates the materialized command. For explicit dismissal,
+use a batch containing `["decision","COMPONENT","dismiss","TASK"]` followed by
+`["decision","COMPONENT","dismiss","TASK","--approve","{approval}"]` with
+`{"kind":"decision_dismissal_approval","step":0}` on the apply step. For a
+preview, use only the first step. No reason is required.
+Bark owns prompts. Delegated responses ignore interactive format settings:
+Bark presents JSON by default or explicit `--format yaml` and never Markdown.
 At a command or batch boundary, a fresh navigator gets bounded correlated
-JSON, not the command transcript, operator answers, or live tool feed.
+JSON, not the command transcript, operator answers, or live tool feed. For
+`decision COMPONENT options --task TASK`, use `result.details.alternatives`
+inside the command response for advisory choices; `truncated: true` on the
+alternatives object means their text is excerpted. The complete response
+remains in Bark.
 If a command accepted native input, its result body stays in Bark; the
 navigator gets the disposition and an explicit omission.

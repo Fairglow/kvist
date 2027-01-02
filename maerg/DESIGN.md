@@ -1714,11 +1714,22 @@ The handoff uses the public Clap tree and the native Bark lane, separate
 from MCP. Persist admission, a pre-dispatch start fence, and bounded
 dispositions under the admitted owner and pinned directory identity.
 Materialize only supported typed fields from a successful earlier JSON
-result, then revalidate the complete command. Unknown effects fence the
+result, then revalidate the complete command. Dismissal binds the exact
+approval from a successful preview to a fixed apply step for the same
+component and explicit task ID in the same batch. Keep the token in memory,
+not in model input or the handoff record; native recovery still checks
+freshness and policy. Unknown effects fence the
 suffix. Native prompts expose only input-needed status to the frame; the
 operator supplies input in the owning view. An exclusive command uses
 the foreground terminal only with presentation available. Result
 notifications carry identity and do not execute effects themselves.
+
+Observe parsed stdout records before Blad renders them. Handoff responses
+select JSON or explicitly requested YAML instead of inheriting the interactive
+preference. For a decision options result, copy the structured catalog without
+its duplicate report or numbered actions. Redact before excerpting text to
+fit the result budget; keep option IDs and mark excerpts. The Bark view
+renders the original response separately.
 
 The local document resolver uses no-follow bounded reads after checking
 the scope. Native owners resolve proposal and retained-session selectors;

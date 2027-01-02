@@ -87,10 +87,16 @@ surfaces below describe the same authority boundaries for operators and tools.
      project. Command path arguments stay within that scope. A command's
      own validation, sandbox policy, and exact revision checks still apply.
      Waivers require an operator-supplied rationale. Native interactive input
-     is handled by the operator, never by the model. The navigator stops
+     is handled by the operator, never by the model. An explicit request to
+     dismiss an identified paused decision needs no reason or second approval:
+     Bark binds its preview to the exact apply for that task. This returns the
+     task to pending without running or cancelling it; a preview alone does
+     not change the task. The navigator stops
      before dispatch. Bark owns the admitted lane and exact command output;
-     Krona interprets bounded JSON at the declared result boundary and stays
-     useful without a model. Bark does not present Skott's agent details.
+     Krona interprets bounded JSON at the declared result boundary. An options
+     result provides the catalog's IDs, titles, trade-offs and recommendations,
+     marked if excerpted; the complete response stays in Bark.
+     Bark does not present Skott's agent details.
      The private handoff journal distinguishes unknown from failed outcomes
      and cannot itself authorize replay. No arbitrary shell, executable or
      project write tool is available.
@@ -125,6 +131,9 @@ surfaces below describe the same authority boundaries for operators and tools.
      Diagnostics and prompts are separate from result stdout. Direct invocations
      always emit the canonical JSON value; rendering is the caller's job.
      Completion scripts keep their native representation.
+     Krona-delegated responses ignore these interactive preferences and are
+     presented in Bark as JSON by default or explicit `--format yaml`; Markdown
+     is not accepted for those commands. Krona always receives JSON.
      Diagnostics remain on stderr and are displayed as logs. Task-run
      diagnostics bracket each run with a start line and an end line carrying
      the outcome (success, failed, cancelled, awaiting decision, or

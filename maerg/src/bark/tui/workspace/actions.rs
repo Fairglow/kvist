@@ -3,11 +3,17 @@ use std::path::Path;
 
 use super::super::{process::Running, storage::Transcript};
 use super::{Overlay, Screen, TerminalGuard, Workspace};
+use crate::bark::response::OutputPreference;
 use crate::{bark, cli, presentation};
 
 impl Workspace {
     pub(super) fn append_response(&mut self, value: serde_json::Value) -> io::Result<()> {
-        self.append_prepared(&self.preference.document(&value, &self.redactions)?)
+        let preference = if self.delegated.is_some() {
+            OutputPreference::for_krona(None)
+        } else {
+            self.preference
+        };
+        self.append_prepared(&preference.document(&value, &self.redactions)?)
     }
 
     pub(super) fn submit(&mut self, terminal: Option<&mut Screen>) -> io::Result<()> {
@@ -82,7 +88,7 @@ impl Workspace {
                 self.last_failed = error.exit_code() != 0;
                 let response = crate::KvistError::from(error).response();
                 if let Some(capture) = &mut self.delegated {
-                    capture.observe_parser_response(&response, !self.last_failed);
+                    capture.record_parser_response(&response, &self.redactions, !self.last_failed);
                 }
                 return self.append_response(response);
             }
@@ -305,27 +311,24 @@ impl Workspace {
                 .map(crate::workspace_feed::Reader::path)
         });
         self.follow = true;
-        // The stream resolves the format per command: an explicit
-        // `--format` in the typed line wins for that command only,
-        // then `KVIST_FORMAT`, then the stored preference. A
-        // malformed flag is a parse error the child reports as a
-        // structured response; resolving here only picks the
-        // presentation of whatever the child emits.
-        let explicit_format = arguments
-            .iter()
-            .skip_while(|argument| argument.as_str() != "--format")
-            .nth(1)
-            .and_then(|value| crate::output_format::OutputFormat::parse(value).ok());
-        let resolved = self
-            .preference
-            .resolve(explicit_format)
-            .unwrap_or(self.preference);
+        let explicit_format = bark::parse_arguments(&arguments)
+            .map_err(io::Error::other)?
+            .format;
+        let delegated = self.delegated.is_some();
+        let resolved = if delegated {
+            OutputPreference::for_krona(explicit_format)
+        } else {
+            self.preference
+                .resolve(explicit_format)
+                .unwrap_or(self.preference)
+        };
         self.streams = std::array::from_fn(|index| {
             super::super::process::Stream::with_preference(
                 self.redactions.clone(),
                 index == 0,
                 resolved,
             )
+            .structured(delegated)
         });
         self.running = Some(Running::spawn_with_feed(
             &self.command_directory,

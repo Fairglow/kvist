@@ -213,7 +213,7 @@ tasks:
   - id: "krona-command-delegation"
     item: "krona-command-delegation"
     title: "Dispatch operator-requested Kvist commands"
-    description: "Reuse a configured loaded model and expose scoped file reads and public Kvist dispatch without separate Krona confirmation."
+    description: "Expose scoped file reads and public command dispatch; separate interactive presentation from machine results, and bind an exact dismissal preview to apply."
     context: "Forma RFC-0005; keep native policy and approval evidence authoritative."
     purpose: "Make Kvist operations such as stale-component acceptance available in the conversation."
     expected_outcome: "PTY and wire coverage for model selection, command outcomes, and pinned scope. Independent verification follows implementation."
@@ -222,6 +222,7 @@ tasks:
     depends_on: []
     requirements:
       - "REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"
+      - "REQUIREMENTS.md#REQ-KRONA-HOST-EXECUTION"
       - "REQUIREMENTS.md#REQ-KRONA-WORKSPACE"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
@@ -232,7 +233,7 @@ tasks:
   - id: "krona-command-delegation-contract"
     item: "krona-command-delegation"
     title: "Verify the Krona command contract without source"
-    description: "Check stale intent acceptance, loaded model selection, and regular-file read scope via PTY and wire fixtures."
+    description: "Check stale intent acceptance, loaded model selection, regular-file read scope, structured decision options and exact dismissal via PTY and wire fixtures."
     context: "Use the public Kvist command and documented wire shape."
     purpose: "Verify actual Kvist effects independently of model narration."
     expected_outcome: "Success, failure, and out-of-scope reads are distinguished."
@@ -244,7 +245,9 @@ tasks:
       - "REQUIREMENTS.md#REQ-KRONA-COMMAND-DELEGATION"
     regression_tests:
       - "krona_applies_requested_recovery_without_copying_an_approval_hash"
+      - "krona_dismisses_the_identified_decision_without_another_question"
       - "krona_mcp_reads_non_workflow_files_but_rejects_traversal_and_symlinks"
+      - "krona_receives_structured_options_despite_bark_markdown_preferences"
       - "krona_reuses_the_unique_loaded_profile_without_asking"
       - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
     timestamps:

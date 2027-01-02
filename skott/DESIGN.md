@@ -38,7 +38,10 @@ No native prompt input crosses into model context.
 
 The navigator's command guidance maps quality checks to `verify` and
 explicit mechanical fixes to `verify --fix`, independently of queue state.
-It gives the same typed step shape as the handoff tool. Inference is
+It gives the same typed step shape as the handoff tool and directs the
+navigator to read structured decision options and to pair a dismissal preview
+with its fixed apply step via Maerg's typed binding for explicit dismissal.
+The navigator never receives the bound approval. Inference is
 bounded by time, cumulative tokens, model context and supplemental reads,
 not by a separate conversation-round counter. Exhausting supplemental
 reads does not block a terminal handoff. A failed initial turn reports

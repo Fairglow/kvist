@@ -37,9 +37,13 @@ separate from model output in either mode.
   and `verify`. Checking format, lint, build, and tests uses `verify`;
   when repairs are requested it uses `verify --fix`, not the
   task queue.
+  Ask for a decision's options to get the catalog's advisory alternatives
+  without choosing one. Ask to dismiss a specific decision to return its
+  task to pending without cancelling or running it, entering a reason, or
+  copying an approval. Asking for a dismissal preview does not dismiss it.
   Unavailable supplemental MCP reads do not disable Bark handoffs.
   Observed outcomes return to the same conversation at the declared boundary;
-  exact commands and structured payloads stay in Bark, and agent details
+  exact commands and complete structured payloads stay in Bark, and agent details
   stay in Skott. Navigator time, token, and lookup bounds do not limit
   how long admitted Bark commands can run.
 - `Ctrl+S` saves the focused Blad document or retained-run view, replacing

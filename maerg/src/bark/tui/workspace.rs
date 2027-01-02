@@ -2,6 +2,7 @@
 
 mod actions;
 mod bindings;
+mod capture;
 mod embedded;
 #[cfg(test)]
 mod menu_tests;
@@ -130,7 +131,7 @@ pub(super) struct Workspace {
     history_area: ratatui::layout::Rect,
     embedded: bool,
     exclusive: Option<Vec<String>>,
-    delegated: Option<embedded::CommandCapture>,
+    delegated: Option<capture::CommandCapture>,
     task_skott_id: u64,
     archived_skott: VecDeque<(u64, TaskView)>,
     input_feed: Option<crate::workspace_feed::Reader>,
@@ -579,17 +580,19 @@ impl Workspace {
         let cancelled = run.was_cancelled();
         let mut batch = String::new();
         let mut capture_error = None;
+        let mut observe = |record: &serde_json::Value| {
+            if let Some(capture) = &mut self.delegated {
+                capture.record(record, &self.redactions);
+            }
+        };
         for event in events {
             if self.capture_failed || capture_error.is_some() {
                 continue;
             }
             match event {
                 Output::Text { stderr, text } => {
-                    if !stderr && let Some(capture) = &mut self.delegated {
-                        capture.append(&text);
-                    }
                     let index = usize::from(stderr);
-                    match self.streams[index].push(&text) {
+                    match self.streams[index].push_observed(&text, &mut observe) {
                         Ok(markdown) => batch.push_str(&markdown),
                         Err(error) => capture_error = Some(error.to_string()),
                     }
@@ -600,7 +603,7 @@ impl Workspace {
         }
         if !self.capture_failed && capture_error.is_none() {
             for item in &mut self.streams {
-                match item.flush(status.is_some()) {
+                match item.flush_observed(status.is_some(), &mut observe) {
                     Ok(output) => batch.push_str(&output),
                     Err(error) => {
                         capture_error = Some(error.to_string());

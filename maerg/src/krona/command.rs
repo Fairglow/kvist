@@ -31,6 +31,15 @@ pub(crate) fn prepare(
         }
         Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
     };
+    if cli
+        .as_ref()
+        .is_some_and(|cli| cli.format == Some(crate::output_format::OutputFormat::Markdown))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Krona commands support only JSON or YAML output; Markdown is interactive only",
+        ));
+    }
     let command = cli.as_ref().and_then(|cli| cli.command.as_ref());
     if cli.is_some() && command.is_none() {
         return Err(io::Error::other("Specify a public Kvist command"));

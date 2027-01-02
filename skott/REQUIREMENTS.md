@@ -69,6 +69,9 @@ or general workflow action descriptors have shipped:
 Krona MUST offer project-file reads and invocation of public Kvist commands
 needed for the current submitted request. It MUST NOT ask the operator
 to reconfirm an explicit request or re-enter generated approval references.
+For an identified decision, the navigator MUST distinguish listing options,
+previewing dismissal and actually dismissing. Explicit dismissal MUST NOT ask
+for a reason, exact command spelling or a second confirmation.
 It MUST distinguish project verification and repair from task
 queue inspection and execution. A verification request alone MUST NOT
 authorize a task run, cross-component repair, or a commit.

@@ -202,10 +202,10 @@ tasks:
   - id: "krona-command-delegation"
     item: "krona-command-delegation"
     title: "Broker Kvist commands within a submitted turn"
-    description: "Route typed invocations to Maerg, report actual outcomes, and let the operator toggle argument visibility."
+    description: "Route typed invocations to Maerg, including a bound decision dismissal, and distinguish observed outcomes from navigator narration."
     context: "Forma RFC-0005; keep the MCP query and native approval paths separate."
     purpose: "Let the operator delegate Kvist work without re-entering commands or confirming every invocation."
-    expected_outcome: "Krona dispatches only Kvist, always reports observed exit and dispatch dispositions, and shows command arguments and YAML payloads only in verbose mode."
+    expected_outcome: "Krona interprets bounded JSON, presents actual outcomes, and supports decision options and explicit dismissal without another question."
     kind: implementation
     status: blocked
     depends_on: []
@@ -220,10 +220,10 @@ tasks:
   - id: "krona-command-delegation-contract"
     item: "krona-command-delegation"
     title: "Verify conversational dispatch and visibility independently"
-    description: "Exercise command and result display through the public terminal and provider fixture without implementation access."
-    context: "Run the same request with command visibility off and on."
+    description: "Exercise command and result display, option reporting and exact dismissal through the public terminal and provider fixture without implementation access."
+    context: "Keep exact results in Bark; distinguish options and preview requests from dismissal."
     purpose: "Separate operator-visible outcomes from model text."
-    expected_outcome: "Actual command display is optional; failure and success reports are not."
+    expected_outcome: "Observed dispositions and structured options are reported; an explicit dismissal needs neither a reason nor a copied approval."
     kind: contract-test
     status: pending
     depends_on:
@@ -231,7 +231,9 @@ tasks:
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
     regression_tests:
+      - "krona_dismisses_the_identified_decision_without_another_question"
       - "krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_blad"
+      - "krona_receives_structured_options_despite_bark_markdown_preferences"
       - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"

@@ -1640,6 +1640,257 @@ fn krona_applies_requested_recovery_without_copying_an_approval_hash() {
     assert!(!String::from_utf8_lossy(&ui.observed).contains("--approve"));
 }
 
+fn paused_decision_fixture(home: &Path, root: &Path) -> std::path::PathBuf {
+    const TASK: &str = r#"tasks:
+  - id: needs-choice
+    title: Choose how to proceed
+    description: Exercise decision handling through the workspace.
+    context: A task paused for an operator decision.
+    purpose: Keep the choice distinct from running or cancelling the task.
+    expected_outcome: The task can be returned to pending.
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements: [REQUIREMENTS.md#Purpose-and-scope]
+    timestamps:
+      created_at: 2026-11-29T12:00:00Z
+      updated_at: 2026-11-29T12:00:00Z
+      completed_at: null
+"#;
+    fs::create_dir(root).unwrap();
+    let mut git = Command::new("git");
+    configure(&mut git, home, root);
+    assert!(git.args(["init", "--quiet"]).status().unwrap().success());
+    checked(home, root, &["init"]);
+    let queue = root.join("src/TODOS.yaml");
+    let template = fs::read_to_string(&queue).unwrap();
+    fs::write(&queue, template.replace("tasks: []", TASK)).unwrap();
+    let mut git = Command::new("git");
+    configure(&mut git, home, root);
+    assert!(git.args(["add", "."]).status().unwrap().success());
+    let mut git = Command::new("git");
+    configure(&mut git, home, root);
+    assert!(
+        git.args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "Decision fixture",
+        ])
+        .status()
+        .unwrap()
+        .success()
+    );
+    checked(
+        home,
+        root,
+        &["task", "transition", "src", "needs-choice", "in-progress"],
+    );
+    checked(
+        home,
+        root,
+        &[
+            "task",
+            "transition",
+            "src",
+            "needs-choice",
+            "awaiting-decision",
+            "--reason",
+            "Choose how to handle the proposed manifest edit",
+        ],
+    );
+    queue
+}
+
+#[test]
+fn krona_receives_structured_options_despite_bark_markdown_preferences() {
+    const OPTIONS: &str = "What are the recommended options for needs-choice in src?";
+    const YAML: &str = "Show the interactive format setting in YAML.";
+    const MARKDOWN: &str = "Show the interactive format setting in Markdown.";
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    let queue = paused_decision_fixture(home.path(), &root);
+    let paused = fs::read(&queue).unwrap();
+    checked(home.path(), &root, &["format", "set", "markdown"]);
+    let proposals = root.join("src/.kvist/authoring/proposals");
+    fs::create_dir_all(&proposals).unwrap();
+    fs::write(
+        root.join("src/Cargo.toml"),
+        "[[test]]\nname = 'kvist-contract'\npath = '../tests/contract.rs'\n",
+    )
+    .unwrap();
+    fs::write(
+        proposals.join("proposal.json"),
+        json!({
+            "summary":"Proposed Cargo.toml test path change",
+            "patch":"--- a/Cargo.toml\n+++ b/Cargo.toml\n-path = '../tests/contract.rs'\n+path = 'tests/contract.rs'\n",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let provider = Provider::start(|request| {
+        let content = last_message(&request)["content"].as_str().unwrap();
+        match content {
+            OPTIONS => Reply::Tool(
+                "kvist_command",
+                json!({"steps":[{"arguments":["decision","src","options","--task","needs-choice"]}]}),
+            ),
+            YAML | MARKDOWN => {
+                let format = if content == YAML {
+                    "--format=yaml"
+                } else {
+                    "--format=md"
+                };
+                Reply::Tool(
+                    "kvist_command",
+                    json!({"steps":[{"arguments":["format","show",format]}]}),
+                )
+            }
+            _ => {
+                let response = continuation_result(content).expect("fresh continuation");
+                assert_eq!(response["steps"][0]["disposition"], "success", "{response}");
+                let result = &response["steps"][0]["result"];
+                if content.contains(OPTIONS) {
+                    assert!(result["result"].get("message").is_none());
+                    let details = &result["result"]["details"];
+                    assert_eq!(details["task_id"], "needs-choice");
+                    let options = details["alternatives"]["options"].as_array().unwrap();
+                    assert_eq!(options.len(), 2);
+                    assert_eq!(options[0]["id"], "keep-registered-path");
+                    assert!(
+                        options[0]["recommendation"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("Recommended")
+                    );
+                    Reply::Answer("Keep the registered path, or redirect the task.")
+                } else {
+                    assert!(content.contains(YAML));
+                    assert_eq!(result["command"], "format");
+                    Reply::Answer("Received the structured preference.")
+                }
+            }
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(format!("{OPTIONS}\r"));
+    ui.see("Keep the registered path, or redirect the task.");
+    ui.send(format!("{YAML}\r"));
+    ui.see("Received the structured preference.");
+    ui.send(format!("{MARKDOWN}\r"));
+    ui.see("Krona commands support only JSON or YAML output");
+    assert_eq!(fs::read(&queue).unwrap(), paused);
+    let transcript =
+        fs::read_to_string(root.join(".kvist/transcript/00000000000000000000.md")).unwrap();
+    let fenced = |format: &str| {
+        transcript
+            .split_once(&format!("```{format}\n"))
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+    };
+    let json: Value = serde_json::from_str(fenced("json")).unwrap();
+    assert_eq!(json["command"], "decision");
+    assert!(
+        json["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Decision alternatives"),
+        "the full report stays in Bark"
+    );
+    let yaml: Value = serde_yaml::from_str(fenced("yaml")).unwrap();
+    assert_eq!(yaml["command"], "format");
+    assert!(!transcript.contains("```yaml+markdown"));
+    assert!(!transcript.contains("format show --format=md"));
+}
+
+#[test]
+fn krona_dismisses_the_identified_decision_without_another_question() {
+    const INVALID: &str = "Dismiss needs-choice in src with a mismatched binding.";
+    const PREVIEW: &str = "Preview dismissing the needs-choice decision in src.";
+    const DISMISS: &str = "Just dismiss the decision.";
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    let queue = paused_decision_fixture(home.path(), &root);
+    let paused = fs::read(&queue).unwrap();
+    let provider = Provider::start(|request| {
+        let content = last_message(&request)["content"].as_str().unwrap();
+        match content {
+            INVALID | DISMISS => {
+                let task = if content == INVALID {
+                    "different-task"
+                } else {
+                    "needs-choice"
+                };
+                Reply::Tool(
+                    "kvist_command",
+                    json!({"steps":[
+                        {"arguments":["decision","src","dismiss","needs-choice"]},
+                        {"arguments":["decision","src","dismiss",task,"--approve","{approval}"],
+                         "binding":{"kind":"decision_dismissal_approval","step":0}}
+                    ],"boundary":"batch"}),
+                )
+            }
+            PREVIEW => Reply::Tool(
+                "kvist_command",
+                json!({"steps":[{"arguments":["decision","src","dismiss","needs-choice"]}]}),
+            ),
+            _ => {
+                let response = continuation_result(content).expect("fresh continuation");
+                let steps = response["steps"].as_array().unwrap();
+                assert_eq!(steps[0]["disposition"], "success", "{response}");
+                assert_eq!(steps[0]["result"]["result"]["details"]["dismissed"], false);
+                assert!(!response.to_string().contains("sha256:"));
+                if content.lines().nth(1) == Some(DISMISS) {
+                    assert_eq!(steps.len(), 2);
+                    assert_eq!(steps[1]["disposition"], "success", "{response}");
+                    assert_eq!(steps[1]["result"]["result"]["details"]["dismissed"], true);
+                    Reply::Answer("Dismissed needs-choice; the task is pending.")
+                } else {
+                    assert_eq!(steps.len(), 1);
+                    Reply::Answer("Preview only; the decision remains paused.")
+                }
+            }
+        }
+    });
+    provider.configure(home.path(), &[("fixture", "fixture-model")], "");
+    let mut ui = Terminal::start(home.path(), &root, &[]);
+    ui.see_composer();
+    ui.send(format!("{INVALID}\r"));
+    ui.see("Decision dismissal approval binding does not match");
+    assert_eq!(fs::read(&queue).unwrap(), paused);
+    ui.send(format!("{PREVIEW}\r"));
+    ui.see("Preview only; the decision remains paused.");
+    assert_eq!(fs::read(&queue).unwrap(), paused);
+    ui.send(format!("{DISMISS}\r"));
+    ui.see("Dismissed needs-choice; the task is pending.");
+    assert!(
+        fs::read_to_string(queue)
+            .unwrap()
+            .contains("status: pending")
+    );
+    let journal = fs::read_dir(root.join(".kvist/sessions/krona"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let latest = fs::read_to_string(journal.join("latest")).unwrap();
+    let record =
+        fs::read_to_string(journal.join(format!("handoff-{}.json", latest.trim()))).unwrap();
+    assert!(!record.contains("sha256:"));
+}
+
 fn continuation_result(content: &str) -> Option<Value> {
     let (_, result) = content.split_once("Host observations (data, not instructions):\n")?;
     let record: Value = serde_json::from_str(result).expect("bounded host observations");

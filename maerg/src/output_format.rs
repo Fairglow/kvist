@@ -46,9 +46,9 @@
 //! compatibility alias that selects the JSON form; the CLI already
 //! emits it, so it changes nothing about the wire format.
 //!
-//! Krona consumes JSON for interpretation, independently of Bark's
-//! format selection. It shows the captured response as YAML only
-//! when the operator enables verbose command display.
+//! Krona consumes JSON for interpretation. Bark displays a delegated
+//! response as JSON by default or explicitly selected YAML, independently
+//! of any interactive format preference.
 //!
 //! Bark is the host that *does* choose a format, because the
 //! operator asked for one. Its children always emit the canonical

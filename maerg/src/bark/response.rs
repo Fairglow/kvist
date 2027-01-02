@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::presentation;
+use crate::{output_format::OutputFormat, presentation};
 
 /// The Bark output-format preference: which format responses are
 /// rendered in, and whether multi-line string values are rendered
@@ -31,6 +31,17 @@ impl Default for OutputPreference {
 }
 
 impl OutputPreference {
+    pub(crate) fn for_krona(explicit: Option<OutputFormat>) -> Self {
+        Self {
+            format: if explicit == Some(OutputFormat::Yaml) {
+                OutputFormat::Yaml
+            } else {
+                OutputFormat::Json
+            },
+            yaml_markdown_multiline: false,
+        }
+    }
+
     /// The preference for a project, from `[output]` in its
     /// `kvist.toml` when present and readable. A missing or
     /// unreadable configuration yields the Bark default rather
@@ -72,12 +83,33 @@ impl OutputPreference {
     /// Renders a canonical value in this preference's format, as a
     /// transcript-ready Markdown document through Blad.
     pub fn document(self, value: &Value, redactions: &[String]) -> io::Result<String> {
+        self.render_document(value, redactions, false)
+    }
+
+    pub(crate) fn structured_document(
+        self,
+        value: &Value,
+        redactions: &[String],
+    ) -> io::Result<String> {
+        self.render_document(value, redactions, true)
+    }
+
+    fn render_document(
+        self,
+        value: &Value,
+        redactions: &[String],
+        literal_yaml: bool,
+    ) -> io::Result<String> {
         let mut value = value.clone();
         if !redactions.is_empty() {
             redact_values(&mut value, redactions)?;
         }
         match self.format {
             crate::output_format::OutputFormat::Json => blad::presentation::json_document(&value),
+            crate::output_format::OutputFormat::Yaml if literal_yaml => {
+                let yaml = serde_yaml::to_string(&value).map_err(io::Error::other)?;
+                Ok(blad::presentation::fenced(&yaml, "yaml"))
+            }
             crate::output_format::OutputFormat::Yaml => blad::presentation::yaml_document(&value),
             crate::output_format::OutputFormat::Markdown => {
                 blad::presentation::markdown_document(&value, MARKDOWN_FIELDS)

@@ -1,6 +1,5 @@
 use std::{
     io,
-    process::ExitStatus,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread::{self, JoinHandle},
     time::Duration,
@@ -24,81 +23,14 @@ use crate::{
     presentation,
 };
 
-use super::{Overlay, Workspace, render};
+use super::{
+    Overlay, Workspace,
+    capture::{CommandCapture, RESULT_BYTES},
+    render,
+};
 
-const RESULT_BYTES: usize = 8 * 1024;
 const RECOVERY_PREVIEW: [&str; 2] = ["recover", "--all"];
 const RECOVERY_APPLY: [&str; 4] = ["recover", "--all", "--approve", "{approval}"];
-
-pub(super) struct CommandCapture {
-    bytes: String,
-    omitted: bool,
-    outcome: Option<Disposition>,
-    pub(super) operator_input: bool,
-}
-
-impl CommandCapture {
-    fn new() -> Self {
-        Self {
-            bytes: String::new(),
-            omitted: false,
-            outcome: None,
-            operator_input: false,
-        }
-    }
-
-    pub(super) fn append(&mut self, text: &str) {
-        if self.omitted {
-            return;
-        }
-        if self.bytes.len() + text.len() > RESULT_BYTES {
-            self.bytes.clear();
-            self.omitted = true;
-        } else {
-            self.bytes.push_str(text);
-        }
-    }
-
-    pub(super) fn observe(&mut self, status: ExitStatus, cancelled: bool, failed_capture: bool) {
-        self.outcome = Some(if failed_capture {
-            Disposition::Unknown
-        } else if cancelled {
-            Disposition::Cancelled
-        } else if status.success() {
-            Disposition::Success
-        } else if status.code().is_none() {
-            Disposition::Unknown
-        } else {
-            Disposition::Failure
-        });
-    }
-
-    pub(super) fn observe_parser_response(&mut self, response: &Value, success: bool) {
-        self.append(&response.to_string());
-        self.outcome = Some(if success {
-            Disposition::Success
-        } else {
-            Disposition::Failure
-        });
-    }
-
-    fn result(&self) -> Value {
-        if self.omitted {
-            return json!({"omitted": "Command result exceeds the workspace bound; inspect Bark"});
-        }
-        if self.bytes.is_empty() {
-            return json!({"omitted": "No structured command result was returned"});
-        }
-        match serde_json::Deserializer::from_str(&self.bytes)
-            .into_iter::<Value>()
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(mut records) if records.len() == 1 => records.remove(0),
-            Ok(records) => json!(records),
-            Err(_) => json!({"omitted": "Command did not return complete JSON; inspect Bark"}),
-        }
-    }
-}
 
 struct Batch {
     plan: Handoff,
@@ -236,7 +168,7 @@ impl EmbeddedBark {
         };
         if let Some(capture) = &mut workspace.delegated {
             if let Some(disposition) = capture.outcome {
-                let mut result = capture.result();
+                let mut result = capture.take_result();
                 let disposition = if disposition != Disposition::Unknown
                     && (batch.input_detached
                         || (disposition == Disposition::Success
@@ -247,20 +179,27 @@ impl EmbeddedBark {
                 } else {
                     disposition
                 };
-                if disposition == Disposition::Success
-                    && !capture.operator_input
-                    && batch.plan.steps[index].arguments == RECOVERY_PREVIEW
-                    && let Some(approval) = recovery_approval(&result)
-                    && let Some(batch) = &mut self.batch
-                {
-                    batch.approvals[index] = Some(approval.to_owned());
-                }
                 if capture.operator_input {
                     result = json!({"omitted": "Result may reflect native operator input; inspect Bark"});
                 } else {
-                    journal::redact_result(&mut result, &workspace.redactions);
+                    let approval = if disposition == Disposition::Success {
+                        preview_approval(&batch.plan.steps[index].arguments, &result)
+                            .map(str::to_owned)
+                    } else {
+                        None
+                    };
+                    if let Some(token) = &approval {
+                        let mut redactions = workspace.redactions.clone();
+                        redactions.push(token.clone());
+                        journal::redact_result(&mut result, &redactions);
+                    } else {
+                        journal::redact_result(&mut result, &workspace.redactions);
+                    }
                     if serde_json::to_vec(&result)?.len() > RESULT_BYTES {
                         result = json!({"omitted": "Sanitized result exceeds the workspace bound; inspect Bark"});
+                    }
+                    if let Some(batch) = &mut self.batch {
+                        batch.approvals[index] = approval;
                     }
                 }
                 return self.record_step(disposition, result);
@@ -321,7 +260,7 @@ impl EmbeddedBark {
             presentation::literal(&root.display().to_string()),
             presentation::fence(&label, "text")
         ))?;
-        workspace.delegated = Some(CommandCapture::new());
+        workspace.delegated = Some(CommandCapture::default());
         workspace.notice.clear();
         workspace.command_directory = root;
         if let Err(error) = workspace.dispatch(arguments, None) {
@@ -454,30 +393,91 @@ impl EmbeddedBark {
     }
 }
 
-fn recovery_approval(result: &Value) -> Option<&str> {
-    result["result"]["approval"]
-        .as_str()
-        .filter(|token| {
-            token.strip_prefix("sha256:").is_some_and(|digest| {
-                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+fn dismissal_preview(arguments: &[String]) -> Option<(&str, &str)> {
+    match arguments {
+        [command, component, action, task] if command == "decision" && action == "dismiss" => {
+            Some((component, task))
+        }
+        _ => None,
+    }
+}
+
+fn preview_approval<'a>(arguments: &[String], result: &'a Value) -> Option<&'a str> {
+    if result["status"] != "success" {
+        return None;
+    }
+    let field = if result["command"] == "recover" && result["result"]["state"] == "preview" {
+        &result["result"]["approval"]
+    } else if result["command"] == "decision"
+        && result["result"]["details"]["dismissed"] == false
+        && result["result"]["details"]["task_id"]
+            .as_str()
+            .is_some_and(|observed| {
+                dismissal_preview(arguments).is_none_or(|(_, expected)| observed == expected)
             })
+    {
+        &result["result"]["details"]["approval"]
+    } else {
+        return None;
+    };
+    field.as_str().filter(|token| {
+        token.strip_prefix("sha256:").is_some_and(|digest| {
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
-        .filter(|_| {
-            result["status"] == "success"
-                && result["command"] == "recover"
-                && result["result"]["state"] == "preview"
-        })
+    })
 }
 
 fn materialize(batch: &Batch, index: usize) -> io::Result<Vec<String>> {
-    let mut arguments = batch.plan.steps[index].arguments.clone();
-    if let Some(ResultBinding::RecoveryApproval { step }) = batch.plan.steps[index].binding {
-        let approval = batch.approvals[step].as_ref().ok_or_else(|| {
-            io::Error::other("No matching successful recovery preview with a valid approval")
-        })?;
-        arguments[3].clone_from(approval);
+    let planned = &batch.plan.steps[index];
+    let mut arguments = planned.arguments.clone();
+    if let Some(binding) = planned.binding {
+        let (step, operation) = match binding {
+            ResultBinding::RecoveryApproval { step } => (step, "recovery"),
+            ResultBinding::DecisionDismissalApproval { step } => (step, "dismissal"),
+        };
+        let (Some(approval), Some(slot)) = (&batch.approvals[step], arguments.last_mut()) else {
+            return Err(io::Error::other(format!(
+                "No matching successful {operation} preview with a valid approval"
+            )));
+        };
+        slot.clone_from(approval);
     }
     Ok(arguments)
+}
+
+fn validate_binding(handoff: &Handoff, index: usize, binding: ResultBinding) -> io::Result<()> {
+    let (step, operation) = match binding {
+        ResultBinding::RecoveryApproval { step } => (step, "Recovery"),
+        ResultBinding::DecisionDismissalApproval { step } => (step, "Decision dismissal"),
+    };
+    let consumer = &handoff.steps[index].arguments;
+    let producer = if step < index {
+        handoff
+            .steps
+            .get(step)
+            .filter(|step| step.binding.is_none())
+    } else {
+        None
+    };
+    let matches = producer.is_some_and(|source| match binding {
+        ResultBinding::RecoveryApproval { .. } => {
+            source.arguments == RECOVERY_PREVIEW && consumer == &RECOVERY_APPLY
+        }
+        ResultBinding::DecisionDismissalApproval { .. } => {
+            matches!(handoff.boundary, Boundary::Batch)
+                && dismissal_preview(&source.arguments).is_some()
+                && consumer.get(..4) == Some(source.arguments.as_slice())
+                && consumer
+                    .get(4..)
+                    .is_some_and(|tail| tail == ["--approve", "{approval}"])
+        }
+    });
+    if !matches {
+        return Err(io::Error::other(format!(
+            "{operation} approval binding does not match its fixed producer and argument slot"
+        )));
+    }
+    Ok(())
 }
 
 impl EmbeddedBark {
@@ -498,15 +498,8 @@ impl EmbeddedBark {
             ));
         }
         for (index, step) in handoff.steps.iter().enumerate() {
-            if let Some(ResultBinding::RecoveryApproval { step: producer }) = step.binding
-                && (producer >= index
-                    || handoff.steps[producer].arguments != RECOVERY_PREVIEW
-                    || handoff.steps[producer].binding.is_some()
-                    || step.arguments != RECOVERY_APPLY)
-            {
-                return Err(io::Error::other(
-                    "Recovery approval binding does not match its fixed producer and argument slot",
-                ));
+            if let Some(binding) = step.binding {
+                validate_binding(&handoff, index, binding)?;
             }
             self.check_arguments(operator, &step.arguments)?;
         }

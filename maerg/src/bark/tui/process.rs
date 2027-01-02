@@ -282,6 +282,7 @@ pub(super) struct Stream {
     redactor: crate::agent::redaction::StreamRedactor,
     responses: bool,
     preference: response::OutputPreference,
+    structured: bool,
 }
 
 /// Render a captured line with terminal carriage-return semantics.
@@ -349,10 +350,25 @@ impl Stream {
             redactor,
             responses,
             preference,
+            structured: false,
         }
     }
 
-    pub(super) fn push(&mut self, text: &str) -> io::Result<String> {
+    pub(super) fn structured(mut self, enabled: bool) -> Self {
+        self.structured = enabled;
+        self
+    }
+
+    #[cfg(test)]
+    fn push(&mut self, text: &str) -> io::Result<String> {
+        self.push_observed(text, &mut |_| {})
+    }
+
+    pub(super) fn push_observed(
+        &mut self,
+        text: &str,
+        observe: &mut impl FnMut(&serde_json::Value),
+    ) -> io::Result<String> {
         let mut output = String::new();
         for piece in text.split_inclusive('\n') {
             if self.pending.len() + piece.len() > response::MAX_BYTES {
@@ -360,34 +376,48 @@ impl Stream {
             }
             self.pending.push_str(piece);
             if piece.ends_with('\n') {
-                output.push_str(&self.complete_record()?);
+                output.push_str(&self.complete_record(observe)?);
             }
         }
         Ok(diagnostic_or_response(output, self.responses))
     }
 
-    fn complete_record(&mut self) -> io::Result<String> {
+    fn complete_record(
+        &mut self,
+        observe: &mut impl FnMut(&serde_json::Value),
+    ) -> io::Result<String> {
         let pending = std::mem::take(&mut self.pending);
         if self.responses {
-            // The child always emits canonical JSON; the host
-            // renders it in the resolved format (explicit
-            // `--format`, then `KVIST_FORMAT`, then the stored
-            // preference) through Blad.
-            self.preference
-                .document(&response::parse(pending.as_bytes())?, &self.redactions)
+            let value = response::parse(pending.as_bytes())?;
+            observe(&value);
+            if self.structured {
+                self.preference
+                    .structured_document(&value, &self.redactions)
+            } else {
+                self.preference.document(&value, &self.redactions)
+            }
         } else {
             Ok(self.redactor.absorb(&collapse_cr(&pending)))
         }
     }
 
-    pub(super) fn flush(&mut self, finished: bool) -> io::Result<String> {
+    #[cfg(test)]
+    fn flush(&mut self, finished: bool) -> io::Result<String> {
+        self.flush_observed(finished, &mut |_| {})
+    }
+
+    pub(super) fn flush_observed(
+        &mut self,
+        finished: bool,
+        observe: &mut impl FnMut(&serde_json::Value),
+    ) -> io::Result<String> {
         if self.responses && !finished {
             return Ok(String::new());
         }
         let mut output = if self.pending.is_empty() {
             String::new()
         } else {
-            self.complete_record()?
+            self.complete_record(observe)?
         };
         if finished && !self.responses {
             output.push_str(&self.redactor.finish());

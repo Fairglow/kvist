@@ -13,6 +13,8 @@ use super::Exit;
 pub enum ResultBinding {
     /// Bind a successful project-wide recovery preview to `recover --all --approve`.
     RecoveryApproval { step: usize },
+    /// Bind a successful dismissal preview to the exact apply step for the same component and task.
+    DecisionDismissalApproval { step: usize },
 }
 
 /// A fixed public Kvist command and its optional mechanical dependency.

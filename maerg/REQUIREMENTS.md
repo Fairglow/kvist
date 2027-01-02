@@ -136,6 +136,9 @@ It MUST NOT invent evidence, imply unrequested waivers, or supply answers to
 native terminal input. Verify acceptance and exact recovery without a second
 approval, truthful failures, and rejection of out-of-scope reads or private
 dispatch.
+An explicit decision dismissal for an identified paused task MUST be possible
+without a reason, token copy, or second confirmation. A preview request
+MUST leave the task paused; dismissal returns it to pending without running it.
 
 ### REQ-KRONA-HOST-EXECUTION
 
@@ -156,6 +159,11 @@ native owner can continue.
 Bark MUST identify command origin and show task status and exit dispositions
 without copying Skott's agent details into live, final or retained Bark views,
 including standalone Bark. Native machine streams and evidence do not change.
+Krona handoffs MUST consume JSON independently of interactive presentation.
+Bark MUST show handoff responses in JSON by default, or YAML if explicitly
+selected, never Markdown. Decision-option results MUST prioritize structured
+alternatives over duplicate presentation prose within the handoff bound and
+explicitly identify any excerpts. The complete response remains in Bark.
 Maerg MUST supply typed activity and input-needed observations without model
 involvement, and resolve local document selectors to bounded host-only content
 under the pinned scope.
