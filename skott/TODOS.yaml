@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:217d1b3435d2ea3f5a40c582bb1372d1337a89d064eae120f6700366bf2b6422"
-  contract_revision: "sha256:62a9c742286d5ac95df6a1f5848322c753d703830c3770288c177f13b721378e"
-  design_revision: "sha256:b4b2b96f564c7d19875ea4abeddcc2a67e1a27c9a14825a715cad829367793e6"
+  requirements_revision: "sha256:36357df9789b1d35538b2b11ddc1980209b74aee78431014a984974c1abe89ca"
+  contract_revision: "sha256:1422e1e9e46e1b4cf14801c6beaa4b76633963714993d5fd25a4a23a0f5d8160"
+  design_revision: "sha256:91369f4132586932a98a0e9f0c2be7ec0ac9085d813edc927e25c92c868746bb"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2026-12-29T16:36:49Z"
+    checked_at: "2027-01-01T23:45:59Z"
     stale_since: null
     causes: []
 tasks:
@@ -37,8 +37,10 @@ tasks:
     expected_outcome: "Actual command display is optional; failure and success reports are not."
     kind: contract-test
     status: pending
-    depends_on: ["krona-command-delegation"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    depends_on:
+      - "krona-command-delegation"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
     regression_tests:
       - "krona_navigator_exposes_the_documented_tools_and_renders_the_answer_through_blad"
       - "krona_runs_requested_acceptance_and_reports_actual_command_outcomes"
@@ -57,8 +59,10 @@ tasks:
     expected_outcome: "The record describes actual terminal and tool behavior."
     kind: source-review
     status: pending
-    depends_on: ["krona-command-delegation-contract"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    depends_on:
+      - "krona-command-delegation-contract"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
       updated_at: "2027-01-01T16:50:22Z"
@@ -74,8 +78,10 @@ tasks:
     expected_outcome: "The audit distinguishes observed safeguards from gaps."
     kind: security-audit
     status: pending
-    depends_on: ["krona-command-delegation-source"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    depends_on:
+      - "krona-command-delegation-source"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
       updated_at: "2027-01-01T16:50:22Z"
@@ -91,8 +97,10 @@ tasks:
     expected_outcome: "An independent review records findings and limits."
     kind: compliance-review
     status: pending
-    depends_on: ["krona-command-delegation-security"]
-    requirements: ["REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"]
+    depends_on:
+      - "krona-command-delegation-security"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-KRONA-COMMAND-DELEGATION"
     timestamps:
       created_at: "2027-01-01T16:50:22Z"
       updated_at: "2027-01-01T16:50:22Z"
