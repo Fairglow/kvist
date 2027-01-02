@@ -55,7 +55,7 @@ impl ComponentArtifact {
     }
 }
 
-const REQUIRED_ARTIFACTS: [ComponentArtifact; 5] = [
+pub(crate) const REQUIRED_ARTIFACTS: [ComponentArtifact; 5] = [
     ComponentArtifact::Requirements,
     ComponentArtifact::Contract,
     ComponentArtifact::Design,

@@ -354,19 +354,35 @@ impl TaskContext {
     }
 }
 
-fn untracked_durable_artifacts(inspection: &project_state::ProjectInspection) -> Option<String> {
+pub(crate) fn check_durable_tracking(
+    inspection: &project_state::ProjectInspection,
+    component: &Path,
+) -> Result<()> {
+    check_tracking_scope(inspection, Some(component))
+}
+
+fn check_tracking_scope(
+    inspection: &project_state::ProjectInspection,
+    component: Option<&Path>,
+) -> Result<()> {
     if inspection.vcs.artifacts.is_empty() {
         let details = inspection
             .vcs
             .diagnostic
             .as_deref()
             .unwrap_or(&inspection.vcs.summary);
-        return Some(details.to_owned());
+        return Err(KvistError::TaskVcsNotCurrent {
+            details: details.to_owned(),
+        });
     }
-    let untracked = inspection
-        .vcs
-        .artifacts
-        .iter()
+    let untracked = project_state::tracking_artifacts(inspection, component)
+        .filter(|artifact| {
+            component.is_some()
+                || artifact
+                    .path
+                    .to_str()
+                    .is_some_and(project_state::is_global_artifact)
+        })
         .filter(|artifact| artifact.state != VcsArtifactState::Tracked)
         .map(|artifact| {
             format!(
@@ -377,10 +393,23 @@ fn untracked_durable_artifacts(inspection: &project_state::ProjectInspection) ->
         })
         .collect::<Vec<_>>();
     if untracked.is_empty() {
-        None
+        Ok(())
     } else {
-        Some(untracked.join(", "))
+        Err(KvistError::TaskVcsNotCurrent {
+            details: untracked.join(", "),
+        })
     }
+}
+
+fn check_global_prerequisites(inspection: &project_state::ProjectInspection) -> Result<()> {
+    let state = inspection.global_state();
+    if state != ProjectState::Current {
+        return Err(KvistError::TaskProjectNotCurrent {
+            project_dir: inspection.project_dir.clone(),
+            state: state.name().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_context(project_dir: &Path, component_path: &Path) -> Result<TaskContext> {
@@ -542,15 +571,10 @@ pub(crate) fn inspect_execution_fence(context: &TaskContext, queue: &TaskQueue) 
     ensure_component_attempts_recovered_except(&context.component_dir, queue, None)
 }
 
-pub(crate) fn inspect_execution_policy(
-    inspection: &project_state::ProjectInspection,
-) -> Result<()> {
-    if let Some(details) = untracked_durable_artifacts(inspection) {
-        return Err(KvistError::TaskVcsNotCurrent { details });
-    }
-    let config = crate::config::load(&inspection.project_dir)?;
+pub(crate) fn inspect_execution_policy(project_dir: &Path) -> Result<()> {
+    let config = crate::config::load(project_dir)?;
     task_verification_policy(&config)?;
-    check_policy_approved(&inspection.project_dir, &config)
+    check_policy_approved(project_dir, &config)
 }
 
 pub(crate) fn validate_continuous_context(
@@ -606,15 +630,8 @@ fn validate_context_where(
 ) -> Result<TaskContext> {
     let component_path = context::normalize_component_path(component_path)?;
     let inspection = project_state::inspect_artifacts(project_dir)?;
-    if inspection.state != ProjectState::Current {
-        return Err(KvistError::TaskProjectNotCurrent {
-            project_dir: project_dir.to_path_buf(),
-            state: inspection.state.name().to_owned(),
-        });
-    }
-    if let Some(details) = untracked_durable_artifacts(&inspection) {
-        return Err(KvistError::TaskVcsNotCurrent { details });
-    }
+    check_global_prerequisites(&inspection)?;
+    check_durable_tracking(&inspection, &component_path)?;
 
     // Check for converted components: artifacts in .kvist/ are not discovered
     // as regular components, so validate them separately.
@@ -851,8 +868,8 @@ pub(crate) fn task_is_ready(task: &Task, tasks: &[Task]) -> bool {
 /// Readiness with cross-component dependencies resolved against the
 /// whole project. Used at dispatch (continuous run and workspace run)
 /// so a task that needs another component's feature is not started
-/// before that feature's task completes. Falls back to the local
-/// check when the project view cannot be loaded.
+/// before that feature's task completes. Unavailable dependency
+/// evidence never makes a task ready.
 pub(crate) fn task_is_ready_in_project(
     context: &TaskContext,
     task: &Task,
@@ -876,8 +893,8 @@ pub(crate) fn task_is_ready_in_project(
 }
 
 /// Loads every component's queue, keyed by component path. Queues
-/// that fail to parse are omitted (their own read paths report them);
-/// a task depending on an omitted queue is simply not ready.
+/// whose component evidence is unavailable are omitted; a task
+/// depending on an omitted queue is not ready.
 fn load_project_queues(context: &TaskContext) -> Result<crate::task_queue::ProjectQueues> {
     let inspection = project_state::inspect_artifacts(&context.project_dir)?;
     let component_root = inspection
@@ -885,6 +902,13 @@ fn load_project_queues(context: &TaskContext) -> Result<crate::task_queue::Proje
         .unwrap_or_else(|| PathBuf::from("."));
     let mut queues = BTreeMap::new();
     for entry in &inspection.components {
+        if !matches!(
+            entry.state,
+            ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
+        ) || !entry.recovery_blockers.is_empty()
+        {
+            continue;
+        }
         let directory = context.project_dir.join(&component_root).join(&entry.path);
         if let Ok(queue) = read_queue(&directory) {
             queues.insert(entry.path.to_string_lossy().into_owned(), queue);
@@ -2777,22 +2801,16 @@ pub(crate) fn validate_accept_context(
     project_dir: &Path,
     component_path: &Path,
 ) -> Result<TaskContext> {
-    let inspection = project_state::inspect(project_dir)?;
-    if inspection.state != ProjectState::Current {
-        return Err(KvistError::TaskProjectNotCurrent {
-            project_dir: project_dir.to_path_buf(),
-            state: inspection.state.name().to_owned(),
-        });
-    }
-    if let Some(details) = untracked_durable_artifacts(&inspection) {
-        return Err(KvistError::TaskVcsNotCurrent { details });
-    }
     let component_path = context::normalize_component_path(component_path)?;
+    let inspection = project_state::inspect_artifacts(project_dir)?;
+    check_global_prerequisites(&inspection)?;
+    check_durable_tracking(&inspection, &component_path)?;
 
     // Converted components live in .kvist/ and are not discovered as regular
     // components. Accept them directly when the conversion state is Draft,
     // Partial, or Invalid (not yet accepted).
-    if let Some(conversion) = &inspection.conversion
+    if component_path == Path::new(".")
+        && let Some(conversion) = &inspection.conversion
         && matches!(
             conversion.state,
             crate::conversion_state::ConversionState::Draft
@@ -2857,7 +2875,20 @@ pub(crate) fn validate_accept_context(
     })
 }
 
-fn validate_commit_preconditions(project_dir: &Path, message: Option<&str>) -> Result<()> {
+fn accepted_component_directory(context: &TaskContext) -> Result<&Path> {
+    context
+        .component_dir
+        .strip_prefix(&context.project_dir)
+        .map_err(|_| KvistError::VcsCommitFailed {
+            reason: "accepted component is outside the project directory".to_owned(),
+        })
+}
+
+fn validate_commit_preconditions(
+    project_dir: &Path,
+    component_dir: &Path,
+    message: Option<&str>,
+) -> Result<()> {
     if let Some(msg) = message {
         if msg.len() > 65_536 {
             return Err(KvistError::VcsCommitFailed {
@@ -2897,29 +2928,44 @@ fn validate_commit_preconditions(project_dir: &Path, message: Option<&str>) -> R
         }
 
         let staged_check = std::process::Command::new("git")
-            .args(["diff", "--cached", "--name-only"])
+            .args([
+                "--literal-pathspecs",
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--",
+            ])
+            .args(
+                crate::discovery::REQUIRED_ARTIFACTS
+                    .map(|artifact| component_dir.join(artifact.filename())),
+            )
             .current_dir(project_dir)
-            .output();
-        if let Ok(output) = staged_check
-            && output.status.success()
+            .output()
+            .map_err(|source| KvistError::Io {
+                operation: "inspect staged component artifacts",
+                path: project_dir.to_path_buf(),
+                source,
+            })?;
+        if !staged_check.status.success() {
+            return Err(KvistError::VcsCommitFailed {
+                reason: format!(
+                    "cannot inspect staged component artifacts: {}",
+                    String::from_utf8_lossy(&staged_check.stderr).trim()
+                ),
+            });
+        }
+        if let Some(path) = staged_check
+            .stdout
+            .split(|&byte| byte == b'\0')
+            .find(|p| !p.is_empty())
         {
-            let staged_files = String::from_utf8_lossy(&output.stdout);
-            for line in staged_files.lines() {
-                let path = Path::new(line.trim());
-                if let Some(file_name) = path.file_name().and_then(|n| n.to_str())
-                    && matches!(
-                        file_name,
-                        "REQUIREMENTS.md" | "CONTRACT.md" | "DESIGN.md" | "TODOS.yaml" | "IMPL.md"
-                    )
-                {
-                    return Err(KvistError::VcsCommitFailed {
-                        reason: format!(
-                            "accepted-path overlap detected: staged index contains uncommitted changes for `{}`",
-                            line.trim()
-                        ),
-                    });
-                }
-            }
+            return Err(KvistError::VcsCommitFailed {
+                reason: format!(
+                    "accepted-path overlap detected: staged index contains uncommitted changes for `{}`",
+                    String::from_utf8_lossy(path)
+                ),
+            });
         }
     }
     Ok(())
@@ -2935,11 +2981,26 @@ pub fn accept(
     review_exception: Option<&str>,
     is_json: bool,
 ) -> Result<String> {
-    if commit {
-        validate_commit_preconditions(project_dir, message)?;
-    }
+    let component_path = context::normalize_component_path(component_path)?;
+    let commit_dir = if commit {
+        let config = crate::config::load(project_dir)?;
+        let directory = config.component_root.join(&component_path);
+        validate_commit_preconditions(project_dir, &directory, message)?;
+        Some(directory)
+    } else {
+        None
+    };
+    let context = validate_accept_context(project_dir, &component_path)?;
+    let commit_dir = commit_dir
+        .map(|expected| -> Result<&Path> {
+            let relative = accepted_component_directory(&context)?;
+            if expected != relative {
+                validate_commit_preconditions(project_dir, relative, message)?;
+            }
+            Ok(relative)
+        })
+        .transpose()?;
 
-    let context = validate_accept_context(project_dir, component_path)?;
     let started_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
     let lock = TaskLock::for_context(&context, "accept", &started_at)?;
 
@@ -2986,13 +3047,7 @@ pub fn accept(
             review_exception,
         )?;
 
-        let inspection = project_state::inspect(project_dir)?;
-        let component_root = project_dir.join(
-            inspection
-                .component_root
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("src")),
-        );
+        let component_root = project_dir.join(&config.component_root);
         let parent_info =
             discovery::find_parent_component(&component_root, &context.component_path)?;
         if let Some((parent_component_dir, parent_relative_path)) = parent_info {
@@ -3034,18 +3089,10 @@ pub fn accept(
         )?;
 
         // Mark converted components as accepted so task commands can find them
-        if context.component_path == Path::new(".") {
-            let inspection = project_state::inspect(project_dir)?;
-            if let Some(conversion) = &inspection.conversion
-                && matches!(
-                    conversion.state,
-                    crate::conversion_state::ConversionState::Draft
-                        | crate::conversion_state::ConversionState::Partial
-                        | crate::conversion_state::ConversionState::Invalid
-                )
-            {
-                crate::conversion_state::mark_accepted(project_dir)?;
-            }
+        if context.component_dir
+            == project_dir.join(crate::conversion_state::CONVERSION_METADATA_DIRECTORY)
+        {
+            crate::conversion_state::mark_accepted(project_dir)?;
         }
 
         let blocked = queue
@@ -3069,14 +3116,8 @@ pub fn accept(
             context.component_path.display(),
         );
 
-        if commit {
-            let queue_rel = if context.component_path == Path::new(".") {
-                PathBuf::from("maerg/TODOS.yaml")
-            } else {
-                context
-                    .component_path
-                    .join(ComponentArtifact::TaskQueue.filename())
-            };
+        if let Some(relative_dir) = commit_dir {
+            let queue_rel = relative_dir.join(ComponentArtifact::TaskQueue.filename());
             let head_queue_blob = std::process::Command::new("git")
                 .args([
                     "cat-file",
@@ -3106,11 +3147,7 @@ pub fn accept(
                 (ComponentArtifact::Contract, &contract),
                 (ComponentArtifact::Design, &design),
             ] {
-                let doc_rel = if context.component_path == Path::new(".") {
-                    PathBuf::from(format!("maerg/{}", kind.filename()))
-                } else {
-                    context.component_path.join(kind.filename())
-                };
+                let doc_rel = relative_dir.join(kind.filename());
                 let doc_full = context.project_dir.join(&doc_rel);
                 if doc_full.exists() {
                     let head_blob = std::process::Command::new("git")
@@ -4112,7 +4149,11 @@ pub fn finalize(
         validate_context(project_dir, component_dir)?
     };
     if commit {
-        validate_commit_preconditions(&context.project_dir, None)?;
+        validate_commit_preconditions(
+            &context.project_dir,
+            accepted_component_directory(&context)?,
+            None,
+        )?;
     }
 
     let started_at = Timestamp::now().map_err(|source| KvistError::TaskClock { source })?;
@@ -9150,7 +9191,7 @@ pub(crate) fn run_selection_multi(
     sav::install_handler();
     let mut skipped = BTreeSet::new();
     for (context, error) in fenced {
-        report_workspace_skip(&context, &error, &mut skipped, &mut reports);
+        report_workspace_skip(&context.component_path, &error, &mut skipped, &mut reports);
     }
     let detached = config.task_run.uses_detached();
     let strict_checkout = config.task_run.checks_publishing_checkout();
@@ -9160,7 +9201,24 @@ pub(crate) fn run_selection_multi(
     let mut stopped_after_one = false;
     let mut ran_any_work = false;
     let (awaiting, blocked, pending, in_progress, dependency_ready, deferred_ready, components) = loop {
-        let contexts = workspace_run_components(&project.project_dir)?;
+        let inspection = project_state::inspect_artifacts(&project.project_dir)?;
+        let contexts = workspace_run_contexts(&inspection)?;
+        for component in &inspection.components {
+            if !runnable_component(component)
+                && (component.path != Path::new(".") || inspection.conversion.is_none())
+            {
+                report_workspace_skip(
+                    &component.path,
+                    &format!(
+                        "component is {}; inspect with `kvist validate --component={}`",
+                        component.state.name(),
+                        decisions::component_argument(&component.path)
+                    ),
+                    &mut skipped,
+                    &mut reports,
+                );
+            }
+        }
         let mut ran = false;
         let mut awaiting = 0;
         let mut blocked = 0;
@@ -9180,7 +9238,12 @@ pub(crate) fn run_selection_multi(
             let queue = match read_queue(&context.component_dir) {
                 Ok(queue) => queue,
                 Err(error) => {
-                    report_workspace_skip(context, &error, &mut skipped, &mut reports);
+                    report_workspace_skip(
+                        &context.component_path,
+                        &error,
+                        &mut skipped,
+                        &mut reports,
+                    );
                     continue;
                 }
             };
@@ -9195,16 +9258,27 @@ pub(crate) fn run_selection_multi(
                     Ok(WorkspaceWork::Ready) => true,
                     Ok(WorkspaceWork::None) => false,
                     Ok(WorkspaceWork::Held(reason)) => {
-                        report_workspace_skip(context, &reason, &mut skipped, &mut reports);
+                        report_workspace_skip(
+                            &context.component_path,
+                            &reason,
+                            &mut skipped,
+                            &mut reports,
+                        );
                         false
                     }
                     Err(error) => {
-                        report_workspace_skip(context, &error, &mut skipped, &mut reports);
+                        report_workspace_skip(
+                            &context.component_path,
+                            &error,
+                            &mut skipped,
+                            &mut reports,
+                        );
                         false
                     }
                 }
             };
             if has_work {
+                check_tracking_scope(&inspection, None)?;
                 let anchor = strict_checkout
                     .then(|| checkpoint::head_branch(context))
                     .transpose()?;
@@ -9244,7 +9318,12 @@ pub(crate) fn run_selection_multi(
                         if continuous::is_component_fence(&error)
                             || matches!(error, KvistError::TaskCheckoutDirty { .. }) =>
                     {
-                        report_workspace_skip(context, &error, &mut skipped, &mut reports);
+                        report_workspace_skip(
+                            &context.component_path,
+                            &error,
+                            &mut skipped,
+                            &mut reports,
+                        );
                     }
                     Err(error) if matches!(error, KvistError::TaskRunCancelled { .. }) => {
                         // An explicit stop (operator interruption or a reconciled
@@ -9694,16 +9773,13 @@ fn inspect_run_handoffs<'a>(
 }
 
 fn report_workspace_skip(
-    context: &TaskContext,
+    component: &Path,
     error: &impl std::fmt::Display,
     skipped: &mut BTreeSet<PathBuf>,
     reports: &mut Vec<String>,
 ) {
-    if skipped.insert(context.component_path.clone()) {
-        let report = format!(
-            "Skipped component `{}`: {error}",
-            context.component_path.display()
-        );
+    if skipped.insert(component.to_path_buf()) {
+        let report = format!("Skipped component `{}`: {error}", component.display());
         blad::diagnostic!("{report}");
         reports.push(report);
     }
@@ -9711,23 +9787,26 @@ fn report_workspace_skip(
 
 pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskContext>> {
     let inspection = project_state::inspect_artifacts(project_dir)?;
-    if inspection.state != ProjectState::Current {
-        return Err(KvistError::TaskProjectNotCurrent {
-            project_dir: project_dir.to_path_buf(),
-            state: inspection.state.name().to_owned(),
-        });
-    }
-    if let Some(reason) = inspection.discovery_error {
+    workspace_run_contexts(&inspection)
+}
+
+fn workspace_run_contexts(
+    inspection: &project_state::ProjectInspection,
+) -> Result<Vec<TaskContext>> {
+    check_global_prerequisites(inspection)?;
+    let project_dir = &inspection.project_dir;
+    if let Some(reason) = &inspection.discovery_error {
         return Err(KvistError::TaskQueueUnavailable {
-            path: project_dir.to_path_buf(),
-            reason,
+            path: project_dir.clone(),
+            reason: reason.clone(),
         });
     }
     let component_root =
         inspection
             .component_root
+            .as_ref()
             .ok_or_else(|| KvistError::TaskQueueUnavailable {
-                path: project_dir.to_path_buf(),
+                path: project_dir.clone(),
                 reason: "component root is unavailable; run `kvist doctor`".to_owned(),
             })?;
     let mut contexts = Vec::new();
@@ -9740,14 +9819,14 @@ pub(crate) fn workspace_run_components(project_dir: &Path) -> Result<Vec<TaskCon
             component_dir: project_dir.join(crate::conversion_state::CONVERSION_METADATA_DIRECTORY),
         });
     }
-    contexts.extend(inspection.components.into_iter().filter_map(|component| {
-        if runnable_component(&component)
+    contexts.extend(inspection.components.iter().filter_map(|component| {
+        if runnable_component(component)
             && (component.path != Path::new(".") || inspection.conversion.is_none())
         {
             Some(TaskContext {
                 project_dir: project_dir.to_path_buf(),
-                component_dir: project_dir.join(&component_root).join(&component.path),
-                component_path: component.path,
+                component_dir: project_dir.join(component_root).join(&component.path),
+                component_path: component.path.clone(),
             })
         } else {
             None

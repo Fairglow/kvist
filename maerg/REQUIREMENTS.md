@@ -566,6 +566,12 @@ strict structural templates:
    parent-context discrepancies. Detected validation issues MUST produce a
    nonzero exit status without discarding the report. Verify scope isolation,
    malformed inputs, and that task progress alone does not fail validation.
+6. **Component Isolation**: A defect in one component's artifacts or tracking
+   MUST NOT prevent acceptance or eligible execution in an unrelated component.
+   Preserve aggregate health reporting and enforcement of shared project
+   prerequisites, the selected component's inputs, its immediate parent
+   contract, and any task dependencies. Project-wide runs MUST report skipped
+   components and continue with eligible work.
 
 ### REQ-TASK-LIFECYCLE
 

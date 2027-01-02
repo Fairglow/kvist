@@ -1,15 +1,112 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:ed01d8408563d075fb7a0b5822f4484589af7a07048610cd7f43f8b4b1b826ed"
-  contract_revision: "sha256:1ed7f451a253f07a78010123bc111e85ae4e9612de272860d30bac98a0f21473"
-  design_revision: "sha256:d2204a714d4b1b320bd7724ef2e9615f18d2a1bf432580d1f5ad2482ce6cd575"
+  requirements_revision: "sha256:e1f5c5f7676e1f28d3e82a5541e09a1b6c651c7067c6b62df00690e99a321194"
+  contract_revision: "sha256:5c5d13658c0e053f0873fd9837c11735b97841af7e881a751a34602fe8b85f5f"
+  design_revision: "sha256:e773bc0d86c75c17a2e07f626b42a40036d4fc66f7aae907c78f5f6be8320bc0"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2027-01-01T23:45:54Z"
+    checked_at: "2027-01-02T11:29:46Z"
     stale_since: null
     causes: []
 tasks:
+  - id: "component-admission-isolation-implementation"
+    item: "component-admission-isolation"
+    title: "Keep unrelated component work eligible"
+    description: "Separate shared prerequisites from aggregate health in acceptance, task admission, and status."
+    context: "Krona could not accept either stale component because a peer queue was malformed."
+    purpose: "Let work proceed without hiding the defective component or bypassing shared prerequisites."
+    expected_outcome: "An unrelated component can accept and dispatch; an invalid target, unavailable dependency, or invalid global artifact is still held."
+    kind: implementation
+    status: pending
+    depends_on: []
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2027-01-02T11:21:21Z"
+      updated_at: "2027-01-02T11:21:21Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "component-admission-isolation-contract-tests"
+    item: "component-admission-isolation"
+    title: "Verify isolation through public component commands"
+    description: "Verify mixed acceptance, project status and independent execution using disposable projects."
+    context: "Read the public contract and exercise the CLI without access to implementation."
+    purpose: "Demonstrate that partial progress and local failures are both visible to operators."
+    expected_outcome: "Independent fixtures exercise peer failures, required parent context and global prerequisites."
+    kind: contract-test
+    status: pending
+    depends_on:
+      - "component-admission-isolation-implementation"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    regression_tests:
+      - "contract_component_accept_isolates_unrelated_failures"
+      - "contract_workspace_run_reports_invalid_components_and_continues"
+    timestamps:
+      created_at: "2027-01-02T11:21:21Z"
+      updated_at: "2027-01-02T11:21:21Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "component-admission-isolation-source-review"
+    item: "component-admission-isolation"
+    title: "Review component admission and reporting"
+    description: "Compare status, acceptance and scheduler paths with the regression evidence."
+    context: "Examine shared-policy caching separately from component-local tracking and eligibility."
+    purpose: "Detect inconsistent admission decisions and lost diagnostics."
+    expected_outcome: "Independent findings identify any remaining differences between reported and real admission."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "component-admission-isolation-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2027-01-02T11:21:21Z"
+      updated_at: "2027-01-02T11:21:21Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "component-admission-isolation-security-audit"
+    item: "component-admission-isolation"
+    title: "Audit component admission boundaries"
+    description: "Check that local failures cannot bypass shared policy or invalidate accepted-path protections."
+    context: "Global intent, parent contracts, task dependencies and interrupted publication retain their authority."
+    purpose: "Keep the change limited to removing unrelated blockers."
+    expected_outcome: "An independent audit records any remaining boundary risks."
+    kind: security-audit
+    status: pending
+    depends_on:
+      - "component-admission-isolation-source-review"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2027-01-02T11:21:21Z"
+      updated_at: "2027-01-02T11:21:21Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "component-admission-isolation-compliance-review"
+    item: "component-admission-isolation"
+    title: "Compare component admission evidence with intent"
+    description: "Derive clean-slate implementation evidence and perform a separate source-blind comparison."
+    context: "Retain discrepancies and keep this evidence distinct from intent acceptance."
+    purpose: "Verify scope isolation without implementation self-certification."
+    expected_outcome: "Independent comparison records demonstrated behavior and any unresolved gaps."
+    kind: compliance-review
+    status: pending
+    depends_on:
+      - "component-admission-isolation-security-audit"
+    requirements:
+      - "REQUIREMENTS.md#REQ-DISCOVERY-STATUS"
+    timestamps:
+      created_at: "2027-01-02T11:21:21Z"
+      updated_at: "2027-01-02T11:21:21Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
   - id: "shared-workspace-repair-implementation"
     item: "shared-workspace-repair"
     title: "Host both entry points and repair observed verification failures"

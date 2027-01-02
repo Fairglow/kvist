@@ -267,7 +267,8 @@ pub fn component_state_hint(state: project_state::ComponentState, component: &Pa
             "inspect and resolve the blocked reasons listed by `kvist status`, then reopen each task with `kvist task transition {display} <TASK_ID> pending` (without --reason); reopening does not execute it, and unresolved attempts still require inspection first"
         ),
         project_state::ComponentState::Invalid => {
-            format!("run `kvist component validate {display}` to see which document is invalid")
+            let argument = crate::task_commands::decisions::component_argument(component);
+            format!("run `kvist validate --component={argument}` to see which artifact is invalid")
         }
         project_state::ComponentState::Missing => {
             format!("run `kvist component new {display}` to create the missing document templates")

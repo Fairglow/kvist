@@ -942,16 +942,7 @@ tasks: []
     fs::write(child_dir.join("TODOS.yaml"), &child_queue).expect("write child queue");
     track_project(&project);
 
-    // Let's run status and print it out to see why child is considered invalid!
-    let status_out = run_kvist(&project, &["status", "."]);
-    println!(
-        "STATUS OUTPUT:\n{}",
-        String::from_utf8_lossy(&status_out.stdout)
-    );
-    println!(
-        "STATUS STDERR:\n{}",
-        String::from_utf8_lossy(&status_out.stderr)
-    );
+    fs::write(project.path().join("src/TODOS.yaml"), "bad parent queue\n").unwrap();
 
     let output = run_kvist(&project, &["component", "accept", "src/child"]);
     assert!(
@@ -977,6 +968,25 @@ tasks: []
     assert!(updated_child_contents.contains(&parent_hash));
     assert!(updated_child_contents.contains("path: \"../CONTRACT.md\""));
     assert!(updated_child_contents.contains("state: current"));
+
+    assert!(
+        Command::new("git")
+            .args(["rm", "--cached", "-q", "src/CONTRACT.md"])
+            .current_dir(project.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let rejected = run_kvist(&project, &["component", "accept", "src/child"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        message_of(&rejected).contains("src/CONTRACT.md (untracked)"),
+        "{rejected:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(child_dir.join("TODOS.yaml")).unwrap(),
+        updated_child_contents
+    );
 }
 
 #[test]
@@ -4023,6 +4033,142 @@ fn workspace_task_run_keeps_an_unresolved_component_fenced_and_runs_its_peer() {
 #[cfg(target_os = "linux")]
 fn workspace_task_run_skips_unreadable_handoff_history_and_runs_its_peer() {
     assert_workspace_run_skips_attempt_fence(b"{truncated journal record\n", "malformed");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn workspace_task_run_skips_an_invalid_component_and_runs_independent_work() {
+    let gateway = MockGateway::spawn(
+        &gateway_text_body(r#"{"report":"Fixture evidence.","decision_required":false}"#),
+        std::time::Duration::ZERO,
+    );
+    let project = continuous_project(&gateway.endpoint, "manual");
+    add_continuous_peer(&project);
+    let invalid_path = project.path().join("src/TODOS.yaml");
+    let original = fs::read_to_string(&invalid_path).unwrap();
+    let context = original
+        .lines()
+        .find(|line| line.starts_with("    context:"))
+        .unwrap();
+    let invalid = original.replacen(&format!("{context}\n"), "", 1);
+    fs::write(&invalid_path, &invalid).unwrap();
+    fs::remove_file(project.path().join("src/IMPL.md")).unwrap();
+
+    let peer_path = project.path().join("z-peer/TODOS.yaml");
+    let mut queue = maerg::task_queue::parse(&fs::read_to_string(&peer_path).unwrap()).unwrap();
+    queue.tasks[4].depends_on = vec!["src/one-write-tests".into()];
+    fs::write(&peer_path, maerg::task_queue::serialize(&queue).unwrap()).unwrap();
+
+    let status = run_kvist(&project, &["status"]);
+    assert!(status.status.success(), "{status:?}");
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["project_state"], "invalid");
+    assert_eq!(status["summary"]["components"][0]["state"], "invalid");
+    assert_eq!(status["summary"]["components"][1]["path"], "z-peer");
+    assert_eq!(
+        status["summary"]["components"][1]["next"],
+        "one-write-tests"
+    );
+    assert!(status["summary"]["components"][1]["execution_blocker"].is_null());
+
+    let project_run = run_kvist(&project, &["task", "run"]);
+    assert!(!project_run.status.success(), "{project_run:?}");
+    let report = String::from_utf8_lossy(&project_run.stderr);
+    assert!(
+        report.contains("Skipped component `src`: component is invalid"),
+        "{report}"
+    );
+    assert!(report.contains("two-write-tests: pending"), "{report}");
+    let peer = maerg::task_queue::parse(&fs::read_to_string(peer_path).unwrap()).unwrap();
+    assert_eq!(
+        peer.tasks[0].status,
+        maerg::task_queue::TaskStatus::Completed
+    );
+    assert_eq!(peer.tasks[4].status, maerg::task_queue::TaskStatus::Pending);
+    assert_eq!(fs::read_to_string(invalid_path).unwrap(), invalid);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn component_accept_reports_mixed_results_and_preserves_the_broken_peer() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = continuous_project("http://127.0.0.1:1", "manual");
+    add_continuous_peer(&project);
+    let root = project.path();
+    let peer_queue = root.join("z-peer/TODOS.yaml");
+    let invalid = "schema_version: 1\ntasks: []\n";
+    fs::write(&peer_queue, invalid).unwrap();
+    fs::set_permissions(
+        root.join("z-peer/IMPL.md"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let requirements_path = root.join("src/REQUIREMENTS.md");
+    let mut requirements = fs::read_to_string(&requirements_path).unwrap();
+    requirements.push_str("\nScoped acceptance fixture.\n");
+    fs::write(&requirements_path, &requirements).unwrap();
+
+    let accepted = run_kvist(
+        &project,
+        &["--json", "component", "accept", "z-peer", "src"],
+    );
+    assert!(!accepted.status.success(), "{accepted:?}");
+    let result: serde_json::Value = serde_json::from_slice(&accepted.stderr).unwrap();
+    assert_eq!(result["status"], "error");
+    assert_eq!(result["results"][0]["component"], "z-peer");
+    assert_eq!(result["results"][0]["result"]["status"], "error");
+    assert_eq!(result["results"][1]["component"], "src");
+    assert_eq!(result["results"][1]["result"]["status"], "success");
+
+    let queue_path = root.join("src/TODOS.yaml");
+    let accepted_queue = fs::read(&queue_path).unwrap();
+    assert_eq!(fs::read_to_string(&peer_queue).unwrap(), invalid);
+    assert!(
+        Command::new("git")
+            .args(["add", "--", "z-peer/TODOS.yaml"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = run_kvist(
+        &project,
+        &["--json", "component", "accept", "src", "--commit"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let output: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        output["accepted_paths"],
+        serde_json::json!(["src/REQUIREMENTS.md", "src/TODOS.yaml"])
+    );
+    let staged = Command::new("git")
+        .args(["diff", "--cached", "--name-only"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "{staged:?}");
+    assert_eq!(staged.stdout, b"z-peer/TODOS.yaml\n");
+    assert_eq!(fs::read_to_string(peer_queue).unwrap(), invalid);
+
+    fs::write(root.join("ROOT_CONTRACT.md"), "# Invalid shared contract\n").unwrap();
+    let before = fs::read(&queue_path).unwrap();
+    let rejected = run_kvist(&project, &["component", "accept", "src"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        message_of(&rejected).contains("state: invalid"),
+        "{rejected:?}"
+    );
+    assert_eq!(fs::read(queue_path).unwrap(), before);
+    assert!(
+        String::from_utf8(accepted_queue)
+            .unwrap()
+            .contains(&format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(requirements.as_bytes()))
+            ))
+    );
 }
 
 #[cfg(target_os = "linux")]

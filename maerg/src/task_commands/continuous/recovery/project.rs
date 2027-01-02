@@ -17,7 +17,7 @@
 
 use super::*;
 use super::{RecoveryReport, RecoveryState, recover_run, retry_all};
-use crate::project_state::{self, ProjectState};
+use crate::project_state;
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -65,12 +65,7 @@ fn recover_project_with(
             source,
         })?;
     let inspection = project_state::inspect_artifacts(project_dir)?;
-    if inspection.state != ProjectState::Current {
-        return Err(KvistError::TaskProjectNotCurrent {
-            project_dir: project_dir.to_path_buf(),
-            state: inspection.state.name().to_owned(),
-        });
-    }
+    check_global_prerequisites(&inspection)?;
 
     let mut steps: BTreeMap<PathBuf, Step> = BTreeMap::new();
     let mut skipped: Vec<String> = Vec::new();

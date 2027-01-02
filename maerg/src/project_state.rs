@@ -39,6 +39,8 @@ pub const REQUIRED_ROOT_ARTIFACT_PATHS: [&str; 9] = [
     ROOT_IMPLEMENTATION_RECORD_PATH,
 ];
 
+const GLOBAL_ARTIFACT_COUNT: usize = 4;
+
 /// Root artifact that is machine-local configuration. It must exist and be
 /// valid for a current project, but it is not a durable VCS-tracked artifact:
 /// local endpoint and toolchain settings must not be forced into version
@@ -142,7 +144,7 @@ impl ArtifactStatus {
 pub struct ProjectInspection {
     /// Inspected project directory.
     pub project_dir: PathBuf,
-    /// Classification derived from all five required root artifacts.
+    /// Aggregate classification of the inspected artifact inventory.
     pub state: ProjectState,
     /// Per-artifact validation results in stable artifact order.
     pub artifacts: Vec<ArtifactStatus>,
@@ -162,6 +164,15 @@ pub struct ProjectInspection {
     pub discovery_error: Option<String>,
     /// Read-only conversion state inspection for existing-project conversions.
     pub conversion: Option<crate::conversion_state::ConversionInspection>,
+}
+
+impl ProjectInspection {
+    pub(crate) fn global_state(&self) -> ProjectState {
+        if self.root_diagnostic.is_some() {
+            return self.state;
+        }
+        classify_global(&self.artifacts)
+    }
 }
 
 /// The inspected state of the project's Rust verification prerequisites.
@@ -291,18 +302,24 @@ pub struct ComponentInspection {
 }
 
 pub(crate) fn component_relative_dir(inspection: &ProjectInspection, component: &Path) -> PathBuf {
-    inspection
-        .component_root
-        .as_deref()
-        .unwrap_or(Path::new("."))
-        .join(component)
+    relative_component_dir(
+        inspection
+            .component_root
+            .as_deref()
+            .unwrap_or(Path::new(".")),
+        component,
+    )
+}
+
+fn relative_component_dir(root: &Path, component: &Path) -> PathBuf {
+    root.join(component)
         .components()
         .filter(|part| *part != std::path::Component::CurDir)
         .collect()
 }
 
 pub(crate) fn is_global_artifact(path: &str) -> bool {
-    REQUIRED_ROOT_ARTIFACT_PATHS[..4].contains(&path)
+    REQUIRED_ROOT_ARTIFACT_PATHS[..GLOBAL_ARTIFACT_COUNT].contains(&path)
 }
 
 pub(crate) fn project_artifacts(
@@ -327,20 +344,30 @@ pub(crate) fn project_artifacts(
     })
 }
 
-pub(crate) fn tracking_artifacts(
-    inspection: &ProjectInspection,
-    scoped: bool,
-) -> impl Iterator<Item = &vcs::VcsArtifactStatus> {
-    let directory = scoped
-        .then(|| inspection.components.first())
-        .flatten()
-        .map(|component| component_relative_dir(inspection, &component.path));
+pub(crate) fn tracking_artifacts<'a>(
+    inspection: &'a ProjectInspection,
+    component: Option<&Path>,
+) -> impl Iterator<Item = &'a vcs::VcsArtifactStatus> + use<'a> {
+    let directory = component.map(|path| component_relative_dir(inspection, path));
+    let parent_contract = directory.as_deref().and_then(|directory| {
+        directory
+            .ancestors()
+            .skip(1)
+            .map(|parent| parent.join(ComponentArtifact::Contract.filename()))
+            .find(|contract| {
+                inspection
+                    .vcs
+                    .artifacts
+                    .iter()
+                    .any(|artifact| artifact.path == *contract)
+            })
+    });
     inspection.vcs.artifacts.iter().filter(move |artifact| {
-        if !scoped {
-            return true;
-        }
-        artifact.path.to_str().is_some_and(is_global_artifact)
-            || (directory.is_some() && artifact.path.parent() == directory.as_deref())
+        directory.as_ref().is_none_or(|directory| {
+            artifact.path.to_str().is_some_and(is_global_artifact)
+                || artifact.path.parent() == Some(directory.as_path())
+                || parent_contract.as_ref() == Some(&artifact.path)
+        })
     })
 }
 
@@ -562,7 +589,7 @@ pub(crate) fn inspect_artifacts(project_dir: &Path) -> Result<ProjectInspection>
     let (config, components, discovery_error) = inspect_configured_components(project_dir)?;
     let vcs = inspect_vcs(
         project_dir,
-        state,
+        classify_global(&artifacts),
         config.as_ref(),
         &components,
         discovery_error.as_deref(),
@@ -1102,41 +1129,21 @@ fn read_component_text_artifact(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(contents) => Ok(Some(contents)),
         Err(source) if source.kind() == io::ErrorKind::InvalidData => Ok(None),
-        Err(source) => Err(KvistError::Io {
-            operation: "read component artifact",
-            path: path.to_path_buf(),
-            source,
-        }),
+        Err(error) => {
+            tracing::debug!(path = %path.display(), %error, "component artifact is unreadable");
+            Ok(None)
+        }
     }
 }
 
 fn component_path_state(path: &Path) -> Result<ComponentArtifactState> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(ComponentArtifactState::Missing);
-        }
-        Err(source) => {
-            return Err(KvistError::Io {
-                operation: "inspect component artifact",
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-    };
-    if is_link_like(&metadata)
-        || !metadata.file_type().is_file()
-        || metadata.len() > MAX_ROOT_TEXT_ARTIFACT_BYTES
-    {
-        return Ok(ComponentArtifactState::Invalid);
-    }
-    match fs::read_to_string(path) {
+    match fs::symlink_metadata(path) {
         Ok(_) => Ok(ComponentArtifactState::Invalid),
-        Err(source) if source.kind() == io::ErrorKind::InvalidData => {
-            Ok(ComponentArtifactState::Invalid)
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(ComponentArtifactState::Missing)
         }
         Err(source) => Err(KvistError::Io {
-            operation: "read component artifact",
+            operation: "inspect component artifact",
             path: path.to_path_buf(),
             source,
         }),
@@ -1207,26 +1214,14 @@ fn inspect_vcs(
         );
     };
     let component_root = &config.component_root;
-    let mut required_paths = REQUIRED_ROOT_ARTIFACT_PATHS[..4]
+    let mut required_paths = REQUIRED_ROOT_ARTIFACT_PATHS[..GLOBAL_ARTIFACT_COUNT]
         .iter()
         .filter(|path| **path != LOCAL_ROOT_ARTIFACT_PATH)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     for component in components {
-        let component_dir = if component.path == Path::new(".") {
-            component_root.to_path_buf()
-        } else if component_root == Path::new(".") {
-            component.path.clone()
-        } else {
-            component_root.join(&component.path)
-        };
-        for artifact in [
-            ComponentArtifact::Requirements,
-            ComponentArtifact::Contract,
-            ComponentArtifact::Design,
-            ComponentArtifact::TaskQueue,
-            ComponentArtifact::ImplementationRecord,
-        ] {
+        let component_dir = relative_component_dir(component_root, &component.path);
+        for artifact in discovery::REQUIRED_ARTIFACTS {
             required_paths.push(component_dir.join(artifact.filename()));
         }
     }
@@ -1297,7 +1292,12 @@ fn inspect_artifact(project_dir: &Path, artifact: &Artifact) -> Result<ArtifactS
         ));
     }
 
-    validate_artifact(project_dir, artifact)
+    match validate_artifact(project_dir, artifact) {
+        Err(error @ KvistError::Io { .. }) if !is_global_artifact(&artifact.path) => {
+            Ok(invalid_status(&artifact.path, format!("invalid ({error})")))
+        }
+        result => result,
+    }
 }
 
 fn parent_problem(project_dir: &Path, relative_path: &str) -> Result<Option<String>> {
@@ -1572,6 +1572,12 @@ fn read_root_text_artifact(
             source,
         }),
     }
+}
+
+fn classify_global(artifacts: &[ArtifactStatus]) -> ProjectState {
+    // Shared artifacts are always at the start of the inventory, including
+    // in a scoped inspection.
+    classify(&artifacts[..artifacts.len().min(GLOBAL_ARTIFACT_COUNT)])
 }
 
 fn classify(artifacts: &[ArtifactStatus]) -> ProjectState {

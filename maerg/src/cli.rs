@@ -970,8 +970,8 @@ pub enum ComponentCommand {
     /// Accept the component's intent documents: structurally validate them and
     /// record their revisions in TODOS.yaml as the new baseline.
     ///
-    /// Give more than one COMPONENT_DIR to accept each in turn; the
-    /// command fails only when every named component was checked.
+    /// Give more than one COMPONENT_DIR to accept each in turn and report
+    /// each result. A failure does not undo an earlier acceptance.
     Accept {
         /// Component directories containing the intent documents; defaults
         /// to the component containing the current directory.
@@ -2661,10 +2661,9 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                 },
         } => {
             let project = context::ProjectContext::resolve(None)?;
-            let mut responses = Vec::new();
-            for raw in component_dirs_first(&component_dirs) {
+            let accept = |raw| {
                 let component = project.resolve_component(raw)?;
-                responses.push(task_commands::accept(
+                task_commands::accept(
                     &project.project_dir,
                     &component,
                     commit,
@@ -2672,9 +2671,51 @@ fn execute_raw(command: Option<Command>, json: bool) -> Result<CommandOutput> {
                     review_ack.as_deref(),
                     review_exception.as_deref(),
                     true,
-                )?);
+                )
+            };
+            if component_dirs.len() <= 1 {
+                return accept(component_dirs.first().map(PathBuf::as_path))
+                    .map(CommandOutput::message);
             }
-            Ok(CommandOutput::message(responses.join("\n")))
+
+            let mut results = Vec::new();
+            let mut failed = false;
+            let mut commit_needs_recovery = false;
+            for raw in &component_dirs {
+                let result = if commit_needs_recovery {
+                    json!({"status": "not-attempted", "reason": "an earlier commit requires recovery"})
+                } else {
+                    match accept(Some(raw.as_path())) {
+                        Ok(output) => serde_json::from_str(&output).map_err(|error| {
+                            KvistError::JsonCommandFailure {
+                                output: json!({"status": "error", "error": error.to_string()})
+                                    .to_string(),
+                            }
+                        })?,
+                        Err(error) => {
+                            failed = true;
+                            commit_needs_recovery =
+                                matches!(error, KvistError::AcceptanceIndexIncomplete { .. })
+                                    || (commit
+                                        && matches!(error, KvistError::JsonCommandFailure { .. }));
+                            error.response()
+                        }
+                    }
+                };
+                results.push(json!({"component": raw, "result": result}));
+            }
+            let value = json!({
+                "status": if failed { "error" } else { "success" },
+                "command": "component-accept",
+                "results": results,
+            });
+            if failed {
+                Err(KvistError::JsonCommandFailure {
+                    output: value.to_string(),
+                })
+            } else {
+                Ok(CommandOutput::json(value))
+            }
         }
         Command::Component {
             command: ComponentCommand::Commit { acceptance_id },

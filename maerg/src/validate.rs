@@ -132,16 +132,20 @@ pub fn validate(inspection: &ProjectInspection, scoped: bool) -> crate::Result<V
             revalidation_causes: component.revalidation_causes.clone(),
         });
     }
-    let vcs_issues: Vec<_> = project_state::tracking_artifacts(inspection, scoped)
-        .filter(|artifact| artifact.state != VcsArtifactState::Tracked)
-        .map(|artifact| {
-            format!(
-                "{}: {}",
-                artifact.path.display(),
-                artifact.state.description()
-            )
-        })
-        .collect();
+    let tracking_component = inspection.components.first().filter(|_| scoped);
+    let vcs_issues: Vec<_> = project_state::tracking_artifacts(
+        inspection,
+        tracking_component.map(|component| component.path.as_path()),
+    )
+    .filter(|artifact| artifact.state != VcsArtifactState::Tracked)
+    .map(|artifact| {
+        format!(
+            "{}: {}",
+            artifact.path.display(),
+            artifact.state.description()
+        )
+    })
+    .collect();
     let valid = root_artifacts
         .iter()
         .all(|artifact| artifact.reason.is_none())

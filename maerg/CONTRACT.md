@@ -153,6 +153,8 @@ surfaces below describe the same authority boundaries for operators and tools.
   Queue dependency readiness is distinct from dispatch admission;
   deferred checkpoints alone do not prevent dispatch. Intent-document
   validity belongs to `validate`, detailed diagnostics to `doctor`.
+  Aggregate project health can report a defective component without preventing
+  `next` from naming eligible work in other components.
 - **`kvist tree [PROJECT_DIR]`**: Renders the hierarchical component tree.
 - **`kvist doctor [PROJECT_DIR] [--component COMPONENT_DIR]`**: Read-only
   operational diagnostics, including full blocker evidence and recovery guidance.
@@ -211,6 +213,10 @@ surfaces below describe the same authority boundaries for operators and tools.
   intent documents against required section schemas.
 - **`kvist component accept [COMPONENT_DIR] [--commit]`**: Structurally validates
   and records local intent and parent contract revisions as the new baseline.
+  Unrelated component defects do not fence acceptance. When several components
+  are named, each is attempted in order unless a commit requires recovery.
+  The result reports each outcome; a failing exit does not roll back earlier
+  acceptances.
   Acceptance is independent of unresolved task attempts: it stays possible
   while attempts are outstanding, so a stale component with an unresolved
   attempt can be accepted and its tasks recovered in either order. Only an

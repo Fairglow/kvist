@@ -506,7 +506,7 @@ pub(super) fn run_inspection(
     let Some(queue) = queue else {
         return RunInspection::default();
     };
-    if inspection.state != ProjectState::Current
+    if inspection.global_state() != ProjectState::Current
         || !matches!(
             component.state,
             ComponentState::Current | ComponentState::Blocked | ComponentState::Stale
@@ -685,11 +685,9 @@ pub(super) fn execution_blocker(
     use crate::KvistError;
     use ExecutionBlocker::Prerequisite;
 
-    if inspection.state != ProjectState::Current {
-        return Some(Prerequisite(format!(
-            "project is {}",
-            inspection.state.name()
-        )));
+    let global_state = inspection.global_state();
+    if global_state != ProjectState::Current {
+        return Some(Prerequisite(format!("project is {}", global_state.name())));
     }
     let Some(queue) = queue else {
         return Some(Prerequisite("task queue unavailable".into()));
@@ -745,12 +743,18 @@ pub(super) fn execution_blocker(
         return Some(Prerequisite(blocker.to_owned()));
     }
     if has_ready_work {
+        if let Err(error) = task_commands::check_durable_tracking(inspection, &component.path) {
+            return Some(ExecutionBlocker::Policy {
+                detail: error.to_string(),
+                tracking: true,
+            });
+        }
         return execution_policy
             .get_or_init(|| {
-                task_commands::inspect_execution_policy(inspection)
+                task_commands::inspect_execution_policy(&inspection.project_dir)
                     .err()
                     .map(|error| ExecutionBlocker::Policy {
-                        tracking: matches!(error, KvistError::TaskVcsNotCurrent { .. }),
+                        tracking: false,
                         detail: error.to_string(),
                     })
             })

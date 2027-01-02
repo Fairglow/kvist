@@ -718,10 +718,16 @@ original `src/` layout is recorded in
 
 ## Interactions and state
 
-Project inspection classifies root artifacts before loading configuration.
-Only a current root permits bounded component discovery. Each discovered
-component is then validated in stable artifact order; queue revisions are
-compared with local intent documents and the immediate parent contract.
+Project inspection retains an aggregate artifact classification for
+diagnostics. Admission classifies only the four shared root artifacts
+(`kvist.toml`, `VISION.md`, `ARCHITECTURE.md`, and `ROOT_CONTRACT.md`) at the
+project level. Bounded discovery separately validates components in stable
+artifact order; queue revisions are compared with local intent documents and
+the immediate parent contract. Reuse the tracking inventory for admission,
+checking only the shared artifacts, selected component and nearest parent
+contract. Batch acceptance retains each result. The project scheduler
+reports and skips component-local fences; missing dependency evidence never
+satisfies a task dependency.
 
 Task mutation follows:
 
@@ -2132,7 +2138,9 @@ digests, or raw logs. Preserve queue-read failures. Explicit detail and
 artifact-only filters still use the detailed projection, also available via
 scoped `doctor`. Keep queue-ready facts distinct from executable next commands:
 use the execution fence, policy, run holds and checkpoint evidence to choose a
-next dispatchable task. Scope presentation, not project-wide execution gates.
+next dispatchable task. Use the same shared and component-local admission
+checks as dispatch; cache the shared execution policy, not the component's
+tracking verdict.
 Apply shared prefill after TUI history recall while idle, including explicit-value
 observation, not to child stdin while running. Keep native status formats.
 
