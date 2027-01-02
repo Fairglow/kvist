@@ -2586,7 +2586,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-08-30T13:00:00Z"
-      updated_at: "2026-12-31T17:36:28Z"
+      updated_at: "2027-01-01T23:49:29Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3404,7 +3404,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-31T17:49:18Z"
+      updated_at: "2027-01-02T00:06:44Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3506,7 +3506,7 @@ tasks:
       - "tests/public-inputs.md"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-31T18:13:10Z"
+      updated_at: "2027-01-02T00:21:33Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -3666,10 +3666,11 @@ tasks:
       - "REQUIREMENTS.md#SAV-REQ-ROLE-INTEGRATION"
     timestamps:
       created_at: "2026-12-02T16:00:00Z"
-      updated_at: "2026-12-31T18:43:07Z"
+      updated_at: "2027-01-02T00:36:24Z"
       completed_at: null
     blocked_reason: "one or more impactful, uncovered decisions must be resolved before this task can continue. Human-readable summary: /opt/proj/kvist/sav/.kvist/attention/sav-navigator-role-compliance-review.md. Raw proposal evidence: /opt/proj/kvist/./sav/.kvist/continuous-reviews."
     recovery_state: null
+    disposition: reset
   - id: "sav-runtime-routing-implement-code"
     item: "sav-runtime-routing"
     title: "implement_code: route standalone model journals and logs to XDG directories"

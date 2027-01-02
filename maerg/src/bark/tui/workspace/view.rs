@@ -519,7 +519,7 @@ mod tests {
             let pane = |start, end| {
                 buffer
                     .content()
-                    .chunks_exact(200)
+                    .as_chunks::<200>().0.iter()
                     .flat_map(|row| row[start..end].iter().map(|cell| cell.symbol()))
                     .collect::<String>()
             };

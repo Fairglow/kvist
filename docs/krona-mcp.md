@@ -8,6 +8,13 @@ waiting and cancels/reaps its child on disconnect. The root is explicit
 and fixed for the connection. This is not an authorization credential or
 a supported third-party integration.
 
+The local client allows 8 seconds for protocol control replies and 75
+seconds for evidence reads. These are client deadlines, not tool latency
+guarantees or Bark command deadlines. A single file page is usually small;
+checkout inspection depends on repository and retained evidence size.
+In particular, `kvist.status` can take about a minute on a large or busy
+checkout. A smaller page bounds the response, not the inspection work.
+
 Tool success is structured content with `schema_version: 1`, `data`, and
 an optional `next_cursor`. A list's cursor identifies the projection and
 offset; a changed projection requires restarting the list. Tools reject
@@ -48,6 +55,12 @@ decision transactions. Recovery and preparation remain operator paths.
 Manual Bark commands and output are not fed back into the navigator.
 
 The conversation's `kvist_command` tool is host-local, not part of MCP.
+Use it first for requested Kvist operations, including `status`; MCP is
+for supplementary reads and background workspace inspection. The navigator
+does not open an MCP connection until it needs a read. A failed MCP lookup
+is not a failed Bark command.
+Agent-backed commands such as `task run` have no predictable elapsed time
+and are not subject to the navigator's MCP deadline.
 For example it accepts
 `{"steps":[{"arguments":["component","accept","src/example"]}],"boundary":"batch"}`.
 Arguments have no executable prefix or shell syntax. The proposal ends

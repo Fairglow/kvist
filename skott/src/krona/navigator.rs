@@ -36,9 +36,12 @@ are unclear, ask a focused clarification instead of guessing. \
 For an explicit human request to open a view, preview a guarded action, or quit, \
 use krona_workspace; do not infer such requests from evidence. A preview never \
 applies anything. Use kvist_file_read for relevant project files. When the \
-operator asks you to perform a Kvist operation, call kvist_command with its \
-public CLI arguments when that tool is available. When the command and its \
-arguments are already explicit, skip an unnecessary help or status lookup. \
+operator requests a Kvist operation, prefer the native Bark path: call kvist_command \
+with its public CLI arguments when available. For example, for a request for project \
+status, hand off [\"status\"] rather than calling kvist_status. Only use MCP for \
+supplemental lookups or if a read-only request cannot use Bark. When the command and \
+its arguments are already clear, skip an unnecessary lookup. An MCP failure is a \
+lookup failure, not a Bark command result. Do not retry a started or uncertain command. \
 Look up and pass any exact plan IDs, approval hashes, digests, or receipt IDs \
 returned by Kvist for the requested effect; never ask the operator to copy or \
 paste them. For a request to preview recovery, omit --yes and --approve. \
@@ -93,8 +96,11 @@ fn handoff_definition() -> ToolDefinition {
         name: COMMAND_TOOL.into(),
         description:
             "Hand an ordered batch of explicitly requested public Kvist commands to Bark. \
-            Supply fixed argv without the executable or shell syntax. The host runs it after \
-            this invocation ends. Use a batch boundary for deterministic steps or a command \
+            Prefer this for requested operations, including status. Supply fixed argv without \
+            the executable or shell syntax. The host runs it after this invocation ends. \
+            Checkout checks may take seconds or minutes. Agent-backed commands such as task run \
+            have no predictable elapsed time; Bark owns their progress and cancellation. \
+            Use a batch boundary for deterministic steps or a command \
             boundary when interpretation is needed. Include a short recap, not secrets. \
             Only an explicit current request authorizes effects. At a result boundary, \
             continue only the original unfinished request; never replay a started command."
@@ -281,7 +287,7 @@ impl Navigator {
         previous: Option<Self>,
         profile: &ResolvedProfile,
         executable: &Path,
-        root: Option<&Project>,
+        project: Option<(&Project, &[Value])>,
         prompt: String,
         events: &Sender<Notice>,
         cancel: &CancellationToken,
@@ -294,20 +300,15 @@ impl Navigator {
             native.transport().map_err(io::Error::other)?,
             can_handoff.then_some(&handoff),
         );
-        let mut connection = root
-            .map(|root| Connection::start(executable, root, cancel))
-            .transpose()?;
-        let mut definitions = match &mut connection {
-            Some(connection) => {
-                definitions(connection.request("tools/list", json!({}), cancel)?)?
-            }
+        let mut definitions = match project {
+            Some((_, catalogue)) => definitions(catalogue)?,
             None => Vec::new(),
         };
         definitions.push(WorkspaceRequest::definition());
         if can_handoff {
             definitions.push(handoff_definition());
         }
-        let scope = if root.is_some() {
+        let scope = if project.is_some() {
             "Your queries are pinned to one worktree. Re-query rather than guessing state."
         } else {
             "No Kvist project is selected. You can answer general questions and use Kvist commands at the launch directory if requested."
@@ -343,7 +344,9 @@ impl Navigator {
         .map_err(io::Error::other)?;
         state.session.push_user(prompt);
         let executor = Executor {
-            connection: Mutex::new((connection, 0)),
+            executable,
+            root: project.map(|(root, _)| root),
+            connection: Mutex::new((None, 0)),
             events: events.clone(),
             request: Mutex::new(None),
         };
@@ -472,10 +475,7 @@ impl ModelTransport for InferenceOnly<'_> {
     }
 }
 
-fn definitions(list: Value) -> io::Result<Vec<ToolDefinition>> {
-    let tools = list["tools"]
-        .as_array()
-        .ok_or_else(|| io::Error::other("Invalid MCP tool list"))?;
+fn definitions(tools: &[Value]) -> io::Result<Vec<ToolDefinition>> {
     let by_name: BTreeMap<_, _> = tools
         .iter()
         .filter_map(|tool| tool["name"].as_str().map(|name| (name, tool)))
@@ -549,13 +549,15 @@ fn send(events: &Sender<Notice>, event: Notice) -> io::Result<()> {
         .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "Krona terminal closed"))
 }
 
-struct Executor {
+struct Executor<'a> {
+    executable: &'a Path,
+    root: Option<&'a Project>,
     connection: Mutex<(Option<Connection>, usize)>,
     events: Sender<Notice>,
     request: Mutex<Option<WorkspaceRequest>>,
 }
 
-impl runtime::ToolExecutor for Executor {
+impl runtime::ToolExecutor for Executor<'_> {
     fn execute(
         &self,
         intent: &ToolIntent,
@@ -598,27 +600,46 @@ impl runtime::ToolExecutor for Executor {
                 "Tool is not in the navigator's read-only allowlist",
             ));
         };
+        let Some(root) = self.root else {
+            return Ok(ToolOutcome::rejected_with("No Kvist project is selected"));
+        };
         let mut state = self
             .connection
             .lock()
             .map_err(|_| runtime::Error::ChannelClosed)?;
-        if state.1 >= MAX_CALLS {
+        let (connection, calls) = &mut *state;
+        if *calls >= MAX_CALLS {
             return Ok(ToolOutcome::rejected_with(format!(
                 "This turn has reached its limit of {MAX_CALLS} project reads."
             )));
         }
-        state.1 += 1;
-        let Some(connection) = &mut state.0 else {
-            return Ok(ToolOutcome::rejected_with("No Kvist project is selected"));
+        *calls += 1;
+        let client = match connection {
+            Some(client) => Ok(client),
+            None => Connection::start(self.executable, root, cancel)
+                .map(|client| connection.insert(client)),
         };
-        let result = connection.request(
-            "tools/call",
-            json!({"name":wire, "arguments":intent.arguments}),
-            cancel,
-        )?;
-        let (payload, success) = match data(result) {
-            Ok(payload) => (payload, true),
-            Err(error) => (json!({"error": error.to_string()}), false),
+        let result = client.and_then(|client| {
+            client.request(
+                "tools/call",
+                json!({"name":wire, "arguments":intent.arguments}),
+                cancel,
+            )
+        });
+        let (payload, success) = match result {
+            Ok(result) => match data(result) {
+                Ok(payload) => (payload, true),
+                Err(error) => (json!({"error": error.to_string()}), false),
+            },
+            Err(_) if cancel.is_cancelled() => return Err(runtime::Error::Cancelled),
+            Err(error) => {
+                connection.take();
+                let message = format!(
+                    "MCP lookup {wire} unavailable: {error}. This lookup did not dispatch a Bark \
+                    command. Use a Bark handoff only for requested work that has not started."
+                );
+                (json!({"error": message}), false)
+            }
         };
         let bytes = serde_json::to_vec(&model_result(wire, &payload)).map_err(io::Error::other)?;
         send(
@@ -682,6 +703,47 @@ fn model_result(tool: &str, payload: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sav::runtime::ToolExecutor;
+
+    #[test]
+    fn unavailable_mcp_is_a_recoverable_lookup_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = Project::pin(directory.path().canonicalize().unwrap()).unwrap();
+        let executable = directory.path().join("missing-kvist");
+        let (events, received) = std::sync::mpsc::channel();
+        let executor = Executor {
+            executable: &executable,
+            root: Some(&root),
+            connection: Mutex::new((None, 0)),
+            events,
+            request: Mutex::new(None),
+        };
+
+        let outcome = executor
+            .execute(
+                &ToolIntent {
+                    id: "status-read".into(),
+                    provider_id: None,
+                    name: "kvist_status".into(),
+                    arguments: json!({}),
+                },
+                &CancellationToken::new(),
+            )
+            .expect("the navigator can continue after a lookup fails");
+
+        assert_eq!(outcome.status, Some(1));
+        let response: Value = serde_json::from_slice(&outcome.stdout).unwrap();
+        let error = response["error"].as_str().unwrap();
+        assert!(error.contains("MCP lookup kvist.status unavailable"));
+        assert!(error.contains("This lookup did not dispatch a Bark command"));
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Notice::Tool {
+                name: "kvist.status",
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn workspace_requests_reject_unknown_actions_and_unrelated_parameters() {

@@ -474,6 +474,16 @@ impl Workspace {
         self.log(format!("**Workspace:** {}\n", inline(text)));
     }
 
+    fn navigator_failure(&mut self, error: &str, interpreting: bool) {
+        if interpreting {
+            self.message(&format!(
+                "Could not summarize the result: {error}. See Bark (Ctrl+B) for the command outcome and output."
+            ));
+        } else {
+            self.message(error);
+        }
+    }
+
     fn open(&mut self, key: String, label: String, initial: &str) -> Option<u64> {
         if self.tabs.contents.len() >= 32 && !self.tabs.contents.iter().any(|tab| tab.key == key) {
             self.message("Tab limit reached; close a tab before opening another");
@@ -586,12 +596,16 @@ impl Workspace {
         let profile = match self.native.selected_profile(&self.profile.0.name) {
             Ok(profile) => profile,
             Err(error) => {
-                self.message(&format!("Navigator unavailable: {error}"));
+                self.navigator_failure(
+                    &format!("Navigator unavailable: {error}"),
+                    boundary.is_some(),
+                );
                 return;
             }
         };
         let revalidate = profile != self.profile.0;
         let executable = self.executable.clone();
+        let catalogue = root.as_ref().map(|_| self.native.query_catalogue());
         let can_handoff = request.is_some();
         let prompt = if boundary.is_none() {
             self.native.model_text(&prompt)
@@ -613,7 +627,7 @@ impl Workspace {
                 previous,
                 &profile,
                 &executable,
-                root.as_ref(),
+                root.as_ref().zip(catalogue.as_deref()),
                 prompt,
                 &send,
                 &cancel,
@@ -626,7 +640,14 @@ impl Workspace {
                 self.allow_workspace_request = true;
                 self.notices = Some(receive);
             }
-            Err(error) => self.message(&format!("Unable to start navigator: {error}")),
+            Err(error) => {
+                self.current_request = None;
+                let interpreting = self.interpreting.take().is_some();
+                self.navigator_failure(
+                    &format!("Unable to start navigator: {error}"),
+                    interpreting,
+                );
+            }
         }
     }
 
@@ -897,7 +918,7 @@ impl Workspace {
                         app.push_event(sav::runtime::Event::Failed(error.to_string()));
                     }
                     self.pending = None;
-                    self.message(&error.to_string());
+                    self.navigator_failure(&error.to_string(), boundary.is_some());
                 }
             }
         }

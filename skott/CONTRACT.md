@@ -31,6 +31,8 @@ separate from model output in either mode.
   leaving the panel disarms it.
 - Ask Krona to perform a Kvist operation in free text. The host runs
   public Kvist commands in Bark after the proposing invocation ends.
+  This is the primary path for requested operations, including `status`.
+  Unavailable supplemental MCP reads do not disable Bark handoffs.
   Observed outcomes return to the same conversation at the declared boundary;
   exact commands and structured payloads stay in Bark, and agent details
   stay in Skott.
@@ -63,9 +65,10 @@ separate from model output in either mode.
 
 ### 3. MCP stdio Client Adapter
 - [Krona's private wire contract](../docs/krona-mcp.md) is owned by Maerg.
-  Skott hands the allowlisted query tools to Sav and keeps terminal input
-  and action confirmation out of that list. The host-supplied command
-  broker is separate from MCP.
+  Skott uses the native host's catalogue to give Sav the allowlisted query
+  tools and connects only when the navigator uses a supplemental query.
+  Terminal input, action confirmation, and the Bark command broker remain
+  separate from MCP.
 - The trusted host previews an existing exact Sovra plan through a separate
   local callback. A terminal confirmation consumes that capability once;
   changing tabs, editing the composer, or deferring disarms it. This does

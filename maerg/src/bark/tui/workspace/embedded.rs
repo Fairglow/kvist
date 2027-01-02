@@ -1069,6 +1069,10 @@ impl WorkspaceHost for BarkSession {
         crate::krona::profile::selected(bark.managed.then_some(bark.scope.root.as_path()), name)
     }
 
+    fn query_catalogue(&self) -> Vec<Value> {
+        crate::krona::queries::definitions()
+    }
+
     fn model_text(&self, text: &str) -> String {
         match self.lock() {
             Ok(owner) => journal::redact_text(

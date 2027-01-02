@@ -169,6 +169,8 @@ pub trait WorkspaceHost {
     fn display(&self) -> blad::RenderOptions;
     /// Re-resolve the selected profile from the pinned scope without starting inference.
     fn selected_profile(&self, name: &str) -> io::Result<sav::registry::ResolvedProfile>;
+    /// Return the host's read-only MCP tool descriptors without opening a connection.
+    fn query_catalogue(&self) -> Vec<Value>;
     /// Sanitize bounded presentation context before sending it to a navigator.
     fn model_text(&self, text: &str) -> String;
     /// Restore scoped, bounded presentation blocks without restoring grants.

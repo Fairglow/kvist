@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 const VERSION: &str = "2025-11-25";
 const REQUEST_BYTES: usize = 4 * 1024;
 const RESPONSE_BYTES: usize = 256 * 1024;
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(8);
+const EVIDENCE_TIMEOUT: Duration = Duration::from_secs(75);
 
 #[derive(Clone)]
 pub(super) struct Project {
@@ -122,7 +124,11 @@ impl Connection {
             .checked_add(1)
             .ok_or_else(|| io::Error::other("MCP ID exhausted"))?;
         self.send(&json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}))?;
-        let frame = self.frame(cancel)?;
+        let timeout = match method {
+            "tools/call" | "krona/document" => EVIDENCE_TIMEOUT,
+            _ => CONTROL_TIMEOUT,
+        };
+        let frame = self.frame(cancel, timeout)?;
         let response: Value = serde_json::from_slice(&frame)?;
         if response["jsonrpc"] != "2.0" || response["id"] != self.id {
             return Err(io::Error::new(
@@ -157,8 +163,8 @@ impl Connection {
         self.input.write_all(&bytes)
     }
 
-    fn frame(&mut self, cancel: &CancellationToken) -> io::Result<Vec<u8>> {
-        let deadline = Instant::now() + Duration::from_secs(8);
+    fn frame(&mut self, cancel: &CancellationToken, timeout: Duration) -> io::Result<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
         let mut frame = Vec::new();
         loop {
             if cancel.is_cancelled() {
@@ -170,7 +176,10 @@ impl Connection {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "Maerg did not answer within 8 seconds",
+                    format!(
+                        "Maerg MCP did not answer within {} seconds",
+                        timeout.as_secs()
+                    ),
                 ));
             }
             if self.output.buffer().is_empty() {

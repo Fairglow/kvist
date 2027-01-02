@@ -36,6 +36,13 @@ receives bounded context and complete correlated JSON or an omission
 notice. Navigator cancellation is separate from native command cancellation.
 No native prompt input crosses into model context.
 
+The native host supplies the navigator's read-only tool catalogue from the
+same definitions as the private server. A turn opens MCP only on its first
+supplemental read. Transport errors discard that connection and report an
+unavailable lookup to the navigator, not a failed Bark command. Protocol
+control replies and evidence reads have separate deadlines; neither governs
+the lifetime of an admitted Bark command.
+
 The controller resolves global keys before the focused view's editor or
 search. Keep stable identities separate from slots, preserve drafts and
 scroll on focus changes, and use view-owned facts for shared status.

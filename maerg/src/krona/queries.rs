@@ -82,24 +82,26 @@ fn tool(name: &str, description: &str, fields: &[(&str, ValueKind)], required: &
     })
 }
 
-pub(super) fn definitions() -> Vec<Value> {
+pub(crate) fn definitions() -> Vec<Value> {
     let component = ("component", SELECTOR);
     let task = ("task_id", SELECTOR);
     let page = [component, ("limit", ValueKind::Limit), ("cursor", SELECTOR)];
     vec![
         tool(
             "kvist.status",
-            "Find component paths, stale or unavailable queues, and task counts. Use for \
-             project triage or to resolve an unknown component; pass component to narrow \
-             the lookup and follow next_cursor only if more rows are needed.",
+            "Find component paths, stale or unavailable queues, and task counts. In Krona, \
+             prefer Bark for a requested status command. This supplemental lookup inspects the \
+             checkout and retained evidence and can take about a minute on a large or busy \
+             project. Pass component to narrow the result; limit bounds rows, not work. Follow \
+             next_cursor only if more rows are needed.",
             &page,
             &[],
         ),
         tool(
             "kvist.task_get",
             "Inspect the current phase, state, requirements, and dependencies of a known \
-             task. Use the exact component path and task ID to explain what is ready or \
-             blocking that task.",
+             task. Use the exact component path and task ID. Resolving the component can \
+             require checkout-wide discovery.",
             &[component, task],
             &["component", "task_id"],
         ),
@@ -107,14 +109,16 @@ pub(super) fn definitions() -> Vec<Value> {
             "kvist.run_get",
             "Inspect retained task activity and checkpoint evidence for one component. \
              Use to reconcile observed progress after a run or interruption; retained \
-             evidence does not establish worker liveness.",
+             evidence does not establish worker liveness. Time depends on checkout size \
+             and the retained evidence, even for one component.",
             &[component],
             &["component"],
         ),
         tool(
             "kvist.document_resolve",
             "Resolve a workflow document or section locator to its path and revision. \
-             Use to check a reference without returning document text or opening a view.",
+             Reads a bounded document without returning its text or opening a view; resolving \
+             a component locator can require discovery.",
             &[("locator", SELECTOR)],
             &["locator"],
         ),
@@ -122,7 +126,8 @@ pub(super) fn definitions() -> Vec<Value> {
             "name": "kvist.file_read",
             "description": "Read evidence from a regular project file by relative path when its \
                 contents are needed to answer. Returns one bounded byte page; pass next_offset \
-                only if more bytes are relevant. Does not open a view or change the file.",
+                only if more bytes are relevant. One file read, not a checkout scan. Does not \
+                open a view or change the file.",
             "annotations": {"readOnlyHint": true, "destructiveHint": false},
             "inputSchema": {"type": "object", "properties": {
                 "path": {"type": "string", "minLength": 1, "maxLength": 512},
@@ -136,28 +141,32 @@ pub(super) fn definitions() -> Vec<Value> {
             "sovra.list",
             "Find tasks awaiting a human decision. Use for decision triage when the task \
              is not yet known; pass component to narrow the result and check whether \
-             unavailable queues make the listing incomplete.",
+             unavailable queues make the listing incomplete. Inspection time grows with \
+             the checkout and its queues.",
             &page,
             &[],
         ),
         tool(
             "sovra.get",
             "Inspect a known paused task by exact component and task ID to explain why \
-             it needs a decision. Does not prepare, choose, or apply a resolution.",
+             it needs a decision. Resolving the component can require checkout-wide discovery. \
+             Does not prepare, choose, or apply a resolution.",
             &[component, task],
             &["component", "task_id"],
         ),
         tool(
             "forma.list",
             "Find open architectural proposals and their RFC IDs. Use for proposal \
-             triage or to locate an unknown RFC; pass component to narrow the list.",
+             triage or to locate an unknown RFC; pass component to narrow the list. \
+             Inspection time depends on the proposal collection.",
             &page,
             &[],
         ),
         tool(
             "forma.get",
             "Inspect a known RFC's governance state, revision, and drift. Use to check \
-             its current status without reading the proposal body or changing its state.",
+             its current status without returning the proposal body or changing its state. \
+             This checks one proposal rather than listing the collection.",
             &[("id", SELECTOR)],
             &["id"],
         ),
