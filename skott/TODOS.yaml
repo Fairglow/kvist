@@ -1,12 +1,12 @@
 schema_version: 1
 component:
-  requirements_revision: "sha256:36357df9789b1d35538b2b11ddc1980209b74aee78431014a984974c1abe89ca"
-  contract_revision: "sha256:cbe844ca3b86a159db4996a54747d7172a21d8b008fac74acfc89864a21fbea6"
-  design_revision: "sha256:da8577ad77c783cbe3b599c4d137c00b6c3258d51ead1169485c4718495c7155"
+  requirements_revision: "sha256:05f9dbdf46c2a9ce6be7bca1004dce91c37a6772cae43952ffda9608eb4416cc"
+  contract_revision: "sha256:4bbd3c93b13f041b6469710f10136d53fff534ab64d66b65b8c3944a8ee277c6"
+  design_revision: "sha256:ad68fd219130248924d33853c78dce817b27aec299bf3502115fac1d72d8ea43"
   parent_contract: null
   revalidation:
     state: current
-    checked_at: "2027-01-02T08:24:32Z"
+    checked_at: "2027-01-02T11:29:46Z"
     stale_since: null
     causes: []
 tasks:
@@ -32,6 +32,7 @@ tasks:
     item: "skott-final-result"
     title: "Verify the Skott final-result presentation independently"
     description: "Exercise a completed scripted turn through the public terminal surface in last and show."
+    context: "Use the public Skott terminal interface and a scripted completion with both streamed text and a final answer."
     purpose: "Verify the boundary and visibility from an operator's view."
     expected_outcome: "The divider identifies the final answer in both modes and repeat output is folded only in last."
     kind: contract-test
@@ -39,9 +40,30 @@ tasks:
     depends_on: ["skott-final-result-implementation"]
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    regression_tests:
+      - "contract_completed_answer_has_divider_and_visibility_modes"
     timestamps:
       created_at: "2027-01-02T11:01:09Z"
       updated_at: "2027-01-02T11:01:09Z"
+      completed_at: null
+    blocked_reason: null
+    recovery_state: null
+  - id: "skott-final-result-source-review"
+    item: "skott-final-result"
+    title: "Review the final-result presentation source"
+    description: "Review completion boundaries, folded activity, and scroll stability against the implementation and terminal evidence."
+    context: "Use the implementation diff and verified contract-test evidence after the public tests pass."
+    purpose: "Identify source defects before the independent authority audit."
+    expected_outcome: "An independent review records concrete findings or no findings."
+    kind: source-review
+    status: pending
+    depends_on:
+      - "skott-final-result-contract-tests"
+    requirements:
+      - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
+    timestamps:
+      created_at: "2027-01-02T11:24:10Z"
+      updated_at: "2027-01-02T11:24:10Z"
       completed_at: null
     blocked_reason: null
     recovery_state: null
@@ -49,11 +71,14 @@ tasks:
     item: "skott-final-result"
     title: "Audit the final-result presentation boundary"
     description: "Check that completion comes from typed events and the display changes do not alter source evidence or authority."
+    context: "The divider and folding are transcript presentation; typed events and retained session records remain authoritative."
     purpose: "Keep the divider and display choices separate from execution and persistence."
     expected_outcome: "An independent audit records findings and any follow-up."
     kind: security-audit
     status: pending
-    depends_on: ["skott-final-result-contract-tests"]
+    depends_on:
+      - "skott-final-result-contract-tests"
+      - "skott-final-result-source-review"
     requirements:
       - "REQUIREMENTS.md#RUN-REQ-FINAL-RESULT-PRESENTATION"
     timestamps:
@@ -66,6 +91,7 @@ tasks:
     item: "skott-final-result"
     title: "Compare observed final-result behavior with the approved intent"
     description: "Derive clean-slate implementation evidence, then compare it with the local artifacts separately."
+    context: "Use the local final-result requirement and contract, independent observations, and attributable terminal evidence."
     purpose: "Keep conformance review independent of implementation."
     expected_outcome: "The source-blind comparison records evidence and any discrepancies for arbitration."
     kind: compliance-review
